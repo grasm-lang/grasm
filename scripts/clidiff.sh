@@ -1962,6 +1962,7 @@ e_same=0
 e_steps=0
 e_diag=0
 e_reused=0
+e_unordered=0
 if want lspedit; then
     mkdir -p "$WORK/lspedit"
     if [ -n "${FILES:-}" ]; then
@@ -1974,7 +1975,7 @@ if want lspedit; then
     while IFS= read -r f; do
         e_runs=$((e_runs + 1))
         out=$(python3 scripts/lib/lspedits.py run "$f" "$WORK/lspedit" "$GRASM" sandbox-exec -p "$NOEXEC" "$G" -- 2>&1)
-        re='^same: ([0-9]+) steps, ([0-9]+) with a diagnostic, ([0-9]+) modules reused, ([0-9]+) checked$'
+        re='^same: ([0-9]+) steps, ([0-9]+) with a diagnostic, ([0-9]+) modules reused, ([0-9]+) checked, ([0-9]+) alike but for the order of a hash-ordered "did you mean"$'
         if [[ "$out" =~ $re ]] && [[ "$f" == scripts/fixtures/lspedit/* ]] && [ "${BASH_REMATCH[3]}" -eq 0 ]; then
             # A fixture's other modules are not edited by most steps: a
             # session that reused none of them had no engine.
@@ -1984,12 +1985,13 @@ if want lspedit; then
             e_steps=$((e_steps + BASH_REMATCH[1]))
             e_diag=$((e_diag + BASH_REMATCH[2]))
             e_reused=$((e_reused + BASH_REMATCH[3]))
+            e_unordered=$((e_unordered + BASH_REMATCH[5]))
         else
             line=$(echo "$out" | grep -E '^(same|DIFF): ' | tail -1)
             fail "grasm lsp edit session on $f -- $(echo "${line:-$(echo "$out" | tail -1)}" | head -c 400)"
         fi
     done <"$WORK/lspedit.list"
-    echo "lspedit: $e_runs sessions   the same: $e_same   steps compared: $e_steps, $e_diag with a diagnostic   modules reused: $e_reused"
+    echo "lspedit: $e_runs sessions   the same: $e_same   steps compared: $e_steps, $e_diag with a diagnostic   modules reused: $e_reused   alike but for a hash-ordered \"did you mean\": $e_unordered"
     if [ "$(grep -c . "$WORK/lspedit.list")" -ge 8 ]; then
         bound=$(python3 scripts/lib/lspedits.py bound "$WORK/lspedit" sandbox-exec -p "$NOEXEC" "$G" -- $(head -8 "$WORK/lspedit.list"))
         echo "lspedit bound: $bound"
@@ -2005,9 +2007,13 @@ if want lspedit; then
         if [ -z "$peak" ] || [ "$peak" -gt 570425344 ]; then
             fail "grasm lsp's main.gr edit session passed its memory budget: ${peak:-no measure}"
         fi
-        # Floors, a margin below the first run (step four, 2026-11-26).
-        if [ "$e_runs" -lt 80 ] || [ "$e_steps" -lt 700 ] || [ "$e_diag" -lt 150 ] || [ "$e_reused" -lt 400 ]; then
-            fail "lspedit compared too little: $e_runs sessions, $e_steps steps, $e_diag with a diagnostic, $e_reused modules reused"
+        # Floors, a margin below the first whole section (2026-11-27,
+        # 5d5a9e8d, stage 1, 16 minutes: 88 sessions, 1,094 steps, 412 with a
+        # diagnostic, 1,417 modules reused; one step, a rename in
+        # packages/regression, alike but for a hash-ordered "did you mean"),
+        # and the set-aside held to a few.
+        if [ "$e_runs" -lt 85 ] || [ "$e_steps" -lt 1000 ] || [ "$e_diag" -lt 370 ] || [ "$e_reused" -lt 1300 ] || [ "$e_unordered" -gt 5 ]; then
+            fail "lspedit compared too little, or set too much aside: $e_runs sessions, $e_steps steps, $e_diag with a diagnostic, $e_reused modules reused, $e_unordered alike but for a hash-ordered \"did you mean\""
         fi
     fi
 fi

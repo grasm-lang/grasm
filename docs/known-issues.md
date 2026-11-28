@@ -969,7 +969,11 @@ eight runs of `grasm check` gave seven orders of `` `alpha.helper` or
 candidates come from the module's import table, a `HashMap`. The Grasm
 frontend lists them by alias; with one candidate the two agree, and with two
 or more no byte-for-byte comparison can be made. No program in the
-repository, the Rust test suites or the fuzzers' output has two.
+repository, the Rust test suites or the fuzzers' output has two; an edit
+`clidiff`'s `lspedit` section makes does (a function of
+`packages/regression` renamed, 2026-11-27), and there the two servers'
+answers are compared with the candidates put in order, and counted
+(docs/self-hosting.md §6.27).
 
 **A diagnostic names a type the checker knows as `_` -- *open, S4*.**
 

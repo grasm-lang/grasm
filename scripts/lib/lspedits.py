@@ -17,8 +17,14 @@ under scripts/fixtures/lspedit/ is a package: it is copied into <work>, and
 the steps also change its other modules on disk between two requests, which
 only a server that asks the file system again sees. One line:
 
-    same: S steps, D with a diagnostic, R modules reused, C checked
+    same: S steps, D with a diagnostic, R modules reused, C checked, H alike
+        but for the order of a hash-ordered "did you mean"
     DIFF: <what>
+
+Between the two servers a "did you mean" with several candidates is compared
+as a set: the Rust checker's order is its hash table's, another on every run
+(docs/known-issues.md, S4); a fresh Grasm server's answer is compared byte for
+byte.
 
 `bound` opens each file in turn in one Grasm server and prints its stats'
 "programs kept" and "parses kept". `script` writes the input of the memory
@@ -171,6 +177,19 @@ def ask(server, uri, text):
     return [server.req("textDocument/hover", pos), server.req("textDocument/definition", pos)]
 
 
+MEAN = re.compile(rb"did you mean ((?:`[^`]+` or )+`[^`]+`)\?")
+
+
+def unordered(b):
+    """An answer with the candidates of every "did you mean ... or ...?" put
+    in order: the Rust checker lists them in its import table's hash order,
+    another on every run (docs/known-issues.md, S4), so between the two
+    servers only the set can be compared."""
+    if b is None:
+        return None
+    return MEAN.sub(lambda m: b"did you mean " + b" or ".join(sorted(m.group(1).split(b" or "))) + b"?", b)
+
+
 def strip_id(b):
     """A response without its id, which differs between sessions."""
     if b is None:
@@ -281,6 +300,7 @@ def run_steps(path, work, rust, grasm):
     if grc != rrc or gerr.strip() != rerr.strip():
         return "DIFF: the Grasm server ended %d (%s), the Rust one %d" % (grc, gerr.decode(errors="replace").strip()[:300], rrc)
     with_diag = 0
+    unordered_steps = 0
     # Each step against a fresh server on its text, with the disk as it was:
     # the disk steps are made again, in order.
     if pkg is not None:
@@ -291,8 +311,11 @@ def run_steps(path, work, rust, grasm):
             with open(f, "w", encoding="utf-8") as fh:
                 fh.write([t for (k, ff, t) in plan_steps if ff == f and k == kind][0])
         if ra != ga:
-            i = next(i for i in range(len(ra)) if ra[i] != ga[i])
-            return "DIFF: step %s: the Grasm server's answer %d is not the Rust one's: %r against %r" % (kind, i, (ga[i] or b"")[:200], (ra[i] or b"")[:200])
+            if [unordered(x) for x in ra] == [unordered(x) for x in ga]:
+                unordered_steps += 1
+            else:
+                i = next(i for i in range(len(ra)) if ra[i] != ga[i])
+                return "DIFF: step %s: the Grasm server's answer %d is not the Rust one's: %r against %r" % (kind, i, (ga[i] or b"")[:200], (ra[i] or b"")[:200])
         fa, frc, ferr = fresh(grasm, uri, new)
         if frc != 0:
             return "DIFF: step %s: a fresh Grasm server ended %d: %s" % (kind, frc, ferr.decode(errors="replace")[:300])
@@ -304,8 +327,8 @@ def run_steps(path, work, rust, grasm):
     for line in open(stats, encoding="utf-8"):
         k, _, v = line.rstrip("\n").rpartition(" ")
         st[k] = int(v)
-    return "same: %d steps, %d with a diagnostic, %d modules reused, %d checked" % (
-        len(steps), with_diag, st.get("modules reused", 0), st.get("modules checked", 0))
+    return "same: %d steps, %d with a diagnostic, %d modules reused, %d checked, %d alike but for the order of a hash-ordered \"did you mean\"" % (
+        len(steps), with_diag, st.get("modules reused", 0), st.get("modules checked", 0), unordered_steps)
 
 
 def bound(work, grasm, files):
