@@ -134,7 +134,7 @@ corpus_require
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
-ALL=lines,corpus,toml,run,fmt,lint,test,schedules,stack,bench,doc,api,bundle,source,build,target,registry,deps,add,publish,journal,dap,lsp
+ALL=lines,corpus,toml,run,fmt,lint,test,schedules,stack,bench,doc,api,bundle,source,build,target,registry,deps,add,publish,journal,dap,lsp,lspedit
 ONLY=${ONLY:-$ALL}
 want() { [[ ",$ONLY," == *",$1,"* ]]; }
 
@@ -1944,6 +1944,72 @@ PY
         fi
     done
     echo "lsp: $l_runs sessions   the same: $l_same, $l_fixed of them fixed"
+fi
+
+# lspedit: sessions of edits (scripts/lib/lspedits.py; docs/self-hosting.md
+# §6.27, step four), driven step by step against the Rust server and the
+# Grasm one -- the query engine with its verify switch and its stats -- and
+# after every step each answer compared with the other server's and with a
+# fresh Grasm server's on the step's text: every 25th tracked `.gr` file, the
+# command's `main.gr` and `lsp.gr`, front's `sema.gr`, and the fixture
+# packages of scripts/fixtures/lspedit/, whose other modules are changed on
+# disk between two requests. Then one server opens files in turn, and keeps
+# at most four programs; and the `main.gr` session's peak memory, by
+# `/usr/bin/time -l`, is held to 544 MB (the coordinator's budget, twice the
+# stage-2 server's peak before the engine).
+e_runs=0
+e_same=0
+e_steps=0
+e_diag=0
+e_reused=0
+if want lspedit; then
+    mkdir -p "$WORK/lspedit"
+    if [ -n "${FILES:-}" ]; then
+        cp "$WORK/programs" "$WORK/lspedit.list"
+    else
+        git ls-files '*.gr' | awk 'NR % 25 == 1' >"$WORK/lspedit.list"
+        printf '%s\n' compiler/grasm/src/main.gr compiler/grasm/src/lsp.gr compiler/front/src/sema.gr >>"$WORK/lspedit.list"
+        git ls-files 'scripts/fixtures/lspedit/*/main.gr' >>"$WORK/lspedit.list"
+    fi
+    while IFS= read -r f; do
+        e_runs=$((e_runs + 1))
+        out=$(python3 scripts/lib/lspedits.py run "$f" "$WORK/lspedit" "$GRASM" sandbox-exec -p "$NOEXEC" "$G" -- 2>&1)
+        re='^same: ([0-9]+) steps, ([0-9]+) with a diagnostic, ([0-9]+) modules reused, ([0-9]+) checked$'
+        if [[ "$out" =~ $re ]] && [[ "$f" == scripts/fixtures/lspedit/* ]] && [ "${BASH_REMATCH[3]}" -eq 0 ]; then
+            # A fixture's other modules are not edited by most steps: a
+            # session that reused none of them had no engine.
+            fail "grasm lsp edit session on $f -- the engine reused nothing: $out"
+        elif [[ "$out" =~ $re ]]; then
+            e_same=$((e_same + 1))
+            e_steps=$((e_steps + BASH_REMATCH[1]))
+            e_diag=$((e_diag + BASH_REMATCH[2]))
+            e_reused=$((e_reused + BASH_REMATCH[3]))
+        else
+            line=$(echo "$out" | grep -E '^(same|DIFF): ' | tail -1)
+            fail "grasm lsp edit session on $f -- $(echo "${line:-$(echo "$out" | tail -1)}" | head -c 400)"
+        fi
+    done <"$WORK/lspedit.list"
+    echo "lspedit: $e_runs sessions   the same: $e_same   steps compared: $e_steps, $e_diag with a diagnostic   modules reused: $e_reused"
+    if [ "$(grep -c . "$WORK/lspedit.list")" -ge 8 ]; then
+        bound=$(python3 scripts/lib/lspedits.py bound "$WORK/lspedit" sandbox-exec -p "$NOEXEC" "$G" -- $(head -8 "$WORK/lspedit.list"))
+        echo "lspedit bound: $bound"
+        if ! [[ "$bound" =~ ^opened\ 8,\ programs\ kept\ 4,\ parses\ kept\ [0-9]+,\ exit\ 0$ ]]; then
+            fail "grasm lsp kept more programs than four, or fewer, after eight: $bound"
+        fi
+    fi
+    if [ -z "${FILES:-}" ]; then
+        python3 scripts/lib/lspedits.py script compiler/grasm/src/main.gr "$WORK/lspedit/mem.in"
+        /usr/bin/time -l sandbox-exec -p "$NOEXEC" "$G" lsp <"$WORK/lspedit/mem.in" >"$WORK/lspedit/mem.out" 2>"$WORK/lspedit/mem.err"
+        peak=$(awk '/maximum resident set size/ {print $1}' "$WORK/lspedit/mem.err")
+        echo "lspedit memory: the main.gr edit session's peak $peak bytes, the budget 570425344"
+        if [ -z "$peak" ] || [ "$peak" -gt 570425344 ]; then
+            fail "grasm lsp's main.gr edit session passed its memory budget: ${peak:-no measure}"
+        fi
+        # Floors, a margin below the first run (step four, 2026-11-26).
+        if [ "$e_runs" -lt 80 ] || [ "$e_steps" -lt 700 ] || [ "$e_diag" -lt 150 ] || [ "$e_reused" -lt 400 ]; then
+            fail "lspedit compared too little: $e_runs sessions, $e_steps steps, $e_diag with a diagnostic, $e_reused modules reused"
+        fi
+    fi
 fi
 
 echo "the Grasm command's package calls proc_run or proc_pipeline: $started time(s)"

@@ -1,0 +1,7 @@
+// A fixture of clidiff's `lspedit` section (docs/self-hosting.md §6.27): the
+// module the section changes on disk under `b`, which reads its signature.
+
+/// The number `b` adds one to.
+pub fn f() -> i64 {
+    1
+}

@@ -1,0 +1,8 @@
+// A fixture of clidiff's `lspedit` section: a module whose check reads
+// `a`'s signature, and which the entry imports.
+import a
+
+/// One more than `a.f`.
+pub fn g() -> i64 {
+    a.f() + 1
+}

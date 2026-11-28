@@ -116,15 +116,18 @@ if [ $((same + skipped)) -ne "$runs" ]; then
 fi
 if [ -z "${FILES:-}" ]; then
     # Floors, a margin below the first whole run (2026-11-26, 919ac402: 2,975
-    # programs, 2,685 the same, 437 diagnostics from scratch and 3,064 after
-    # the edit, 6,001 modules reused of 8,700).
-    if [ "$same" -lt 2600 ] || [ "$diags" -lt 400 ] || [ "$edited" -lt 2900 ] || [ "$reused" -lt 5700 ]; then
+    # programs, 2,685 the same, 437 diagnostics from scratch, 6,001 modules
+    # reused of 8,700 after the body edit; after the last edit, which is the
+    # one that performs `net` since step three, 4,407 on da75006f).
+    if [ "$same" -lt 2600 ] || [ "$diags" -lt 400 ] || [ "$edited" -lt 4200 ] || [ "$reused" -lt 5700 ]; then
         echo "too little compared: $same programs the same, $diags diagnostics and $edited after the edit, $reused modules reused"
         exit 1
     fi
-    # The effect rows' (step three, 2026-11-26): provisional, until a whole
-    # run sets them -- each kind of edit seen, and something reused.
-    if [ "$rowch" -lt 1 ] || [ "$clonly" -lt 1 ] || [ "$effr" -lt 1 ] || [ "$sumr" -lt 1 ]; then
+    # The effect rows', a margin below step three's whole run (2026-11-26,
+    # da75006f: 2,603 programs where an edit changed a function's row and
+    # 2,626 where one changed a closure's alone; 13,044 of 43,500 effect
+    # parts and 37,188 of 87,000 summaries reused).
+    if [ "$rowch" -lt 2500 ] || [ "$clonly" -lt 2500 ] || [ "$effr" -lt 12000 ] || [ "$sumr" -lt 35000 ]; then
         echo "too little compared: $rowch programs with a function's row changed, $clonly with a closure's alone, $effr effect parts and $sumr summaries reused"
         exit 1
     fi

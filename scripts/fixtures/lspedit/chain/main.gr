@@ -1,0 +1,8 @@
+// A fixture of clidiff's `lspedit` section (docs/self-hosting.md §6.27): the
+// entry of a program of three modules, edited in the editor while `a` and
+// `b` are changed on disk.
+import b
+
+fn main() {
+    print(b.g())
+}

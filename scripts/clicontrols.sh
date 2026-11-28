@@ -52,9 +52,22 @@
 #   recursion-seen the analysis does not see a call through an
 #                  interface's method, and finds no recursion      a recursion differs
 #   iofailed-old   an `IoFailed` worded as the runtime words it    an IoFailed differs
+#   query-dep      a module's check reused whatever the program's
+#                  signatures are                                  an edit session differs
+#   query-cutoff   a function's signature without its parameters
+#                  and return type                                 an edit session differs
+#   query-key      a parse memoised by the first 40 bytes of its
+#                  text, not all of it                             an edit session differs
+#   query-bound    every program kept, not four                    the bound fails
+#   query-reuse    no module's check ever reused                   a fixture reuses nothing
+#   query-switch   the verify switch drops a diagnostic            an edit session differs
+#
+# Before the query controls, the clean command must pass the edit sessions
+# they run on (docs/self-hosting.md §6.27, step four): a control that fails
+# a gate the clean command fails too has shown nothing.
 #
 # `CONTROLS=a,b` runs only the controls named, for trying one; the floor of
-# 36 holds only on a whole run. `PLANT_RT=1` in a control's variables builds
+# 42 holds only on a whole run. `PLANT_RT=1` in a control's variables builds
 # its runtime object from the planted sources too.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -411,6 +424,63 @@ control iofailed-old '^DIFF: grasm (run|test) scripts/fixtures/io/iofailed\.gr \
     '[VStr(os_words(msg))]' \
     '[VStr(msg)]'
 
+# S8 part ten (§6.27): the query engine. Each runs the `lspedit` section on
+# the fixture package (whose other modules change on disk), or on eight small
+# files for the bound.
+QUERY=compiler/front/src/query.gr
+MEMO=compiler/front/src/memo.gr
+printf '%s\n' scripts/fixtures/lspedit/chain/main.gr >"$WORK/chain"
+printf '%s\n' examples/combinators.gr examples/concurrency.gr examples/documented.gr examples/effects.gr \
+    examples/errors.gr examples/function_values.gr examples/generics.gr examples/hello.gr >"$WORK/eight"
+clean_ok=1
+if [ -z "${CONTROLS:-}" ] || [[ ",$CONTROLS," == *",query-"* ]]; then
+    for list in chain eight; do
+        if CLI="$WORK/clean" CLI_SRC=compiler/grasm/src GRASM_NO_BUILD=1 ONLY=lspedit FILES="$WORK/$list" \
+            scripts/clidiff.sh >"$WORK/clean-$list.out" 2>&1; then
+            echo "clean: the clean command passes the query controls' sessions ($list) -- $(grep '^lspedit:' "$WORK/clean-$list.out")"
+        else
+            clean_ok=0
+            MISSED+=("the clean command fails the query controls' sessions ($list): $(grep -m3 -E 'DIFF|error' "$WORK/clean-$list.out" | tr '\n' ' ' | cut -c1-300)")
+            echo "MISSED: the clean command fails the query controls' sessions ($list)"
+        fi
+    done
+fi
+
+control query-dep '^DIFF: grasm lsp edit session on scripts/fixtures/lspedit/chain/main.gr' "ONLY=lspedit FILES=$WORK/chain" "$QUERY" \
+    '    let same_program = old.sig == sig and old.mods.len() == n' \
+    '    let same_program = old.mods.len() == n'
+
+control query-cutoff '^DIFF: grasm lsp edit session on scripts/fixtures/lspedit/chain/main.gr' "ONLY=lspedit FILES=$WORK/chain" "$QUERY" \
+    '                end = prog.s(p, prog.sl(p, d, 9))' \
+    '                end = prog.e(p, prog.sl(p, d, 2))'
+
+control query-key '^DIFF: grasm lsp edit session on scripts/fixtures/lspedit/chain/main.gr' "ONLY=lspedit FILES=$WORK/chain" "$MEMO" \
+    '    pm.touched.push(src)
+    match pm.by_text.get(src) {' \
+    '    pm.touched.push(src)
+    let key = if src.len() > 40 { src.substr(0, 40) } else { src }
+    match pm.by_text.get(key) {' \
+    '            pm.by_text.set(src, x)' \
+    '            pm.by_text.set(key, x)'
+
+control query-bound '^DIFF: grasm lsp kept more programs than four' "ONLY=lspedit FILES=$WORK/eight" "$QUERY" \
+    'pub let MAX_PROGRAMS = 4' \
+    'pub let MAX_PROGRAMS = 1000'
+
+control query-reuse '^DIFF: grasm lsp edit session on scripts/fixtures/lspedit/chain/main.gr -- the engine reused nothing' "ONLY=lspedit FILES=$WORK/chain" "$QUERY" \
+    '        if same_program and not deep {' \
+    '        if false and same_program and not deep {'
+
+control query-switch '^DIFF: grasm lsp edit session on scripts/fixtures/lspedit/chain/main.gr' "ONLY=lspedit FILES=$WORK/chain" "$QUERY" \
+    '    split.finish_facts(c0, coll, mods, eff.list)
+}' \
+    '    var c = split.finish_facts(c0, coll, mods, eff.list)
+    if q.verify and c.d_s.len() > 0 {
+        sema.truncate_errs(c, c.d_s.len() - 1)
+    }
+    c
+}'
+
 echo
 echo "controls: $ran   caught: $caught   missed: $missed"
 if [ ${#MISSED[@]} -gt 0 ]; then
@@ -423,4 +493,4 @@ if [ -n "${CONTROLS:-}" ]; then
     [ "$caught" = "$ran" ] && [ "$ran" -gt 0 ]
     exit
 fi
-[ "$ran" -ge 36 ] && [ "$caught" = "$ran" ]
+[ "$ran" -ge 42 ] && [ "$caught" = "$ran" ] && [ "$clean_ok" = 1 ]
