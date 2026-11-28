@@ -10044,6 +10044,162 @@ reverse any of them.
   interleaved, as ratios against today's Grasm server, and the peak memory --
   the point at which it is decided whether steps 3 and 4 stay in this part.
 
+#### Steps one and two, as built
+
+(2026-11-26, this branch, the main checkout's compiler; one-minute loads of
+1.8 to 4.8 from other apps, so no time here is to be quoted but the
+interleaved ratios; who decided what is said where it was decided.)
+
+- **Step one** (`3aa46e2e`): `compiler/front/src/memo.gr`, a module's parse
+  -- the AST and the parser's diagnostics, in the file's own offsets -- kept
+  by the file's text; the loader's `load_text_m`, which takes each module's
+  parse from it and asks every file-system question again (decision (4));
+  `load_text` is it with the memo off, so every other command parses as
+  before. `compiler/front/src/query.gr`, the `Engine`, a field of the
+  server's `Server`: the memo, the revision counter, the programs kept (at
+  most four, the least recently checked first out) and, after every
+  `didOpen`, `didChange` and `didSave`, every parse that no kept program and
+  no open buffer names dropped (decision (7)). `hover`, `definition`,
+  `completion` and `documentSymbol` read the memoised parse of the buffer.
+- **Step two** (`e1a7ff92`, `919ac402`): `check_program` cut into its parts
+  with nothing moved -- `collect_program` (the effect rows and every
+  declaration), `check_bodies_of` (one module's bodies), `finish_program` --
+  and `finish`'s words shared with the split (`pn_words`, `gc_words`,
+  `el_words`, `pk_par_words`, `disc_words`). `compiler/front/src/split.gr`:
+  a module's bodies checked from the collected state (`check_module_alone`),
+  what they leave taken out as plain values (`facts_since`: the diagnostics;
+  the empty literals, constructors and discards with their types shown; each
+  generic call's type arguments reduced to what `finish` asks of them -- a
+  generic parameter and which, the map-key report, the parallel report; the
+  parallel operations handed a name; the closures reaching a `ref`; the
+  generic parameters sent to keys and parallel operations; the rows of
+  function values and of calls through fields; the `let` closure table), and
+  `finish_facts`, which does over those values, in module order, what
+  `finish`, the effect pass and the sort do. The engine's `check` keeps each
+  module's facts with what they were made from -- the module's text, name,
+  alias, path, place and imports; the program's signatures; the rows of the
+  module's closures; what its check read of the `let` closure table
+  (`lc_reads`, recorded at the table's two read sites, decision (3)) -- and
+  reuses them, every offset moved to where the module now starts, when all
+  of that is what it was; a module with nodes two interpolations deep is
+  always checked again (none in the three programs measured). The signatures
+  (decision (5)) are the source text of every declaration but a function's
+  body and the whole of tests and benches, with the modules and their
+  imports, the runtime and dependency packages, and every function's
+  inferred row -- coarser than decision (6)'s set (every module's
+  functions, not only the imported modules'), which costs nothing on a
+  body-only edit; the agent's choice. Collection, the two effect inferences,
+  `finish` and the effect pass are done again at every check (steps three
+  and four). `GRASM_LSP_VERIFY=1` checks every reused module again and stops
+  the server with "lsp error: stale query: ..." and the first differing fact;
+  `GRASM_LSP_STATS=<file>` writes the counts of revisions, checks, modules
+  reused and checked, parses reused and made, programs and parses kept, when
+  the server ends. `front querytest <file>` (`compiler/front/src/qtest.gr`)
+  and `scripts/querytest.sh`, in `allgates.sh` after `diagcontrols`: every
+  tracked `.gr` file, and diagdiff's programs from the Rust test suites and
+  its package cases, each loaded as the server loads it and checked by one
+  engine three times -- from scratch, after a statement with a type error is
+  added to its first function, and back -- each list of diagnostics, every
+  module's, `check_program`'s for the same text, with the verify switch on,
+  so a stale reuse fails it even where no diagnostic shows it.
+- **Found while building, each by the verify switch, neither by a
+  diagnostic.** A wildcard's name carries its offset in the program
+  (`\u{1}wild<start>`, prog.gr), so the names a module's check reads of the
+  `let` closure table move with the module: the first build reused
+  `front.sema` in `lsp.gr`'s program with the old names; they are moved with
+  their module now, and written by module and offset in the key. And the
+  rows of function values and of calls through fields are keyed by span keys
+  (`prog.key`: the start times 2^32, plus the end), which the first build
+  moved as offsets: the switch stopped a session on the command's `main.gr`
+  at module `dap`; they are moved as keys now (`919ac402`, which also turns
+  the switch on in `querytest`, which had passed that build: the reuse it
+  made changed no diagnostic there).
+- **The per-edit cost** (the coordinator's measure): a session per file and
+  server -- `didOpen`, then six `didChange`s, each a body-only edit (a `let`
+  added as the first statement of the first, second and third function, each
+  followed by the original text again), each timed from its write to its
+  `publishDiagnostics`; three rounds, the four servers interleaved and
+  rotated; every response stream of the four the same bytes. Today's server
+  is the base's (`4f9f68bd`) stage 1 and stage 2; the engine's is
+  `919ac402`'s. Medians of the 18 edits, and the median of the three rounds'
+  ratios:
+
+  | file | stage 1: today | engine | ratio | stage 2: today | engine | ratio |
+  |---|---:|---:|---:|---:|---:|---:|
+  | `compiler/grasm/src/main.gr` (123 modules at `919ac402`) | 16.96 s | 2.68 s | 0.157 | 25.43 s | 6.34 s | 0.250 |
+  | `compiler/grasm/src/lsp.gr` | 0.970 s | 0.533 s | 0.551 | 1.929 s | 1.236 s | 0.638 |
+  | `compiler/front/src/sema.gr` | 0.748 s | 0.463 s | 0.617 | 1.493 s | 1.032 s | 0.694 |
+
+  A `didOpen` costs what it did (`main.gr` 16.0 s against 16.9 s on stage 1,
+  25.2 s against 25.2 s on stage 2). What stays per edit is what the phase
+  table above says stays: on `main.gr`'s stage-1 answer the two effect
+  inferences alone were 2.4 s of 15.8 s, so most of the engine's 2.68 s is
+  steps three and four's work. Peak memory of the `main.gr` session by
+  `/usr/bin/time -l` (maximum resident set; peak footprint): the engine's
+  stage 1 219 MB (239 MB), its stage 2 234 MB (233 MB); today's 278 MB (290
+  MB) and 304 MB (310 MB) -- under the coordinator's budget of 544 MB, and
+  below today's, probably because a module's checker state is dropped once its
+  facts are taken out (not measured further). The engine's stats on that
+  session: 7 checks, 732 modules reused and 129 checked (the 123 of the
+  `didOpen`, then the entry at each edit), 732 parses reused and 129 made, one
+  program kept.
+- **The gates** (each line from the gate's log, on the commit named):
+  - Step one, on `3aa46e2e`: `clidiff` `lsp` with stage 1 "lsp: 2094
+    sessions   the same: 2094, 17 of them fixed"; `tirinterp` "identical:
+    651   mismatched: 0   timed out: 0   skipped: 0", "round trip: 1671
+    identical, 0 not", "panics: 25 identical, 0 not"; `diagdiff` "programs:
+    4347 ... refused with the same output: 1438 (conformance: 66)   accepted
+    by both: 2909   differ: 0   Rust panics: 0", "diagnostics compared:
+    114792"; `tirdiff` "files: 2077   TIR identical: 2009   both refuse: 68
+    disagree: 0   holes: 0", "modules compared: 7931 ... unstable: 0";
+    `s3subset` "identical: 648   mismatched: 0   timed out: 0   no TIR: 0";
+    `objtest` "objects: 648   reproducible: 648 ... with problems: 0";
+    `fixpoint` "compared: 54 ... identical: 54   differ: 0", "stage 2's TIR
+    the same as grasm tir's: 6 of 6", "the command's build the stage
+    pipeline's (its rt.o and the 4 programs): 5 of 5".
+  - Step two, on `919ac402`: `querytest` "querytest: 2975 programs   the
+    same: 2685   skipped (the loader or the parser reports): 290
+    diagnostics compared: 437, 3064 after the edit   modules reused after
+    the edit: 6001 of 8700" -- every program the same, and the run failed
+    only on the floors written before it (`3a0e00e9` sets them a margin below
+    it, the agent's); `clidiff` `lsp` with stage 1 "lsp: 2096 sessions   the
+    same: 2096, 17 of them fixed"; `s3subset` "identical: 648   mismatched:
+    0   timed out: 0   no TIR: 0"; `objtest` "objects: 648   reproducible:
+    648 ... with problems: 0"; `fixpoint` "compared: 54 ... identical: 54
+    differ: 0", "stage 2's TIR the same as grasm tir's: 6 of 6", "the
+    command's build the stage pipeline's (its rt.o and the 4 programs): 5 of
+    5"; `tirinterp` "identical: 651   mismatched: 0   timed out: 0
+    skipped: 0", "round trip: 1671 identical, 0 not", "panics: 25 identical,
+    0 not"; `diagdiff` "programs: 4349 ... refused with the same output: 1438
+    (conformance: 66)   accepted by both: 2911   differ: 0   Rust panics: 0",
+    "diagnostics compared: 114792".
+  - On `3a0e00e9` (the floors): `querytest` with `front` built by stage 0
+    and with `front` built by the stage-1 command `fixpoint` kept, each
+    "querytest: 2975 programs   the same: 2685   skipped (the loader or the
+    parser reports): 290   diagnostics compared: 437, 3064 after the edit
+    modules reused after the edit: 6001 of 8700", exit 0 (25 and 40
+    minutes).
+  - `gatecheck` on `3a0e00e9`: "gate helpers checked: 613   undefined: 0
+    corpus copied: 0   grep -q under pipefail: 0   gates not executable: 0".
+    The litter check, against lists taken before the first gate: no new
+    untracked or ignored file and no new top-level entry in the worktree, the
+    gate worktree or the main checkout.
+- **Not run** at these steps: `tirdiff` on step two (the TIR the emitter
+  reads is `check_program`'s, unchanged, and `tirinterp`, `s3subset` and
+  `fixpoint` held it; the agent's call), `clidiff` with stage 2 and its
+  other sections, `clicontrols`, `fmttest`, `gfmttest`, `linttest`, the rest
+  of `allgates.sh`; no control for the engine yet (step four's five). The
+  gates ran from the gate worktree while the agent built and tried the
+  step's binaries alongside -- one heavy job beside a gate more than once,
+  never during a timing.
+- **Where it stands for the decision.** On a body-only edit the engine
+  takes 0.16 of today's stage-1 time on the command's `main.gr` and 0.25 of
+  its stage-2 time; 0.55 to 0.69 on `lsp.gr` and `sema.gr`. What it still
+  does at every edit is what steps three and four would take out: the two
+  effect inferences over every body (on stage 1, 2.4 s of the 2.7 s left on
+  `main.gr`, from the phase table), resolving the modules, `prog.build` and
+  collection.
+
 **What is left for S8 after this part, if it ends there**: body
 granularity, if measured to matter; the four slow modules of the command's
 check -- `tirinterp.eval`, `tirinterp.rawmem`, `testing`,
