@@ -1,0 +1,81 @@
+// The language server's query engine (docs/self-hosting.md §6.27): what
+// `grasm lsp` keeps between requests so that an edit re-checks what it can
+// change and no more. It is a value the server holds and passes down; there
+// is no global state. Every answer it gives is the answer the program would
+// get from scratch: a memo is keyed by everything it reads.
+//
+// Step one keeps each module's parse, keyed by its text (`memo.gr`), for the
+// loads of the programs kept and for the requests that read a buffer's
+// declarations. At most `MAX_PROGRAMS` programs -- one per entry the server
+// was asked to check -- are kept; after each revision every parse that no
+// kept program and no open buffer names is dropped.
+import memo
+import loader
+
+pub let MAX_PROGRAMS = 4
+
+type Engine = {
+    rev: i64,
+    pm: ParseMemo,
+    /// The programs kept, least recently checked first: each entry's URI and
+    /// the texts of the modules its last load parsed.
+    prog_uri: [str],
+    prog_texts: [[str]],
+}
+
+pub fn new_engine() -> Engine {
+    Engine{ rev: 0, pm: memo.new_memo(), prog_uri: [], prog_texts: [] }
+}
+
+/// A buffer's declarations, as `grasm_syntax::parse(text).module` gives them.
+pub fn parse_buffer(inout q: Engine, text: str) -> ModuleAst {
+    let pd = memo.parse_text(q.pm, text)
+    pd.m
+}
+
+/// The program `path` would be if that file held `text`, as the language
+/// server loads it (`load_from_disk_in`, no registry packages), each module's
+/// parse from the memo; the program is kept under `uri`.
+pub fn load(inout q: Engine, uri: str, path: str, text: str) -> Loaded {
+    q.pm.touched = []
+    let none: Map[str, str] = map()
+    let l = loader.load_text_m(q.pm, path, none, text)
+    keep_program(q, uri, q.pm.touched)
+    q.pm.touched = []
+    l
+}
+
+fn keep_program(inout q: Engine, uri: str, texts: [str]) {
+    var us: [str] = []
+    var ts: [[str]] = []
+    for i in 0..q.prog_uri.len() {
+        if q.prog_uri[i] != uri {
+            us.push(q.prog_uri[i])
+            ts.push(q.prog_texts[i])
+        }
+    }
+    us.push(uri)
+    ts.push(texts)
+    while us.len() > MAX_PROGRAMS {
+        us = us.slice(1, us.len())
+        ts = ts.slice(1, ts.len())
+    }
+    q.prog_uri = us
+    q.prog_texts = ts
+}
+
+/// The end of a revision: the counter moves, and every parse that neither a
+/// kept program nor an open buffer names is dropped.
+pub fn end_revision(inout q: Engine, open_texts: [str]) {
+    q.rev += 1
+    var keep: Map[str, bool] = map()
+    for ts in q.prog_texts {
+        for t in ts {
+            keep.set(t, true)
+        }
+    }
+    for t in open_texts {
+        keep.set(t, true)
+    }
+    memo.sweep(q.pm, keep)
+}

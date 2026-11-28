@@ -1,0 +1,87 @@
+// The query engine's first memo (docs/self-hosting.md §6.27): a module's
+// parse, keyed by the file's text. Lexing, parsing and building the AST are
+// pure functions of the bytes -- the AST's spans and node ids are the file's
+// own -- so a text seen before is answered with what it gave then, and a new
+// text is a new key: nothing here is ever stale.
+//
+// The loader's other questions -- which files exist, what a manifest says,
+// what a directory's real name is -- are asked again at every revision, as
+// the Rust language server asks them at every request.
+import lex
+import parse
+import cst
+import ast
+
+/// A module's parse: the AST and the parser's diagnostics, in the file's
+/// own offsets, each with whether it was made inside an interpolation
+/// inside an interpolation (whose offsets are never moved by a base).
+type Parsed = {
+    m: ModuleAst,
+    d_s: [i64],
+    d_e: [i64],
+    d_msg: [str],
+    d_help: [str],
+    d_deep: [bool],
+}
+
+/// The parses kept, by text. `on` false keeps nothing (every command but
+/// the language server); `touched` lists the texts asked for since it was
+/// last emptied, which is how the server learns what a load used.
+type ParseMemo = {
+    on: bool,
+    by_text: Map[str, Parsed],
+    touched: [str],
+    hits: i64,
+    misses: i64,
+}
+
+pub fn off() -> ParseMemo {
+    ParseMemo{ on: false, by_text: map(), touched: [], hits: 0, misses: 0 }
+}
+
+pub fn new_memo() -> ParseMemo {
+    ParseMemo{ on: true, by_text: map(), touched: [], hits: 0, misses: 0 }
+}
+
+/// The text parsed, as the loader parses a module.
+pub fn parse_fresh(src: str) -> Parsed {
+    let sb = src.to_bytes()
+    let lx = lex.lex(sb, true)
+    let p = parse.parse(sb, lx)
+    let c = cst.build(p)
+    let m = ast.build(c, sb, p.wide_ints, lx.doc_start, lx.doc_end, lx.doc_text)
+    Parsed{ m: m, d_s: p.d_s, d_e: p.d_e, d_msg: p.d_msg, d_help: p.d_help, d_deep: p.d_deep }
+}
+
+/// The text's parse, from the memo when it is there.
+pub fn parse_text(inout pm: ParseMemo, src: str) -> Parsed {
+    if not pm.on {
+        return parse_fresh(src)
+    }
+    pm.touched.push(src)
+    match pm.by_text.get(src) {
+        Some(x) -> {
+            pm.hits += 1
+            x
+        }
+        None -> {
+            pm.misses += 1
+            let x = parse_fresh(src)
+            pm.by_text.set(src, x)
+            x
+        }
+    }
+}
+
+/// Every parse no text in `keep` names is dropped.
+pub fn sweep(inout pm: ParseMemo, keep: Map[str, bool]) {
+    var drop: [str] = []
+    for k in pm.by_text.keys() {
+        if not keep.has(k) {
+            drop.push(k)
+        }
+    }
+    for k in drop {
+        pm.by_text.delete(k)
+    }
+}

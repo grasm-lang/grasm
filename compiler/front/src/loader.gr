@@ -18,6 +18,7 @@
 import lex
 import parse
 import cst
+import memo
 import ast
 import toml
 
@@ -1525,6 +1526,17 @@ fn parse_diags(inout out: Loaded, ps: Parser, base: i64) {
     }
 }
 
+/// `parse_diags` of a memoised parse.
+fn parsed_diags(inout out: Loaded, pd: Parsed, base: i64) {
+    for i in 0..pd.d_msg.len() {
+        if pd.d_deep[i] {
+            load_diag(out, pd.d_s[i], pd.d_e[i], pd.d_msg[i], pd.d_help[i])
+        } else {
+            load_diag(out, pd.d_s[i] + base, pd.d_e[i] + base, pd.d_msg[i], pd.d_help[i])
+        }
+    }
+}
+
 /// "cannot load module": named as the import wrote it, with every place
 /// that was tried, or the path that was looked for when nothing says more.
 fn not_loaded(written: str, display: str, candidates: [str]) -> str {
@@ -1635,6 +1647,14 @@ pub fn load_with(entry_path: str, resolved: Map[str, str]) -> Loaded {
 /// language server checks an editor's buffer as (docs/self-hosting.md
 /// §6.22).
 pub fn load_text(entry_path: str, resolved: Map[str, str], entry_src: str) -> Loaded {
+    var pm = memo.off()
+    load_text_m(pm, entry_path, resolved, entry_src)
+}
+
+/// `load_text`, each module's parse taken from `pm` when its text was parsed
+/// before (the language server's query engine, docs/self-hosting.md §6.27).
+/// Every file-system question is asked again.
+pub fn load_text_m(inout pm: ParseMemo, entry_path: str, resolved: Map[str, str], entry_src: str) -> Loaded {
     var entry_src_dir = parent(entry_path)
     if entry_src_dir == "\0" {
         entry_src_dir = ""
@@ -1714,11 +1734,9 @@ pub fn load_text(entry_path: str, resolved: Map[str, str], entry_src: str) -> Lo
             continue
         }
         let sb = src.to_bytes()
-        let lx = lex.lex(sb, true)
-        let p = parse.parse(sb, lx)
-        let c = cst.build(p)
-        let m = ast.build(c, sb, p.wide_ints, lx.doc_start, lx.doc_end, lx.doc_text)
-        parse_diags(out, p, base)
+        let pd = memo.parse_text(pm, src)
+        let m = pd.m
+        parsed_diags(out, pd, base)
         let owner = longest_prefix(dep_names, name)
         var ia: [str] = []
         var ifull: [str] = []

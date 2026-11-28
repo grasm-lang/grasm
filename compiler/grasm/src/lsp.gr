@@ -11,26 +11,26 @@
 // units; a diagnostic that starts at the end of the buffer is dropped; a
 // `Content-Length` that does not parse forgets one that did.
 import front.ast
-import front.lex
-import front.parse
-import front.cst
 import front.loader
 import front.prog
 import front.sema
 import front.rdebug
+import front.query
 import tirinterp.json
 import tirinterp.rpc
 
-/// What the server holds: each open buffer by URI, and whether `shutdown`
-/// came.
+/// What the server holds: each open buffer by URI, whether `shutdown` came,
+/// and the query engine (docs/self-hosting.md §6.27), which keeps what the
+/// answers were computed from and changes none of them.
 type Server = {
     uris: [str],
     texts: [str],
     shutdown: bool,
+    q: Engine,
 }
 
 pub fn cmd_lsp() {
-    var sv = Server{ uris: [], texts: [], shutdown: false }
+    var sv = Server{ uris: [], texts: [], shutdown: false, q: query.new_engine() }
     var r = rpc.stdin_reader()
     while true {
         let (more, msg) = match rpc.lsp_read(r) {
@@ -109,7 +109,9 @@ fn handle(inout sv: Server, method: str, req: Json) -> (Json, bool, [Json]) {
         let uri = json.as_str(json.path(req, "params.textDocument.uri")) ?? ""
         let text = json.as_str(json.path(req, "params.textDocument.text")) ?? ""
         set_text(sv, uri, text)
-        return (JNull, false, notified(diagnostics_for(sv, uri)))
+        let n = diagnostics_for(sv, uri)
+        query.end_revision(sv.q, sv.texts)
+        return (JNull, false, notified(n))
     }
     if method == "textDocument/didChange" {
         let uri = json.as_str(json.path(req, "params.textDocument.uri")) ?? ""
@@ -125,11 +127,15 @@ fn handle(inout sv: Server, method: str, req: Json) -> (Json, bool, [Json]) {
             None -> ()
         }
         set_text(sv, uri, text)
-        return (JNull, false, notified(diagnostics_for(sv, uri)))
+        let n = diagnostics_for(sv, uri)
+        query.end_revision(sv.q, sv.texts)
+        return (JNull, false, notified(n))
     }
     if method == "textDocument/didSave" {
         let uri = json.as_str(json.path(req, "params.textDocument.uri")) ?? ""
-        return (JNull, false, notified(diagnostics_for(sv, uri)))
+        let n = diagnostics_for(sv, uri)
+        query.end_revision(sv.q, sv.texts)
+        return (JNull, false, notified(n))
     }
     if method == "textDocument/hover" {
         return (hover(sv, req), true, [])
@@ -270,15 +276,6 @@ fn sl(a: Ast, id: i64, i: i64) -> i64 {
 
 fn items(a: Ast, v: i64) -> [i64] {
     a.pool.slice(a.off[v], a.off[v] + a.n[v])
-}
-
-/// `grasm_syntax::parse(text).module`, whatever the parser said of it.
-fn parsed(text: str) -> ModuleAst {
-    let sb = text.to_bytes()
-    let lx = lex.lex(sb, true)
-    let p = parse.parse(sb, lx)
-    let c = cst.build(p)
-    ast.build(c, sb, p.wide_ints, lx.doc_start, lx.doc_end, lx.doc_text)
 }
 
 fn doc_for(m: ModuleAst, d: i64) -> Option[str] {
@@ -451,12 +448,12 @@ fn markdown(text: str) -> Json {
 
 // ----- the requests -----------------------------------------------------------------
 
-fn hover(sv: Server, req: Json) -> Json {
+fn hover(inout sv: Server, req: Json) -> Json {
     let (text, off) = match doc_and_offset(sv, req) {
         Some(x) -> x
         None -> return JNull
     }
-    let m = parsed(text)
+    let m = query.parse_buffer(sv.q, text)
     let a = m.a
     let word = match word_at(text, off) {
         Some(w) -> w
@@ -498,13 +495,13 @@ fn with_doc(m: ModuleAst, d: i64, signature: str) -> Json {
     }
 }
 
-fn definition(sv: Server, req: Json) -> Json {
+fn definition(inout sv: Server, req: Json) -> Json {
     let (text, off) = match doc_and_offset(sv, req) {
         Some(x) -> x
         None -> return JNull
     }
     let uri = json.as_str(json.path(req, "params.textDocument.uri")) ?? ""
-    let m = parsed(text)
+    let m = query.parse_buffer(sv.q, text)
     let a = m.a
     let word = match word_at(text, off) {
         Some(w) -> w
@@ -532,12 +529,12 @@ fn item(label: str, kind: i64, detail: str) -> Json {
     json.obj([("label", json.jstr(label)), ("kind", json.jint(kind)), ("detail", json.jstr(detail))])
 }
 
-fn completion(sv: Server, req: Json) -> Json {
+fn completion(inout sv: Server, req: Json) -> Json {
     let (text, _) = match doc_and_offset(sv, req) {
         Some(x) -> x
         None -> return JNull
     }
-    let m = parsed(text)
+    let m = query.parse_buffer(sv.q, text)
     let a = m.a
     var out: [Json] = []
     for d in m.decls {
@@ -565,7 +562,7 @@ fn completion(sv: Server, req: Json) -> Json {
     JArr(out)
 }
 
-fn symbols(sv: Server, req: Json) -> Json {
+fn symbols(inout sv: Server, req: Json) -> Json {
     let uri = match json.as_str(json.path(req, "params.textDocument.uri")) {
         Some(u) -> u
         None -> return JNull
@@ -574,7 +571,7 @@ fn symbols(sv: Server, req: Json) -> Json {
         Some(t) -> t
         None -> return JNull
     }
-    let m = parsed(text)
+    let m = query.parse_buffer(sv.q, text)
     let a = m.a
     let esc = rdebug.new_esc_table()
     var out: [Json] = []
@@ -612,7 +609,7 @@ fn symbols(sv: Server, req: Json) -> Json {
 /// `diagnostics_for`: the buffer checked as `grasm check` resolves it, the
 /// buffer standing in for the entry file; for a URI that is not a file, or
 /// a load that fails, the buffer alone as one module.
-fn diagnostics_for(sv: Server, uri: str) -> Json {
+fn diagnostics_for(inout sv: Server, uri: str) -> Json {
     let text = match text_of(sv, uri) {
         Some(t) -> t
         None -> return JNull
@@ -624,8 +621,7 @@ fn diagnostics_for(sv: Server, uri: str) -> Json {
     var whole = true
     if uri.starts_with("file://") {
         let path = uri.to_bytes().slice(7, uri.to_bytes().len()).to_str()
-        let none: Map[str, str] = map()
-        let l = loader.load_text(path, none, text)
+        let l = query.load(sv.q, uri, path, text)
         if l.fatal == "" {
             gather(l, msgs, helps, ss, es)
             // Only this file's: the others belong to their own URIs.
