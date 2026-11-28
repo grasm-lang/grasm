@@ -188,6 +188,7 @@ run_gate frontsmoke    scripts/frontsmoke.sh
 run_gate tircontrols   scripts/tircontrols.sh
 run_gate diagdiff      scripts/diagdiff.sh
 run_gate diagcontrols  scripts/diagcontrols.sh
+run_gate querytest     scripts/querytest.sh
 run_gate fixpoint      scripts/fixpoint.sh
 run_gate stagediff     scripts/stagediff.sh
 run_gate fixpointcontrols scripts/fixpointcontrols.sh

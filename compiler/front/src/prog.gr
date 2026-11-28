@@ -210,7 +210,7 @@ pub fn build(l: Loaded) -> Prog {
 /// moved by the module's base: their spans are the same in every module, so
 /// they stay as the module's own AST has them. Children are made before
 /// their parents, so one pass from the last node down settles every depth.
-fn nested_interpolation(a: Ast) -> [bool] {
+pub fn nested_interpolation(a: Ast) -> [bool] {
     var depth: [i64] = []
     for _ in 0..a.k.len() {
         depth.push(0)

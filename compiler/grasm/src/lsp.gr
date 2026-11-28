@@ -64,6 +64,7 @@ pub fn cmd_lsp() {
             break
         }
     }
+    query.write_stats(sv.q)
     exit(0)
 }
 
@@ -623,7 +624,18 @@ fn diagnostics_for(inout sv: Server, uri: str) -> Json {
         let path = uri.to_bytes().slice(7, uri.to_bytes().len()).to_str()
         let l = query.load(sv.q, uri, path, text)
         if l.fatal == "" {
-            gather(l, msgs, helps, ss, es)
+            if l.diags.len() > 0 {
+                gather(l, msgs, helps, ss, es)
+            } else {
+                // The checker's diagnostics, from the query engine.
+                let c = query.check(sv.q, uri, l)
+                for i in 0..c.d_s.len() {
+                    msgs.push(c.d_msg[i])
+                    helps.push(c.d_help[i])
+                    ss.push(c.d_s[i])
+                    es.push(c.d_e[i])
+                }
+            }
             // Only this file's: the others belong to their own URIs.
             let end = if l.srcs.len() > 0 { l.srcs[0].len() } else { 9223372036854775807 }
             var keep_m: [str] = []

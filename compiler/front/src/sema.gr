@@ -218,6 +218,9 @@ type Ck = {
     // Closures that reach a `ref` from outside, and parallel operations
     // handed one by name.
     let_closure: Map[str, i64],
+    // The names looked up in `let_closure`, in order: what a module's check
+    // read of the table the modules before it left (§6.27).
+    lc_reads: [str],
     ref_touching: Map[i64, bool],
     pn_at: [i64],
     pn_name: [str],
@@ -232,7 +235,7 @@ type Ck = {
 }
 
 pub fn new_ck() -> Ck {
-    var c = Ck{ f_types: map(), f_checked: map(), f_binds: map(), f_wraps: map(), n_kind: map(), n_q: map(), n_targs: map(), c_kind: map(), c_q: map(), c_targs: map(), m_kind: map(), m_a: map(), m_b: map(), ok_wrapped: map(), float_lits: map(), closure_types: map(), parallel_ok: map(), mem_kind: map(), mem_s: map(), cop_kind: map(), cop_s: map(), cells: map(), pcells: map(), c_sigs: map(), exports: [], aliases: map(), alias_names: map(), type_module: map(), fn_index: map(), fn_q: [], fn_pub: [], fn_ngen: [], fn_bounds: [], fn_params: [], fn_modes: [], fn_ret: [], fn_err: [], fn_rows: map(), extern_names: map(), closure_rows: map(), consts: map(), const_pub: map(), interfaces: map(), impls_q: map(), impls_iface: map(), impl_of: map(), linear_types: map(), actor_types: map(), handler_ids: map(), eff_index: map(), eff_handler: [], eff_op0: [], eff_opn: [], op_name: [], op_params: [], op_ret: [], variants: map(), export_names: map(), runtime_mods: map(), cur: "main", cur_mi: 0, expr_types: map(), b_name: [], b_ty: [], b_mut: [], b_kind: [], b_moved: [], b_owned: [], b_at_s: [], b_at_e: [], b_loop: [], b_scope: [], b_dead: [], sc_start: [], closure_floors: [], with_eff: [], with_floor: [], region_floors: [], unsafe_depth: 0, region_depth: 0, discarding: false, tail_fn: "\0", tail_fn_name: "\0", fn_ret_ty: tys.UNIT, fn_err_ty: -1, err_open: false, parallel_depth: 0, concurrent_depth: 0, go_floor: -1, parallel_floor: -1, tc_floor: -1, tc_base: -1, parallel_fn_floor: -1, loop_depth: 0, fn_scope_base: 0, current_generics: [], current_bounds: [], hof_closures: map(), closure_touches_outside_ref: false, dc_level: [], dc_params: [], dc_body: [], dc_ptys: [], dc_ret: [], dc_at: [], df_level: [], df_recv: [], df_name: [], df_out: [], dc_depth: 0, df_depth: 0, bo_var: [], bo_ifaces: [], bo_s: [], bo_e: [], bo_bounds: [], bo_names: [], gc_s: [], gc_e: [], gc_t: [], el_s: [], el_len: [], el_t: [], pending_disc_s: [], pending_disc_e: [], pending_disc_t: [], value_rows: map(), callee_rows: map(), key_owner: "\0", key_generics: map(), par_generics: map(), pk_name: [], pk_fresh: [], pk_s: [], pk_e: [], pk_owner: [], let_closure: map(), ref_touching: map(), pn_at: [], pn_name: [], pn_s: [], pn_e: [], d_s: [], d_e: [], d_msg: [], d_help: [] }
+    var c = Ck{ f_types: map(), f_checked: map(), f_binds: map(), f_wraps: map(), n_kind: map(), n_q: map(), n_targs: map(), c_kind: map(), c_q: map(), c_targs: map(), m_kind: map(), m_a: map(), m_b: map(), ok_wrapped: map(), float_lits: map(), closure_types: map(), parallel_ok: map(), mem_kind: map(), mem_s: map(), cop_kind: map(), cop_s: map(), cells: map(), pcells: map(), c_sigs: map(), exports: [], aliases: map(), alias_names: map(), type_module: map(), fn_index: map(), fn_q: [], fn_pub: [], fn_ngen: [], fn_bounds: [], fn_params: [], fn_modes: [], fn_ret: [], fn_err: [], fn_rows: map(), extern_names: map(), closure_rows: map(), consts: map(), const_pub: map(), interfaces: map(), impls_q: map(), impls_iface: map(), impl_of: map(), linear_types: map(), actor_types: map(), handler_ids: map(), eff_index: map(), eff_handler: [], eff_op0: [], eff_opn: [], op_name: [], op_params: [], op_ret: [], variants: map(), export_names: map(), runtime_mods: map(), cur: "main", cur_mi: 0, expr_types: map(), b_name: [], b_ty: [], b_mut: [], b_kind: [], b_moved: [], b_owned: [], b_at_s: [], b_at_e: [], b_loop: [], b_scope: [], b_dead: [], sc_start: [], closure_floors: [], with_eff: [], with_floor: [], region_floors: [], unsafe_depth: 0, region_depth: 0, discarding: false, tail_fn: "\0", tail_fn_name: "\0", fn_ret_ty: tys.UNIT, fn_err_ty: -1, err_open: false, parallel_depth: 0, concurrent_depth: 0, go_floor: -1, parallel_floor: -1, tc_floor: -1, tc_base: -1, parallel_fn_floor: -1, loop_depth: 0, fn_scope_base: 0, current_generics: [], current_bounds: [], hof_closures: map(), closure_touches_outside_ref: false, dc_level: [], dc_params: [], dc_body: [], dc_ptys: [], dc_ret: [], dc_at: [], df_level: [], df_recv: [], df_name: [], df_out: [], dc_depth: 0, df_depth: 0, bo_var: [], bo_ifaces: [], bo_s: [], bo_e: [], bo_bounds: [], bo_names: [], gc_s: [], gc_e: [], gc_t: [], el_s: [], el_len: [], el_t: [], pending_disc_s: [], pending_disc_e: [], pending_disc_t: [], value_rows: map(), callee_rows: map(), key_owner: "\0", key_generics: map(), par_generics: map(), pk_name: [], pk_fresh: [], pk_s: [], pk_e: [], pk_owner: [], let_closure: map(), lc_reads: [], ref_touching: map(), pn_at: [], pn_name: [], pn_s: [], pn_e: [], d_s: [], d_e: [], d_msg: [], d_help: [] }
     c.variants.set("Some", [vcode(tys.OPTION, 0)])
     c.variants.set("None", [vcode(tys.OPTION, 1)])
     c.variants.set("NotFound", [vcode(tys.IOERROR, 0)])
@@ -488,6 +491,20 @@ pub fn row_of_qualified(c: Ck, inout t: Tys, module: str, name: str) -> i64 {
 
 /// Checks the program, recording for TIR.
 pub fn check_program(p: Prog) -> (Ck, Tys) {
+    let (c0, t0) = collect_program(p)
+    var c = c0
+    var t = t0
+    for mi in 0..p.m_name.len() {
+        check_bodies_of(c, t, p, mi)
+    }
+    finish_program(c, t, p)
+    (c, t)
+}
+
+/// What `check_program` has before any body is checked: the effect rows
+/// and every declaration collected. The language server's query engine
+/// checks each module's bodies from here (docs/self-hosting.md §6.27).
+pub fn collect_program(p: Prog) -> (Ck, Tys) {
     var c = new_ck()
     var t = tys.new_tys()
     for m in p.runtime {
@@ -556,10 +573,18 @@ pub fn check_program(p: Prog) -> (Ck, Tys) {
         collect_thread_locals(c, t, p)
         collect_process_locals(c, t, p)
     }
-    for mi in 0..nm {
-        set_module(c, p, mi)
-        check_module(c, t, p)
-    }
+    (c, t)
+}
+
+/// Module `mi`'s bodies, checked.
+pub fn check_bodies_of(inout c: Ck, inout t: Tys, p: Prog, mi: i64) {
+    set_module(c, p, mi)
+    check_module(c, t, p)
+}
+
+/// What `check_program` does once every body is checked: what the bodies
+/// left settled, the effect pass that reports, the sort.
+pub fn finish_program(inout c: Ck, inout t: Tys, p: Prog) {
     finish(c, t, p)
     // The effect pass that reports, told what the checker found.
     var vr: Map[i64, [str]] = map()
@@ -575,12 +600,11 @@ pub fn check_program(p: Prog) -> (Ck, Tys) {
         push_diag(c, es[i], ee[i], em[i], eh[i])
     }
     sort_diags(c)
-    (c, t)
 }
 
 /// Source order, as `diagnostics.sort_by_key(|d| d.span.start)` gives it:
 /// stable, so two at one start keep the order they were reported in.
-fn sort_diags(inout c: Ck) {
+pub fn sort_diags(inout c: Ck) {
     let n = c.d_s.len()
     var order: [i64] = []
     for i in 0..n {
@@ -642,7 +666,8 @@ fn finish(inout c: Ck, inout t: Tys, p: Prog) {
     flush_generic_checks(c, t, false)
     for i in 0..c.pn_at.len() {
         if c.ref_touching.has(c.pn_at[i]) {
-            err_help(c, c.pn_s[i], c.pn_e[i], "`{c.pn_name[i]}` reaches a `ref` from outside itself, so it cannot run in parallel", "elements are processed on several cores, so two of them reaching the same slot would race — use `map` or `filter`, or build the reference inside the function, one per element")
+            let (m, h) = pn_words(c.pn_name[i])
+            err_help(c, c.pn_s[i], c.pn_e[i], m, h)
         }
     }
     flush_discards(c, t, p)
@@ -655,13 +680,15 @@ fn finish(inout c: Ck, inout t: Tys, p: Prog) {
     for i in 0..c.gc_s.len() {
         let shown = tys.show(t, c.gc_t[i])
         if shown.contains("_") {
-            push_diag(c, c.gc_s[i], c.gc_e[i], "`{shown}` leaves a type parameter undetermined", "a constructor fixes only the parameters its arguments mention; annotate the binding, as in `let r: Res[i64, str] = Good(1)`")
+            let (m, h) = gc_words(shown)
+            push_diag(c, c.gc_s[i], c.gc_e[i], m, h)
         }
     }
     for i in 0..c.el_s.len() {
         let shown = tys.show(t, c.el_t[i])
         if shown.contains("_") and not resolved_once.has(c.el_s[i]) {
-            push_diag(c, c.el_s[i], c.el_s[i] + c.el_len[i], "this empty literal's element type is not determined by anything", "annotate it, as in `let xs: [i64] = []` or `let m: Map[str, i64] = map()`, or use it somewhere that says what it holds")
+            let (m, h) = el_words()
+            push_diag(c, c.el_s[i], c.el_s[i] + c.el_len[i], m, h)
         }
     }
 }
@@ -729,7 +756,8 @@ fn flush_generic_checks(inout c: Ck, inout t: Tys, keys: bool) {
                     continue
                 }
                 if carries_ref(c, t, ft) {
-                    err_help(c, c.pk_s[i], c.pk_e[i], "this call reaches a parallel operation with `{tys.show(t, ft)}`, which reaches a `ref` — every element would share it", "elements are processed on several cores, so two of them reaching the same slot would race — pass a type that holds no `ref`, or use `map` inside the callee")
+                    let (m, h) = pk_par_words(tys.show(t, ft))
+                    err_help(c, c.pk_s[i], c.pk_e[i], m, h)
                 }
             }
         }
@@ -741,10 +769,32 @@ fn flush_discards(inout c: Ck, inout t: Tys, p: Prog) {
     for i in 0..c.pending_disc_s.len() {
         let r = tys.shallow(t, c.pending_disc_t[i])
         if t.k[r] == tys.K_FALLIBLE {
-            let shown = tys.show(t, r)
-            err_help(c, c.pending_disc_s[i], c.pending_disc_e[i], "this expression can fail (`{shown}`) and its failure is discarded", "use `try` to propagate it, `match` to handle both cases, or `??` with a fallback to say what should happen instead")
+            let (m, h) = disc_words(tys.show(t, r))
+            err_help(c, c.pending_disc_s[i], c.pending_disc_e[i], m, h)
         }
     }
+}
+
+/// The words of what `finish` reports, shared with the query engine's
+/// split checker (compiler/front/src/split.gr).
+pub fn pn_words(name: str) -> (str, str) {
+    ("`{name}` reaches a `ref` from outside itself, so it cannot run in parallel", "elements are processed on several cores, so two of them reaching the same slot would race — use `map` or `filter`, or build the reference inside the function, one per element")
+}
+
+pub fn gc_words(shown: str) -> (str, str) {
+    ("`{shown}` leaves a type parameter undetermined", "a constructor fixes only the parameters its arguments mention; annotate the binding, as in `let r: Res[i64, str] = Good(1)`")
+}
+
+pub fn el_words() -> (str, str) {
+    ("this empty literal's element type is not determined by anything", "annotate it, as in `let xs: [i64] = []` or `let m: Map[str, i64] = map()`, or use it somewhere that says what it holds")
+}
+
+pub fn pk_par_words(shown: str) -> (str, str) {
+    ("this call reaches a parallel operation with `{shown}`, which reaches a `ref` — every element would share it", "elements are processed on several cores, so two of them reaching the same slot would race — pass a type that holds no `ref`, or use `map` inside the callee")
+}
+
+pub fn disc_words(shown: str) -> (str, str) {
+    ("this expression can fail (`{shown}`) and its failure is discarded", "use `try` to propagate it, `match` to handle both cases, or `??` with a fallback to say what should happen instead")
 }
 
 // ---------------------------------------------------------------------
@@ -3291,8 +3341,11 @@ pub fn check_stmt(inout c: Ck, inout t: Tys, p: Prog, st: i64) -> i64 {
         }
         if prog.kind(p, init) == ast.E_CLOSURE {
             c.let_closure.set(prog.name(p, nm), prog.s(p, init))
-        } else if c.let_closure.has(prog.name(p, nm)) {
-            c.let_closure.delete(prog.name(p, nm))
+        } else {
+            c.lc_reads.push(prog.name(p, nm))
+            if c.let_closure.has(prog.name(p, nm)) {
+                c.let_closure.delete(prog.name(p, nm))
+            }
         }
         c.closure_touches_outside_ref = saw_ref
         consume(c, t, p, init)

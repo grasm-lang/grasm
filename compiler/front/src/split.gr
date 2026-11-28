@@ -1,0 +1,411 @@
+// The checker split by module, for the language server's query engine
+// (docs/self-hosting.md §6.27). `check_program` threads one `Ck` and one `Tys`
+// through every module's bodies in order; here each module's bodies are
+// checked from the state collection leaves, and what they leave for after
+// them -- their diagnostics, and the facts `finish` and the effect pass read
+// -- is taken out as plain values, with every type shown as text or reduced
+// to what `finish` asks of it. `finish_facts` then does what `finish` and
+// the effect pass do, over those values, in module order. `querytest` holds
+// the result to `check_program`'s on every file, and E2 (§6.27) found every
+// module's check alone the same as in order on the corpus.
+//
+// One table crosses from one module's bodies to the next: the closures bound
+// by `let`, keyed by name and never emptied (docs/known-issues.md, S3), so a
+// module starts from the table the modules before it left, and records the
+// names it looked up in it (`lc_reads`).
+import prog
+import tys
+import sema
+import semcall
+import effcheck
+
+/// What one module's bodies leave, in the program's offsets of the program
+/// they were checked in.
+type Facts = {
+    d_s: [i64],
+    d_e: [i64],
+    d_msg: [str],
+    d_help: [str],
+    el_s: [i64],
+    el_len: [i64],
+    el_shown: [str],
+    gc_s: [i64],
+    gc_e: [i64],
+    gc_shown: [str],
+    disc_s: [i64],
+    disc_e: [i64],
+    /// "" when the discarded value turned out not to be fallible.
+    disc_shown: [str],
+    pk_name: [str],
+    pk_owner: [str],
+    pk_s: [i64],
+    pk_e: [i64],
+    /// Per generic call, per type argument: whether it resolved to a generic
+    /// parameter, and which; the map-key report (message, help) if it is not
+    /// a valid key; the parallel report if it reaches a `ref`.
+    pk_gen: [[bool]],
+    pk_gidx: [[i64]],
+    pk_key_m: [[str]],
+    pk_key_h: [[str]],
+    pk_par_m: [[str]],
+    pk_par_h: [[str]],
+    pn_at: [i64],
+    pn_name: [str],
+    pn_s: [i64],
+    pn_e: [i64],
+    rt: [i64],
+    kg_owner: [str],
+    kg_idx: [i64],
+    pg_owner: [str],
+    pg_idx: [i64],
+    vr_k: [i64],
+    vr_v: [[str]],
+    cr_k: [i64],
+    cr_v: [[str]],
+    /// The `let` closure table as the module left it, and the names its
+    /// check looked up in the table.
+    lc_out: Map[str, i64],
+    lc_reads: [str],
+}
+
+pub fn no_facts() -> Facts {
+    Facts{ d_s: [], d_e: [], d_msg: [], d_help: [], el_s: [], el_len: [], el_shown: [], gc_s: [], gc_e: [], gc_shown: [], disc_s: [], disc_e: [], disc_shown: [], pk_name: [], pk_owner: [], pk_s: [], pk_e: [], pk_gen: [], pk_gidx: [], pk_key_m: [], pk_key_h: [], pk_par_m: [], pk_par_h: [], pn_at: [], pn_name: [], pn_s: [], pn_e: [], rt: [], kg_owner: [], kg_idx: [], pg_owner: [], pg_idx: [], vr_k: [], vr_v: [], cr_k: [], cr_v: [], lc_out: map(), lc_reads: [] }
+}
+
+/// Module `mi`'s bodies checked from the collected state `c0`/`t0`, with
+/// the `let` closure table `lc_in` the modules before it left.
+pub fn check_module_alone(c0: Ck, t0: Tys, p: Prog, mi: i64, lc_in: Map[str, i64]) -> Facts {
+    var c = c0
+    var t = t0
+    c.let_closure = lc_in
+    c.lc_reads = []
+    sema.check_bodies_of(c, t, p, mi)
+    facts_since(c0, c, t)
+}
+
+/// What `after` holds that `before` did not, taken out of the checker's
+/// state: the lists' new entries, the maps' new or changed ones.
+pub fn facts_since(before: Ck, after: Ck, inout t: Tys) -> Facts {
+    var f = no_facts()
+    var c = after
+    for i in before.d_s.len()..c.d_s.len() {
+        f.d_s.push(c.d_s[i])
+        f.d_e.push(c.d_e[i])
+        f.d_msg.push(c.d_msg[i])
+        f.d_help.push(c.d_help[i])
+    }
+    for i in before.el_s.len()..c.el_s.len() {
+        f.el_s.push(c.el_s[i])
+        f.el_len.push(c.el_len[i])
+        f.el_shown.push(tys.show(t, c.el_t[i]))
+    }
+    for i in before.gc_s.len()..c.gc_s.len() {
+        f.gc_s.push(c.gc_s[i])
+        f.gc_e.push(c.gc_e[i])
+        f.gc_shown.push(tys.show(t, c.gc_t[i]))
+    }
+    for i in before.pending_disc_s.len()..c.pending_disc_s.len() {
+        f.disc_s.push(c.pending_disc_s[i])
+        f.disc_e.push(c.pending_disc_e[i])
+        let r = tys.shallow(t, c.pending_disc_t[i])
+        if t.k[r] == tys.K_FALLIBLE {
+            f.disc_shown.push(tys.show(t, r))
+        } else {
+            f.disc_shown.push("")
+        }
+    }
+    for i in before.pk_name.len()..c.pk_name.len() {
+        pk_fact(f, c, t, i)
+    }
+    for i in before.pn_at.len()..c.pn_at.len() {
+        f.pn_at.push(c.pn_at[i])
+        f.pn_name.push(c.pn_name[i])
+        f.pn_s.push(c.pn_s[i])
+        f.pn_e.push(c.pn_e[i])
+    }
+    map_facts(f, before, c, t)
+    f.lc_out = c.let_closure
+    f.lc_reads = c.lc_reads
+    f
+}
+
+/// A generic call's fact: per type argument, what `finish` asks of it.
+fn pk_fact(inout f: Facts, c: Ck, inout t: Tys, i: i64) {
+    f.pk_name.push(c.pk_name[i])
+    f.pk_owner.push(c.pk_owner[i])
+    f.pk_s.push(c.pk_s[i])
+    f.pk_e.push(c.pk_e[i])
+    var gen: [bool] = []
+    var gidx: [i64] = []
+    var km: [str] = []
+    var kh: [str] = []
+    var pm: [str] = []
+    var ph: [str] = []
+    for ft in c.pk_fresh[i] {
+        let r = tys.resolve(t, ft)
+        let is_gen = t.k[r] == tys.K_GENERIC
+        gen.push(is_gen)
+        gidx.push(if is_gen { t.a[r] } else { -1 })
+        // The map-key report, as `require_map_key` makes it at `finish`,
+        // where the key owner is never set.
+        var probe = c
+        probe.key_owner = "\0"
+        probe.d_s = []
+        probe.d_e = []
+        probe.d_msg = []
+        probe.d_help = []
+        semcall.require_map_key(probe, t, ft, c.pk_s[i], c.pk_e[i])
+        if probe.d_msg.len() > 0 {
+            km.push(probe.d_msg[0])
+            kh.push(probe.d_help[0])
+        } else {
+            km.push("")
+            kh.push("")
+        }
+        if not is_gen and sema.carries_ref(c, t, ft) {
+            let (m, h) = sema.pk_par_words(tys.show(t, ft))
+            pm.push(m)
+            ph.push(h)
+        } else {
+            pm.push("")
+            ph.push("")
+        }
+    }
+    f.pk_gen.push(gen)
+    f.pk_gidx.push(gidx)
+    f.pk_key_m.push(km)
+    f.pk_key_h.push(kh)
+    f.pk_par_m.push(pm)
+    f.pk_par_h.push(ph)
+}
+
+/// The maps' new or changed entries.
+fn map_facts(inout f: Facts, before: Ck, c: Ck, inout t: Tys) {
+    for k in c.ref_touching.keys() {
+        if not before.ref_touching.has(k) {
+            f.rt.push(k)
+        }
+    }
+    for owner in c.key_generics.keys() {
+        let had = before.key_generics.get(owner) ?? []
+        let now = c.key_generics.get(owner) ?? []
+        for j in had.len()..now.len() {
+            f.kg_owner.push(owner)
+            f.kg_idx.push(now[j])
+        }
+    }
+    for owner in c.par_generics.keys() {
+        let had = before.par_generics.get(owner) ?? []
+        let now = c.par_generics.get(owner) ?? []
+        for j in had.len()..now.len() {
+            f.pg_owner.push(owner)
+            f.pg_idx.push(now[j])
+        }
+    }
+    for k in c.value_rows.keys() {
+        let v = c.value_rows.get(k) ?? -1
+        if (before.value_rows.get(k) ?? -2) != v {
+            f.vr_k.push(k)
+            f.vr_v.push(tys.row_names(t, v))
+        }
+    }
+    for k in c.callee_rows.keys() {
+        let v = c.callee_rows.get(k) ?? -1
+        if (before.callee_rows.get(k) ?? -2) != v {
+            f.cr_k.push(k)
+            f.cr_v.push(tys.row_names(t, v))
+        }
+    }
+}
+
+/// The program's diagnostics from the collected state `c0`/`t0` and every
+/// module's facts in module order (collection's own first): what `finish`,
+/// the effect pass and the sort make of them in `check_program`.
+pub fn finish_facts(c0: Ck, p: Prog, coll: Facts, mods: [Facts]) -> Ck {
+    var all: [Facts] = [coll]
+    for m in mods {
+        all.push(m)
+    }
+    // The diagnostics so far, as the checker's list: collection's, then each
+    // module's in order.
+    var c = c0
+    for f in mods {
+        for i in 0..f.d_s.len() {
+            c.d_s.push(f.d_s[i])
+            c.d_e.push(f.d_e[i])
+            c.d_msg.push(f.d_msg[i])
+            c.d_help.push(f.d_help[i])
+        }
+    }
+    generic_reports(c, c0, all, mods)
+    var touching: Map[i64, bool] = map()
+    for f in all {
+        for k in f.rt {
+            touching.set(k, true)
+        }
+    }
+    for f in all {
+        for i in 0..f.pn_at.len() {
+            if touching.has(f.pn_at[i]) {
+                let (m, h) = sema.pn_words(f.pn_name[i])
+                sema.err_help(c, f.pn_s[i], f.pn_e[i], m, h)
+            }
+        }
+    }
+    for f in all {
+        for i in 0..f.disc_s.len() {
+            if f.disc_shown[i] != "" {
+                let (m, h) = sema.disc_words(f.disc_shown[i])
+                sema.err_help(c, f.disc_s[i], f.disc_e[i], m, h)
+            }
+        }
+    }
+    settle(c, p, all)
+    sema.sort_diags(c)
+    c
+}
+
+/// `flush_generic_checks`, the map keys' and then the parallel
+/// operations': each generic's constraints, as the bodies recorded them in
+/// order, handed on to the callers and reported at the calls.
+fn generic_reports(inout c: Ck, c0: Ck, all: [Facts], mods: [Facts]) {
+    // The generic parameters each function sends to a key or a parallel
+    // operation, as the bodies recorded them in order.
+    var kg = c0.key_generics
+    var pg = c0.par_generics
+    for f in mods {
+        for i in 0..f.kg_owner.len() {
+            sema.set_add_pub(kg, f.kg_owner[i], f.kg_idx[i])
+        }
+        for i in 0..f.pg_owner.len() {
+            sema.set_add_pub(pg, f.pg_owner[i], f.pg_idx[i])
+        }
+    }
+    kg = propagate(all, kg)
+    for f in all {
+        for i in 0..f.pk_name.len() {
+            let indices = kg.get(f.pk_name[i]) ?? []
+            for gi in indices {
+                if gi >= f.pk_gen[i].len() {
+                    continue
+                }
+                if f.pk_key_m[i][gi] != "" {
+                    sema.err_help(c, f.pk_s[i], f.pk_e[i], f.pk_key_m[i][gi], f.pk_key_h[i][gi])
+                }
+            }
+        }
+    }
+    pg = propagate(all, pg)
+    for f in all {
+        for i in 0..f.pk_name.len() {
+            let indices = pg.get(f.pk_name[i]) ?? []
+            for gi in indices {
+                if gi >= f.pk_gen[i].len() {
+                    continue
+                }
+                if f.pk_gen[i][gi] {
+                    continue
+                }
+                if f.pk_par_m[i][gi] != "" {
+                    sema.err_help(c, f.pk_s[i], f.pk_e[i], f.pk_par_m[i][gi], f.pk_par_h[i][gi])
+                }
+            }
+        }
+    }
+}
+
+/// The rest of `finish` -- undetermined constructors and empty literals --
+/// and the effect pass, told the rows of every module's function values and
+/// calls through fields.
+fn settle(inout c: Ck, p: Prog, all: [Facts]) {
+    var resolved_once: Map[i64, bool] = map()
+    for f in all {
+        for i in 0..f.el_s.len() {
+            if not f.el_shown[i].contains("_") {
+                resolved_once.set(f.el_s[i], true)
+            }
+        }
+    }
+    for f in all {
+        for i in 0..f.gc_s.len() {
+            if f.gc_shown[i].contains("_") {
+                let (m, h) = sema.gc_words(f.gc_shown[i])
+                sema.push_diag(c, f.gc_s[i], f.gc_e[i], m, h)
+            }
+        }
+    }
+    for f in all {
+        for i in 0..f.el_s.len() {
+            if f.el_shown[i].contains("_") and not resolved_once.has(f.el_s[i]) {
+                let (m, h) = sema.el_words()
+                sema.push_diag(c, f.el_s[i], f.el_s[i] + f.el_len[i], m, h)
+            }
+        }
+    }
+    var vr: Map[i64, [str]] = map()
+    var cr: Map[i64, [str]] = map()
+    for f in all {
+        for i in 0..f.vr_k.len() {
+            vr.set(f.vr_k[i], f.vr_v[i])
+        }
+        for i in 0..f.cr_k.len() {
+            cr.set(f.cr_k[i], f.cr_v[i])
+        }
+    }
+    let (es, ee, em, eh) = effcheck.check(p, vr, cr)
+    for i in 0..es.len() {
+        sema.push_diag(c, es[i], ee[i], em[i], eh[i])
+    }
+}
+
+/// `flush_generic_checks`' fixpoint: a generic call whose type argument is
+/// a generic parameter of its caller hands the callee's constraint on to the
+/// caller.
+fn propagate(all: [Facts], start: Map[str, [i64]]) -> Map[str, [i64]] {
+    var m = start
+    while true {
+        var changed = false
+        for f in all {
+            for i in 0..f.pk_name.len() {
+                let owner = f.pk_owner[i]
+                if owner == "\0" {
+                    continue
+                }
+                let indices = m.get(f.pk_name[i]) ?? []
+                for gi in indices {
+                    if gi >= f.pk_gen[i].len() {
+                        continue
+                    }
+                    if f.pk_gen[i][gi] {
+                        let cur = m.get(owner) ?? []
+                        if not cur.contains(f.pk_gidx[i][gi]) {
+                            sema.set_add_pub(m, owner, f.pk_gidx[i][gi])
+                            changed = true
+                        }
+                    }
+                }
+            }
+        }
+        if not changed {
+            break
+        }
+    }
+    m
+}
+
+/// The whole program checked module by module, from scratch: what the
+/// language server's engine computes when nothing can be reused, and what
+/// `querytest` holds to `check_program`.
+pub fn check_split(p: Prog) -> Ck {
+    let (c0, t0) = sema.collect_program(p)
+    var t = t0
+    let coll = facts_since(sema.new_ck(), c0, t)
+    var mods: [Facts] = []
+    var lc: Map[str, i64] = c0.let_closure
+    for mi in 0..p.m_name.len() {
+        let f = check_module_alone(c0, t0, p, mi, lc)
+        lc = f.lc_out
+        mods.push(f)
+    }
+    finish_facts(c0, p, coll, mods)
+}

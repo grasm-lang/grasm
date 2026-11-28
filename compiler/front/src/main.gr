@@ -10,6 +10,8 @@
 //     front check <file.gr>     every diagnostic, rendered, or `ok`, as
 //                               `grasm check` prints them
 //     front tir <file.gr>       the program's TIR, as `grasm tir` prints it
+//     front querytest <file.gr> the language server's query engine held to
+//                               the checker on one entry (qtest.gr)
 //
 // Every command reads one file and prints what the Rust frontend's command
 // of the same name prints for it, byte for byte; the gates hold it to that.
@@ -32,6 +34,7 @@ import sema
 import emit
 import ceiling
 import toml
+import qtest
 
 fn usage() {
     eprint("usage: front check <file.gr>")
@@ -40,6 +43,7 @@ fn usage() {
     eprint("       front ast <file.gr>")
     eprint("       front cst <file.gr> -o <out>")
     eprint("       front tree <file.gr>")
+    eprint("       front querytest <file.gr>")
     exit(2)
 }
 
@@ -755,6 +759,10 @@ fn main() {
     }
     if a.len() == 2 and a[0] == "tree" {
         cmd_tree(a[1])
+        return
+    }
+    if a.len() == 2 and a[0] == "querytest" {
+        qtest.cmd_querytest(a[1])
         return
     }
     usage()

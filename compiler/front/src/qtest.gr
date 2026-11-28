@@ -1,0 +1,111 @@
+// `front querytest <file.gr>`: the query engine (query.gr, split.gr) held to
+// `check_program` on one entry, loaded as the language server loads it
+// (docs/self-hosting.md §6.27). Three revisions of one engine: the file as
+// it is, checked from scratch; the file with a statement holding a type error
+// added to its first function, every other module's check reused; the file
+// as it is again. Each list of diagnostics -- every module's, not only the
+// entry's -- must be `check_program`'s for the same text. One line:
+//
+//     same: N diagnostics, M edited, reused R of K
+//     skip: <why>
+//     DIFF: <what>
+import loader
+import prog
+import sema
+import query
+
+pub fn cmd_querytest(path: str) {
+    let text = match loader.read_text(path) {
+        Some(t) -> t
+        None -> {
+            print("skip: cannot read {path}")
+            return
+        }
+    }
+    let uri = "file://" + path
+    var q = query.new_engine()
+    let l1 = query.load(q, uri, path, text)
+    if l1.fatal != "" {
+        print("skip: the load fails")
+        return
+    }
+    if l1.diags.len() > 0 {
+        print("skip: the loader or the parser reports")
+        return
+    }
+    let a1 = listed(query.check(q, uri, l1))
+    let b1 = listed(whole(l1))
+    if a1 != b1 {
+        print("DIFF: from scratch: {first_difference(b1, a1)}")
+        return
+    }
+    let edited = edit_of(text)
+    let l2 = query.load(q, uri, path, edited)
+    if l2.fatal != "" or l2.diags.len() > 0 {
+        print("DIFF: the edited text does not load as the text did")
+        return
+    }
+    let r0 = q.n_reused
+    let a2 = listed(query.check(q, uri, l2))
+    let b2 = listed(whole(l2))
+    if a2 != b2 {
+        print("DIFF: after the edit: {first_difference(b2, a2)}")
+        return
+    }
+    let reused = q.n_reused - r0
+    let l3 = query.load(q, uri, path, text)
+    let a3 = listed(query.check(q, uri, l3))
+    if a3 != b1 {
+        print("DIFF: back to the text: {first_difference(b1, a3)}")
+        return
+    }
+    print("same: {b1.len()} diagnostics, {b2.len()} edited, reused {reused} of {l2.names.len()}")
+}
+
+fn whole(l: Loaded) -> Ck {
+    let p = prog.build(l)
+    let (c, _) = sema.check_program(p)
+    c
+}
+
+fn listed(c: Ck) -> [str] {
+    var out: [str] = []
+    for i in 0..c.d_s.len() {
+        out.push("{c.d_s[i]}-{c.d_e[i]} {c.d_msg[i]} | {c.d_help[i]}")
+    }
+    out
+}
+
+fn first_difference(want: [str], got: [str]) -> str {
+    var i = 0
+    while i < want.len() and i < got.len() and want[i] == got[i] {
+        i += 1
+    }
+    let w = if i < want.len() { want[i] } else { "(none)" }
+    let g = if i < got.len() { got[i] } else { "(none)" }
+    "diagnostic {i} of {want.len()} and {got.len()}: check_program `{w}`, the engine `{g}`"
+}
+
+/// The text with `let zz_query_edit: str = 1` added as the first statement
+/// of its first function whose header ends its line; with none, a comment
+/// added at its end.
+fn edit_of(text: str) -> str {
+    let lines = text.split("\n")
+    var out = str_builder()
+    var done = false
+    for i in 0..lines.len() {
+        let x = lines[i]
+        out.push_str(x)
+        if i + 1 < lines.len() {
+            out.push_str("\n")
+        }
+        if not done and (x.starts_with("fn ") or x.starts_with("pub fn ")) and x.trim_end().ends_with("\{") and i + 1 < lines.len() {
+            out.push_str("    let zz_query_edit: str = 1\n")
+            done = true
+        }
+    }
+    if not done {
+        out.push_str("\n// zz_query_edit\n")
+    }
+    out.to_str()
+}

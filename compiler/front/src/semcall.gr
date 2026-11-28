@@ -743,6 +743,7 @@ fn map_key_ok(inout c: Ck, inout t: Tys, x: i64) -> bool {
 pub fn check_parallel_fn(inout c: Ck, inout t: Tys, p: Prog, arg: i64, want: i64) {
     if prog.kind(p, arg) == ast.E_IDENT {
         let id = prog.sl(p, arg, 0)
+        c.lc_reads.push(prog.name(p, id))
         match c.let_closure.get(prog.name(p, id)) {
             Some(at) -> {
                 c.pn_at.push(at)

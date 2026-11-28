@@ -4,27 +4,84 @@
 // is no global state. Every answer it gives is the answer the program would
 // get from scratch: a memo is keyed by everything it reads.
 //
-// Step one keeps each module's parse, keyed by its text (`memo.gr`), for the
+// It keeps each module's parse, keyed by its text (`memo.gr`), for the
 // loads of the programs kept and for the requests that read a buffer's
-// declarations. At most `MAX_PROGRAMS` programs -- one per entry the server
-// was asked to check -- are kept; after each revision every parse that no
-// kept program and no open buffer names is dropped.
+// declarations; and each module's check (`split.gr`), keyed by the module's
+// text and place, the program's signatures, the rows of its closures and
+// what it read of the `let` closure table the modules before it left. The
+// signatures are the program's declarations but the bodies of its functions,
+// tests and benches -- their source text, compared whole, never hashed --
+// and every function's inferred effect row: an edit inside a body that
+// leaves the function's row alone changes none of them, and every other
+// module's check is reused, its offsets moved to where its module now
+// starts. Collection, the effect rows, `finish` and the effect pass are
+// done again at every check (§6.27, step two).
+//
+// At most `MAX_PROGRAMS` programs -- one per entry the server was asked to
+// check -- are kept; after each revision every parse that no kept program and
+// no open buffer names is dropped. `GRASM_LSP_VERIFY=1` checks again every
+// module it reuses and stops the server if the two differ;
+// `GRASM_LSP_STATS=<file>` writes what was reused when the server ends.
+// Neither changes an answer.
 import memo
 import loader
+import ast
+import prog
+import tys
+import sema
+import split
 
 pub let MAX_PROGRAMS = 4
+
+/// One module's check as it was last made, and what it was made from.
+type ModMemo = {
+    name: str,
+    text: bytes,
+    ctx: str,
+    crow: str,
+    deep: bool,
+    lc_dep: str,
+    lc_in: Map[str, i64],
+    facts: Facts,
+}
+
+/// A program's last check: its signatures, where each module started, and
+/// each module's check.
+type ProgMemo = {
+    sig: str,
+    bases: [i64],
+    mods: [ModMemo],
+}
 
 type Engine = {
     rev: i64,
     pm: ParseMemo,
-    /// The programs kept, least recently checked first: each entry's URI and
-    /// the texts of the modules its last load parsed.
+    /// The programs kept, least recently checked first: each entry's URI,
+    /// the texts of the modules its last load parsed, and its last check
+    /// (`has_check` false until there is one).
     prog_uri: [str],
     prog_texts: [[str]],
+    prog_check: [ProgMemo],
+    has_check: [bool],
+    /// Whether a module's AST has nodes two interpolations deep, by text.
+    deep_by_text: Map[str, bool],
+    verify: bool,
+    stats_path: str,
+    n_checks: i64,
+    n_reused: i64,
+    n_checked: i64,
+    n_deep: i64,
+    n_verified: i64,
 }
 
 pub fn new_engine() -> Engine {
-    Engine{ rev: 0, pm: memo.new_memo(), prog_uri: [], prog_texts: [] }
+    let verify = (env("GRASM_LSP_VERIFY") ?? "") == "1"
+    let stats_path = env("GRASM_LSP_STATS") ?? ""
+    Engine{ rev: 0, pm: memo.new_memo(), prog_uri: [], prog_texts: [], prog_check: [], has_check: [], deep_by_text: map(), verify: verify, stats_path: stats_path, n_checks: 0, n_reused: 0, n_checked: 0, n_deep: 0, n_verified: 0 }
+}
+
+fn no_check() -> ProgMemo {
+    ProgMemo{ sig: "", bases: [], mods: [] }
 }
 
 /// A buffer's declarations, as `grasm_syntax::parse(text).module` gives them.
@@ -45,23 +102,49 @@ pub fn load(inout q: Engine, uri: str, path: str, text: str) -> Loaded {
     l
 }
 
+/// `uri`'s program kept, as the most recently checked, with the texts its
+/// load parsed; its last check stays with it.
 fn keep_program(inout q: Engine, uri: str, texts: [str]) {
     var us: [str] = []
     var ts: [[str]] = []
+    var cs: [ProgMemo] = []
+    var hs: [bool] = []
+    var mine = no_check()
+    var had = false
     for i in 0..q.prog_uri.len() {
         if q.prog_uri[i] != uri {
             us.push(q.prog_uri[i])
             ts.push(q.prog_texts[i])
+            cs.push(q.prog_check[i])
+            hs.push(q.has_check[i])
+        } else {
+            mine = q.prog_check[i]
+            had = q.has_check[i]
         }
     }
     us.push(uri)
     ts.push(texts)
+    cs.push(mine)
+    hs.push(had)
     while us.len() > MAX_PROGRAMS {
         us = us.slice(1, us.len())
         ts = ts.slice(1, ts.len())
+        cs = cs.slice(1, cs.len())
+        hs = hs.slice(1, hs.len())
     }
     q.prog_uri = us
     q.prog_texts = ts
+    q.prog_check = cs
+    q.has_check = hs
+}
+
+fn program_at(q: Engine, uri: str) -> i64 {
+    for i in 0..q.prog_uri.len() {
+        if q.prog_uri[i] == uri {
+            return i
+        }
+    }
+    -1
 }
 
 /// The end of a revision: the counter moves, and every parse that neither a
@@ -78,4 +161,366 @@ pub fn end_revision(inout q: Engine, open_texts: [str]) {
         keep.set(t, true)
     }
     memo.sweep(q.pm, keep)
+    var drop: [str] = []
+    for k in q.deep_by_text.keys() {
+        if not keep.has(k) {
+            drop.push(k)
+        }
+    }
+    for k in drop {
+        q.deep_by_text.delete(k)
+    }
+}
+
+/// What the server reuses, written to `GRASM_LSP_STATS` when it ends.
+pub fn write_stats(q: Engine) {
+    if q.stats_path == "" {
+        return
+    }
+    let text = "revisions {q.rev}\nchecks {q.n_checks}\nmodules reused {q.n_reused}\nmodules checked {q.n_checked}\nmodules checked for nested interpolation {q.n_deep}\nmodules verified {q.n_verified}\nparses reused {q.pm.hits}\nparses made {q.pm.misses}\nprograms kept {q.prog_uri.len()}\nparses kept {q.pm.by_text.len()}\n"
+    match write_file(q.stats_path, text) {
+        Ok(_) -> ()
+        Err(_) -> ()
+    }
+}
+
+// ----- the check ------------------------------------------------------------------
+
+/// The diagnostics of `l`, the program kept under `uri`: every module's
+/// check reused whose inputs are what they were, the rest checked; then
+/// `finish`, the effect pass and the sort, over every module's facts. The
+/// same list `check_program` makes (`querytest`).
+pub fn check(inout q: Engine, uri: str, l: Loaded) -> Ck {
+    q.n_checks += 1
+    let p = prog.build(l)
+    let (c0, t0) = sema.collect_program(p)
+    var t = t0
+    let coll = split.facts_since(sema.new_ck(), c0, t)
+    let sig = program_sig(p, c0, t)
+    let at = program_at(q, uri)
+    var old = no_check()
+    if at >= 0 and q.has_check[at] {
+        old = q.prog_check[at]
+    }
+    let same_program = old.sig == sig and old.mods.len() == p.m_name.len()
+    let bases = p.m_base
+    var lc: Map[str, i64] = c0.let_closure
+    var mods: [Facts] = []
+    var memos: [ModMemo] = []
+    for mi in 0..p.m_name.len() {
+        let text = p.m_src[mi]
+        let ctx = module_ctx(p, mi)
+        let crow = closure_rows_of(p, c0, t, mi)
+        let deep = deep_of(q, l, mi)
+        var f = split.no_facts()
+        var reused = false
+        if same_program and not deep {
+            match reused_facts(old.mods[mi], p, mi, ctx, crow, text, old.bases, lc) {
+                Some(x) -> {
+                    f = x
+                    reused = true
+                }
+                None -> ()
+            }
+        }
+        if reused {
+            q.n_reused += 1
+            if q.verify {
+                q.n_verified += 1
+                verify_reuse(c0, t0, p, mi, lc, f, uri)
+            }
+        } else {
+            f = split.check_module_alone(c0, t0, p, mi, lc)
+            q.n_checked += 1
+            if deep {
+                q.n_deep += 1
+            }
+        }
+        memos.push(ModMemo{ name: p.m_name[mi], text: text, ctx: ctx, crow: crow, deep: deep, lc_dep: lc_dep(f.lc_reads, lc, bases), lc_in: lc, facts: f })
+        lc = f.lc_out
+        mods.push(f)
+    }
+    if at >= 0 {
+        q.prog_check[at] = ProgMemo{ sig: sig, bases: bases, mods: memos }
+        q.has_check[at] = true
+    }
+    split.finish_facts(c0, p, coll, mods)
+}
+
+/// Module `mi`'s last check, moved to where its module now starts, if what
+/// it was made from is what it would be made from now: the module's text
+/// and place, the rows of its closures, and what it read of the `let`
+/// closure table.
+fn reused_facts(om: ModMemo, p: Prog, mi: i64, ctx: str, crow: str, text: bytes, old_bases: [i64], lc: Map[str, i64]) -> Option[Facts] {
+    if om.deep or om.name != p.m_name[mi] or om.ctx != ctx or om.crow != crow or om.text != text {
+        return None
+    }
+    let bases = p.m_base
+    var f = relocated(om.facts, old_bases, bases)
+    if lc_dep(f.lc_reads, lc, bases) != om.lc_dep {
+        return None
+    }
+    // What the module did to the table -- set or dropped the names it
+    // changed -- done to the table the modules before it leave now.
+    let oin = moved_table(om.lc_in, old_bases, bases)
+    var out = lc
+    for k in oin.keys() {
+        if not f.lc_out.has(k) {
+            out.delete(k)
+        }
+    }
+    for k in f.lc_out.keys() {
+        let v = f.lc_out.get(k) ?? -1
+        if (oin.get(k) ?? -2) != v {
+            out.set(k, v)
+        }
+    }
+    f.lc_out = out
+    Some(f)
+}
+
+/// The verify switch: the module checked again, and the server stopped if
+/// that is not what was reused.
+fn verify_reuse(c0: Ck, t0: Tys, p: Prog, mi: i64, lc: Map[str, i64], f: Facts, uri: str) {
+    let fresh = split.check_module_alone(c0, t0, p, mi, lc)
+    let want = facts_text(fresh).split("\n")
+    let got = facts_text(f).split("\n")
+    if want == got {
+        return
+    }
+    var i = 0
+    while i < want.len() and i < got.len() and want[i] == got[i] {
+        i += 1
+    }
+    let w = if i < want.len() { want[i] } else { "" }
+    let g = if i < got.len() { got[i] } else { "" }
+    eprint("lsp error: stale query: the check of module `{p.m_name[mi]}` reused for {uri} is not what checking it again gives: `{g}` where `{w}`")
+    exit(1)
+}
+
+/// Whether module `mi`'s AST has a node two interpolations deep, whose
+/// spans the Rust parser leaves in the file's own offsets: such a module's
+/// offsets cannot be moved, so its check is never reused.
+fn deep_of(inout q: Engine, l: Loaded, mi: i64) -> bool {
+    let key = l.srcs[mi].to_str()
+    match q.deep_by_text.get(key) {
+        Some(d) -> return d
+        None -> ()
+    }
+    var d = false
+    for x in prog.nested_interpolation(l.mods[mi].a) {
+        if x {
+            d = true
+        }
+    }
+    q.deep_by_text.set(key, d)
+    d
+}
+
+/// A module's name, alias, path, place and imports: what its check reads of
+/// where it is.
+fn module_ctx(p: Prog, mi: i64) -> str {
+    "{mi}\u{1}{p.m_name[mi]}\u{1}{p.m_alias[mi]}\u{1}{p.m_path[mi]}\u{1}{p.m_imp_alias[mi].join(",")}\u{1}{p.m_imp_full[mi].join(",")}"
+}
+
+/// The program's signatures, as text: its modules and their imports, the
+/// runtime and dependency packages, every declaration but the bodies of
+/// functions and the whole of tests and benches, and every function's
+/// inferred row.
+fn program_sig(p: Prog, c0: Ck, inout t: Tys) -> str {
+    var b = str_builder()
+    for mi in 0..p.m_name.len() {
+        b.push_str("\u{2}module {module_ctx(p, mi)}\n")
+        let src = p.m_src[mi]
+        let base = p.m_base[mi]
+        for d in p.m_decls[mi] {
+            let k = prog.kind(p, d)
+            if k == ast.D_TEST or k == ast.D_BENCH {
+                continue
+            }
+            var end = prog.e(p, d)
+            if k == ast.D_FN {
+                end = prog.s(p, prog.sl(p, d, 9))
+            }
+            let a = clamp(prog.s(p, d) - base, src.len())
+            let z = clamp(end - base, src.len())
+            b.push_str("\u{2}decl {k} ")
+            if z > a {
+                b.push_str(src.slice(a, z).to_str())
+            }
+            b.push_str("\n")
+        }
+    }
+    b.push_str("\u{2}runtime {p.runtime.join(",")}\n\u{2}deps {p.deps.join(",")}\n")
+    for k in c0.fn_rows.keys() {
+        b.push_str("\u{2}row {k} {tys.row_names(t, c0.fn_rows.get(k) ?? -1).join(",")}\n")
+    }
+    b.to_str()
+}
+
+fn clamp(x: i64, n: i64) -> i64 {
+    if x < 0 {
+        return 0
+    }
+    if x > n {
+        return n
+    }
+    x
+}
+
+/// The rows of the closures inside module `mi`, at offsets from its start.
+fn closure_rows_of(p: Prog, c0: Ck, inout t: Tys, mi: i64) -> str {
+    let lo = p.m_base[mi]
+    let hi = lo + p.m_src[mi].len() + 1
+    var b = str_builder()
+    for k in c0.closure_rows.keys() {
+        if k >= lo and k < hi {
+            b.push_str("{k - lo}={tys.row_names(t, c0.closure_rows.get(k) ?? -1).join(",")};")
+        }
+    }
+    b.to_str()
+}
+
+/// What a module's check read of the `let` closure table it started from:
+/// each name it looked up and the closure the table named, by module and
+/// offset in it, or none.
+fn lc_dep(reads: [str], lc: Map[str, i64], bases: [i64]) -> str {
+    var seen: Map[str, bool] = map()
+    var b = str_builder()
+    for n in reads {
+        if seen.has(n) {
+            continue
+        }
+        seen.set(n, true)
+        b.push_str(placed_name(n, bases))
+        match lc.get(n) {
+            Some(at) -> {
+                let mi = owner(bases, at)
+                let off = if mi >= 0 { at - bases[mi] } else { at }
+                b.push_str("={mi}:{off};")
+            }
+            None -> b.push_str("=-;")
+        }
+    }
+    b.to_str()
+}
+
+/// The module an offset of the program falls in, by where each starts.
+fn owner(bases: [i64], at: i64) -> i64 {
+    if at < 0 or bases.len() == 0 {
+        return -1
+    }
+    var lo = 0
+    var hi = bases.len() - 1
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2
+        if bases[mid] <= at {
+            lo = mid
+        } else {
+            hi = mid - 1
+        }
+    }
+    lo
+}
+
+/// An offset of the old program at the same place in the new one.
+fn moved(at: i64, from: [i64], to: [i64]) -> i64 {
+    let mi = owner(from, at)
+    if mi < 0 or mi >= to.len() {
+        return at
+    }
+    at - from[mi] + to[mi]
+}
+
+fn moved_all(xs: [i64], from: [i64], to: [i64]) -> [i64] {
+    var out: [i64] = []
+    for x in xs {
+        out.push(moved(x, from, to))
+    }
+    out
+}
+
+fn moved_table(m: Map[str, i64], from: [i64], to: [i64]) -> Map[str, i64] {
+    var out: Map[str, i64] = map()
+    for k in m.keys() {
+        out.set(moved_name(k, from, to), moved(m.get(k) ?? -1, from, to))
+    }
+    out
+}
+
+/// The number a wildcard's name carries (`\u{1}wild<start>`, the offset
+/// where it was written, program-wide: prog.gr), or -1 for any other name.
+fn wild_at(n: str) -> i64 {
+    if not n.starts_with("\u{1}wild") {
+        return -1
+    }
+    n.substr(5, n.len() - 5).parse_int() ?? -1
+}
+
+/// A name as the new program would make it: a wildcard's offset moved.
+fn moved_name(n: str, from: [i64], to: [i64]) -> str {
+    let at = wild_at(n)
+    if at < 0 {
+        return n
+    }
+    "\u{1}wild{moved(at, from, to)}"
+}
+
+/// A name with a wildcard's offset given by module and offset in it, so
+/// that it reads the same wherever the module starts.
+fn placed_name(n: str, bases: [i64]) -> str {
+    let at = wild_at(n)
+    if at < 0 {
+        return n
+    }
+    let mi = owner(bases, at)
+    let off = if mi >= 0 { at - bases[mi] } else { at }
+    "\u{1}wild\u{1}{mi}:{off}"
+}
+
+/// A module's facts with every offset moved from the old program's places
+/// to the new one's.
+fn relocated(f0: Facts, from: [i64], to: [i64]) -> Facts {
+    var f = f0
+    f.d_s = moved_all(f0.d_s, from, to)
+    f.d_e = moved_all(f0.d_e, from, to)
+    f.el_s = moved_all(f0.el_s, from, to)
+    f.gc_s = moved_all(f0.gc_s, from, to)
+    f.gc_e = moved_all(f0.gc_e, from, to)
+    f.disc_s = moved_all(f0.disc_s, from, to)
+    f.disc_e = moved_all(f0.disc_e, from, to)
+    f.pk_s = moved_all(f0.pk_s, from, to)
+    f.pk_e = moved_all(f0.pk_e, from, to)
+    f.pn_at = moved_all(f0.pn_at, from, to)
+    f.pn_s = moved_all(f0.pn_s, from, to)
+    f.pn_e = moved_all(f0.pn_e, from, to)
+    f.rt = moved_all(f0.rt, from, to)
+    f.vr_k = moved_all(f0.vr_k, from, to)
+    f.cr_k = moved_all(f0.cr_k, from, to)
+    f.lc_out = moved_table(f0.lc_out, from, to)
+    var reads: [str] = []
+    for n in f0.lc_reads {
+        reads.push(moved_name(n, from, to))
+    }
+    f.lc_reads = reads
+    f
+}
+
+/// Every field of a module's facts, as text: what the verify switch
+/// compares.
+pub fn facts_text(f: Facts) -> str {
+    var b = str_builder()
+    b.push_str("d {f.d_s} {f.d_e} {f.d_msg} {f.d_help}\n")
+    b.push_str("el {f.el_s} {f.el_len} {f.el_shown}\n")
+    b.push_str("gc {f.gc_s} {f.gc_e} {f.gc_shown}\n")
+    b.push_str("disc {f.disc_s} {f.disc_e} {f.disc_shown}\n")
+    b.push_str("pk {f.pk_name} {f.pk_owner} {f.pk_s} {f.pk_e} {f.pk_gen} {f.pk_gidx} {f.pk_key_m} {f.pk_key_h} {f.pk_par_m} {f.pk_par_h}\n")
+    b.push_str("pn {f.pn_at} {f.pn_name} {f.pn_s} {f.pn_e}\n")
+    b.push_str("rt {f.rt}\nkg {f.kg_owner} {f.kg_idx}\npg {f.pg_owner} {f.pg_idx}\n")
+    b.push_str("vr {f.vr_k} {f.vr_v}\ncr {f.cr_k} {f.cr_v}\n")
+    for k in f.lc_out.keys() {
+        b.push_str("lc {k} {f.lc_out.get(k) ?? -1}\n")
+    }
+    b.push_str("reads {f.lc_reads}\n")
+    b.to_str()
 }
