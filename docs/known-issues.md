@@ -53,17 +53,17 @@ Latent: two, the Rust runtime's region sweep,
 which no compiled program reaches, and both runtimes reporting a fiber's
 stack that cannot be mapped as "(message needs formatting)", which no
 program here could be made to reach natively. Excluded from an oracle, not copied: one,
-Ruby 2.6's `Date` giving one day two dates in the reform's gap. Awaiting
-the coordinator's severity: one, found by S8 part ten, a closure bound by
-`let` in one function taken for another function's parameter of the same
-name.**
+Ruby 2.6's `Date` giving one day two dates in the reform's gap. And
+one more open S3, found by S8 part ten: a closure bound by `let` in one
+function taken for another function's parameter of the same name, in both
+checkers, to be fixed in both at or after S9.**
 
 ## Found on 2026-11-26 by S8 part ten (the language server on a query engine)
 
 **A closure bound by `let` in one function is taken for another function's
-parameter of the same name -- *open, severity the coordinator's to set (S3
-proposed: a valid program refused, or one accepted, by the order its
-functions are declared in)*.** A parallel operation handed a bare name
+parameter of the same name -- *open, S3 (the coordinator's, 2026-11-26): a
+valid program refused, or an invalid one accepted, by the order its
+functions are declared in*.** A parallel operation handed a bare name
 looks the name up in a table of closures bound by `let`
 ([T-PAR-MAP-PURE]'s check that the closure reaches no `ref` from outside),
 and that table is keyed by the name alone and never emptied between
@@ -105,7 +105,8 @@ run in parallel" at `par_map(g)`; the same program with `h` declared before
 Copied by the Grasm checker, so the
 two stay comparable; the query engine of docs/self-hosting.md §6.27 carries
 the table from one module's check to the next (decision (3)) for the same
-reason.
+reason. Not fixed in the Grasm checker alone while the Rust one is the
+oracle; both are to be fixed at or after S9 (the coordinator's decision).
 
 ## Found on 2026-11-23 by S8 part eight (the playground in Grasm)
 

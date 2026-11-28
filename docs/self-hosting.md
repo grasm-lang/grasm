@@ -10009,8 +10009,45 @@ and steps 3 and 4's effect half become part eleven. The first natural stop
 for a decision is after step 2, when `querytest` says whether checking a
 module alone is the same as checking it in order on every file.
 
+#### The coordinator's decisions
+
+Taken by the coordinator on 2026-11-26, on the note above; the owner may
+reverse any of them.
+
+- (1) Module granularity first: accepted. Per-function granularity only if
+  measured to matter, in a later part.
+- (2) (a) accepted: the engine in `compiler/front`, used by `lsp` alone in
+  this part, held to `check_program` by `querytest`. (b), `check` on the
+  engine, is a later part; (c), `build` on it, not before S9.
+- (3) Accepted: the `let` closure table carried into the next module's key,
+  so that the Grasm server's answer stays the Rust one's byte for byte. The
+  defect is S3 (the coordinator's), and is not fixed in Grasm alone while
+  Rust is the oracle: both are fixed at or after S9.
+- (4) Accepted: the disk asked again at every revision.
+- (5) Accepted: signatures as canonical text, compared whole, never hashed.
+- (6) Accepted: the coarse dependency set, with `GRASM_LSP_VERIFY=1` as the
+  net in the gate.
+- (7) At most four programs kept and every unreferenced memo dropped at each
+  revision: accepted. The memory budget: the peak of the `main.gr` edit
+  session at most twice today's stage-2 peak (272 MB, so 544 MB), measured
+  with `/usr/bin/time -l` on stage 1 and on stage 2; past it, stop and report
+  before going on.
+- (8) Accepted: `GRASM_LSP_VERIFY` and `GRASM_LSP_STATS`, neither changing
+  an answer, which a control or the gate must show.
+- (9) Accepted: the four slow modules recorded, not fixed in this part, and
+  added to what is left for S8.
+- The split: the part is the four steps above. Steps 1 and 2 now, each held
+  before the next (`fixpoint`, `s3subset`, `objtest`, `tirinterp` if `front`
+  changed, `clidiff`'s `lsp` section with stage 1, `querytest`); then a stop
+  and a report with `querytest`'s line, the per-edit times of a body-only
+  edit on `main.gr`, `lsp.gr` and `sema.gr` measured on stage 1 and stage 2,
+  interleaved, as ratios against today's Grasm server, and the peak memory --
+  the point at which it is decided whether steps 3 and 4 stay in this part.
+
 **What is left for S8 after this part, if it ends there**: body
-granularity, if measured to matter; the four slow modules (decision (9));
+granularity, if measured to matter; the four slow modules of the command's
+check -- `tirinterp.eval`, `tirinterp.rawmem`, `testing`,
+`tirinterp.builtins`, 11.6 of 15.8 s of a stage-1 check (decision (9));
 `check` on the engine (decision (2b)); the debugger's cost per statement;
 `grasm-j`; the scheduler's cost per switch; the in-task recursion bound of
 10,999; a recursion below 10,000 on an engine without JS promise
