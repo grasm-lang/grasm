@@ -26,6 +26,10 @@ type Eff = {
     vrows: Map[i64, [str]],
     crows: Map[i64, [str]],
     pkgs: [str],
+    // A walk that summarises (the language server's query engine,
+    // docs/self-hosting.md §6.27): a callee's row and a handler's are
+    // written into the result as terms, not looked up.
+    sym: bool,
 }
 
 /// Names a body binds and the offset each comes into scope at.
@@ -104,6 +108,10 @@ pub fn resolve_qualified(x: Eff, p: Prog, mi: i64, alias: str, name: str) -> i64
 }
 
 pub fn contribute(x: Eff, f: i64, active: [str], inout out: Map[str, bool]) {
+    if x.sym {
+        out.set("\u{3}" + x.keys[f] + "\u{4}" + active.join(","), true)
+        return
+    }
     for e in x.rows[f] {
         add(out, e, active)
     }
@@ -111,7 +119,7 @@ pub fn contribute(x: Eff, f: i64, active: [str], inout out: Map[str, bool]) {
 
 /// An empty table, for asking questions that need no rows.
 pub fn build_empty() -> Eff {
-    Eff{ keys: [], decl: [], module: [], index: map(), effect_names: map(), externs: map(), rows: [], h_eff: [], h_mod: [], h_row: [], vrows: map(), crows: map(), pkgs: [] }
+    Eff{ keys: [], decl: [], module: [], index: map(), effect_names: map(), externs: map(), rows: [], h_eff: [], h_mod: [], h_row: [], vrows: map(), crows: map(), pkgs: [], sym: false }
 }
 
 pub fn build(p: Prog) -> Eff {
@@ -121,7 +129,7 @@ pub fn build(p: Prog) -> Eff {
 /// The second pass: the same fixpoint, told the rows the checker found and
 /// which modules are dependency packages.
 pub fn build_with(p: Prog, vrows: Map[i64, [str]], crows: Map[i64, [str]], pkgs: [str]) -> Eff {
-    var x = Eff{ keys: [], decl: [], module: [], index: map(), effect_names: map(), externs: map(), rows: [], h_eff: [], h_mod: [], h_row: [], vrows: vrows, crows: crows, pkgs: pkgs }
+    var x = Eff{ keys: [], decl: [], module: [], index: map(), effect_names: map(), externs: map(), rows: [], h_eff: [], h_mod: [], h_row: [], vrows: vrows, crows: crows, pkgs: pkgs, sym: false }
     index_decls(x, p)
     solve_rows(x, p)
     x
@@ -594,7 +602,9 @@ pub fn walk_stmt(x: Eff, p: Prog, mi: i64, current: str, st: i64, inout active: 
         let handler = prog.sl(p, st, 1)
         walk_expr(x, p, mi, current, handler, active, f, out)
         let eff_name = prog.dotted(p, prog.sl(p, st, 0))
-        if prog.kind(p, handler) != ast.E_STRUCT {
+        if prog.kind(p, handler) != ast.E_STRUCT and x.sym {
+            out.set("\u{5}" + eff_name + "\u{4}" + package_of(x, current) + "\u{4}" + active.join(","), true)
+        } else if prog.kind(p, handler) != ast.E_STRUCT {
             let here = package_of(x, current)
             for i in 0..x.h_eff.len() {
                 if x.h_eff[i] != eff_name or package_of(x, x.h_mod[i]) != here {
@@ -847,4 +857,220 @@ fn walk_expr_one(x: Eff, p: Prog, mi: i64, current: str, e: i64, inout active: [
         walk_expr(x, p, mi, current, prog.sl(p, e, 1), active, f, out)
     }
     -1
+}
+
+
+// ---------------------------------------------------------------------
+// Summaries (the language server's query engine, docs/self-hosting.md
+// §6.27): what each walk would add to a row, with every callee's row and
+// every handler's row left as a term -- `\u{3}<function>\u{4}<active>` and
+// `\u{5}<effect>\u{4}<package>\u{4}<active>`, the effects a `with` has made
+// active at that place written beside it -- so that the fixpoint can run
+// over the summaries without walking a body again. A module's summaries are
+// a function of its AST and of the program's declarations (which functions,
+// externs and effects there are, its imports, the dependency packages) and,
+// in the second pass, of the rows the checker found for its own function
+// values and calls through fields.
+// ---------------------------------------------------------------------
+
+/// A module's summaries: each function's (by its qualified name, in index
+/// order), each handler literal's (with its effect and module, in the order
+/// the fixpoint meets them), and each closure literal's (by its start).
+type Summ = {
+    fn_q: [str],
+    fn_s: [[str]],
+    h_eff: [str],
+    h_mod: [str],
+    h_s: [[str]],
+    cl_k: [i64],
+    cl_s: [[str]],
+}
+
+/// The table a summary is taken with: the declarations indexed, the
+/// checker's rows given, the walk symbolic.
+pub fn indexed(p: Prog, vrows: Map[i64, [str]], crows: Map[i64, [str]], pkgs: [str]) -> Eff {
+    var x = build_empty()
+    x.vrows = vrows
+    x.crows = crows
+    x.pkgs = pkgs
+    index_decls(x, p)
+    x.sym = true
+    x
+}
+
+/// Module `mi`'s summaries, from the table `indexed` made.
+pub fn summarize(x: Eff, p: Prog, mi: i64) -> Summ {
+    var sm = Summ{ fn_q: [], fn_s: [], h_eff: [], h_mod: [], h_s: [], cl_k: [], cl_s: [] }
+    let mname = p.m_name[mi]
+    for i in 0..x.keys.len() {
+        if x.module[i] != mname {
+            continue
+        }
+        let d = x.decl[i]
+        var out: Map[str, bool] = map()
+        var active: [str] = []
+        let f = fn_bindings(p, d)
+        walk_block(x, p, mi, mname, prog.sl(p, d, 9), active, f, out)
+        sm.fn_q.push(x.keys[i])
+        sm.fn_s.push(sorted_keys(out))
+        var lits: [i64] = []
+        collect_lits_block(p, prog.sl(p, d, 9), false, lits)
+        for lit in lits {
+            let tname = prog.path_last(p, prog.sl(p, lit, 0))
+            if not tname.ends_with("Handler") {
+                continue
+            }
+            let eff_name = tname.substr(0, tname.len() - 7)
+            if not x.effect_names.has(eff_name) {
+                continue
+            }
+            var hout: Map[str, bool] = map()
+            var hactive: [str] = []
+            walk_expr(x, p, mi, mname, lit, hactive, f, hout)
+            sm.h_eff.push(eff_name)
+            sm.h_mod.push(mname)
+            sm.h_s.push(sorted_keys(hout))
+        }
+        var cls: [i64] = []
+        collect_lits_block(p, prog.sl(p, d, 9), true, cls)
+        for lit in cls {
+            var cout: Map[str, bool] = map()
+            var cactive: [str] = []
+            walk_expr(x, p, mi, mname, prog.sl(p, lit, 1), cactive, f, cout)
+            sm.cl_k.push(prog.es(p, lit))
+            sm.cl_s.push(sorted_keys(cout))
+        }
+    }
+    sm
+}
+
+/// A summary's row, given every function's row (by index) and the handlers'.
+pub fn eval_summary(x: Eff, sm: [str]) -> [str] {
+    var out: Map[str, bool] = map()
+    for t in sm {
+        if t.starts_with("\u{3}") {
+            let parts = t.substr(1, t.len() - 1).split("\u{4}")
+            let active = active_of(parts[1])
+            match x.index.get(parts[0]) {
+                Some(f) -> {
+                    for e in x.rows[f] {
+                        add(out, e, active)
+                    }
+                }
+                None -> ()
+            }
+        } else if t.starts_with("\u{5}") {
+            let parts = t.substr(1, t.len() - 1).split("\u{4}")
+            let active = active_of(parts[2])
+            for i in 0..x.h_eff.len() {
+                if x.h_eff[i] != parts[0] or package_of(x, x.h_mod[i]) != parts[1] {
+                    continue
+                }
+                for e in x.h_row[i] {
+                    add(out, e, active)
+                }
+            }
+        } else {
+            out.set(t, true)
+        }
+    }
+    sorted_keys(out)
+}
+
+fn active_of(s: str) -> [str] {
+    if s == "" {
+        return []
+    }
+    s.split(",")
+}
+
+/// `solve_rows` over summaries: the table `indexed` made, every module's
+/// summaries in module order, the same fixpoint in the same order; the
+/// table answers as `build_with`'s does.
+pub fn solve_summaries(x0: Eff, sms: [Summ]) -> Eff {
+    var x = x0
+    x.sym = false
+    var fs: [[str]] = []
+    for _ in 0..x.keys.len() {
+        fs.push([])
+    }
+    for sm in sms {
+        for j in 0..sm.fn_q.len() {
+            match x.index.get(sm.fn_q[j]) {
+                Some(i) -> fs[i] = sm.fn_s[j]
+                None -> ()
+            }
+        }
+    }
+    while true {
+        // `solve_fn_rows`.
+        while true {
+            var changed = false
+            for i in 0..x.keys.len() {
+                let row = eval_summary(x, fs[i])
+                if row != x.rows[i] {
+                    x.rows[i] = row
+                    changed = true
+                }
+            }
+            if not changed {
+                break
+            }
+        }
+        // `compute_handler_rows`.
+        var he: [str] = []
+        var hm: [str] = []
+        var hr: [[str]] = []
+        for sm in sms {
+            for j in 0..sm.h_eff.len() {
+                let r = eval_summary(x, sm.h_s[j])
+                var at = -1
+                for k in 0..he.len() {
+                    if he[k] == sm.h_eff[j] and hm[k] == sm.h_mod[j] {
+                        at = k
+                    }
+                }
+                if at < 0 {
+                    he.push(sm.h_eff[j])
+                    hm.push(sm.h_mod[j])
+                    hr.push(r)
+                } else {
+                    var merged: Map[str, bool] = map()
+                    for e in hr[at] {
+                        merged.set(e, true)
+                    }
+                    for e in r {
+                        merged.set(e, true)
+                    }
+                    hr[at] = sorted_keys(merged)
+                }
+            }
+        }
+        if same_handler_rows(x, he, hm, hr) {
+            break
+        }
+        x.h_eff = he
+        x.h_mod = hm
+        x.h_row = hr
+        for i in 0..x.rows.len() {
+            x.rows[i] = []
+        }
+    }
+    x
+}
+
+/// `closure_rows` over summaries.
+pub fn closure_rows_of(x: Eff, sms: [Summ]) -> Map[i64, [str]] {
+    var res: Map[i64, [str]] = map()
+    for sm in sms {
+        for j in 0..sm.cl_k.len() {
+            res.set(sm.cl_k[j], eval_summary(x, sm.cl_s[j]))
+        }
+    }
+    res
+}
+
+/// A summary's text, for comparing two.
+pub fn summ_text(sm: Summ) -> str {
+    "{sm.fn_q}\n{sm.fn_s}\n{sm.h_eff}\n{sm.h_mod}\n{sm.h_s}\n{sm.cl_k}\n{sm.cl_s}\n"
 }

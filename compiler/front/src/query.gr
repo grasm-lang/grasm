@@ -30,6 +30,8 @@ import prog
 import tys
 import sema
 import split
+import effrows
+import effcheck
 
 pub let MAX_PROGRAMS = 4
 
@@ -43,12 +45,22 @@ type ModMemo = {
     lc_dep: str,
     lc_in: Map[str, i64],
     facts: Facts,
+    /// Its effect-row summaries -- the first pass's, made before any body is
+    /// checked, and the second's, told the rows its check found -- and its
+    /// part of the effect pass.
+    summ1: Summ,
+    summ2: Summ,
+    eff: Ec,
 }
 
 /// A program's last check: its signatures, where each module started, and
 /// each module's check.
 type ProgMemo = {
     sig: str,
+    decls: str,
+    rows2: str,
+    rows1: str,
+    crows1: str,
     bases: [i64],
     mods: [ModMemo],
 }
@@ -72,16 +84,25 @@ type Engine = {
     n_checked: i64,
     n_deep: i64,
     n_verified: i64,
+    /// The effect rows: summaries and parts of the effect pass reused and
+    /// made; checks whose functions' rows changed, and checks where only a
+    /// closure's row did.
+    n_summ_reused: i64,
+    n_summ_made: i64,
+    n_eff_reused: i64,
+    n_eff_made: i64,
+    n_rows_changed: i64,
+    n_closure_rows_only: i64,
 }
 
 pub fn new_engine() -> Engine {
     let verify = (env("GRASM_LSP_VERIFY") ?? "") == "1"
     let stats_path = env("GRASM_LSP_STATS") ?? ""
-    Engine{ rev: 0, pm: memo.new_memo(), prog_uri: [], prog_texts: [], prog_check: [], has_check: [], deep_by_text: map(), verify: verify, stats_path: stats_path, n_checks: 0, n_reused: 0, n_checked: 0, n_deep: 0, n_verified: 0 }
+    Engine{ rev: 0, pm: memo.new_memo(), prog_uri: [], prog_texts: [], prog_check: [], has_check: [], deep_by_text: map(), verify: verify, stats_path: stats_path, n_checks: 0, n_reused: 0, n_checked: 0, n_deep: 0, n_verified: 0, n_summ_reused: 0, n_summ_made: 0, n_eff_reused: 0, n_eff_made: 0, n_rows_changed: 0, n_closure_rows_only: 0 }
 }
 
 fn no_check() -> ProgMemo {
-    ProgMemo{ sig: "", bases: [], mods: [] }
+    ProgMemo{ sig: "", decls: "", rows2: "", rows1: "", crows1: "", bases: [], mods: [] }
 }
 
 /// A buffer's declarations, as `grasm_syntax::parse(text).module` gives them.
@@ -177,7 +198,7 @@ pub fn write_stats(q: Engine) {
     if q.stats_path == "" {
         return
     }
-    let text = "revisions {q.rev}\nchecks {q.n_checks}\nmodules reused {q.n_reused}\nmodules checked {q.n_checked}\nmodules checked for nested interpolation {q.n_deep}\nmodules verified {q.n_verified}\nparses reused {q.pm.hits}\nparses made {q.pm.misses}\nprograms kept {q.prog_uri.len()}\nparses kept {q.pm.by_text.len()}\n"
+    let text = "revisions {q.rev}\nchecks {q.n_checks}\nmodules reused {q.n_reused}\nmodules checked {q.n_checked}\nmodules checked for nested interpolation {q.n_deep}\nmodules verified {q.n_verified}\neffect summaries reused {q.n_summ_reused}\neffect summaries made {q.n_summ_made}\neffect parts reused {q.n_eff_reused}\neffect parts made {q.n_eff_made}\nchecks with a function's row changed {q.n_rows_changed}\nchecks with only a closure's row changed {q.n_closure_rows_only}\nparses reused {q.pm.hits}\nparses made {q.pm.misses}\nprograms kept {q.prog_uri.len()}\nparses kept {q.pm.by_text.len()}\n"
     match write_file(q.stats_path, text) {
         Ok(_) -> ()
         Err(_) -> ()
@@ -193,25 +214,42 @@ pub fn write_stats(q: Engine) {
 pub fn check(inout q: Engine, uri: str, l: Loaded) -> Ck {
     q.n_checks += 1
     let p = prog.build(l)
-    let (c0, t0) = sema.collect_program(p)
-    var t = t0
-    let coll = split.facts_since(sema.new_ck(), c0, t)
-    let sig = program_sig(p, c0, t)
+    let bases = p.m_base
     let at = program_at(q, uri)
     var old = no_check()
     if at >= 0 and q.has_check[at] {
         old = q.prog_check[at]
     }
-    let same_program = old.sig == sig and old.mods.len() == p.m_name.len()
-    let bases = p.m_base
+    let n = p.m_name.len()
+    // The first effect pass, from each module's summary: reused where the
+    // module and the program's declarations are what they were.
+    let decls = program_decls(p)
+    let same_decls = old.decls == decls and old.mods.len() == n
+    let x1 = effrows.indexed(p, map(), map(), [])
+    var deeps: [bool] = []
+    for mi in 0..n {
+        deeps.push(deep_of(q, l, mi))
+    }
+    let summ1 = first_summaries(q, p, x1, uri, same_decls, deeps, old)
+    let ef1 = effrows.solve_summaries(x1, summ1)
+    let cr1 = effrows.closure_rows_of(ef1, summ1)
+    let (c0, t0) = sema.collect_with(p, ef1, cr1)
+    var t = t0
+    let coll = split.facts_since(sema.new_ck(), c0, t)
+    let rows1 = rows_text(ef1)
+    let crows1 = placed_rows(cr1, bases)
+    count_row_changes(q, at >= 0 and q.has_check[at], old, rows1, crows1)
+    let sig = decls + rows1
+    let same_program = old.sig == sig and old.mods.len() == n
     var lc: Map[str, i64] = c0.let_closure
     var mods: [Facts] = []
     var memos: [ModMemo] = []
-    for mi in 0..p.m_name.len() {
+    var reused_mods: [bool] = []
+    for mi in 0..n {
         let text = p.m_src[mi]
         let ctx = module_ctx(p, mi)
         let crow = closure_rows_of(p, c0, t, mi)
-        let deep = deep_of(q, l, mi)
+        let deep = deeps[mi]
         var f = split.no_facts()
         var reused = false
         if same_program and not deep {
@@ -236,15 +274,110 @@ pub fn check(inout q: Engine, uri: str, l: Loaded) -> Ck {
                 q.n_deep += 1
             }
         }
-        memos.push(ModMemo{ name: p.m_name[mi], text: text, ctx: ctx, crow: crow, deep: deep, lc_dep: lc_dep(f.lc_reads, lc, bases), lc_in: lc, facts: f })
+        reused_mods.push(reused)
+        memos.push(ModMemo{ name: p.m_name[mi], text: text, ctx: ctx, crow: crow, deep: deep, lc_dep: lc_dep(f.lc_reads, lc, bases), lc_in: lc, facts: f, summ1: summ1[mi], summ2: summ1[mi], eff: effcheck.no_part() })
         lc = f.lc_out
         mods.push(f)
     }
+    let eff = effects(q, p, uri, coll, mods, reused_mods, old, memos)
     if at >= 0 {
-        q.prog_check[at] = ProgMemo{ sig: sig, bases: bases, mods: memos }
+        q.prog_check[at] = ProgMemo{ sig: sig, decls: decls, rows2: eff.rows2, rows1: rows1, crows1: crows1, bases: bases, mods: memos }
         q.has_check[at] = true
     }
-    split.finish_facts(c0, p, coll, mods)
+    split.finish_facts(c0, coll, mods, eff.list)
+}
+
+/// The stats' count of checks whose functions' rows changed since the
+/// program's last, and of those where only a closure's did.
+fn count_row_changes(inout q: Engine, had: bool, old: ProgMemo, rows1: str, crows1: str) {
+    if had and old.rows1 != rows1 {
+        q.n_rows_changed += 1
+    } else if had and old.crows1 != crows1 {
+        q.n_closure_rows_only += 1
+    }
+}
+
+/// The first effect pass's summaries, every module's: reused where the
+/// module and the program's declarations are what they were.
+fn first_summaries(inout q: Engine, p: Prog, x1: Eff, uri: str, same_decls: bool, deeps: [bool], old: ProgMemo) -> [Summ] {
+    let bases = p.m_base
+    var summ1: [Summ] = []
+    for mi in 0..p.m_name.len() {
+        var made = true
+        if same_decls and not deeps[mi] {
+            let om = old.mods[mi]
+            if not om.deep and om.name == p.m_name[mi] and om.ctx == module_ctx(p, mi) and om.text == p.m_src[mi] {
+                let sm = moved_summ(om.summ1, old.bases, bases)
+                summ1.push(sm)
+                made = false
+                q.n_summ_reused += 1
+                if q.verify {
+                    verify_text("the first effect summary", p, mi, uri, effrows.summ_text(effrows.summarize(x1, p, mi)), effrows.summ_text(sm))
+                }
+            }
+        }
+        if made {
+            summ1.push(effrows.summarize(x1, p, mi))
+            q.n_summ_made += 1
+        }
+    }
+    summ1
+}
+
+/// The second effect pass and the effect pass that reports, by module: a
+/// module's summary reused where its check was, its part of the pass where
+/// its check was and every function's row and every handler's is what it
+/// was. `memos` gets each module's new summary and part.
+fn effects(inout q: Engine, p: Prog, uri: str, coll: Facts, mods: [Facts], reused_mods: [bool], old: ProgMemo, inout memos: [ModMemo]) -> Effs {
+    let bases = p.m_base
+    let (vr, cr) = split.rows_maps(coll, mods)
+    let x2 = effrows.indexed(p, vr, cr, p.deps)
+    var summ2: [Summ] = []
+    for mi in 0..p.m_name.len() {
+        if reused_mods[mi] {
+            let sm = moved_summ(old.mods[mi].summ2, old.bases, bases)
+            summ2.push(sm)
+            q.n_summ_reused += 1
+            if q.verify {
+                verify_text("the second effect summary", p, mi, uri, effrows.summ_text(effrows.summarize(x2, p, mi)), effrows.summ_text(sm))
+            }
+        } else {
+            summ2.push(effrows.summarize(x2, p, mi))
+            q.n_summ_made += 1
+        }
+    }
+    let ef2 = effrows.solve_summaries(x2, summ2)
+    let rows2 = rows_text(ef2)
+    let ec0 = effcheck.prepare(p, ef2)
+    var parts: [Ec] = []
+    for mi in 0..p.m_name.len() {
+        var part = ec0
+        if reused_mods[mi] and old.rows2 == rows2 {
+            part = moved_part(old.mods[mi].eff, old.bases, bases)
+            q.n_eff_reused += 1
+            if q.verify {
+                verify_text("the effect pass", p, mi, uri, part_text(effcheck.module_effects(ec0, p, mi)), part_text(part))
+            }
+        } else {
+            part = effcheck.module_effects(ec0, p, mi)
+            q.n_eff_made += 1
+        }
+        parts.push(part)
+        // Kept without the tables every part shares.
+        var kept = part
+        kept.x = effrows.build_empty()
+        kept.aliases = map()
+        kept.type_rows = map()
+        memos[mi].summ2 = summ2[mi]
+        memos[mi].eff = kept
+    }
+    let (es, ee, em, eh, _) = effcheck.assemble(parts)
+    Effs{ list: EffList{ d_s: es, d_e: ee, d_msg: em, d_help: eh }, rows2: rows2 }
+}
+
+type Effs = {
+    list: EffList,
+    rows2: str,
 }
 
 /// Module `mi`'s last check, moved to where its module now starts, if what
@@ -327,7 +460,7 @@ fn module_ctx(p: Prog, mi: i64) -> str {
 /// runtime and dependency packages, every declaration but the bodies of
 /// functions and the whole of tests and benches, and every function's
 /// inferred row.
-fn program_sig(p: Prog, c0: Ck, inout t: Tys) -> str {
+fn program_decls(p: Prog) -> str {
     var b = str_builder()
     for mi in 0..p.m_name.len() {
         b.push_str("\u{2}module {module_ctx(p, mi)}\n")
@@ -352,10 +485,89 @@ fn program_sig(p: Prog, c0: Ck, inout t: Tys) -> str {
         }
     }
     b.push_str("\u{2}runtime {p.runtime.join(",")}\n\u{2}deps {p.deps.join(",")}\n")
-    for k in c0.fn_rows.keys() {
-        b.push_str("\u{2}row {k} {tys.row_names(t, c0.fn_rows.get(k) ?? -1).join(",")}\n")
+    b.to_str()
+}
+
+/// Where the first effect pass from summaries differs from `effrows.build`
+/// on a program, or "" (`querytest`).
+pub fn first_rows_differ(p: Prog) -> str {
+    let ef = effrows.build(p)
+    let cr = effrows.closure_rows(ef, p)
+    let x1 = effrows.indexed(p, map(), map(), [])
+    var sms: [Summ] = []
+    for mi in 0..p.m_name.len() {
+        sms.push(effrows.summarize(x1, p, mi))
+    }
+    let ef1 = effrows.solve_summaries(x1, sms)
+    let cr1 = effrows.closure_rows_of(ef1, sms)
+    if rows_text(ef) != rows_text(ef1) {
+        return "the functions' rows"
+    }
+    if "{cr}" != "{cr1}" {
+        return "the closures' rows"
+    }
+    ""
+}
+
+/// Every function's row and every handler's, as text.
+fn rows_text(x: Eff) -> str {
+    var b = str_builder()
+    for i in 0..x.keys.len() {
+        b.push_str("\u{2}row {x.keys[i]} {x.rows[i].join(",")}\n")
+    }
+    for i in 0..x.h_eff.len() {
+        b.push_str("\u{2}handler {x.h_eff[i]} {x.h_mod[i]} {x.h_row[i].join(",")}\n")
     }
     b.to_str()
+}
+
+/// Closure literals' rows, by module, each module's sorted: what the
+/// stats compare, so that a closure moved by an edit before it does not
+/// count as a changed row.
+fn placed_rows(cr: Map[i64, [str]], bases: [i64]) -> str {
+    var by: Map[i64, [str]] = map()
+    for k in cr.keys() {
+        let mi = owner(bases, k)
+        var xs = by.get(mi) ?? []
+        xs.push((cr.get(k) ?? []).join(","))
+        by.set(mi, xs)
+    }
+    var b = str_builder()
+    for mi in by.keys() {
+        var xs = by.get(mi) ?? []
+        xs.sort()
+        b.push_str("{mi}:{xs.join(";")}|")
+    }
+    b.to_str()
+}
+
+/// A module's summaries with their closure literals' starts moved.
+fn moved_summ(sm0: Summ, from: [i64], to: [i64]) -> Summ {
+    var sm = sm0
+    sm.cl_k = moved_all(sm0.cl_k, from, to)
+    sm
+}
+
+/// A module's part of the effect pass with its offsets moved.
+fn moved_part(ec0: Ec, from: [i64], to: [i64]) -> Ec {
+    var ec = ec0
+    ec.d_s = moved_all(ec0.d_s, from, to)
+    ec.d_e = moved_all(ec0.d_e, from, to)
+    ec
+}
+
+fn part_text(ec: Ec) -> str {
+    "{ec.d_s} {ec.d_e} {ec.d_msg} {ec.d_help} {ec.d_ph}"
+}
+
+/// The verify switch for the effect rows: what was reused against what
+/// making it again gives.
+fn verify_text(what: str, p: Prog, mi: i64, uri: str, want: str, got: str) {
+    if want == got {
+        return
+    }
+    eprint("lsp error: stale query: {what} of module `{p.m_name[mi]}` reused for {uri} is not what making it again gives")
+    exit(1)
 }
 
 fn clamp(x: i64, n: i64) -> i64 {

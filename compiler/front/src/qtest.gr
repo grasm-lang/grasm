@@ -1,13 +1,18 @@
-// `front querytest <file.gr>`: the query engine (query.gr, split.gr) held to
-// `check_program` on one entry, loaded as the language server loads it
-// (docs/self-hosting.md §6.27). Three revisions of one engine: the file as
-// it is, checked from scratch; the file with a statement holding a type error
-// added to its first function, every other module's check reused; the file
-// as it is again. Each list of diagnostics -- every module's, not only the
-// entry's -- must be `check_program`'s for the same text, and every reused
-// module's facts what checking it again gives. One line:
+// `front querytest <file.gr>`: the query engine (query.gr, split.gr, and
+// effrows.gr's summaries) held to `check_program` on one entry, loaded as the
+// language server loads it (docs/self-hosting.md §6.27). The first effect
+// pass from summaries must give `effrows.build`'s rows. Then five revisions
+// of one engine: the file as it is, from scratch; a statement with a type
+// error added to its first function (a body, no row changed); instead a
+// closure bound there (a closure's row, no function's); instead a call that
+// performs `net` (a function's row, and its callers'); the file again. Each
+// list of diagnostics -- every module's, not only the entry's -- must be
+// `check_program`'s for the same text, and, with the verify switch, every
+// reused module's facts, summaries and part of the effect pass what making
+// them again gives. One line:
 //
-//     same: N diagnostics, M edited, reused R of K
+//     same: N diagnostics, M edited, reused R of K, rows changed A, closure
+//     rows alone B, effect parts reused C of D, summaries reused E of F
 //     skip: <why>
 //     DIFF: <what>
 import loader
@@ -38,33 +43,49 @@ pub fn cmd_querytest(path: str) {
         print("skip: the loader or the parser reports")
         return
     }
+    let rd = query.first_rows_differ(prog.build(l1))
+    if rd != "" {
+        print("DIFF: the first effect pass from summaries: {rd}")
+        return
+    }
     let a1 = listed(query.check(q, uri, l1))
     let b1 = listed(whole(l1))
     if a1 != b1 {
         print("DIFF: from scratch: {first_difference(b1, a1)}")
         return
     }
-    let edited = edit_of(text)
-    let l2 = query.load(q, uri, path, edited)
-    if l2.fatal != "" or l2.diags.len() > 0 {
-        print("DIFF: the edited text does not load as the text did")
-        return
+    // The edits, in an order that makes each what its name says relative to
+    // the one before: a body (a type error, no row changed); a closure added
+    // (a closure's row, no function's); a call that performs `net` (a
+    // function's row, and its callers'); the text again.
+
+    var counts: [i64] = []
+    var last = 0
+    for kind in ["body", "closure", "row"] {
+        let edited = edit_of(text, kind)
+        let le = query.load(q, uri, path, edited)
+        if le.fatal != "" or le.diags.len() > 0 {
+            print("DIFF: the {kind} edit does not load as the text did")
+            return
+        }
+        let r = q.n_reused
+        let ae = listed(query.check(q, uri, le))
+        let be = listed(whole(le))
+        if ae != be {
+            print("DIFF: after the {kind} edit: {first_difference(be, ae)}")
+            return
+        }
+        counts.push(q.n_reused - r)
+        last = be.len()
     }
-    let r0 = q.n_reused
-    let a2 = listed(query.check(q, uri, l2))
-    let b2 = listed(whole(l2))
-    if a2 != b2 {
-        print("DIFF: after the edit: {first_difference(b2, a2)}")
-        return
-    }
-    let reused = q.n_reused - r0
     let l3 = query.load(q, uri, path, text)
     let a3 = listed(query.check(q, uri, l3))
     if a3 != b1 {
         print("DIFF: back to the text: {first_difference(b1, a3)}")
         return
     }
-    print("same: {b1.len()} diagnostics, {b2.len()} edited, reused {reused} of {l2.names.len()}")
+    let reused = counts[0]
+    print("same: {b1.len()} diagnostics, {last} edited, reused {reused} of {l1.names.len()}, rows changed {q.n_rows_changed}, closure rows alone {q.n_closure_rows_only}, effect parts reused {q.n_eff_reused} of {q.n_eff_reused + q.n_eff_made}, summaries reused {q.n_summ_reused} of {q.n_summ_reused + q.n_summ_made}")
 }
 
 fn whole(l: Loaded) -> Ck {
@@ -91,10 +112,12 @@ fn first_difference(want: [str], got: [str]) -> str {
     "diagnostic {i} of {want.len()} and {got.len()}: check_program `{w}`, the engine `{g}`"
 }
 
-/// The text with `let zz_query_edit: str = 1` added as the first statement
-/// of its first function whose header ends its line; with none, a comment
-/// added at its end.
-fn edit_of(text: str) -> str {
+/// The text with a statement added as the first of its first function whose
+/// header ends its line -- for `body` a binding with a type error, for
+/// `closure` a closure bound to a name, for `row` a call that performs
+/// `net` -- or, with no such function, a comment added at its end.
+fn edit_of(text: str, kind: str) -> str {
+    let stmt = if kind == "body" { "    let zz_query_edit: str = 1\n" } else if kind == "closure" { "    let zz_query_closure = |zz_q| zz_q + 1\n" } else { "    let zz_query_row = tcp_listen(0)\n" }
     let lines = text.split("\n")
     var out = str_builder()
     var done = false
@@ -105,7 +128,7 @@ fn edit_of(text: str) -> str {
             out.push_str("\n")
         }
         if not done and (x.starts_with("fn ") or x.starts_with("pub fn ")) and x.trim_end().ends_with("\{") and i + 1 < lines.len() {
-            out.push_str("    let zz_query_edit: str = 1\n")
+            out.push_str(stmt)
             done = true
         }
     }

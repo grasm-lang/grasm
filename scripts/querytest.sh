@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # The language server's query engine held to the checker (docs/self-hosting.md
-# §6.27): `front querytest P` loads P as `grasm lsp` loads a buffer and checks
-# it three times with one engine -- from scratch, after a statement with a type
-# error is added to its first function (every other module's check reused), and
-# back to the text -- and each list of diagnostics, every module's, must be
-# `check_program`'s for the same text (compiler/front/src/qtest.gr). The
+# §6.27): `front querytest P` loads P as `grasm lsp` loads a buffer; the first
+# effect pass from summaries must give `effrows.build`'s rows; then one engine
+# checks it five times -- from scratch, after a statement with a type error is
+# added to its first function (a body), after a closure is bound there instead
+# (a closure's row), after a call that performs `net` is (a function's row),
+# and back to the text -- with the verify switch on, and each list of
+# diagnostics, every module's, must be `check_program`'s for the same text
+# (compiler/front/src/qtest.gr). The
 # programs: every `.gr` file git tracks, and the programs diagdiff writes from
 # the Rust test suites (scripts/lib/rust_sources.py) and its package graphs
 # (scripts/lib/diagcases.py), which reach the checker's errors the corpus does
@@ -54,6 +57,12 @@ diags=0
 edited=0
 reused=0
 modules=0
+rowch=0
+clonly=0
+effr=0
+efft=0
+sumr=0
+sumt=0
 declare -a FAILED=()
 while IFS= read -r f; do
     runs=$((runs + 1))
@@ -65,13 +74,25 @@ while IFS= read -r f; do
             FAILED+=("$f: exit $rc after \"$out\"")
             continue
         fi
+        # same: N diagnostics, M edited, reused R of K, rows changed A,
+        # closure rows alone B, effect parts reused C of D, summaries reused
+        # E of F
+        re='^same: ([0-9]+) diagnostics, ([0-9]+) edited, reused ([0-9]+) of ([0-9]+), rows changed ([0-9]+), closure rows alone ([0-9]+), effect parts reused ([0-9]+) of ([0-9]+), summaries reused ([0-9]+) of ([0-9]+)$'
+        if ! [[ "$out" =~ $re ]]; then
+            FAILED+=("$f: a line this gate does not read: $out")
+            continue
+        fi
         same=$((same + 1))
-        # same: N diagnostics, M edited, reused R of K
-        read -r _ n _ m _ _ r _ k <<<"$out"
-        diags=$((diags + n))
-        edited=$((edited + m))
-        reused=$((reused + r))
-        modules=$((modules + k))
+        diags=$((diags + BASH_REMATCH[1]))
+        edited=$((edited + BASH_REMATCH[2]))
+        reused=$((reused + BASH_REMATCH[3]))
+        modules=$((modules + BASH_REMATCH[4]))
+        rowch=$((rowch + (BASH_REMATCH[5] > 0)))
+        clonly=$((clonly + (BASH_REMATCH[6] > 0)))
+        effr=$((effr + BASH_REMATCH[7]))
+        efft=$((efft + BASH_REMATCH[8]))
+        sumr=$((sumr + BASH_REMATCH[9]))
+        sumt=$((sumt + BASH_REMATCH[10]))
         ;;
     "skip: "*)
         skipped=$((skipped + 1))
@@ -82,7 +103,8 @@ while IFS= read -r f; do
     esac
 done <"$WORK/files"
 
-echo "querytest: $runs programs   the same: $same   skipped (the loader or the parser reports): $skipped   diagnostics compared: $diags, $edited after the edit   modules reused after the edit: $reused of $modules"
+echo "querytest: $runs programs   the same: $same   skipped (the loader or the parser reports): $skipped   diagnostics compared: $diags, $edited after the last edit   modules reused after the body edit: $reused of $modules"
+echo "querytest effects: programs where an edit changed a function's row: $rowch, a closure's row alone: $clonly   effect parts reused: $effr of $efft   summaries reused: $sumr of $sumt"
 if [ ${#FAILED[@]} -gt 0 ]; then
     printf 'DIFF: %s\n' "${FAILED[@]}" | head -40
     echo "${#FAILED[@]} program(s) differ"
@@ -98,6 +120,12 @@ if [ -z "${FILES:-}" ]; then
     # the edit, 6,001 modules reused of 8,700).
     if [ "$same" -lt 2600 ] || [ "$diags" -lt 400 ] || [ "$edited" -lt 2900 ] || [ "$reused" -lt 5700 ]; then
         echo "too little compared: $same programs the same, $diags diagnostics and $edited after the edit, $reused modules reused"
+        exit 1
+    fi
+    # The effect rows' (step three, 2026-11-26): provisional, until a whole
+    # run sets them -- each kind of edit seen, and something reused.
+    if [ "$rowch" -lt 1 ] || [ "$clonly" -lt 1 ] || [ "$effr" -lt 1 ] || [ "$sumr" -lt 1 ]; then
+        echo "too little compared: $rowch programs with a function's row changed, $clonly with a closure's alone, $effr effect parts and $sumr summaries reused"
         exit 1
     fi
 fi

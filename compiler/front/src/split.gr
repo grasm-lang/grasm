@@ -221,7 +221,7 @@ fn map_facts(inout f: Facts, before: Ck, c: Ck, inout t: Tys) {
 /// The program's diagnostics from the collected state `c0`/`t0` and every
 /// module's facts in module order (collection's own first): what `finish`,
 /// the effect pass and the sort make of them in `check_program`.
-pub fn finish_facts(c0: Ck, p: Prog, coll: Facts, mods: [Facts]) -> Ck {
+pub fn finish_facts(c0: Ck, coll: Facts, mods: [Facts], eff: EffList) -> Ck {
     var all: [Facts] = [coll]
     for m in mods {
         all.push(m)
@@ -260,7 +260,7 @@ pub fn finish_facts(c0: Ck, p: Prog, coll: Facts, mods: [Facts]) -> Ck {
             }
         }
     }
-    settle(c, p, all)
+    settle(c, all, eff)
     sema.sort_diags(c)
     c
 }
@@ -315,9 +315,8 @@ fn generic_reports(inout c: Ck, c0: Ck, all: [Facts], mods: [Facts]) {
 }
 
 /// The rest of `finish` -- undetermined constructors and empty literals --
-/// and the effect pass, told the rows of every module's function values and
-/// calls through fields.
-fn settle(inout c: Ck, p: Prog, all: [Facts]) {
+/// and the effect pass's diagnostics.
+fn settle(inout c: Ck, all: [Facts], eff: EffList) {
     var resolved_once: Map[i64, bool] = map()
     for f in all {
         for i in 0..f.el_s.len() {
@@ -342,6 +341,26 @@ fn settle(inout c: Ck, p: Prog, all: [Facts]) {
             }
         }
     }
+    for i in 0..eff.d_s.len() {
+        sema.push_diag(c, eff.d_s[i], eff.d_e[i], eff.d_msg[i], eff.d_help[i])
+    }
+}
+
+/// The effect pass's diagnostics, as `finish_facts` is given them.
+type EffList = {
+    d_s: [i64],
+    d_e: [i64],
+    d_msg: [str],
+    d_help: [str],
+}
+
+/// The rows the checker found for function values and calls through fields,
+/// collection's and every module's, by span key: what the effect pass is told.
+pub fn rows_maps(coll: Facts, mods: [Facts]) -> (Map[i64, [str]], Map[i64, [str]]) {
+    var all: [Facts] = [coll]
+    for m in mods {
+        all.push(m)
+    }
     var vr: Map[i64, [str]] = map()
     var cr: Map[i64, [str]] = map()
     for f in all {
@@ -352,10 +371,14 @@ fn settle(inout c: Ck, p: Prog, all: [Facts]) {
             cr.set(f.cr_k[i], f.cr_v[i])
         }
     }
+    (vr, cr)
+}
+
+/// The effect pass over the whole program, as `check_program` runs it.
+pub fn effects_whole(p: Prog, coll: Facts, mods: [Facts]) -> EffList {
+    let (vr, cr) = rows_maps(coll, mods)
     let (es, ee, em, eh) = effcheck.check(p, vr, cr)
-    for i in 0..es.len() {
-        sema.push_diag(c, es[i], ee[i], em[i], eh[i])
-    }
+    EffList{ d_s: es, d_e: ee, d_msg: em, d_help: eh }
 }
 
 /// `flush_generic_checks`' fixpoint: a generic call whose type argument is
@@ -407,5 +430,5 @@ pub fn check_split(p: Prog) -> Ck {
         lc = f.lc_out
         mods.push(f)
     }
-    finish_facts(c0, p, coll, mods)
+    finish_facts(c0, coll, mods, effects_whole(p, coll, mods))
 }

@@ -505,17 +505,23 @@ pub fn check_program(p: Prog) -> (Ck, Tys) {
 /// and every declaration collected. The language server's query engine
 /// checks each module's bodies from here (docs/self-hosting.md §6.27).
 pub fn collect_program(p: Prog) -> (Ck, Tys) {
+    let ef = effrows.build(p)
+    collect_with(p, ef, effrows.closure_rows(ef, p))
+}
+
+/// `collect_program` given the effect rows: every function's (`ef`) and
+/// every closure literal's (`cr`, by its start) -- the query engine's, made
+/// from summaries (docs/self-hosting.md §6.27).
+pub fn collect_with(p: Prog, ef: Eff, cr: Map[i64, [str]]) -> (Ck, Tys) {
     var c = new_ck()
     var t = tys.new_tys()
     for m in p.runtime {
         c.runtime_mods.set(m, true)
     }
-    let ef = effrows.build(p)
     for q in ef.keys {
         let r = effrows.row_of(ef, q) ?? []
         c.fn_rows.set(q, tys.row_of(t, r))
     }
-    let cr = effrows.closure_rows(ef, p)
     for k in cr.keys() {
         c.closure_rows.set(k, tys.row_of(t, cr.get(k) ?? []))
     }

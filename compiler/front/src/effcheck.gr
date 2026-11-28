@@ -20,6 +20,9 @@ type Ec = {
     d_e: [i64],
     d_msg: [str],
     d_help: [str],
+    // The part of the pass each diagnostic came from, and the part running.
+    d_ph: [i64],
+    ph: i64,
 }
 
 fn report(inout ec: Ec, s: i64, e: i64, msg: str, help: str) {
@@ -27,6 +30,7 @@ fn report(inout ec: Ec, s: i64, e: i64, msg: str, help: str) {
     ec.d_e.push(e)
     ec.d_msg.push(msg)
     ec.d_help.push(help)
+    ec.d_ph.push(ec.ph)
 }
 
 /// Effects as a diagnostic lists them: "`a`, `b`".
@@ -49,6 +53,18 @@ fn shown_row(allowed: [str]) -> str {
 /// The diagnostics, as (start, end, message, help).
 pub fn check(p: Prog, vrows: Map[i64, [str]], crows: Map[i64, [str]]) -> ([i64], [i64], [str], [str]) {
     let x = effrows.build_with(p, vrows, crows, p.deps)
+    var mods: [Ec] = []
+    let ec0 = prepare(p, x)
+    for mi in 0..p.m_name.len() {
+        mods.push(module_effects(ec0, p, mi))
+    }
+    let (s, e, m, h, _) = assemble(mods)
+    (s, e, m, h)
+}
+
+/// What every module's check shares: the second pass's rows, and the
+/// aliases and the rows types carry, from every module's declarations.
+pub fn prepare(p: Prog, x: Eff) -> Ec {
     var aliases: Map[str, i64] = map()
     for mi in 0..p.m_name.len() {
         for d in p.m_decls[mi] {
@@ -60,50 +76,106 @@ pub fn check(p: Prog, vrows: Map[i64, [str]], crows: Map[i64, [str]]) -> ([i64],
             }
         }
     }
-    var ec = Ec{ x: x, aliases: aliases, type_rows: map(), d_s: [], d_e: [], d_msg: [], d_help: [] }
+    var ec = Ec{ x: x, aliases: aliases, type_rows: map(), d_s: [], d_e: [], d_msg: [], d_help: [], d_ph: [], ph: 0 }
     ec.type_rows = collect_type_rows(p, aliases)
-    // Constants.
-    for mi in 0..p.m_name.len() {
-        let current = p.m_name[mi]
-        for d in p.m_decls[mi] {
-            if prog.kind(p, d) != ast.D_CONST {
-                continue
-            }
-            let init = prog.sl(p, d, 3)
-            if makes_ref(p, init) {
-                report(ec, prog.es(p, init), prog.ee(p, init), "a constant's value cannot take a reference", "a constant is evaluated wherever its name is used, so every mention would allocate a different slot — make it a function, or take the reference once inside `main`")
-            }
-            var row: Map[str, bool] = map()
-            var active: [str] = []
-            let f = Fnb{ at: map() }
-            effrows.walk_expr(ec.x, p, mi, current, init, active, f, row)
-            if row.len() > 0 {
-                report(ec, prog.es(p, init), prog.ee(p, init), "a constant's value cannot perform effects, and this performs `{effrows.sorted_keys(row).join("`, `")}`", "a constant is evaluated wherever its name is used, so this would happen once per mention — make it a function instead")
-            }
-        }
-    }
-    // Actors' methods may not wait.
-    for mi in 0..p.m_name.len() {
-        for d in p.m_decls[mi] {
-            if prog.kind(p, d) != ast.D_IMPL or prog.path_last(p, prog.sl(p, d, 0)) != "\u{a7}actor" {
-                continue
-            }
-            for pr in prog.items(p, prog.sl(p, d, 4)) {
-                let key = p.m_name[mi] + "::" + prog.text(p, pr)
-                match effrows.row_of(ec.x, key) {
-                    Some(r) -> {
-                        if r.contains("async") {
-                            let mn = prog.sl(p, pr, 0)
-                            report(ec, prog.s(p, mn), prog.e(p, mn), "`{prog.name(p, mn)}` of actor `{prog.text(p, d)}` performs `async`, and an actor's method runs to its end before any other task does", "waiting inside a method would let another task call the actor halfway through -- do the channel work in the caller ([E-ACTOR])")
-                        }
-                    }
-                    None -> ()
+    ec
+}
+
+/// Module `mi`'s diagnostics, each with the part of the pass that made it
+/// (`d_ph`): the pass reports part by part over every module, so the
+/// program's list is every module's first part, then every module's second,
+/// and so on (`assemble`). The language server's query engine keeps them
+/// per module (docs/self-hosting.md §6.27).
+pub fn module_effects(ec0: Ec, p: Prog, mi: i64) -> Ec {
+    var ec = ec0
+    ec.ph = 1
+    effects_constants(ec, p, mi)
+    ec.ph = 2
+    effects_actors(ec, p, mi)
+    ec.ph = 3
+    effects_declared(ec, p, mi)
+    ec.ph = 4
+    effects_main(ec, p, mi)
+    ec.ph = 5
+    effects_tests(ec, p, mi)
+    ec.ph = 6
+    effects_bodies(ec, p, mi)
+    ec
+}
+
+/// A part with nothing in it.
+pub fn no_part() -> Ec {
+    Ec{ x: effrows.build_empty(), aliases: map(), type_rows: map(), d_s: [], d_e: [], d_msg: [], d_help: [], d_ph: [], ph: 0 }
+}
+
+/// The program's list from every module's, part by part; and the parts.
+pub fn assemble(mods: [Ec]) -> ([i64], [i64], [str], [str], [i64]) {
+    var s: [i64] = []
+    var e: [i64] = []
+    var m: [str] = []
+    var h: [str] = []
+    var ph: [i64] = []
+    for part in 1..7 {
+        for ec in mods {
+            for i in 0..ec.d_s.len() {
+                if ec.d_ph[i] == part {
+                    s.push(ec.d_s[i])
+                    e.push(ec.d_e[i])
+                    m.push(ec.d_msg[i])
+                    h.push(ec.d_help[i])
+                    ph.push(part)
                 }
             }
         }
     }
-    // Declared rows are upper bounds.
+    (s, e, m, h, ph)
+}
+
+fn effects_constants(inout ec: Ec, p: Prog, mi: i64) {
+    let current = p.m_name[mi]
+    for d in p.m_decls[mi] {
+        if prog.kind(p, d) != ast.D_CONST {
+            continue
+        }
+        let init = prog.sl(p, d, 3)
+        if makes_ref(p, init) {
+            report(ec, prog.es(p, init), prog.ee(p, init), "a constant's value cannot take a reference", "a constant is evaluated wherever its name is used, so every mention would allocate a different slot — make it a function, or take the reference once inside `main`")
+        }
+        var row: Map[str, bool] = map()
+        var active: [str] = []
+        let f = Fnb{ at: map() }
+        effrows.walk_expr(ec.x, p, mi, current, init, active, f, row)
+        if row.len() > 0 {
+            report(ec, prog.es(p, init), prog.ee(p, init), "a constant's value cannot perform effects, and this performs `{effrows.sorted_keys(row).join("`, `")}`", "a constant is evaluated wherever its name is used, so this would happen once per mention — make it a function instead")
+        }
+    }
+}
+
+fn effects_actors(inout ec: Ec, p: Prog, mi: i64) {
+    for d in p.m_decls[mi] {
+        if prog.kind(p, d) != ast.D_IMPL or prog.path_last(p, prog.sl(p, d, 0)) != "\u{a7}actor" {
+            continue
+        }
+        for pr in prog.items(p, prog.sl(p, d, 4)) {
+            let key = p.m_name[mi] + "::" + prog.text(p, pr)
+            match effrows.row_of(ec.x, key) {
+                Some(r) -> {
+                    if r.contains("async") {
+                        let mn = prog.sl(p, pr, 0)
+                        report(ec, prog.s(p, mn), prog.e(p, mn), "`{prog.name(p, mn)}` of actor `{prog.text(p, d)}` performs `async`, and an actor's method runs to its end before any other task does", "waiting inside a method would let another task call the actor halfway through -- do the channel work in the caller ([E-ACTOR])")
+                    }
+                }
+                None -> ()
+            }
+        }
+    }
+}
+
+fn effects_declared(inout ec: Ec, p: Prog, mi: i64) {
     for i in 0..ec.x.keys.len() {
+        if ec.x.module[i] != p.m_name[mi] {
+            continue
+        }
         let d = ec.x.decl[i]
         let fx = prog.sl(p, d, 8)
         if fx < 0 {
@@ -159,75 +231,79 @@ pub fn check(p: Prog, vrows: Map[i64, [str]], crows: Map[i64, [str]]) -> ([i64],
             }
         }
     }
-    // `main`: only capabilities may remain.
+}
+
+fn effects_main(inout ec: Ec, p: Prog, mi: i64) {
     match ec.x.index.get("main::main") {
-        Some(mi) -> {
+        Some(fi) -> {
+            if ec.x.module[fi] != p.m_name[mi] {
+                return
+            }
             var left: [str] = []
-            for ef in ec.x.rows[mi] {
+            for ef in ec.x.rows[fi] {
                 if not builtin_rows.is_capability(ef) {
                     left.push(ef)
                 }
             }
             if left.len() > 0 {
-                let nm = prog.sl(p, ec.x.decl[mi], 2)
+                let nm = prog.sl(p, ec.x.decl[fi], 2)
                 report(ec, prog.s(p, nm), prog.e(p, nm), "`main` has unhandled effect(s) {listed(left)}", "wrap the calls in `with <Effect> handled_by <handler> \{ ... }` — and if the effect comes from a *handler's own body*, the `with` goes around where that handler is installed, not around the calls to it ([E-HANDLER-OWN-ROW])")
             }
         }
         None -> ()
     }
-    // Tests and benchmarks, as `main`.
-    for mi in 0..p.m_name.len() {
-        let current = p.m_name[mi]
-        for d in p.m_decls[mi] {
-            let k = prog.kind(p, d)
-            if k != ast.D_TEST and k != ast.D_BENCH {
-                continue
-            }
-            let body = if k == ast.D_TEST { prog.sl(p, d, 1) } else { prog.sl(p, d, 0) }
-            var f = Fnb{ at: map() }
-            effrows.collect_fn_bindings(p, body, f)
-            var row: Map[str, bool] = map()
-            var active: [str] = []
-            effrows.walk_block(ec.x, p, mi, current, body, active, f, row)
-            var left: [str] = []
-            for ef in effrows.sorted_keys(row) {
-                if not builtin_rows.is_capability(ef) {
-                    left.push(ef)
-                }
-            }
-            if left.len() > 0 {
-                report(ec, prog.s(p, d), prog.e(p, d), "{if k == ast.D_TEST { "test" } else { "bench" }} \"{prog.text(p, d)}\" has unhandled effect(s) {listed(left)}", "install a test handler with `with <Effect> handled_by ...`")
+}
+
+fn effects_tests(inout ec: Ec, p: Prog, mi: i64) {
+    let current = p.m_name[mi]
+    for d in p.m_decls[mi] {
+        let k = prog.kind(p, d)
+        if k != ast.D_TEST and k != ast.D_BENCH {
+            continue
+        }
+        let body = if k == ast.D_TEST { prog.sl(p, d, 1) } else { prog.sl(p, d, 0) }
+        var f = Fnb{ at: map() }
+        effrows.collect_fn_bindings(p, body, f)
+        var row: Map[str, bool] = map()
+        var active: [str] = []
+        effrows.walk_block(ec.x, p, mi, current, body, active, f, row)
+        var left: [str] = []
+        for ef in effrows.sorted_keys(row) {
+            if not builtin_rows.is_capability(ef) {
+                left.push(ef)
             }
         }
-    }
-    // Parallel operations, function arguments, declared bindings.
-    for mi in 0..p.m_name.len() {
-        let current = p.m_name[mi]
-        for d in p.m_decls[mi] {
-            let k = prog.kind(p, d)
-            var body = -1
-            var f = Fnb{ at: map() }
-            if k == ast.D_FN {
-                body = prog.sl(p, d, 9)
-                for prm in prog.items(p, prog.sl(p, d, 5)) {
-                    effrows.bind_name(f, prog.name(p, prog.sl(p, prm, 1)), 0)
-                }
-            } else if k == ast.D_TEST {
-                body = prog.sl(p, d, 1)
-            } else if k == ast.D_BENCH {
-                body = prog.sl(p, d, 0)
-            } else {
-                continue
-            }
-            effrows.collect_fn_bindings(p, body, f)
-            check_par_map_block(ec, p, mi, current, body, f)
-            check_fn_args_block(ec, p, mi, current, body, f)
-            var dn: [str] = []
-            var dr: [[str]] = []
-            check_declared_rows_block(ec, p, mi, current, body, f, dn, dr)
+        if left.len() > 0 {
+            report(ec, prog.s(p, d), prog.e(p, d), "{if k == ast.D_TEST { "test" } else { "bench" }} \"{prog.text(p, d)}\" has unhandled effect(s) {listed(left)}", "install a test handler with `with <Effect> handled_by ...`")
         }
     }
-    (ec.d_s, ec.d_e, ec.d_msg, ec.d_help)
+}
+
+fn effects_bodies(inout ec: Ec, p: Prog, mi: i64) {
+    let current = p.m_name[mi]
+    for d in p.m_decls[mi] {
+        let k = prog.kind(p, d)
+        var body = -1
+        var f = Fnb{ at: map() }
+        if k == ast.D_FN {
+            body = prog.sl(p, d, 9)
+            for prm in prog.items(p, prog.sl(p, d, 5)) {
+                effrows.bind_name(f, prog.name(p, prog.sl(p, prm, 1)), 0)
+            }
+        } else if k == ast.D_TEST {
+            body = prog.sl(p, d, 1)
+        } else if k == ast.D_BENCH {
+            body = prog.sl(p, d, 0)
+        } else {
+            continue
+        }
+        effrows.collect_fn_bindings(p, body, f)
+        check_par_map_block(ec, p, mi, current, body, f)
+        check_fn_args_block(ec, p, mi, current, body, f)
+        var dn: [str] = []
+        var dr: [[str]] = []
+        check_declared_rows_block(ec, p, mi, current, body, f, dn, dr)
+    }
 }
 
 fn first_seg(s: str) -> str {
@@ -384,7 +460,7 @@ fn collect_type_names(ec: Ec, p: Prog, te: i64, inout out: Map[str, bool], depth
 }
 
 fn collect_type_rows(p: Prog, aliases: Map[str, i64]) -> Map[str, [str]] {
-    let ec0 = Ec{ x: effrows.build_empty(), aliases: aliases, type_rows: map(), d_s: [], d_e: [], d_msg: [], d_help: [] }
+    let ec0 = Ec{ x: effrows.build_empty(), aliases: aliases, type_rows: map(), d_s: [], d_e: [], d_msg: [], d_help: [], d_ph: [], ph: 0 }
     var ownm: Map[str, Map[str, bool]] = map()
     var names_order: [str] = []
     var mentions: Map[str, [str]] = map()
