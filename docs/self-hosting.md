@@ -10200,6 +10200,39 @@ interleaved ratios; who decided what is said where it was decided.)
   `main.gr`, from the phase table), resolving the modules, `prog.build` and
   collection.
 
+#### The coordinator's decisions on steps three and four
+
+Taken by the coordinator on 2026-11-26, on steps one and two as built; the
+owner may reverse them.
+
+- Steps one and two accepted, the agent's coarser signature set with them
+  (every module's functions, not only the imported modules': coarser is
+  safe), and `querytest` with the verify switch on.
+- Steps three and four stay in this part, each held before the next.
+- Step three: the answers stay byte for byte; the verify switch also makes
+  the effect pass again for every reused module and stops on any difference
+  in rows or diagnostics; `querytest` covers an edit that changes a
+  function's inferred row, one that changes a body and not its row, and one
+  that changes only a closure's row, and asserts the counts it derives; the
+  per-edit times measured again on `main.gr`, `lsp.gr` and `sema.gr` as
+  before, with the peak memory against the same budget; and if a row cannot
+  be summarised without a type id or an order-dependent table, stop and
+  report rather than key it on less than it reads.
+- Step four: the `lspedit` section, bounded and sampled, its cost measured
+  and stated, each answer after each edit equal to a fresh Grasm server's on
+  the same text and to the Rust server's; `clicontrols` gains `query-dep`,
+  `query-cutoff`, `query-key`, `query-bound`, `query-reuse` and one showing
+  that the two switches never change an answer, each failing its gate when
+  planted and passing when removed, every planted text grepped against the
+  tree before the final run; the per-edit timing a recorded measurement with
+  ratios, not a pass or fail on wall time under shared load unless the
+  margin is wide and stated.
+- The final run on the final tree as the brief says: the new gates,
+  `querytest` with both fronts, `fixpoint`, `s3subset`, `objtest`,
+  `tirinterp`, `tirdiff`, `diagdiff`, the whole `clidiff` with stage 2 and
+  its `lsp` and `lspedit` sections with stage 1, `clicontrols`, `fmttest`,
+  `gfmttest`, `linttest`, `gatecheck`, litter.
+
 **What is left for S8 after this part, if it ends there**: body
 granularity, if measured to matter; the four slow modules of the command's
 check -- `tirinterp.eval`, `tirinterp.rawmem`, `testing`,
