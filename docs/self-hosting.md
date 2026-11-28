@@ -9485,6 +9485,538 @@ shape, open S3; a worker per stack the recorded way to close it) and in the
 playground (334 to 1,774, open S3); the margin of the tiers measured on V8
 alone; the site's switch, the owner's.
 
+### 6.27 S8 part ten: the language server on a query engine
+
+Written 2026-11-26, before any code, as the design to build to. S8's
+definition names "the LSP on the query engine", and §4's table says how:
+"batch first; then query-based with red-green invalidation (Salsa / rustc
+model) keyed on item signatures | parity before cleverness; queries are the
+LSP's foundation later". Part five (§6.22) gave the command a language
+server that answers as the Rust one does, byte for byte; neither server has
+an engine. This part builds one in `compiler/front` and puts `grasm lsp` on
+it, so that an edit re-checks what the edit can change and no more, while
+every answer stays the Rust server's: the engine is a property of how the
+answers are computed, never of what they are. The Rust toolchain stays
+stage 0 and the oracle and is not changed. The decisions are numbered (1)
+to (9); each is proposed by the agent implementing this part, and is the
+coordinator's to accept and the owner's to reverse. Where there is a choice
+the alternatives are written under the decision.
+
+#### What was measured
+
+Measured 2026-11-26 on this branch's base (`4f9f68bd`): the main checkout's
+`grasm` (the release of 2026-11-01) as the Rust server; the command's stage
+1, built by it (`grasm build compiler/grasm/src/main.gr --native
+--no-incremental`, Cranelift and the Rust runtime, 5,228,984 bytes); its
+stage 2, built by stage 1 (our backend and the Grasm runtime, 4,732,424
+bytes); and, for where the time goes, scratch copies of stage 1 with timers
+added (said where used). A client in scratch, Python, spoke to each server
+as an editor does: `initialize`; `didOpen` of the file under `file://`; four
+`didChange`s -- the text unchanged, clidiff's probe appended (a function
+with a type error), a `let` added as the first statement of the first
+function (every span after it moves), the original text again -- each timed
+from its write to its `publishDiagnostics`; a `hover` on the first function's
+name, timed to its result; `shutdown`, `exit`; the peak resident size from
+`wait4`. Three rounds, the three servers interleaved with the order rotated
+each round; every response stream of the three was the same bytes. The
+one-minute load was 1.8 to 3.0 from other apps, so the times below are for
+proportion, not for quoting; the ratios are medians of the per-round ratios.
+
+| file | modules | lines | a `didChange`: Rust | stage 1 | stage 2 | s1/Rust | s2/Rust | `hover`: Rust / s1 / s2 | peak MB: Rust / s1 / s2 |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| `examples/generics.gr` | 1 | 72 | 0.4 ms | 1.8 ms | 3.3 ms | 5.1 | 9.3 | 0.1 / 0.8 / 1.1 ms | 16 / 5 / 4 |
+| `packages/yaml/src/main.gr` | 1 | 1,898 | 6.0 ms | 40 ms | 73 ms | 6.8 | 12.3 | 1.5 / 17 / 23 ms | 24 / 21 / 17 |
+| `packages/packettest2/src/main.gr` | 26 | 3,499 | 12 ms | 138 ms | 228 ms | 11.2 | 18.4 | 0.5 / 5.5 / 9.3 ms | 37 / 19 / 19 |
+| `compiler/grasm/src/lsp.gr` | 21 | 24,938 | 0.15 s | 0.83 s | 1.64 s | 5.5 | 11.0 | 0.7 / 7.1 / 9.7 ms | 70 / 110 / 102 |
+| `compiler/front/src/sema.gr` | 17 | 22,547 | 0.12 s | 0.65 s | 1.28 s | 5.3 | 10.5 | 4.8 / 60 / 80 ms | 71 / 115 / 103 |
+| `compiler/grasm/src/main.gr` | 119 | 83,976 | 4.31 s | 16.64 s | 24.88 s | 3.9 | 5.8 | 0.4 / 3.5 / 6.0 ms | 182 / 243 / 272 |
+
+A `didChange` is the median of the twelve (four kinds, three rounds); a
+`didOpen` costs about the same (on the smallest file the process's first check
+costs a few milliseconds more). "Modules" and "lines" are the program the
+buffer is the entry of, as the loader finds it.
+
+- **What each server keeps between requests: the buffers, nothing else.**
+  The Rust server's `Server` holds `docs: HashMap<String, Doc>` (the text and
+  its line index); the Grasm one holds `uris` and `texts`. Every `didOpen`,
+  `didChange` and `didSave` loads the program again from disk with the
+  buffer as its entry (`load_text`), lexes and parses every module, merges
+  them (`prog.build`), infers every function's effect row (`effrows`),
+  collects every declaration, checks every body, settles what the bodies left
+  (`finish`), runs the effect pass that reports (`effcheck`, which infers the
+  rows a second time) and sorts; every `hover`, `definition`, `completion`
+  and `documentSymbol` parses the buffer again. So an edit costs the same
+  whatever it touched: on every file above the medians of the four kinds of
+  `didChange` are within 9% of each other (sub-millisecond ones aside), and
+  sending the same text again costs as much as any edit.
+- **Where a stage-1 answer goes.** The scratch copy timed each phase of
+  `diagnostics_for` (`monotonic_nanos`, medians of the session's five
+  checks, in ms):
+
+  | phase | yaml | packettest2 | lsp.gr | sema.gr | main.gr |
+  |---|---:|---:|---:|---:|---:|
+  | resolving and reading the modules (the loader but the parsing) | 0.4 | 63.4 | 56.7 | 8.2 | 201.3 |
+  | parsing the entry | 17.2 | 5.6 | 7.0 | 57.7 | 2.5 |
+  | parsing the other modules | -- | 26.2 | 228.8 | 158.9 | 753.4 |
+  | `prog.build` | 2.1 | 3.8 | 25.9 | 24.2 | 86.2 |
+  | effect rows (`effrows.build`) | 3.8 | 10.7 | 167.1 | 114.4 | 1,153.3 |
+  | collecting the declarations | 0.5 | 1.5 | 6.4 | 5.5 | 21.2 |
+  | the entry's bodies | 9.6 | 2.4 | 4.0 | 35.3 | 1.2 |
+  | the other modules' bodies | -- | 12.1 | 152.3 | 105.8 | 12,296.7 |
+  | `finish` | 0.0 | 0.0 | 0.3 | 0.3 | 1.0 |
+  | the effect pass and the sort | 4.9 | 12.9 | 181.8 | 132.3 | 1,231.7 |
+  | the whole answer | 40.0 | 138.3 | 831.1 | 651.2 | 15,782.2 |
+
+  For a program of many modules, parsing the other modules and checking
+  their bodies -- what an edit to the entry's bodies cannot change -- are 46%
+  of `lsp.gr`'s answer, 41% of `sema.gr`'s and 83% of `main.gr`'s; with the
+  two effect inferences, which walk every body and today cannot be done in
+  part, 88%, 79% and 98%. For a single file there is less to keep: the
+  entry's own parse and bodies are 67% of `yaml`'s. For `packettest2`,
+  resolving the 26 modules' packages (manifests read and parsed, directories
+  resolved) is 46%.
+- **Four modules are most of the command's check.** Of `main.gr`'s 12.3 s of
+  other modules' bodies, `tirinterp.eval` takes 5.33 s, `tirinterp.rawmem`
+  3.59 s (279 lines, 20 declarations), `testing` 1.46 s and
+  `tirinterp.builtins` 1.20 s -- 11.6 s; the largest module, `s3.mir.lower`
+  (273 KB), takes 69 ms. All four take `inout cx: Cx`, the interpreter's
+  context of 87 fields; a 10-second `sample` of the stage-1 server in that
+  check has 36% of the samples it lists by top of stack in the allocator and
+  the thread-local lookup. Which part of the checker is slow on them is not
+  measured here. The Rust server has the same shape (4.31 s on `main.gr`, 0.15 s
+  on `lsp.gr`, whose program holds none of the four), so it is in the
+  algorithm both checkers share. It is recorded, not fixed, here: it is the
+  cost of a `didOpen` with or without an engine, and the engine leaves it out
+  of an edit.
+- **Is the order the checker meets the modules in observable? (E1)** A
+  scratch copy could build the merged program with the entry's nodes after
+  every other module's and every other module's spans moved past 2^40 (so
+  that an edit to the entry moves nothing else), and check the entry's
+  bodies last. Over the tracked `.gr` files -- 2,059 of the 2,075; of the 22
+  whose Rust session took over 0.4 s one in four was run, 6, among them
+  `compiler/grasm`'s `api.gr`, `docgen.gr` and `pkg.gr` -- a session of
+  `didOpen` and one edit (a statement with a type error added as the first
+  function's first statement) gave the same bytes with that layout and order as
+  without, and both the same as the Rust server's (16 minutes in all; a first
+  run of 111 files with clidiff's probe as a second edit agreed too).
+- **Can a module's bodies be checked alone? (E2)** The same copy checked
+  each module's bodies twice: in order, as `check_program` does, and alone,
+  starting from the state collection leaves, with nothing any other module's
+  bodies wrote. Compared per module: the diagnostics in report order, and
+  every fact a body leaves for `finish` and the effect pass, rendered free of
+  type ids (the generic constructors, empty literals and discards with their
+  types shown, the generic calls held to their callees' keys, the parallel
+  operations handed a function by name, the generic parameters reaching a
+  key or a parallel operation, the closures reaching a `ref`, the rows of
+  function values and calls through fields, the closures bound by `let`).
+  Over the same 2,059 files, two requests each, 14,546 module checks: every
+  one gave the same diagnostics and the same facts alone as in order. So on
+  the corpus nothing one module's bodies write is read by another's; what
+  could be in principle is the one table below.
+- **A defect found on the way, in both checkers.** The table of closures
+  bound by `let`, which a parallel operation handed a bare name consults, is
+  keyed by the name alone and never emptied between functions or modules
+  (`let_closure_span`, `crates/grasm_sema/src/check.rs`; `let_closure`,
+  `sema.gr`). So a function's parameter `g` handed to `par_map` is taken for
+  a closure named `g` that an earlier function bound, and a program is
+  refused or accepted by the order of its functions:
+
+  ```
+  type Acc = { n: i64 }
+
+  fn f() -> i64 {
+      let acc = ref(Acc{ n: 0 })
+      let g = |x| {
+          acc.n = acc.n + x
+          x
+      }
+      g(1)
+  }
+
+  fn h(g: fn(i64) -> i64) -> [i64] {
+      [1, 2, 3].par_map(g)
+  }
+
+  fn twice(x: i64) -> i64 {
+      x * 2
+  }
+
+  fn main() {
+      print(f())
+      print(h(twice))
+  }
+  ```
+
+  `grasm check` says "`g` reaches a `ref` from outside itself, so it cannot
+  run in parallel" at `par_map(g)`; with `h` declared before `f` it says
+  "no errors", and `grasm run` prints `1` and `[2, 4, 6]`. The Grasm command
+  says the same as the Rust one both times. Recorded in docs/known-issues.md
+  for the coordinator's severity. It matters here because it is the one
+  piece of the checker's state found that crosses from one module's bodies
+  to the next: the engine must carry it (decision (3)).
+
+#### What is pure, and what is not
+
+`compiler/front` has no global state: no top-level `let` but literal
+constants, no thread-local or process cell, no I/O outside the loader (the
+checker, `effrows`, `effcheck`, `prog`, the parser and the lexer read no
+file, clock or environment). Maps iterate in key order (spec/library.md), so
+nothing depends on hashing. What a query cannot take as it is:
+
+- **Pure in the file's bytes:** `lex.lex`, `parse.parse`, `cst.build`,
+  `ast.build` -- a module's AST, its spans and node ids its own, its `///`
+  map, its wide literals, and the parser's diagnostics (made program-wide
+  only by `parse_diags`' `base`).
+- **The loader reads the file system** (`load_text`): each source
+  (`read_text`), whether a file exists (`canonical`, `provide`), each
+  manifest (`grasm.toml`, read and parsed by `packages/toml`), and each
+  directory's real name (`real_dir`, `realpath(3)`). Its answer is a
+  function of the entry's text and those answers; the Rust server asks them
+  again at every request, so a file changed on disk between two requests
+  shows in the second, and the engine must do the same. The modules come
+  off a stack, the entry first.
+- **`prog.build` numbers the whole program.** Each module's spans move by
+  its base (the bytes of every module before it, plus one each) and its node
+  ids by the nodes before it; a wildcard's name carries its program-wide
+  offset (`\u{1}wild<start>`); nodes two interpolations deep keep their
+  file's own offsets, as the Rust parser leaves them, so their spans repeat
+  from module to module. The entry is module 0, so an edit that changes its
+  length or its node count moves every other module's spans and ids -- the
+  checker's tables are keyed by both.
+- **The checker is one value through the whole program.** `check_program`
+  threads one `Ck` (145 fields) and one `Tys` (one arena: types interned in
+  the order met, fresh variables numbered by `subst.len()`) through every
+  module in order: every id depends on everything checked before it. Types,
+  variants, aliases, effects, interfaces and impls are one namespace across
+  the program, the first declaration in module order winning
+  (`collect_types`: "types are one namespace across the program"), so a
+  module's check depends on every module's declarations, not only on what it
+  imports. What the bodies leave for after them -- generic constructors and
+  empty literals settled in `finish`, discards, the generic calls held to
+  `key_generics` and `par_generics` (filled by the *bodies* of the generic
+  functions, so a caller's diagnostic depends on its callee's body), the
+  parallel operations handed a name (`pn_*`) and the closures reaching a
+  `ref` -- is read only in `finish`; the rows of function values and of
+  calls through fields go to `effcheck`. The diagnostics are sorted by start,
+  stably, so the report order decides only ties within one file.
+- **The effect rows are a fixpoint over every body.** `effrows.solve_rows`
+  walks every function's body on each round until no row changes, and again
+  for the handlers; `effcheck` runs the same fixpoint a second time with the
+  checker's rows. A body's edit can change its function's row, and a row is
+  part of the function's type ([T-FN-TYPE-ROW]): it is part of the
+  signature for red-green, not of the body.
+- **The servers.** Each request is answered from the buffers alone, so the
+  answer after any sequence of edits is the answer from scratch on the final
+  text -- the property the engine must keep: a memoised value is a function
+  of its key and of nothing else, and its key holds everything it reads.
+
+#### The engine
+
+**The queries.** A fixed pipeline, each stage a memo table in one value,
+`Engine`, a field of the server's `Server` passed down `inout` -- no `static
+mut`, no global:
+
+| query | key | value | recomputed when |
+|---|---|---|---|
+| `buffer(uri)` | the URI | the text | an input: set by `didOpen` and `didChange` |
+| `disk(kind, path)` | a read, an existence test, a manifest, a real name | the answer | an input: asked again once per revision, on first use |
+| `parse(bytes)` | the file's bytes | the module's AST and parser diagnostics, in its own offsets | never: a new text is a new key |
+| `manifest(bytes)` | the manifest's bytes | what `packages/toml` reads from it | never, likewise |
+| `load(uri)` | the entry's text and every `disk` answer the last load asked | the module graph: names, paths, imports, runtime packages, the loader's diagnostics | a `disk` answer or the text changed |
+| `rows(program)` | each function's summary (below) | every function's row and every handler's | a summary changed |
+| `signatures(program)` | the program's declarations | the collected tables, and each module's signature text | every revision (21 ms on the command) |
+| `module_check(m)` | the module's bytes, its name and imports, the signature texts it may read, the rows it may read, what earlier modules left (decision (3)) | its diagnostics and its facts for `finish` and the effect pass, in its own offsets and free of type ids | any part of the key changed |
+| `module_effects(m)` | the module's bytes, the rows it may read, its own checked rows | its effect diagnostics, in its own offsets | likewise |
+| `diagnostics(uri)` | the above | the `publishDiagnostics` | always assembled: `finish` and the sort over the modules' facts, offsets made program-wide |
+
+`hover`, `definition`, `completion` and `documentSymbol` read `parse` of the
+buffer.
+
+**Revisions and red-green.** A revision counter in the `Engine` moves at
+every `didOpen`, `didChange` and `didSave`. Each memo keeps its value, the
+revision its value last changed in, and the revision it was last verified
+in. Asked for at revision r, a memo verified at r is answered; otherwise its
+inputs are verified first, and if none changed after it was verified it is
+green and only re-stamped; if one did it is recomputed, and if the new value
+equals the old one its changed-at stays where it was -- early cutoff -- so
+what reads it stays green. A function's *signature* is what other modules
+may read of it: its declaration's header (name, generics and bounds,
+parameters and their modes, return and error types, declared row), its
+inferred row, and its generic parameters that its body sends to a map key or
+a parallel operation; a type's, effect's, interface's, alias's, constant's,
+extern's and impl's whole declaration. A signature is kept as canonical text
+-- rendered from the AST, so offsets and formatting do not show in it -- and
+compared whole, never hashed, so no collision can make a changed signature
+look the same. An edit inside a body that leaves the function's inferred row
+alone changes no signature: every other module is green, and only the
+edited module is checked again.
+
+**What a module's check may read**, the key's middle part: the signature
+texts of every module's types, variants, aliases, effects, interfaces and
+impls (one namespace, read by name from anywhere), and of the functions,
+constants, externs and cells of the modules it imports -- a coarser set than
+the names it actually looks up, and a sound one if that is all a module's
+check reads. That "if" is what the gates check (below): with
+`GRASM_LSP_VERIFY=1` the engine recomputes every memo it was about to reuse
+and stops the server with "lsp error: stale query: ..." if the two differ.
+Recording the exact names a check looks up (about 90 read sites of the
+declaration tables in `sema`, `semcall`, `semmeth`, `sempat`) would give a
+finer key and more reuse when a signature does change; it is left for when
+the coarse key is measured to cost.
+
+**What has to change in `compiler/front`** for a module's check to be
+reused:
+
+- `check_program` split, with its order kept: collection as it is, over
+  every module, each revision; then each module's bodies checked from the
+  state collection leaves (E2: the same as in order for all 14,546), its output
+  made relocatable before it is kept -- spans less the module's base, no node
+  id, every type shown as text or reduced to what `finish` asks of it (whether
+  it is still undetermined, a generic parameter of which function, a valid
+  key, safe in parallel); `finish` and the sort rewritten over those facts.
+  The diagnostics-only path records no TIR facts, so starting a module from
+  the collected state copies small tables only. `check_program` stays as it is
+  for `check`, `tir`, `run` and `build`.
+- `effrows` split into a per-function summary -- the effects it names
+  directly, and each call with the handlers active around it -- computed per
+  module and memoised, and the fixpoint run over the summaries; `effcheck`
+  run per module over the rows. The rows must be the same as today's on
+  every corpus program, which a gate holds.
+- The loader records each file-system question it asks and keeps the
+  answers, so `load` can be verified by asking them again; manifests parsed
+  through `manifest(bytes)`.
+
+**Memory, and its bound.** Kept: the last text, AST and check of each module
+of each live program, each a value shared, not copied, between programs
+(Grasm's values are shared until written). Peak today, one program: 243 MB
+(stage 1) and 272 MB (stage 2) on `main.gr`. Bound: at most four programs
+kept (least recently asked first out; an evicted program is answered from
+scratch when next asked, which changes no answer), and after each revision
+every `parse`, `manifest` and `module_check` that no kept program and no
+open buffer names is dropped. The bound is a count of programs, not of
+bytes, so the gate measures the peak with `/usr/bin/time -l` on a session
+that opens the command's own twelve files in turn and asserts it under a
+budget set from the first measured run.
+
+**A cycle.** The pipeline is a fixed order (`buffer` and `disk`, then
+`parse`, `load`, `rows`, `signatures`, `module_check`, `module_effects`,
+`diagnostics`), and a module's check reads signatures, never another
+module's check, so the queries cannot form a cycle even when modules import
+each other. The engine still marks a query as running, and a query asked
+while it runs stops the server with "lsp error: query cycle: a -> b -> a":
+a bug, never a diagnostic, since Rust has none.
+
+**Determinism.** No memo's value may depend on the revision it was computed
+in, on which programs share it, or on what was evicted; the program-wide
+offsets, the sort and `finish` are recomputed at every answer from the
+modules' relocatable facts in module order, so an answer is assembled the
+same way whether its parts were reused or not.
+
+#### What it is expected to save
+
+Estimated from the phase table, not measured, for an edit inside one
+function's body that changes no signature: what stays is resolving the
+modules (verified by asking the file system again), parsing the entry,
+`prog.build`, collection, the entry's bodies, the fixpoint over the
+summaries, the entry's effect pass, `finish` and the sort -- on stage 1 about
+0.32 s of `main.gr`'s 15.8 s, 0.10 s of `lsp.gr`'s 0.83 s, 0.13 s of
+`sema.gr`'s 0.65 s, 0.08 s of `packettest2`'s 0.14 s (most of it resolving
+packages, which `manifest` memoises), and about 30 ms of `yaml`'s 40 ms (a
+single file has nothing to reuse but its parse for `hover`), the fixpoint
+and the effect pass over summaries not counted. A `hover` on `sema.gr` (60
+ms on stage 1, nearly all parsing) becomes a lookup in the parsed buffer. A
+`didOpen` costs what it costs today. An edit that changes a signature
+re-checks every module that may read it. These figures are the ceiling the
+design aims at; the built engine is measured against today's server,
+interleaved (below).
+
+#### How it is held
+
+- **`clidiff`'s `lsp` section, unchanged**: a session per tracked file and
+  the fixed sessions (2,036 at part five's last run), with stage 1 and stage
+  2, the same bytes as the Rust server's.
+- **A new `lspedit` section of `clidiff`**: a bounded sample of files --
+  every 25th tracked `.gr` file (about 83), plus the command's `main.gr`,
+  `lsp.gr` and `front`'s `sema.gr` -- each with a session of 12 edits that
+  `scripts/lib/lspedits.py` (new) chooses from the file's path as seed:
+  a statement added to and removed from a body, a type error put into a body
+  and taken out, a function's return type changed and changed back, a
+  function renamed, a parameter added, a field added to a type, a variant
+  added, the last `}` dropped and put back, a comment, and the original text
+  -- each followed by `hover` and `definition` at three places. For six of
+  the multi-module files the session runs on a copy of the file's package
+  tree in the gate's scratch directory, and three of its steps change an
+  imported module *on disk* between requests (a signature, a body, and back),
+  which only an engine that asks the file system again sees. Every answer
+  after every step is compared three ways: with the Rust server's in the same
+  session, with a fresh Grasm server's (a new process that opens the step's
+  text with the step's disk), and between the two Grasm servers. The engine
+  runs with `GRASM_LSP_VERIFY=1` and `GRASM_LSP_STATS=<file>` (the reuses
+  and recomputations of each query, written at `exit`; neither variable
+  changes an answer, and the Rust server ignores both), and the section
+  asserts derived counts: sessions and steps compared, steps with a
+  diagnostic, modules reused on body-only steps (so a pass with nothing
+  reused fails, not only a pass with something stale), and a floor on each.
+  Cost, estimated from the times above: the fresh server and the Rust server
+  check once per step, the engine about once per session, so on stage 2
+  about 12 times each file's check -- `main.gr` 6 min, `lsp.gr` and
+  `sema.gr` under 1 min together, the 83 sampled files a few minutes --
+  about 12 to 15 minutes; linear in the sample and the steps, nothing
+  squared.
+- **A new gate, `querytest`**, in `allgates.sh`: for every tracked `.gr`
+  file as an entry (which takes in the 651 corpus programs), the engine
+  from scratch gives the same diagnostics -- every module's, not only the
+  entry's -- as `check_program`, and `effrows`' rows from summaries are
+  today's rows. Held on `front` built by stage 0 and by stage 1. This is what
+  holds the split checker to the one `check` runs, on every file, not only on
+  the sampled sessions. Cost: two checks per file -- E1's run did that on the
+  sampled corpus in 5 minutes on stage 1, so about 13 minutes on every file
+  with the 16 heavy ones left out there, and about twice that with `front`
+  built by stage 1, at the ratios above.
+- **The per-edit cost**, measured as part five's timing was: the six files
+  above, the engine's server and the base's (`4f9f68bd`) interleaved, twelve
+  rounds, ratios of medians per edit kind and for `didOpen`; the Rust server
+  beside as a reference only. Reported, not a gate: under load from other
+  apps a time cannot be a floor; what the gate can hold without noise is the
+  count of reuses.
+- **`clicontrols` gains five**, each planted in a copy of the sources and run
+  on the sections that can show it:
+  - `query-dep`: a module's check keyed without the signatures of the
+    modules it imports -- a stale answer after a step that changes an
+    imported signature on disk (`lspedit`: the fresh server's answer differs;
+    with the verify switch, "stale query").
+  - `query-cutoff`: a function's signature text without its return type --
+    early cutoff after a step that changes only a return type, so a caller
+    keeps a diagnostic that is no longer true (`lspedit`).
+  - `query-key`: `parse` keyed by the path instead of the bytes -- a step's
+    answer computed from the previous text (`lspedit`).
+  - `query-bound`: eviction off -- the session over the command's twelve
+    files holds every program, and the count of kept programs in the stats
+    passes four (`lspedit`'s memory check).
+  - `query-reuse`: the engine recomputes everything (every memo red) -- the
+    answers stay right, and the floor on modules reused fails (`lspedit`).
+  The first four are the brief's; the fifth holds the gate against passing
+  with no engine at all.
+- **Before the part is reported**: `fixpoint`, `s3subset`, `objtest`,
+  `tirinterp` (`front` changes), `diagdiff` and `tirdiff` (the checker is
+  split, and `check_program` must not move), the whole `clidiff` with stage
+  2 (the command changes), `clicontrols`, `fmttest`, `gfmttest`, `linttest`,
+  `gatecheck`, litter.
+
+#### The decisions
+
+**(1) Module granularity first.** Proposed. The unit a memo keeps is a
+module's bodies, checked against the program's signatures; within the
+edited module every body is checked again. The measurements say why that is
+enough to start: in an editor only the open buffer changes, it is always
+the entry, and the entry's own bodies are 1.2 to 35 ms of a stage-1 answer
+on the multi-module programs. Body granularity -- each function's check its
+own memo -- would cut `yaml`'s 10 ms of bodies and `sema.gr`'s 35 ms, at the
+cost of checking a body against a frozen module state as well as a frozen
+program, and is left for a later part if measured to matter. The
+alternative weighed and not proposed: keep `check_program` whole and resume
+from a snapshot of `Ck` and `Tys` taken after every module but the entry,
+with the layout E1 tried (the entry's nodes last, the other modules past a
+fixed offset, the entry's bodies last). It needs no change to how a body is
+checked, but a snapshot is good only while every other module and every
+signature in the program is the same -- an edit to the entry's types, or a
+file changed on disk, throws all of it away -- and the collected state
+carries the entry's spans, so even an edit inside a body moves keys the
+snapshot holds. It is the smaller change and the weaker engine.
+
+**(2) Where the engine lives: `compiler/front`, used by `lsp` alone at
+first.** Proposed, and the coordinator's to choose among:
+(a) *`lsp` alone* -- `compiler/front/src/query.gr` and the split checker,
+called only by `compiler/grasm/src/lsp.gr`; `check`, `tir`, `run` and
+`build` keep `check_program`. Two paths to the same diagnostics, held
+together by `querytest` on every file. Smallest risk to everything part
+five and before hold.
+(b) *`check` too, from scratch* -- one revision per command, so the split
+checker is what `diagdiff` and `clidiff`'s `check` sections hold to Rust on
+every run, and there is one path for diagnostics but `build`'s. About the
+same time per `check` (collection once, each module from the collected
+state); a `check` difference from Rust would show in sections that today
+hold. A fair next step once (a) holds.
+(c) *`build` too* -- needs the TIR facts relocatable as well (`f_types`,
+`n_q`, the calls' and methods' tables: every span-keyed table the emitter
+reads), and a cache across processes on disk, which is the Rust command's
+`.grasm-cache` job; not this part.
+The proposal is (a) now and (b) as the coordinator decides after it.
+
+**(3) What crosses from one module's bodies to the next is carried, not
+dropped.** Proposed. E2 found nothing crossing on the corpus, but the `let`
+closure table of the defect above crosses modules in both checkers, and a
+program can be written where it decides a diagnostic; until it is fixed in
+Rust the engine reproduces it: each module's result keeps the table as its
+bodies left it, and the next module's key holds the table it starts from, so a
+module is reused only when what it inherits is the same. If the defect is
+fixed (the table emptied at each function's start), the input goes away.
+
+**(4) The disk: asked again at every revision.** Proposed. Each `disk`
+question the last `load` asked is asked once more (a read compared byte for
+byte, an existence test, a real name, a manifest's bytes); the Rust server
+reads everything at every request, so that is the behaviour to keep, and
+reading 119 modules cost 49 ms of `main.gr`'s answer. Watching files
+(`didChangeWatchedFiles`) is not something the Rust server asks for, and a
+modification time can miss a change made within its resolution.
+
+**(5) Signatures as canonical text, compared whole.** Proposed (above). A
+hash would be smaller and admit a collision; the texts of a program's
+signatures are a fraction of its source.
+
+**(6) The coarse dependency set, and the verify switch as its net.**
+Proposed (above). The switch costs a full recomputation per reuse and runs
+only in the gate.
+
+**(7) The bound: four programs, and every unreferenced memo dropped each
+revision.** Proposed; the count of programs and the memory budget are the
+coordinator's, the budget set from the first measured run.
+
+**(8) The switches `GRASM_LSP_VERIFY` and `GRASM_LSP_STATS`.** Proposed. The
+Rust server reads no environment variable; these two change nothing the
+client sees unless the engine is wrong (verify stops the server, which the
+gate counts as a difference). The alternative, a stats request in the
+protocol, would be an answer the Rust server does not give.
+
+**(9) The four slow modules are recorded, not fixed, in this part.**
+Proposed. `tirinterp.eval`, `rawmem`, `testing` and `builtins` cost 11.6 of
+the command's 15.8 s per check on stage 1 and the same shape on Rust; the
+engine keeps them out of an edit but not out of a `didOpen` or a `check`.
+Finding why is a checker task with its own parity to hold (`diagdiff`,
+`tirdiff`, `fixpoint`), and is the coordinator's to place.
+
+#### Where the part splits
+
+The work, in the order it would be built and held:
+
+1. `parse` and `manifest` memoised, the `disk` questions recorded and asked
+   again, `buffer` and revisions, the `Engine` in `Server`, and `hover`,
+   `definition`, `completion` and `documentSymbol` read the memoised parse.
+   No checker change; `clidiff`'s `lsp` section holds it. Saves the other
+   modules' parsing (5 to 27% of a multi-module answer) and most of a hover.
+2. The checker split (`module_check`, relocatable facts, `finish` over
+   them) and `querytest`, with `check_program` untouched -- the step with the
+   risk, held on every file before the server uses it.
+3. `effrows` from summaries and `effcheck` per module, held by `querytest`'s
+   rows.
+4. The server on the engine with red-green, the verify and stats switches,
+   `lspedit`, the five controls, the timing.
+
+If the part is too big, it ends after step 2 with the server on the split
+checker and the effect inferences still whole -- on `main.gr` that would
+leave about 2.4 s of the 15.8 s (the two inferences) per edit, estimated --
+and steps 3 and 4's effect half become part eleven. The first natural stop
+for a decision is after step 2, when `querytest` says whether checking a
+module alone is the same as checking it in order on every file.
+
+**What is left for S8 after this part, if it ends there**: body
+granularity, if measured to matter; the four slow modules (decision (9));
+`check` on the engine (decision (2b)); the debugger's cost per statement;
+`grasm-j`; the scheduler's cost per switch; the in-task recursion bound of
+10,999; a recursion below 10,000 on an engine without JS promise
+integration, compiled and in the playground; the margin of the tiers
+measured on V8 alone; the site's switch, the owner's.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
