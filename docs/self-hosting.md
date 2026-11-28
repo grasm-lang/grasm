@@ -10233,6 +10233,21 @@ owner may reverse them.
   its `lsp` and `lspedit` sections with stage 1, `clicontrols`, `fmttest`,
   `gfmttest`, `linttest`, `gatecheck`, litter.
 
+#### The coordinator's decisions on the final run
+
+Taken by the coordinator on 2026-11-27; the owner may reverse them.
+
+- The branch is rebased onto master's `f5eefc42`, not onto the 1.1.1 release;
+  the 1.1.1 version bump being prepared in the main checkout is the
+  coordinator's (Linux release preparation) and is merged after this part,
+  by the coordinator, the language server's version line resolved then.
+- The final run's oracle is the main checkout's `target/release/grasm` as it
+  is (1.1.0); nothing in the main checkout is rebuilt, and its uncommitted
+  files are not read.
+- The final run waits for 6 GB free, checked every 30 minutes, and runs under
+  the disk guard: paused below 6 GB, stopped and the scratch cleaned below 4
+  GB.
+
 **What is left for S8 after this part, if it ends there**: body
 granularity, if measured to matter; the four slow modules of the command's
 check -- `tirinterp.eval`, `tirinterp.rawmem`, `testing`,
