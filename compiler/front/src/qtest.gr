@@ -4,7 +4,8 @@
 // it is, checked from scratch; the file with a statement holding a type error
 // added to its first function, every other module's check reused; the file
 // as it is again. Each list of diagnostics -- every module's, not only the
-// entry's -- must be `check_program`'s for the same text. One line:
+// entry's -- must be `check_program`'s for the same text, and every reused
+// module's facts what checking it again gives. One line:
 //
 //     same: N diagnostics, M edited, reused R of K
 //     skip: <why>
@@ -24,6 +25,10 @@ pub fn cmd_querytest(path: str) {
     }
     let uri = "file://" + path
     var q = query.new_engine()
+    // Every reused module's check is made again and compared, fact by fact
+    // (the verify switch): a reuse that changes no diagnostic here is still
+    // a stale one.
+    q.verify = true
     let l1 = query.load(q, uri, path, text)
     if l1.fatal != "" {
         print("skip: the load fails")

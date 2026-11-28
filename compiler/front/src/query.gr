@@ -440,6 +440,24 @@ fn moved_all(xs: [i64], from: [i64], to: [i64]) -> [i64] {
     out
 }
 
+/// Span keys (`prog.key`: the start times 2^32, plus the end) moved, both
+/// ends by where the start's module now starts.
+fn moved_keys(xs: [i64], from: [i64], to: [i64]) -> [i64] {
+    var out: [i64] = []
+    for x in xs {
+        let s = x / 4294967296
+        let e = x % 4294967296
+        let mi = owner(from, s)
+        if mi < 0 or mi >= to.len() {
+            out.push(x)
+        } else {
+            let d = to[mi] - from[mi]
+            out.push(prog.key(s + d, e + d))
+        }
+    }
+    out
+}
+
 fn moved_table(m: Map[str, i64], from: [i64], to: [i64]) -> Map[str, i64] {
     var out: Map[str, i64] = map()
     for k in m.keys() {
@@ -495,8 +513,8 @@ fn relocated(f0: Facts, from: [i64], to: [i64]) -> Facts {
     f.pn_s = moved_all(f0.pn_s, from, to)
     f.pn_e = moved_all(f0.pn_e, from, to)
     f.rt = moved_all(f0.rt, from, to)
-    f.vr_k = moved_all(f0.vr_k, from, to)
-    f.cr_k = moved_all(f0.cr_k, from, to)
+    f.vr_k = moved_keys(f0.vr_k, from, to)
+    f.cr_k = moved_keys(f0.cr_k, from, to)
     f.lc_out = moved_table(f0.lc_out, from, to)
     var reads: [str] = []
     for n in f0.lc_reads {
