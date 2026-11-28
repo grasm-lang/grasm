@@ -10233,6 +10233,240 @@ owner may reverse them.
   its `lsp` and `lspedit` sections with stage 1, `clicontrols`, `fmttest`,
   `gfmttest`, `linttest`, `gatecheck`, litter.
 
+#### Steps three and four, as built
+
+(2026-11-26, this branch, the main checkout's compiler; one-minute loads of
+1.7 to 4.8 from other apps, so no time here is to be quoted but the
+interleaved ratios; who decided what is said where it was decided.)
+
+- **Step three** (`da75006f`): the effect rows from summaries.
+  `effrows.gr` gains a symbolic walk (`sym`): the walk the fixpoint makes,
+  with each callee's row and each handler's written into the result as a term
+  -- the callee's qualified name, or the effect and the package, each with
+  the effects a `with` has made active at that place -- instead of looked
+  up. `summarize` makes a module's summaries: each function's body, each
+  handler literal's, each closure literal's; `solve_summaries` runs
+  `solve_rows`' fixpoint and `compute_handler_rows` over them, in the order
+  `build_with` walks the bodies, and `closure_rows_of` the closures' rows.
+  Nothing in a summary is a type id or depends on the order a table was
+  filled: the terms are names and the effects active, the second pass's
+  rows of function values and calls through fields are the checker's rows as
+  names, already, and the closures are keyed by their starts, moved with
+  their module. A summary is a function of the module's AST, of which
+  functions, externs and effects the program declares, of its imports and
+  the dependency packages, and, in the second pass, of the rows its own
+  check found. `sema.collect_with` is `collect_program` given the rows.
+  `effcheck.check` is cut into its six parts -- constants, actors' methods,
+  declared rows, `main`, tests and benches, the bodies' parallel operations,
+  function arguments and declared bindings -- per module (`module_effects`,
+  each diagnostic tagged with its part) and assembled part by part
+  (`assemble`), as the pass reports them: every module's first part, then
+  every module's second, and so on. The engine keeps, beside each module's
+  check, its first-pass summary (reused where the module's text and place
+  and the program's declarations are what they were), its second-pass
+  summary (where its check was reused), and its part of the pass (where its
+  check was reused and every function's and handler's second-pass row is
+  what it was), each with its offsets moved; the verify switch makes each
+  again and stops the server on any difference in a summary or a part.
+  `querytest` holds the first pass from summaries to `effrows.build` on
+  every program, and its edits are now three, in an order that makes each
+  what its name says relative to the one before: a type error in a body (no
+  row changed), a closure bound instead (a closure's row alone), a call that
+  performs `net` instead (a function's row, and its callers'); it counts the
+  programs where each kind happened and asserts it.
+- **Step four** (`5d5a9e8d`, `3639cc54`): `scripts/lib/lspedits.py` drives a session
+  step by step against the Rust server and the Grasm one -- the engine with
+  the verify switch and the stats on -- and after every step compares the
+  `publishDiagnostics` and a hover's and a definition's answers byte for
+  byte, and each with what a fresh Grasm server (a new process, no switch
+  set) answers on opening the step's text. The steps: eight of eleven kinds
+  of edit chosen from the file's path as seed -- a statement in a body, a type
+  error, a closure bound, a call that performs `net`, an `-> i64` made
+  `-> str`, a function renamed, a parameter added, a field added, a function
+  appended, the last `}` dropped, a comment before everything -- with the
+  original text between some and last. `scripts/fixtures/lspedit/chain` is a
+  package of three modules -- the entry imports `b`, whose check reads `a`'s
+  signature -- run from a copy, and its other modules are also changed on
+  disk between two requests: a body, a `print` added (a row), an `-> i64`
+  made `-> str` (a signature), and back, each followed by a `didSave`. The
+  `lspedit` section of `clidiff` runs a session on every 25th tracked `.gr`
+  file, the command's `main.gr` and `lsp.gr`, front's `sema.gr` and each
+  fixture's entry; a fixture session that reused no module fails ("the
+  engine reused nothing"); a server opening eight files in turn must keep
+  four programs; the `main.gr` edit session's peak resident size must stay
+  under 544 MB; and, on a whole section, floors. `clicontrols` gains six
+  controls -- `query-dep` (a module's check reused whatever the program's
+  signatures are), `query-cutoff` (a function's signature without its
+  parameters and return type), `query-key` (a parse memoised by its text's
+  first 40 bytes), `query-bound` (every program kept), `query-reuse` (no
+  check ever reused), `query-switch` (the verify switch drops a diagnostic)
+  -- and, before them, the clean command must pass their sessions.
+- **The per-edit cost of a body-only edit**, measured as for step two
+  (`t2`): three rounds, four servers interleaved and rotated, every response
+  stream the same bytes; today's server the base's (`4f9f68bd`), the
+  engine's `da75006f`'s -- the command's sources do not change after it, so
+  this is the final tree's server. Medians of the 18 edits, and the median of
+  the three rounds' ratios:
+
+  | file | stage 1: today | engine | ratio | stage 2: today | engine | ratio |
+  |---|---:|---:|---:|---:|---:|---:|
+  | `compiler/grasm/src/main.gr` | 16.83 s | 0.339 s | 0.020 | 25.10 s | 0.600 s | 0.024 |
+  | `compiler/grasm/src/lsp.gr` | 0.962 s | 0.113 s | 0.117 | 1.928 s | 0.191 s | 0.100 |
+  | `compiler/front/src/sema.gr` | 0.745 s | 0.181 s | 0.242 | 1.482 s | 0.334 s | 0.224 |
+
+  A `didOpen` is faster too, the effect rows no longer walking every body on
+  every round of the fixpoint: `main.gr` 13.9 s against 16.6 s (stage 1),
+  20.2 s against 25.0 s (stage 2). Peak memory of the `main.gr` session by
+  `/usr/bin/time -l` (maximum resident set; peak footprint): stage 1 236 MB
+  (250 MB), stage 2 257 MB (260 MB) -- under the 544 MB budget. A recorded
+  measurement, not a gate: the gate holds counts (decision of 2026-11-26).
+- **Found by the first whole `lspedit` section** (`5d5a9e8d`): a rename in
+  `packages/regression` leaves an unknown name with three candidates, and
+  the Rust server's "did you mean" listed them in another order than the
+  Grasm one's -- the S4 entry of docs/known-issues.md, the Rust checker's
+  import table iterated in hash order, which no corpus program had reached.
+  Between the two servers such a list is now compared as a set and counted,
+  held to at most five (`3639cc54`, the agent's); a fresh Grasm server's
+  answer is still compared byte for byte.
+- **The gates of step three**, on `da75006f` (the commit before the rebases;
+  the code the gates read is the same after them):
+  `querytest` with `front` built by stage 0 "querytest: 2975 programs   the
+  same: 2685   skipped (the loader or the parser reports): 290
+  diagnostics compared: 437, 4407 after the last edit   modules reused
+  after the body edit: 6001 of 8700", "querytest effects: programs where an
+  edit changed a function's row: 2603, a closure's row alone: 2626   effect
+  parts reused: 13044 of 43500   summaries reused: 37188 of 87000", and the
+  same two lines with `front` built by the stage-1 command; `clidiff` `lsp`
+  with stage 1 "lsp: 2096 sessions   the same: 2096, 17 of them fixed";
+  `diagdiff` "refused with the same output: 1438 (conformance: 66)
+  accepted by both: 2911   differ: 0   Rust panics: 0", "diagnostics
+  compared: 114792"; `s3subset` "identical: 648   mismatched: 0   timed
+  out: 0   no TIR: 0"; `objtest` "objects: 648   reproducible: 648 ... with
+  problems: 0"; `fixpoint` "compared: 54 ... identical: 54   differ: 0",
+  "stage 2's TIR the same as grasm tir's: 6 of 6", "the command's build the
+  stage pipeline's (its rt.o and the 4 programs): 5 of 5"; `tirinterp`
+  "identical: 651   mismatched: 0   timed out: 0   skipped: 0", "round trip:
+  1671 identical, 0 not", "panics: 25 identical, 0 not" (run again whole
+  after the disk guard stopped the first run in the middle: other apps' swap
+  took the disk to 3.0 GB; the agent stopped it and cleaned the scratch, and
+  the coordinator had it resumed); `tirdiff` "files: 2079   TIR identical:
+  2011   both refuse: 68   disagree: 0   holes: 0", "modules compared: 8017
+  ... unstable: 0".
+- **The controls of step four, tried before the final run** (the worktree
+  at `5d5a9e8d`'s content, `CONTROLS=query-*`): the clean command passes
+  their sessions ("lspedit: 1 sessions   the same: 1   steps compared: 24,
+  3 with a diagnostic   modules reused: 21"; "lspedit: 8 sessions   the
+  same: 8   steps compared: 99, 35 with a diagnostic   modules reused: 3"),
+  and "controls: 6   caught: 6   missed: 0": `query-dep`, `query-cutoff` and
+  `query-key` each stop the server with "lsp error: stale query: the check
+  of module `b` reused ...", `query-bound` keeps "programs kept 8" after
+  eight files, `query-reuse` reuses nothing on the fixture, `query-switch`'s
+  answer is not the Rust one's after the append step. Every planted text of
+  `clicontrols` was grepped against the tree before the final run: 43
+  texts, each once.
+- **The final run**, on `b1904d04` (the branch on master's `f5eefc42`; the
+  oracle the main checkout's `grasm` 1.1.0, nothing there rebuilt), every
+  step exiting 0:
+  `querytest` with `front` built by stage 0 "querytest: 2978 programs   the
+  same: 2688   skipped (the loader or the parser reports): 290
+  diagnostics compared: 437, 4410 after the last edit   modules reused
+  after the body edit: 6004 of 8706", "querytest effects: programs where an
+  edit changed a function's row: 2606, a closure's row alone: 2629   effect
+  parts reused: 13050 of 43530   summaries reused: 37206 of 87060", and the
+  same two lines with `front` built by the stage-1 command; `clidiff`
+  `lsp,lspedit` with stage 1 "lsp: 2099 sessions   the same: 2099, 17 of
+  them fixed", "lspedit: 88 sessions   the same: 88   steps compared: 1108,
+  417 with a diagnostic   modules reused: 1435   alike but for a
+  hash-ordered "did you mean": 1", "lspedit bound: opened 8, programs kept
+  4, parses kept 19, exit 0", "lspedit memory: the main.gr edit session's
+  peak 232603648 bytes, the budget 570425344"; `s3subset` "identical: 648
+  mismatched: 0   timed out: 0   no TIR: 0"; `objtest` "objects: 648
+  reproducible: 648   literal loads on their lines: 137940 (of literals
+  loaded more than once, as inlined copies are: 31366)   with problems: 0";
+  `fixpoint` "programs: 6 and the grasm command   artifacts per stage: 16
+  and 2   compared: 54 (stage 2 twice, stage 3 twice, stage 3 against
+  stage 2)   identical: 54   differ: 0", "stage 2's TIR the same as grasm
+  tir's: 6 of 6", "the command's build the stage pipeline's (its rt.o and
+  the 4 programs): 5 of 5"; `tirinterp` "identical: 651   mismatched: 0
+  timed out: 0   skipped: 0", "round trip: 1671 identical, 0 not",
+  "panics: 25 identical, 0 not"; `tirdiff` "files: 2082   TIR identical:
+  2014   both refuse: 68   disagree: 0   holes: 0", "modules compared: 8023
+  bytes compared: 638360793   emitted twice: 201   unstable: 0";
+  `diagdiff` "refused with the same output: 1438 (conformance: 66)
+  accepted by both: 2914   differ: 0   Rust panics: 0", "diagnostics
+  compared: 114792   help lines: 36163   unrendered errors: 81   ceiling
+  breaches: 30   package cases the same: 67   long chains the same: 674
+  (TIR: 2 of 2)"; `clicontrols` "controls: 42   caught: 42   missed: 0",
+  the clean command passing the query controls' sessions as in the trial
+  (chain: 24 steps, 21 modules reused; eight: 99 steps, 3 reused) and the
+  six query controls caught as there (`query-reuse`: "0 modules reused, 69
+  checked"); `fmttest` "formatted: 2076   unformatted: 0   does not parse:
+  5   exempt: 1"; `gfmttest` "checked: 1539   disagreeing: 0"; `linttest`
+  "linted: 2077   findings: 1174   does not parse: 5   broke: 0";
+  `gatecheck` "gate helpers checked: 613   undefined: 0   corpus copied: 0
+  grep -q under pipefail: 0   gates not executable: 0".
+  The whole `clidiff` with stage 2 ran in two parts, no DIFF in either: the
+  disk guard stopped it at 3,398 MB free on 11-27 21:35, other apps' swap
+  having reached 22 GB, after the sections through `api` had passed; the
+  coordinator then ran the remaining sections alone (`ONLY=bundle,source,
+  build,target,registry,deps,add,publish,journal,dap,lsp,lspedit`), which
+  exited 0 in 487 minutes. Part one: "lines: 280   the same: 275   not
+  here, as §6.17 says: 0   the runtime built: 1   a target refused: 4",
+  "corpus: 1737 programs, 8685 commands (tokens, ast, check, tir, links)
+  the same: 8685, 138 of them refusals", "toml: 1477 files   the same:
+  1477, 19 of them refused by both", "run: 651 programs with a main   the
+  same: 651   timed out: 0", "fmt: 2082 files, each and four rewrites,
+  20820 commands   the same: 20820   rewritten alike: 7923   refused
+  alike: 398", "lint: 2082 files, 5620 commands (1456 with --only)   the
+  same: 5620   findings: 1174", "test: 1737 programs, 1961 commands (6
+  with a property test, 3 with a contract, 209 with --coverage)   the
+  same: 1960, 12 of them with a failing test   both timed out,
+  --contracts: 1", "test, main as a test: 651 programs   the same: 651, 15
+  of them failing", "schedules: 20 programs, 121 commands   the same: 121,
+  24 of them with a failing test, 16 with a test held under every schedule
+  tried   a failing schedule's seed replayed alike: 1", "stack: 13
+  programs, 26 commands   the same: 22   past the Rust interpreter's
+  stack, within the count: 2   past a task's spare stacks: 2", "bench:
+  1737 programs, 1743 commands (3 with a benchmark, each filtered twice)
+  the same: 1743   timing lines in the format: 6", "doc: 1737 programs,
+  3168 commands (1426 written with -o, 66543 items)   the same: 3168, 71
+  of them refusals", "api: 1737 programs, 10793 commands (1132 with a
+  surface)   the same: 10793, 66 of them refusals   against its own
+  surface, a patch: 1132   against a rewritten baseline: 4528   an item
+  added: 1132, removed: 1132, changed: 1132". Part two: "bundle: 651
+  programs with a main   the same output: 651, 0 of them refusals   the
+  command and Rust's payload: 651   run alike, plain and with arguments:
+  651 (0 run(s) differing only in the IoFailed wording)   built twice the
+  same: 651", "source: 1737 programs   the same output and file: 1737,
+  1086 of them refusals   run from the file alike: 66   written beside the
+  source alike: 2 of 2", "build: 648 programs with a main (3 link a system
+  library)   the same output: 648, 0 of them refusals   run alike: 648
+  built twice the same: 648", "target: 65 programs, each for
+  x86_64-apple-darwin, x86_64-unknown-linux-gnu and
+  aarch64-unknown-linux-gnu   the same output, the triple's object made
+  twice the same: 195 of 195", "registry: 129 commands (93 deps, 23 add,
+  13 publish; 14 lockfile edits between them)   the same, files and all:
+  129, 75 of them refusals", "deps: 1451 packages, 4353 commands   the
+  same, lockfiles and all: 4353, 1449 of them refusals   lockfiles
+  written: 1451", "add: 1451 packages   the same, manifests and all: 1451,
+  0 of them refusals", "publish: 1451 packages   the same, registries and
+  all: 1451, 636 of them published", "journal: 652 programs recorded   the
+  same: 652, 185 of them with a journal (1 differing only in a failed
+  lookup's IoFailed text, 1 only in socket handles after a net_close)
+  replays alike: 370   printed alike: 370   mangled journals alike: 330
+  native recordings replayed alike: 45 of 45", "dap: 1049 sessions
+  compared   the same: 1008, 96 of them fixed   the Rust adapter running it
+  otherwise than grasm run: 28   differing in the variables pane alone: 0
+  the same under one recording: 13   reading stdin, left out: 3   past 60s
+  for Rust: 4   the Rust adapter's own stack: 1   long, not stepped again:
+  14" (the Rust adapter's "Abort trap: 6" in the log, and these counts,
+  are in parts eight and nine's final logs too), "lsp: 2099 sessions   the
+  same: 2099, 17 of them fixed", "lspedit: 88 sessions   the same: 88
+  steps compared: 1108, 417 with a diagnostic   modules reused: 1435
+  alike but for a hash-ordered "did you mean": 0", "lspedit bound: opened
+  8, programs kept 4, parses kept 19, exit 0", "lspedit memory: the
+  main.gr edit session's peak 243040256 bytes, the budget 570425344".
+
 #### The coordinator's decisions on the final run
 
 Taken by the coordinator on 2026-11-27; the owner may reverse them.
