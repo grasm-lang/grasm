@@ -93,9 +93,11 @@ if [ $((same + skipped)) -ne "$runs" ]; then
     exit 1
 fi
 if [ -z "${FILES:-}" ]; then
-    # Floors, a margin below the first whole run (2026-11-26).
-    if [ "$same" -lt 2000 ] || [ "$diags" -lt 1000 ] || [ "$reused" -lt 5000 ]; then
-        echo "too little compared: $same programs the same, $diags diagnostics, $reused modules reused"
+    # Floors, a margin below the first whole run (2026-11-26, 919ac402: 2,975
+    # programs, 2,685 the same, 437 diagnostics from scratch and 3,064 after
+    # the edit, 6,001 modules reused of 8,700).
+    if [ "$same" -lt 2600 ] || [ "$diags" -lt 400 ] || [ "$edited" -lt 2900 ] || [ "$reused" -lt 5700 ]; then
+        echo "too little compared: $same programs the same, $diags diagnostics and $edited after the edit, $reused modules reused"
         exit 1
     fi
 fi
