@@ -10986,6 +10986,86 @@ it.
   and `tbdinline` for decision 4 (a). That makes 21 controls, one more than
   decision 3 counted, since 4 (a) asks for a control of its own.
 
+#### The final run
+
+These gates ran on this Mac, in this part's worktree with its `target/` in
+scratch, through `scripts/allgates.sh` with `LOGS=` under a disk guard. The
+code under test is `0a563f7e`. `911922eb` changes only how `linkdiff`
+prints its line, and `linkdiff`, `linkcontrols` and litter were run again on
+it. The `linkcontrols` count is 21, not the 20 that decision 3 counted.
+The 21st control is `tbdinline`, for decision 4 (a): a re-exported library
+read from the inlined document, never from the SDK's own stub.
+
+- `linkdiff`, on `911922eb`: "sampled: 168   byte-identical to the shipped
+  build without its UUID: 168   the shipped build with ld's UUID: 168
+  compiler/link's with its own: 168   distinct UUIDs: 168 of 168   tools and
+  sections agree: 168   C fixtures agree: 3 of 3   whole runtime (401
+  members) agrees: 1   against the arm64e-only SDK, compiler/link (e): 168
+  ld (f): 168   C fixtures and the whole runtime: 8 of 8   text stubs
+  bound: 1 of 1   refused: 11 of 11   (ld 1115.7.3)". The copy it built:
+  "stubs: 378   targets lists: 1148   targets removed: 1833   lists still
+  naming arm64-macos: 0   lists that lose their only arm64 kind: 0". On
+  `0a563f7e` it passed with the same counts, (e) and (f) then printed on a
+  line of their own.
+- `linkcontrols`, on both: "baseline: 3 of 3   controls: 21   caught: 21".
+  The four new controls were each caught by `linkdiff` with the line
+  planned for them:
+  - `tbdnoarm64e`: "examples/hello.gr — against the arm64e-only SDK,
+    compiler/link failed".
+  - `tbdeither`: "text stubs — compiler/link binds _t_both_e, which ld
+    leaves undefined".
+  - `tbdfirstdoc`: "text stubs — compiler/link leaves _t_sub_e undefined,
+    which ld binds".
+  - `tbdinline`: "text stubs — compiler/link binds _t_inl, which ld leaves
+    undefined".
+- `linkdiff_x64`, on both: "target: x86_64-apple-darwin   sampled: 165 of
+  648 programs, 330 links   byte-identical to ld and strip -no_uuid: 330
+  ld and strip's with ld's UUID: 330   compiler/link's with its own: 330
+  distinct UUIDs: 330 of 330   tools and sections agree: 330   C fixtures
+  agree: 3 of 3   whole runtime (306 members) agrees: 1   (ld 1115.7.3)".
+- `linktest`: "Grasm backend objects: in the subset: 648   identical: 648
+  failed: 0".
+- `reprotest`: "built twice: 160   differ: 0   not buildable natively: 18
+  also with ld and keeping symbols: 40   executables with an LC_UUID: 560
+  without: 0".
+- `objtest`: "objects: 648   reproducible: 648   literal loads on their
+  lines: 137940 (of literals loaded more than once, as inlined copies are:
+  31366)   with problems: 0". `objtest_x64`, matched by the same name:
+  "objects: 648   reproducible: 648   literal loads on their lines: 68970
+  (... 15683)   with problems: 0".
+- `fixpoint`: "programs: 6 and the grasm command   artifacts per stage: 16
+  and 2   compared: 54 (stage 2 twice, stage 3 twice, stage 3 against stage
+  2)   identical: 54   differ: 0".
+- `gatecheck`: "gate helpers checked: 615   undefined: 0   corpus copied: 0
+  grep -q under pipefail: 0   gates not executable: 0". There is one more
+  helper than in §6.28, `linkdiff`'s `undefined_in`.
+- `fmttest`: "formatted: 2076   unformatted: 0   does not parse: 5   exempt:
+  1". `gfmttest`: "checked: 1539   disagreeing: 0". `linttest`: "linted:
+  2077   findings: 1174   does not parse: 5   broke: 0". The one finding in
+  `dylib.gr`, `parse_tbd`'s length, was there before this part.
+- `clippy` (all targets, `-D warnings`): no warning. `unittests`: 45 "test
+  result" lines, 778 tests passed, 0 failed.
+- litter, in both runs: "new untracked files: 0".
+- `clidiff`, `env ONLY=build bash scripts/clidiff.sh` with the stage-1
+  command it builds (33 min, no DIFF): "build: 648 programs with a main (3
+  link a system library)   the same output: 648, 0 of them refusals   run
+  alike: 648   built twice the same: 648", and "the Grasm command's package
+  calls proc_run or proc_pipeline: 0 time(s)".
+
+Not run:
+- `fixpointcontrols`. It ran only because "fixpoint" matches its name too.
+  It was stopped by hand after two of its six controls had been caught,
+  since it is not on the list and would have taken about two and a half
+  more hours. allgates records it as failed (exit 143).
+- `objtest_elf` and `linkdiff_elf`, also matched by name. Both reported
+  NOT RUN, because the OrbStack machine was not running.
+- The rest of the suite, and anything only CI can show. That SDK 26.5's
+  stubs now link is a prediction from the arm64e-only copy, and CI's arm64
+  macOS job is what will confirm it.
+
+Disk: free space went no lower than 5,949 MB, with other apps' swap between
+15 and 17 GB.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
