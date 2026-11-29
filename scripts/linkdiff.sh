@@ -444,9 +444,8 @@ if [ "$n_cc" -ne "$n_refs" ] || [ "$n_ours" -ne "$n_refs" ]; then
 fi
 
 echo
-echo "sampled: $sampled   byte-identical to the shipped build without its UUID: $identical   the shipped build with ld's UUID: $cc_uuid   compiler/link's with its own: $our_uuid   distinct UUIDs: $n_ours of $n_refs   tools and sections agree: $compared   C fixtures agree: $fx of ${#LINK_FIXTURES[@]}   whole runtime (${#members[@]} members) agrees: $whole   (ld $LD_VERSION)"
 n_efx=$((2 * (${#LINK_FIXTURES[@]} + 1)))
-echo "arm64e-only SDK: compiler/link the same bytes (e): $e_ok   ld the same bytes (f): $f_ok   C fixtures and the whole runtime likewise: $efx of $n_efx   text stubs as ld: bound $ts_bound of 1, refused $ts_refused of $ts_n"
+echo "sampled: $sampled   byte-identical to the shipped build without its UUID: $identical   the shipped build with ld's UUID: $cc_uuid   compiler/link's with its own: $our_uuid   distinct UUIDs: $n_ours of $n_refs   tools and sections agree: $compared   C fixtures agree: $fx of ${#LINK_FIXTURES[@]}   whole runtime (${#members[@]} members) agrees: $whole   against the arm64e-only SDK, compiler/link (e): $e_ok   ld (f): $f_ok   C fixtures and the whole runtime: $efx of $n_efx   text stubs bound: $ts_bound of 1   refused: $ts_refused of $ts_n   (ld $LD_VERSION)"
 if [ ${#FAILED[@]} -gt 0 ]; then
     echo
     echo "FAILED:"
