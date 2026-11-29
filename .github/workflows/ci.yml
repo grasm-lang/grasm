@@ -35,6 +35,29 @@ jobs:
           python-version: "3.14"
       - name: Build
         run: cargo build --release --workspace
+      - name: The SDK grasm-link reads (arm64 macOS)
+        # What compiler/link's sdk_path finds and what libSystem's stub holds,
+        # printed before the link: the runner's SDK is newer than the
+        # development Mac's, and a link that binds none of libSystem's symbols
+        # says only which ones it missed.
+        if: matrix.name == 'macos-arm64'
+        run: |
+          sw_vers
+          xcodebuild -version || true
+          xcode-select -p
+          xcrun --show-sdk-path; xcrun --show-sdk-version
+          for d in "${DEVELOPER_DIR:-}" /var/db/xcode_select_link /Library/Developer/CommandLineTools /Applications/Xcode.app/Contents/Developer; do
+            for s in "$d/SDKs/MacOSX.sdk" "$d/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"; do
+              [ -f "$s/SDKSettings.json" ] && echo "SDK with SDKSettings.json: $s"
+            done
+          done
+          tbd="$(xcrun --show-sdk-path)/usr/lib/libSystem.B.tbd"
+          ls -l "$tbd"
+          head -c 600 "$tbd"; echo
+          echo "documents: $(grep -c '^---' "$tbd")"
+          grep -E '^(install-name|tbd-version|targets):' "$tbd" | sort | uniq -c | head -40
+          echo "lines naming _malloc: $(grep -c '_malloc' "$tbd")"
+          ls "$(xcrun --show-sdk-path)/usr/lib/system" | head -20
       - name: Grasm's own linker (arm64 macOS)
         # `--native` links with grasm-link on arm64 macOS (docs/self-hosting.md
         # S4), built from compiler/link by the compiler just built -- by cc and
