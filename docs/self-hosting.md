@@ -10880,6 +10880,76 @@ below is what will show it.
    or treat either as its own part: ld preferring a re-exported library's
    own stub file, and `read_macho` choosing a fat slice by CPU type alone.
 
+#### The coordinator's decisions (2026-11-29)
+
+These were taken by the coordinator; the owner may reverse them.
+
+1. A document that lists neither arm64 kind is matched to ld. The document
+   is dropped, and when it is the file's main document the whole file is
+   ignored. The stub fixture has a case for each, and `compiler/link`'s
+   refusal is compared with `cc`'s.
+2. The copy drops `arm64-maccatalyst` too, as SDK 26.5 shows.
+3. The gate is adopted as proposed: `linkdiff` (e) and (f), the helper
+   `scripts/link_sdk_arm64e.py` asserting its own counts, and the committed
+   text-stub fixture, kept out of `LINK_FIXTURES`. All three controls are
+   adopted: `tbdnoarm64e`, `tbdeither` and `tbdfirstdoc`.
+4. (a) Fixed in this part: when the SDK has a library's own stub file, a
+   re-exported library is read from that file, as ld does, and not from the
+   copy inlined in the stub that re-exports it. SDK 26.5 is where this would
+   matter, and nothing from CI could show the difference. Where ld looks is
+   measured first. The fixture gets a case where the two copies differ,
+   there is a control that reads the inline copy, and `linkdiff` (e)
+   exercises it. (b) Not fixed in this part: the fat-dylib slice choice goes
+   into `docs/known-issues.md`.
+5. The gates on the final tree are the brief's list plus `clidiff` with
+   `ONLY=build` on stage 1. The CI step that prints the SDK stays as it is.
+6. A prediction stays labelled as one until a gate shows it. That SDK 26.5
+   links is CI's to confirm.
+
+#### Where ld finds a library a stub re-exports (measured 2026-11-29)
+
+Synthetic stubs were used, each re-exporting `/x/libsN.dylib` with an
+inlined document of its own, and each linked by `cc -isysroot <a copy of
+the real SDK>` with files put under the copy (`e4.sh` in scratch). In what
+follows, the root is the syslibroot and N is the install name.
+
+- **A stub file at the root's N, with N's `.dylib` replaced by `.tbd`, is
+  read in place of the inlined document.** `<root>/x/libs1.tbd` gives its own
+  symbols, and the inlined document gives none. An install name without
+  `.dylib`, such as `/x/Foo.framework/Versions/A/Foo`, is looked up as
+  `<root>/x/Foo.framework/Versions/A/Foo.tbd`. `<root>/x/libs11.dylib.tbd`
+  is never looked at.
+- **Without such a file, the inlined document is read.** This was also
+  measured on the SDK: with `usr/lib/system` deleted the link is the same
+  bytes. A symbol added only to `usr/lib/system/libsystem_c.tbd` binds, and
+  one added only to the inlined `libsystem_c` document does not.
+- **The file is chosen before its targets are looked at.** A file listing
+  only x86-64 is ignored with a warning, and the inlined document is not
+  read in its place, so neither gives a symbol. A file whose top lists only
+  `arm64e-macos`, under an inlined document listing both, gives its
+  arm64e entries, by the per-document rule.
+- **Only under the root.** A file at the install name's own path, outside
+  the root, is not read, and the inlined document is.
+- **A library neither inlined nor on disk** is skipped with "ignoring
+  missing indirect library", and the link goes on.
+- **What this part refuses by name rather than copies,** since no SDK has
+  it (this one has no `.dylib` under `usr/lib`):
+  - A Mach-O file at the root's N, which ld reads in place of the inlined
+    document. When both that file and the `.tbd` are there, ld warns and
+    takes the Mach-O file.
+  - A stub file whose install name is not N. ld warns and links it
+    directly, which adds a load command of its own.
+- On this SDK, each of the 38 libraries that `libSystem` re-exports has its
+  own file in `usr/lib/system`, with one document and no re-exports of its
+  own. CI's listing shows the same files in SDK 26.5.
+
+So the rule for a re-exported library N: read `<root>/N.tbd`, with
+`.dylib` taken off N first, when it exists, through its own per-document
+rule; otherwise read the inlined document named N; otherwise nothing. A
+re-export named in a file read this way is looked up the same way, among
+the documents read so far. That case was not measured, since no SDK has
+it.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
