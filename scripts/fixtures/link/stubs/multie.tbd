@@ -1,0 +1,22 @@
+--- !tapi-tbd
+# An arm64e-only main document re-exporting one that lists both: the
+# re-exported document's arm64-macos entries count, not its arm64e-only one.
+tbd-version:     4
+targets:         [ arm64e-macos ]
+install-name:    '/x/libt_multie.dylib'
+reexported-libraries:
+  - targets:         [ arm64e-macos ]
+    libraries:       [ '/x/libt_mesub.dylib' ]
+exports:
+  - targets:         [ arm64e-macos ]
+    symbols:         [ _t_multie ]
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ arm64-macos, arm64e-macos ]
+install-name:    '/x/libt_mesub.dylib'
+exports:
+  - targets:         [ arm64e-macos ]
+    symbols:         [ _t_me_e ]
+  - targets:         [ arm64-macos ]
+    symbols:         [ _t_me_p ]
+...

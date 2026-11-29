@@ -1,0 +1,30 @@
+--- !tapi-tbd
+# Re-exported libraries the SDK has stubs of its own for (root/x/, copied
+# into the SDK the fixture links against): ld reads those files, not the
+# documents inlined here, so _t_inl and _t_inl6 never bind; and a file of
+# the SDK's that lists no arm64 kind gives nothing, the inlined document
+# not being read in its place.
+tbd-version:     4
+targets:         [ arm64-macos, arm64e-macos ]
+install-name:    '/x/libt_disk.dylib'
+reexported-libraries:
+  - targets:         [ arm64-macos, arm64e-macos ]
+    libraries:       [ '/x/libt_dsub.dylib', '/x/libt_dsub6.dylib' ]
+exports:
+  - targets:         [ arm64-macos, arm64e-macos ]
+    symbols:         [ _t_disk ]
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ arm64-macos, arm64e-macos ]
+install-name:    '/x/libt_dsub.dylib'
+exports:
+  - targets:         [ arm64-macos, arm64e-macos ]
+    symbols:         [ _t_inl ]
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ arm64-macos, arm64e-macos ]
+install-name:    '/x/libt_dsub6.dylib'
+exports:
+  - targets:         [ arm64-macos, arm64e-macos ]
+    symbols:         [ _t_inl6 ]
+...

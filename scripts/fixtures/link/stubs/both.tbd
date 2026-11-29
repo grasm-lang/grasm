@@ -1,0 +1,14 @@
+--- !tapi-tbd
+# A document listing both arm64 kinds: its arm64-macos entries count, and an
+# entry listing only arm64e-macos does not (docs/self-hosting.md §6.29).
+tbd-version:     4
+targets:         [ arm64-macos, arm64e-macos ]
+install-name:    '/x/libt_both.dylib'
+exports:
+  - targets:         [ arm64-macos, arm64e-macos ]
+    symbols:         [ _t_both_a ]
+  - targets:         [ arm64e-macos ]
+    symbols:         [ _t_both_e ]
+  - targets:         [ arm64-macos ]
+    symbols:         [ _t_both_p ]
+...

@@ -1,0 +1,48 @@
+--- !tapi-tbd
+# Several documents, each choosing for itself: a re-exported document listing
+# only arm64e-macos under a main one listing both; a re-exported one listing
+# both; a re-export only an arm64e-macos entry names, which is not followed;
+# and a re-exported document listing neither arm64 kind, which is dropped.
+tbd-version:     4
+targets:         [ arm64-macos, arm64e-macos ]
+install-name:    '/x/libt_multi.dylib'
+reexported-libraries:
+  - targets:         [ arm64-macos, arm64e-macos ]
+    libraries:       [ '/x/libt_sub_e.dylib', '/x/libt_sub_b.dylib', 
+                       '/x/libt_sub_none.dylib' ]
+  - targets:         [ arm64e-macos ]
+    libraries:       [ '/x/libt_sub_skip.dylib' ]
+exports:
+  - targets:         [ arm64-macos, arm64e-macos ]
+    symbols:         [ _t_multi ]
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ arm64e-macos ]
+install-name:    '/x/libt_sub_e.dylib'
+exports:
+  - targets:         [ arm64e-macos ]
+    symbols:         [ _t_sub_e ]
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ arm64-macos, arm64e-macos ]
+install-name:    '/x/libt_sub_b.dylib'
+exports:
+  - targets:         [ arm64e-macos ]
+    symbols:         [ _t_sub_b_e ]
+  - targets:         [ arm64-macos ]
+    symbols:         [ _t_sub_b_p ]
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ x86_64-macos ]
+install-name:    '/x/libt_sub_none.dylib'
+exports:
+  - targets:         [ x86_64-macos ]
+    symbols:         [ _t_sub_none ]
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ arm64-macos, arm64e-macos ]
+install-name:    '/x/libt_sub_skip.dylib'
+exports:
+  - targets:         [ arm64-macos, arm64e-macos ]
+    symbols:         [ _t_sub_skip ]
+...

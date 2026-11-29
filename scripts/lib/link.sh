@@ -72,7 +72,8 @@ link_args() {
 # (-O1, and `-arch ARCH` when given: `scripts/linkdiff_x64.sh` asks for
 # x86_64) into $WORK/fx/NAME/,
 # links the reference there with cc (`ref`), and sets FX_OBJS and FX_FLAGS to
-# the objects and the flags compiler/link takes for the same link.
+# the objects and the flags compiler/link takes for the same link, and
+# FX_CCFLAGS to the flags cc took.
 LINK_FIXTURES=(
     "tlv|tlv_a.c tlv_b.c|"
     "export|export.c|_only_by_name"
@@ -106,6 +107,7 @@ link_fixture_build() {
             FX_FLAGS+=(-exported_symbol "$s")
             ccflags+=("-Wl,-exported_symbol,$s")
         done
+        FX_CCFLAGS=("${ccflags[@]}")
         cc ${arch[@]+"${arch[@]}"} "${FX_OBJS[@]}" -o "$dir/ref" "${ccflags[@]}"
         return $?
     done

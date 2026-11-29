@@ -1212,7 +1212,9 @@ LC_BUILD_VERSION, since it is not ld; the debug map, whose N_OSO entries
 would name objects in a directory deleted after the build, with their
 times. It refuses by name what nothing it is given needs: x86_64, arm64e,
 output other than an executable, common symbols, initializers, a
-thread-local variable from a dylib, frameworks.
+thread-local variable from a dylib, frameworks. Text stubs are read as ld
+reads them, per document, arm64e entries where a document lists no arm64,
+and a re-exported library from the SDK's own stub for it (§6.29).
 
 **What checks it.** `linktest` links every corpus program twice -- the
 Cranelift backend's objects as the native build captured them, and the
@@ -10949,6 +10951,40 @@ rule; otherwise read the inlined document named N; otherwise nothing. A
 re-export named in a file read this way is looked up the same way, among
 the documents read so far. That case was not measured, since no SDK has
 it.
+
+#### What changed
+
+- `compiler/link/src/dylib.gr`: `parse_tbd` first reads each document's
+  top-level `targets` (`doc_targets`), then counts the entries that list
+  the one target the document chose. For arm64 that is `arm64-macos`, else
+  `arm64e-macos`, else none, in which case the document is dropped with a
+  warning, and `read_tbd` ignores the file (no load command) when the
+  dropped document is the first. x86-64 reads `x86_64-macos` as before. A
+  re-exported library is read from `<SDK><install name, .dylib made
+  .tbd>` when that file exists, through the same per-document rule, and
+  otherwise from a document read so far that names it. A Mach-O file at
+  `<SDK><install name>`, or an SDK stub naming another install name, is
+  refused by name. The SDK lookup applies to x86-64 links as well, as ld's
+  does; on this SDK the two copies agree, so x86-64's bytes do not change,
+  which `linkdiff_x64` holds.
+- `compiler/link/src/state.gr` and `main.gr`: the SDK the link reads is kept
+  in `sdk_dir` for that lookup.
+- `scripts/link_sdk_arm64e.py`: the arm64e-only copy, with its counts
+  asserted.
+- `scripts/fixtures/link/stubs/`: six stubs, two SDK files under `root/x/`,
+  a C `main` taking the ten symbols ld binds, and `undefined.txt`, the
+  eleven ld leaves undefined. They cover every shape measured above, with
+  one exception: a weak export was left out, because a weak definition
+  from a dylib is bound differently by the two linkers, before this part
+  and after it. ld binds it by weak lookup, `<weak-def-coalesce>`, with
+  `MH_BINDS_TO_WEAK`; `compiler/link` binds it to the library. That
+  difference is latent, and is recorded in `docs/known-issues.md` with the
+  fat-slice one.
+- `scripts/linkdiff.sh`: (e), (f) and the text stubs, as decided.
+  `scripts/lib/link.sh` hands back the fixtures' `cc` flags for (f).
+- `scripts/linkcontrols.sh`: `tbdnoarm64e`, `tbdeither`, `tbdfirstdoc`,
+  and `tbdinline` for decision 4 (a). That makes 21 controls, one more than
+  decision 3 counted, since 4 (a) asks for a control of its own.
 
 ## 7. Bootstrap and trust
 

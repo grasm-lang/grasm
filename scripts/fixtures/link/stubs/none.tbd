@@ -1,0 +1,10 @@
+--- !tapi-tbd
+# A main document listing neither arm64 kind: ld ignores the whole file, so
+# the program gets no load command for it and none of its symbols.
+tbd-version:     4
+targets:         [ x86_64-macos ]
+install-name:    '/x/libt_none.dylib'
+exports:
+  - targets:         [ x86_64-macos ]
+    symbols:         [ _t_none ]
+...

@@ -42,6 +42,25 @@
 #               reproducible). Not linkdiff: its own links take the same
 #               archive, and its capture runs the real cc
 #
+# Text stubs (§6.29):
+#   tbdnoarm64e a document listing arm64e-macos and not arm64-macos read for
+#               arm64-macos, as before §6.29
+#               -> linkdiff (e: hello does not link against the arm64e-only
+#               SDK)
+#   tbdeither   an entry counted when it lists either arm64 kind, whatever
+#               its document lists. No stub of the SDK's has an entry that
+#               lists one kind and not the other, so only the text-stub
+#               fixture shows it -> linkdiff (text stubs: an arm64e-only
+#               entry of a document listing both binds)
+#   tbdfirstdoc the first document's choice taken for every document in the
+#               file -> linkdiff (text stubs: an arm64e-only document
+#               re-exported by one listing both gives nothing)
+#   tbdinline   a re-exported library read from the document inlined in the
+#               stub, never from the SDK's own stub for it, as before §6.29.
+#               The SDK's two copies agree, so only the text-stub fixture
+#               shows it -> linkdiff (text stubs: the inlined copy's symbol
+#               binds)
+#
 # First the unmutated linker passes the three gates on the same programs, so
 # a failure below is the fault's and not the corner's.
 set -uo pipefail
@@ -215,6 +234,25 @@ shim() {
     chmod +x "$WORK/shim-$name/$tool"
     PATH="$WORK/shim-$name:$PATH" expect "$name" "$WORK/link-clean" "$@"
 }
+
+# Text stubs (docs/self-hosting.md §6.29).
+control tbdnoarm64e compiler/link/src/dylib.gr \
+    "        return \"arm64e-macos\"" \
+    "        return \"arm64-macos\"" -- \
+    scripts/linkdiff.sh "examples/hello.gr — against the arm64e-only SDK, compiler/link failed"
+
+control tbdeither compiler/link/src/dylib.gr \
+    "item_ok = target != \"\" and flow_items(value).contains(target)" \
+    "item_ok = flow_items(value).contains(target) or (not x64 and (flow_items(value).contains(\"arm64-macos\") or flow_items(value).contains(\"arm64e-macos\")))" -- \
+    scripts/linkdiff.sh "text stubs — compiler/link binds _t_both_e, which ld leaves undefined"
+
+control tbdfirstdoc compiler/link/src/dylib.gr \
+    "target = targets[d]" "target = targets[0]" -- \
+    scripts/linkdiff.sh "text stubs — compiler/link leaves _t_sub_e undefined, which ld binds"
+
+control tbdinline compiler/link/src/dylib.gr \
+    "    if l.sdk_dir == \"\" {" "    if l.sdk_dir == \"\" or true {" -- \
+    scripts/linkdiff.sh "text stubs — compiler/link binds _t_inl, which ld leaves undefined"
 
 shim ccnouuid strip 'exec /usr/bin/strip -no_uuid "$@"' -- \
     scripts/linkdiff.sh "the shipped file has no LC_UUID" \

@@ -1,0 +1,10 @@
+--- !tapi-tbd
+# The SDK's own stub for /x/libt_dsub.dylib (see ../../disk.tbd), which
+# lists arm64e-macos only.
+tbd-version:     4
+targets:         [ arm64e-macos ]
+install-name:    '/x/libt_dsub.dylib'
+exports:
+  - targets:         [ arm64e-macos ]
+    symbols:         [ _t_dsub ]
+...

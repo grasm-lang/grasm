@@ -49,14 +49,51 @@ directory it was compiled in. Two differences [E-RECURSION-DEPTH] allows
 between the Grasm command and the Rust one (§6.23): a recursion between the
 Rust interpreter's stack and 100,000 calls runs under the Grasm command, and
 one inside a task past 10,999 calls is refused by it.
-Latent: two, the Rust runtime's region sweep,
-which no compiled program reaches, and both runtimes reporting a fiber's
+Latent: four, the Rust runtime's region sweep,
+which no compiled program reaches, both runtimes reporting a fiber's
 stack that cannot be mapped as "(message needs formatting)", which no
-program here could be made to reach natively. Excluded from an oracle, not copied: one,
+program here could be made to reach natively, and two in `compiler/link`
+that no program here links: a universal dylib's arm64e slice taken where
+ld takes arm64, and a weak definition from a dylib bound to its library
+where ld binds it by weak lookup. Excluded from an oracle, not copied: one,
 Ruby 2.6's `Date` giving one day two dates in the reform's gap. And
 one more open S3, found by S8 part ten: a closure bound by `let` in one
 function taken for another function's parameter of the same name, in both
 checkers, to be fixed in both at or after S9.**
+
+## Found on 2026-11-29 by the text-stub part (docs/self-hosting.md §6.29)
+
+**`compiler/link` takes a universal dylib's slice by CPU type alone -- *latent:
+no library a program here links is universal*.** `read_macho`
+(`compiler/link/src/dylib.gr`) walks a fat file's architectures and keeps
+the last whose CPU type is arm64's, `0x0100000c`, without looking at the
+CPU subtype. So of a dylib with an arm64 and an arm64e slice, in that order,
+it reads the arm64e one; ld reads the arm64 one. Every Mach-O library the
+corpus links is Homebrew's SDL2, which is thin arm64
+(`lipo -info /opt/homebrew/lib/libSDL2.dylib`), and the SDK has no `.dylib`
+under `usr/lib` at all, only text stubs, so no gate reaches it. The two
+slices of a system library export the same names, so what would differ is
+the library read, and with it the exports, only where they differ between
+slices. A fix takes the slice whose subtype is `CPU_SUBTYPE_ARM64_ALL` (0)
+when there is one, and arm64e's (2, with its capability bits masked off)
+only when there is not, as ld falls back for text stubs (§6.29) -- to be
+measured against ld first, with a universal dylib built by `lipo` of two
+`cc -dynamiclib` slices that export different names, and held by a
+`linkdiff` fixture.
+
+**A weak definition from a dylib is bound to its library, where ld binds it
+by weak lookup -- *latent: no program here references one*.** A program
+that calls a symbol a stub exports under `weak-symbols` gets, from ld, a
+bind to `<weak-def-coalesce>` (the special ordinal for weak lookup) and
+`MH_BINDS_TO_WEAK` in its header; from `compiler/link`, a bind to the
+library's ordinal and no such flag (`dyld_info -fixups`, `otool -hv`;
+measured 2026-11-29 with a one-symbol stub and a C `main`, before and after
+§6.29, which does not change it). The only weak export in this SDK's
+`libSystem` is `__os_debug_log_redirect_func`, which nothing here calls,
+so `linkdiff` cannot see it, and the text-stub fixture leaves weak symbols
+out for this reason. A fix follows ld64's rule for when a bind goes
+through weak lookup, and sets the header flag, held by a weak export in the
+text-stub fixture.
 
 ## Found on 2026-11-26 by S8 part ten (the language server on a query engine)
 

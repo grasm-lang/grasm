@@ -100,8 +100,10 @@
 // and an N_OSO records a path and a time; and local symbols at one address
 // may be listed in another order. Not taken, and refused by name: arm64e,
 // dylib or bundle output, common symbols, initializers (`__mod_init_func`),
-// a thread-local variable from a dylib, frameworks, and objects of both
-// architectures in one link.
+// a thread-local variable from a dylib, frameworks, objects of both
+// architectures in one link, and a library a stub re-exports that the SDK
+// has as a Mach-O file or as a stub naming another install name (no SDK
+// does; ld reads the first and links the second directly, §6.29).
 //
 // x86-64 (§6.16): the objects say so, and then pages are 4 KiB, a stub is
 // `jmp *slot(%rip)` (6 bytes), and the code's relocations are x86-64's --
@@ -250,6 +252,7 @@ fn load(inout l: Ld, path: str, kind: str, pos: i64) -> () ! str {
 /// The link `l` describes, written to `l.out`; or why it failed.
 pub fn run(inout l: Ld) -> () ! str {
     let sdk = sdk_path(l)
+    l.sdk_dir = sdk
     if l.sdk == 0 {
         l.sdk = sdk_version(sdk)
         let target = env("MACOSX_DEPLOYMENT_TARGET") ?? ""

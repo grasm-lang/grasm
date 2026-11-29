@@ -46,6 +46,8 @@ type Ld = {
     uuid: bool,
     map_path: str,
     syslibroot: str,
+    /// The SDK the link reads, `syslibroot` or the one found (main.sdk_path).
+    sdk_dir: str,
     lib_dirs: [str],
     /// Positional inputs in command-line order: kind ("o" a path, "l" a
     /// library name) and the argument.
@@ -256,7 +258,7 @@ type Ld = {
 pub fn new_ld() -> Ld {
     Ld{
         out: "a.out", entry: "_main", dead_strip: false, exp_list: [], exp_set: {}, strip: false, uuid: true,
-        map_path: "", syslibroot: "", lib_dirs: [], in_kind: [], in_arg: [], minos: 0, sdk: 0, ident: "", nostdlib: false, tool_version: 0, direct: [], ip_file: -1, ip_log: "", mem_path: [], mem_data: [],
+        map_path: "", syslibroot: "", sdk_dir: "", lib_dirs: [], in_kind: [], in_arg: [], minos: 0, sdk: 0, ident: "", nostdlib: false, tool_version: 0, direct: [], ip_file: -1, ip_log: "", mem_path: [], mem_data: [],
         f_path: [], f_data: [], f_key: [], f_subsec: [], f_sec0: [], f_nsec: [], f_sym0: [], f_nsym: [],
         ar_path: [], ar_data: [], ar_pos: [], ar_toc: [], ar_index: [], ar_loaded: {},
         dl_install: [], dl_cur: [], dl_compat: [], dy_sym: {}, dy_weak: {}, dy_tlv: {},

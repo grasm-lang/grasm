@@ -6,7 +6,15 @@
 // Two forms are read. A text-based stub (`.tbd`, TAPI version 4, the YAML
 // the SDK ships for every system library): its documents name a library
 // each, the first the one asked for and the rest the libraries it
-// re-exports, and only entries whose targets include `arm64-macos` count.
+// re-exports. Which entries count is decided per document, as ld decides it
+// (docs/self-hosting.md §6.29): for x86-64, those listing `x86_64-macos`;
+// for arm64, those listing `arm64-macos` when the document's own top-level
+// `targets` lists it, else those listing `arm64e-macos` when it lists that
+// (SDK 26.5's stubs list no `arm64-macos`), else none -- ld drops such a
+// document, and ignores the whole file when it is the first. A library a
+// stub re-exports is read, as ld reads it, from the SDK's own stub for it
+// when there is one -- the install name under the SDK, `.dylib` made
+// `.tbd` -- and from the document inlined in the stub only when not.
 // And a Mach-O dylib (thin, or the arm64 slice of a fat file): LC_ID_DYLIB
 // and the export trie.
 //
@@ -41,6 +49,9 @@ type TbdDoc = {
     syms: [str],
     weak: [str],
     tlv: [str],
+    /// No entry of it counts: an arm64 link and a document listing neither
+    /// `arm64-macos` nor `arm64e-macos`, which ld drops.
+    dropped: bool,
 }
 
 fn unquote(s: str) -> str {
@@ -70,11 +81,56 @@ fn flow_items(text: str) -> [str] {
     out
 }
 
-/// Reads the documents of a TAPI v4 text stub.
-fn parse_tbd(path: str, text: str, target: str) -> [TbdDoc] ! str {
+/// The target an arm64 or x86-64 link reads a document for, from the
+/// document's own top-level `targets`; "" when it is to be dropped.
+fn doc_target(top: [str], x64: bool) -> str {
+    if x64 {
+        return "x86_64-macos"
+    }
+    if top.contains("arm64-macos") {
+        return "arm64-macos"
+    }
+    if top.contains("arm64e-macos") {
+        return "arm64e-macos"
+    }
+    ""
+}
+
+/// The target each document of a stub is read for, in order. Read first and
+/// apart, so that the choice does not depend on where in its document the
+/// top-level list stands. A document without one is read for `arm64-macos`,
+/// as before §6.29.
+fn doc_targets(text: str, x64: bool) -> [str] {
     let lines = text.lines()
+    var out: [str] = []
+    var i = 0
+    while i < lines.len() {
+        let line = lines[i]
+        i += 1
+        if line.starts_with("---") {
+            out.push(if x64 { "x86_64-macos" } else { "arm64-macos" })
+            continue
+        }
+        if out.len() > 0 and line.starts_with("targets:") {
+            var value = line.substr(8, line.len() - 8).trim()
+            while not value.contains("]") and i < lines.len() {
+                value = value + " " + lines[i].trim()
+                i += 1
+            }
+            out[out.len() - 1] = doc_target(flow_items(value), x64)
+        }
+    }
+    out
+}
+
+/// Reads the documents of a TAPI v4 text stub.
+fn parse_tbd(path: str, text: str, x64: bool) -> [TbdDoc] ! str {
+    let lines = text.lines()
+    let targets = doc_targets(text, x64)
     var docs: [TbdDoc] = []
-    var cur = TbdDoc{ install: "", cur: 0x10000, compat: 0x10000, reexported: [], syms: [], weak: [], tlv: [] }
+    var cur = TbdDoc{ install: "", cur: 0x10000, compat: 0x10000, reexported: [], syms: [], weak: [], tlv: [], dropped: false }
+    var target = ""
+    var d = -1
     var in_doc = false
     var top = ""
     var item_ok = false
@@ -89,7 +145,9 @@ fn parse_tbd(path: str, text: str, target: str) -> [TbdDoc] ! str {
             if not line.contains("!tapi-tbd") or line.contains("!tapi-tbd-v") {
                 fail("{path}: only TAPI version 4 text stubs are read; this one starts '{line}'")
             }
-            cur = TbdDoc{ install: "", cur: 0x10000, compat: 0x10000, reexported: [], syms: [], weak: [], tlv: [] }
+            d += 1
+            target = targets[d]
+            cur = TbdDoc{ install: "", cur: 0x10000, compat: 0x10000, reexported: [], syms: [], weak: [], tlv: [], dropped: target == "" }
             in_doc = true
             top = ""
             continue
@@ -136,7 +194,7 @@ fn parse_tbd(path: str, text: str, target: str) -> [TbdDoc] ! str {
             continue
         }
         if key == "targets" {
-            item_ok = flow_items(value).contains(target)
+            item_ok = target != "" and flow_items(value).contains(target)
             continue
         }
         if not item_ok {
@@ -200,16 +258,57 @@ fn add_exports(inout l: Ld, di: i64, doc: TbdDoc) {
     }
 }
 
-/// Adds a library read from a `.tbd`; answers its index.
+/// Where ld looks for the SDK's own stub of the library installed as `name`.
+fn own_stub_path(root: str, name: str) -> str {
+    let base = if name.ends_with(".dylib") { name.substr(0, name.len() - 6) } else { name }
+    root + base + ".tbd"
+}
+
+/// The documents of the SDK's own stub for `name`, which a stub re-exports;
+/// [] when the SDK has none. What ld does that no SDK needs is refused.
+fn own_stub(l: Ld, path: str, name: str) -> [TbdDoc] ! str {
+    if l.sdk_dir == "" {
+        return []
+    }
+    if file_exists(l.sdk_dir + name) {
+        fail("{path}: re-exports {name}, and the SDK has a Mach-O file for it, {l.sdk_dir}{name}, which ld would read; this linker reads only text stubs there")
+    }
+    let stub = own_stub_path(l.sdk_dir, name)
+    if not file_exists(stub) {
+        return []
+    }
+    let text = match read_file(stub) {
+        Ok(t) -> t
+        Err(e) -> fail("cannot read {stub}: {e}")
+    }
+    let docs = try parse_tbd(stub, text, l.x64)
+    if docs[0].install != name {
+        fail("{stub}: its install name is {docs[0].install}, not {name}, which ld would link directly; this linker does not")
+    }
+    docs
+}
+
+fn warn_dropped(path: str, name: str) {
+    eprint("link: warning: ignoring {name} in {path}: it lists neither arm64-macos nor arm64e-macos")
+}
+
+/// Adds a library read from a `.tbd`; answers its index, or -1 when ld
+/// would ignore the file (its first document is dropped).
 pub fn read_tbd(inout l: Ld, path: str, text: str) -> i64 ! str {
-    let docs = try parse_tbd(path, text, if l.x64 { "x86_64-macos" } else { "arm64-macos" })
+    let docs = try parse_tbd(path, text, l.x64)
     let main = docs[0]
+    if main.dropped {
+        warn_dropped(path, main.install)
+        return -1
+    }
     let di = l.dl_install.len()
     l.dl_install.push(main.install)
     l.dl_cur.push(main.cur)
     l.dl_compat.push(main.compat)
     add_exports(l, di, main)
-    // The re-exported libraries, and theirs, as far as the file describes them.
+    // The re-exported libraries, and theirs: each from the SDK's own stub for
+    // it when there is one, else from a document read so far that names it.
+    var pool: [TbdDoc] = docs
     var want: [str] = main.reexported
     var seen: Map[str, bool] = {}
     seen.set(main.install, true)
@@ -221,8 +320,27 @@ pub fn read_tbd(inout l: Ld, path: str, text: str) -> i64 ! str {
             continue
         }
         seen.set(name, true)
-        for d in docs {
+        let disk = try own_stub(l, path, name)
+        if disk.len() > 0 {
+            for d in disk {
+                pool.push(d)
+            }
+            if disk[0].dropped {
+                warn_dropped(own_stub_path(l.sdk_dir, name), name)
+                continue
+            }
+            add_exports(l, di, disk[0])
+            for x in disk[0].reexported {
+                want.push(x)
+            }
+            continue
+        }
+        for d in pool {
             if d.install == name {
+                if d.dropped {
+                    warn_dropped(path, name)
+                    continue
+                }
                 add_exports(l, di, d)
                 for x in d.reexported {
                     want.push(x)

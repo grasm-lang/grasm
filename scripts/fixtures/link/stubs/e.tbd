@@ -1,0 +1,15 @@
+--- !tapi-tbd
+# A document listing arm64e-macos and not arm64-macos, as SDK 26.5's stubs
+# do: its arm64e-macos entries count, and neither an arm64-only entry nor
+# an x86-64 one does.
+tbd-version:     4
+targets:         [ x86_64-macos, arm64e-macos ]
+install-name:    '/x/libt_e.dylib'
+exports:
+  - targets:         [ x86_64-macos, arm64e-macos ]
+    symbols:         [ _t_e_a ]
+  - targets:         [ arm64-macos ]
+    symbols:         [ _t_e_p ]
+  - targets:         [ x86_64-macos ]
+    symbols:         [ _t_e_x ]
+...

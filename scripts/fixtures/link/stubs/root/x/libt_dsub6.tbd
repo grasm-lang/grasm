@@ -1,0 +1,10 @@
+--- !tapi-tbd
+# The SDK's own stub for /x/libt_dsub6.dylib (see ../../disk.tbd), which
+# lists no arm64 kind.
+tbd-version:     4
+targets:         [ x86_64-macos ]
+install-name:    '/x/libt_dsub6.dylib'
+exports:
+  - targets:         [ x86_64-macos ]
+    symbols:         [ _t_dsub6 ]
+...
