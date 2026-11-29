@@ -95,10 +95,11 @@ What is not done: nothing released is built by it. The Rust toolchain is
 still stage 0, the oracle every gate compares against, and what a release is
 built with. Its code is slower than Cranelift's (§6.15 records figures taken
 under load and marked not to be quoted). S8, the rest of the toolchain,
-continues -- among what §6.26 leaves are the language server on a query
-engine, the debugger's cost per statement, and a recursion below 10,000 calls
-on a wasm engine without JS promise integration (open in
-`docs/known-issues.md`). S9, the cutover -- a release built entirely by stage
+is closed (2026-11-29): every subcommand of the Rust `grasm` has its
+counterpart in Grasm, and the language server runs on a query engine. What
+it left is cost and limits, moved past S9 -- among them the debugger's cost
+per statement and a recursion below 10,000 calls on a wasm engine without JS
+promise integration (open in `docs/known-issues.md`). S9, the cutover -- a release built entirely by stage
 2, the diverse double-compiling check, Rust removed from the main branch --
 has not started.
 
@@ -788,7 +789,7 @@ against it on every program, on the host and on a cross-compiled target.
 The self-hosted toolchain (Phase 4, `docs/self-hosting.md`) is under way and
 does not ship: the compiler in Grasm builds itself to a fixed point and targets
 arm64 and x86-64 macOS and Linux and wasm32 ("The compiler in Grasm", above).
-S8, the rest of the toolchain, continues; S9, the cutover, has not started, so
+S8, the rest of the toolchain, is closed; S9, the cutover, has not started, so
 the Rust toolchain stays the oracle and the bootstrap.
 
 CI runs on Linux x86-64, Linux arm64, arm64 macOS and x86-64 macOS since

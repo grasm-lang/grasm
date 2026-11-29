@@ -11466,16 +11466,33 @@ Measured, not estimated; each line is a gate's result on master.
   `test --schedules` and a panic in a task; the wasm32 backend from MIR and
   the playground module built by it, reaching 10,000 calls; and the language
   server on a query engine. Each part's figures are in its section.
-- **An LC_UUID in every macOS native build** (§6.28): every gate passed on
-  this Mac (macOS 26.1); whether arm64 macOS 26.7 starts the builds is shown
-  only by CI's arm64 job.
-- **Left in S8:** what §6.27 lists after part ten -- body granularity, if
-  measured to matter; the four slow modules of the command's check; `check`
-  on the engine; the debugger's cost per statement; `grasm-j`; the
-  scheduler's cost per switch; the in-task recursion bound of 10,999; a
-  recursion below 10,000 on an engine without JS promise integration; the
-  margin of the tiers measured on V8 alone; the site's switch, the owner's.
-- **Not started:** S9.
+- **An LC_UUID in every macOS native build, and SDK 26.5's text stubs**
+  (§6.28, §6.29): CI's arm64 macOS job (macOS 26.7.2, SDK 26.5) passes on
+  master a31dabb8, run 46258414656 -- `grasm-link` built by itself there, a
+  program linked and run, both with an `LC_UUID`. No macOS release carries
+  it yet.
+- **S8 closed** (the owner's decision, 2026-11-29). S8's exit is the
+  toolchain in Grasm, and it is there: every subcommand of the Rust `grasm`
+  (`run`, `test`, `bench`, `check`, `build`, `doc`, `api`, `fmt`, `lint`,
+  `lsp`, `dap`, `deps`, `publish`, `add`, `journal`, `tokens`, `ast`,
+  `toml`, `version`, and `tir` and `links`) has its counterpart in
+  `compiler/grasm`, held to the Rust command by `clidiff`; the LSP runs on
+  the query engine (§6.27); packages, journal and replay, `doc` and `api`
+  are there (§6.21, §6.22, §6.20); the wasm32 backend builds the playground
+  module (§6.24 to §6.26); and one TOML reader is left (§6.21). What §6.27
+  listed after part ten is cost and limits, not missing function, and the
+  owner moved it past S9: body granularity, if measured to matter; the four
+  slow modules of the command's check (11.6 of 15.8 s of a stage-1 check);
+  `check` on the query engine; the debugger's cost per statement;
+  `grasm-j`'s cost; the scheduler's cost per switch; the in-task recursion
+  bound of 10,999 calls, below the Rust interpreter's; a recursion below
+  10,000 calls on an engine without JS promise integration (an open S3 in
+  `docs/known-issues.md`); the margin of the tiers measured on V8 alone; and
+  the site's switch to the Grasm playground, the owner's. Each stays where
+  its section records it and is S9-or-later work; none is claimed done.
+- **Next:** the five Linux gates on CI (§6.30, the owner's decision of
+  2026-11-29), then S9's design note. S9 has not started: no Rust has been
+  removed, and the cutover waits on the owner's benchmark-ratio bar.
 
 ## References
 

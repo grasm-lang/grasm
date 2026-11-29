@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://grasm-lang.github.io"><img src="https://img.shields.io/badge/grasm--lang.github.io-visit-3DDC97?style=for-the-badge&labelColor=0A101C" alt="website"></a>
   <img src="https://img.shields.io/badge/v1.1.1-pre--alpha-17A2A2?style=for-the-badge&labelColor=0A101C" alt="v1.1.1">
-  <img src="https://img.shields.io/badge/self--hosting-S8%20of%20S9-F6AE2D?style=for-the-badge&labelColor=0A101C" alt="self-hosting: S8 of S9">
+  <img src="https://img.shields.io/badge/self--hosting-S8%20closed%2C%20S9%20next-F6AE2D?style=for-the-badge&labelColor=0A101C" alt="self-hosting: S8 closed, S9 next">
   <img src="https://img.shields.io/badge/GC-none-3DDC97?style=for-the-badge&labelColor=0A101C" alt="no GC">
 </p>
 
