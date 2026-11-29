@@ -10626,14 +10626,23 @@ Taken by the coordinator; the owner may reverse them.
   program it builds each carry an LC_UUID. CI's arm64 macOS job checks
   `grasm-link` and a native hello for one and runs the hello.
 
-#### The final run, as far as it went
+#### The final run
 
 On `da09471e`, in a gate worktree with its `target/` in scratch, each gate
-run by path. The first run, on `41ddfe17`, was stopped after `linkdiff`
-failed on `T-EXPORT`: its reference had been made by `strip -no_uuid`
-without the exports, which `strip` then takes out of the trie, 32 bytes
-short of what the build ships; `da09471e` gives it `-s` with the exports the
-build gives. Then:
+run by path, under the disk guard; the coordinator chose that commit, since
+the head after it differs only in this section. The first run, on
+`41ddfe17`, was stopped after `linkdiff` failed on `T-EXPORT`: its
+reference had been made by `strip -no_uuid` without the exports, which
+`strip` then takes out of the trie, 32 bytes short of what the build ships;
+`da09471e` gives it `-s` with the exports the build gives. The run on
+`da09471e` went in three parts: the disk guard stopped it at 3,997 MB free
+on 11-28 20:52, 23 minutes into `x64controls`, other apps' swap having
+reached 16 GB, and the scratch was cleaned; it resumed on 11-29 01:51 with
+`x64controls`, the five gates already passed not run again. In that part
+both `clidiff` steps exited 127 at once and ran nothing -- a fault in the
+runner script, which handed `ONLY=build,journal` to `nice` as the command
+to run -- so they were run again after it, with `env`, each to its end.
+Every gate's line:
 
 - `linkdiff` (3 min): "sampled: 168   byte-identical to the shipped build
   without its UUID: 168   the shipped build with ld's UUID: 168
@@ -10651,13 +10660,42 @@ build gives. Then:
 - `linkcontrols` (2 min): "baseline: 3 of 3   controls: 17   caught: 17".
 - `linktest` (33 min): "Grasm backend objects: in the subset: 648
   identical: 648   failed: 0".
-- `x64controls` was stopped by the disk guard at 3,997 MB free, 23 minutes
-  in, other apps' swap having reached 16 GB; by the owner's rule the run
-  stopped there and the scratch was cleaned. Not yet run: `x64controls` to
-  its end, `objtest`, `inctest`, `s3subset`, `difftest`, `fixpoint`,
-  `clidiff` (`ONLY=build,journal`, stages 1 and 2), `clippy`,
-  `unittests`, `fmttest`, `gfmttest`, `linttest`, `gatecheck`,
-  `clicontrols` and litter.
+- `x64controls` (51 min): "controls: 32   caught: 32   missed: 0".
+- `objtest` (12 min): "objects: 648   reproducible: 648   literal loads on
+  their lines: 137940 (of literals loaded more than once, as inlined copies
+  are: 31366)   with problems: 0".
+- `inctest`: "scenarios: 5   warm and cold builds identical both ways: 5
+  stale objects planted: 5   caught: 5".
+- `s3subset` (15 min): "identical: 648   mismatched: 0   timed out: 0   no
+  TIR: 0".
+- `difftest` (27 min): "identical: 648   mismatched: 0   unsupported: 0
+  external: 3   timed out: 0".
+- `fixpoint` (29 min): "programs: 6 and the grasm command   artifacts per
+  stage: 16 and 2   compared: 54 (stage 2 twice, stage 3 twice, stage 3
+  against stage 2)   identical: 54   differ: 0".
+- `clidiff`, `ONLY=build,journal`, with the stage-1 command (127 min) and
+  with `fixpoint`'s stage-2 command (105 min), both no DIFF and the same
+  lines: "build: 648 programs with a main (3 link a system library)   the
+  same output: 648, 0 of them refusals   run alike: 648   built twice the
+  same: 648" and "journal: 652 programs recorded   the same: 652, 185 of
+  them with a journal (1 differing only in a failed lookup's IoFailed text,
+  1 only in socket handles after a net_close)   replays alike: 370
+  printed alike: 370   mangled journals alike: 330   native recordings
+  replayed alike: 45 of 45" -- §6.27's figures for both sections.
+- `clippy` (all targets, `-D warnings`): no warning. `unittests`: 45 test
+  binaries, 778 passed, 0 failed.
+- `fmttest`: "formatted: 2076   unformatted: 0   does not parse: 5
+  exempt: 1"; `gfmttest`: "checked: 1539   disagreeing: 0"; `linttest`:
+  "linted: 2077   findings: 1174   does not parse: 5   broke: 0".
+- `gatecheck`: "gate helpers checked: 614   undefined: 0   corpus copied: 0
+  grep -q under pipefail: 0   gates not executable: 0".
+- `clicontrols` (179 min): "controls: 42   caught: 42   missed: 0".
+- litter, after the first two parts and again after the `clidiff` runs:
+  "new untracked files: 0".
+
+Not run here: the whole `clidiff`, which runs before the next macOS release
+(decision 6), and anything only CI can show -- that macOS 26.7 starts these
+builds is for CI's arm64 job on the push.
 
 ## 7. Bootstrap and trust
 
