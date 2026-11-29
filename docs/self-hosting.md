@@ -144,7 +144,7 @@ TIR ─► definitional interpreter (Grasm)          MIR ─► wasm32 backend
 | Register allocation | dev: linear scan with live-range splitting (Poletto-Sarkar, second-chance binpacking); release: backtracking allocator modelled on regalloc2; a symbolic checker that verifies every allocation (as regalloc2 ships) | fast builds and good code, with the allocator itself checked rather than trusted |
 | Encoding | table-driven encoders for aarch64 and x86-64, checked against `llvm-mc`/`as` across every operand form | encoder bugs are silent; exhaustive differential checking makes them loud |
 | Objects | Mach-O first, then ELF; DWARF line tables and frame info; compact unwind | debuggers and profilers keep working |
-| Linker | built-in Mach-O linker (arm64, then x86-64): symbol resolution, dead-strip, chained fixups, `LC_LOAD_DYLIB` for libSystem, ad-hoc code signature (`codesig`), no UUID; then ELF; parallel by design (mold, Wild) and incremental later | removes `cc`; arm64 macOS refuses unsigned executables, which `codesig` already handles |
+| Linker | built-in Mach-O linker (arm64, then x86-64): symbol resolution, dead-strip, chained fixups, `LC_LOAD_DYLIB` for libSystem, ad-hoc code signature (`codesig`), a content-hash UUID (§6.28); then ELF; parallel by design (mold, Wild) and incremental later | removes `cc`; arm64 macOS refuses unsigned executables, which `codesig` already handles |
 | Runtime | rewritten in the systems subset against today's ABI first, so it drops in for `libgrasm_rt_abi.a` and the corpus proves it; redesigned only after | one variable at a time |
 | Math | a Grasm libm with correctly rounded functions (the CORE-MATH project's results) | identical answers on every platform, which also ends the arm64/x86-64 ulp drift crosstest found in `pyrandom.gauss` |
 | Interpreter | rewritten over TIR in Grasm | stays the definitional engine of MASTERPLAN §10.1; the two-engine gates continue unchanged |
@@ -1206,7 +1206,8 @@ signature too.
 
 **What it leaves out**, and why each is allowed: an LC_UUID when stripping,
 as shipped (with symbols, a SHA-256 hash of the image, since ld's is an MD5
-over a debug map this linker does not write); a tool entry in
+over a debug map this linker does not write) -- until §6.28, which keeps it,
+since arm64 macOS 26.7 starts no program without one; a tool entry in
 LC_BUILD_VERSION, since it is not ld; the debug map, whose N_OSO entries
 would name objects in a directory deleted after the build, with their
 times. It refuses by name what nothing it is given needs: x86_64, arm64e,
@@ -10491,6 +10492,172 @@ check -- `tirinterp.eval`, `tirinterp.rawmem`, `testing`,
 10,999; a recursion below 10,000 on an engine without JS promise
 integration, compiled and in the playground; the margin of the tiers
 measured on V8 alone; the site's switch, the owner's.
+
+### 6.28 An LC_UUID in every macOS native build
+
+GitHub's `macos-26-arm64` runner (macOS 26.7.2) stops a program that has no
+`LC_UUID` load command -- `dyld[...]: missing LC_UUID load command` -- and
+every native build took the UUID out, for reproducibility:
+`grasm build --native` ran `strip -no_uuid` after `cc`, and `grasm-link
+-strip` wrote none. CI found it running `grasm-link.stage`. The development
+Mac (macOS 26.1) and CI's x86-64 runner (macOS 15) start the same binaries,
+so the refusal itself is CI's observation; that 26.7 then starts what this
+part builds is CI's to show too, on the push after it. What a Mac on 26.1
+can show is below: the UUID present, the signature valid, the bytes the
+same from any directory.
+
+#### What was measured (2026-11-28, ld-1115.7.3, macOS 26.1)
+
+- `examples/hello.gr` built four ways with 1.1.1: stripped by `grasm-link`
+  and by `cc` and `strip -no_uuid`, 140,168 bytes each, no LC_UUID, both
+  accepted by `codesign -v --strict` (`adhoc,linker-signed`) and running;
+  with GRASM_KEEP_SYMBOLS, both carry one (`grasm-link`'s a SHA-256,
+  version 8; ld's an MD5, version 3).
+- ld's UUID sees the debug map. One Cranelift object and the runtime,
+  linked by `cc` from two directories with other times: two UUIDs. The
+  object fixed and only the runtime archive at another path: two UUIDs, and
+  after `strip` two files (byte 1529). With `-Wl,-S`, which leaves the debug
+  map out: `531CB286-A056-347D-…` every time, the files the same bytes --
+  from other directories, archive paths, times, and inputs renamed
+  (`zzz_other.o`, `libother_name.a`); a different link (one more
+  `-exported_symbol`) another UUID. Today's GRASM_KEEP_SYMBOLS build with
+  `cc` keeps a debug map naming the installed runtime archive, so its UUID
+  depends on where `grasm` is installed.
+- `-Wl,-S` does not change what ships: `cc … -Wl,-S` then `strip -no_uuid`
+  is the very bytes without `-S`; `strip` without `-no_uuid` gives the same
+  size, and with its LC_UUID taken out and the commands after it moved back,
+  no byte before the signature differs, the signature at the same offset and
+  size. Likewise with `strip -s <exports>` (`T-EXPORT`, its export still in
+  `dyld_info -exports`), and for x86-64 with `-g` objects. `strip -no_uuid`
+  of the shipped file is `strip -no_uuid` of the unstripped link. `strip`
+  signs with the file's own name as identifier.
+- `compiler/link` with `-strip` keeping the UUID (the one line that cleared
+  it removed): hello `BCC538FB-9C9F-86AB-…`, the same twice, signed, the
+  size unchanged; `-strip -no_uuid` the bytes `cc` and `strip -no_uuid`
+  give. The command space holds: `commands_size` already reserves LC_UUID
+  and a 32-byte tool entry, which is why `strip` leaves exactly that gap
+  (hello's commands end at 1,720 and `__text` starts at 0x2940); the "load
+  commands do not fit" check stays. The hash covers the file before the
+  signature with the UUID's 16 bytes zero; the signature is written after
+  and covers the UUID through page 0's hash, and has no special slots, so
+  the page hashes are all that change. An independent Python builder of the
+  expected file -- the UUID put in after LC_LOAD_DYLINKER, the SHA-256
+  value, the page hashes recomputed -- gave `compiler/link`'s output byte
+  for byte from `strip -no_uuid`'s for hello, `compiler/link` itself
+  (990,736 bytes), `T-EXPORT`, `T-EFFECT-BUILTIN` and an x86-64 C program
+  (unsigned: the command alone). Linked by itself, the linker is the same
+  twice and links hello to the same bytes. The hash costs about 75 ms per
+  MB (`compiler/link`'s link 0.27 s without, 0.35 s with).
+- The output's name reaches the UUID, for both linkers: it is the
+  signature's identifier, whose length sizes the signature in steps of 8
+  bytes, and that size is in the header (`p` and `q` one UUID, `prog` and
+  `abcdef` another; ld: `pS` `531CB286…`, a long name `55317DC5…`). The
+  same name in any directory gives the same bytes.
+
+#### The coordinator's decisions (2026-11-28)
+
+Taken by the coordinator; the owner may reverse them.
+
+1. The `cc` path: `-Wl,-S` on the macOS link line and `strip` without
+   `-no_uuid`, so the UUID is ld's and sees nothing but the program -- not
+   the alternative of writing `compiler/link`'s UUID into the stripped file
+   from Rust, which would have needed a SHA-256 and a CodeDirectory editor
+   in the driver for a path kept one release on arm64.
+2. `-Wl,-S` under GRASM_KEEP_SYMBOLS too. lldb then has no debug map, so no
+   DWARF of the runtime, in a `cc`-linked build that keeps its symbols;
+   that build is for profilers, which read symbols, and `grasm-link`'s never
+   had a debug map.
+3. The UUID's dependence on the output name's length, through the
+   signature's size, is accepted, as ld's has it.
+4. `linkdiff` and `linkdiff_x64` split into (a) to (d) below, and
+   `reprotest` asserts an LC_UUID on every build, builds the second of each
+   pair from a runtime at another path, and adds a `GRASM_LINKER=cc` leg on
+   a subsample.
+5. The controls go in `linkcontrols`, with tools first on PATH for the `cc`
+   path; no new gate script, so the count stays 259.
+6. `clidiff` runs with stage 1 and stage 2 as `ONLY=build,journal`, the
+   sections that link natively; the whole `clidiff` runs before the next
+   macOS release.
+7. `verify_release.sh` and CI's "Grasm's own linker" step check for the
+   LC_UUID. The README, the site, known-issues and the CHANGELOG change
+   after CI's arm64 job passes, by the coordinator.
+8. This section, with a pointer from §6.6.
+
+#### What changed
+
+- `compiler/link`: `-strip` keeps the content-hash UUID it wrote with
+  symbols since S4; `-no_uuid` leaves it out, and `-strip -no_uuid` is
+  `strip -no_uuid`'s bytes. The `grasm` command in Grasm links through the
+  same `parse_args` with `-strip`, so it gains the UUID unchanged.
+- `crates/grasm`: on macOS the `cc` line takes `-Wl,-S`, and `strip` runs
+  without `-no_uuid`. `scripts/lib/link.sh`'s `link_args` takes `-Wl,-S`
+  as nothing, since `compiler/link` writes no debug map.
+- The size of a build does not change: the command goes into room already
+  left for it.
+
+#### How it is held
+
+- `linkdiff`, for every sampled program, the reference being the shipped
+  `cc` build put through `strip -no_uuid` under the same name: (a)
+  `compiler/link -strip -no_uuid -tool_version` is the reference's bytes,
+  the comparison S4 made; (b) the shipped build is the reference with its
+  own UUID -- ld's, not zero -- put in and the page hashes redone; (c)
+  `compiler/link -strip -tool_version` is the reference with
+  `compiler/link`'s UUID put in, computed from the reference alone, and the
+  page hashes redone; (d) as many distinct UUIDs from each linker as
+  distinct references. (b) and (c) are `scripts/link_uuid.py`; nothing is
+  "close enough", and the one thing not held to an oracle is ld's UUID's
+  value, which (d) and `reprotest` hold instead. `linkdiff_x64` does the
+  same with `cc -arch x86_64 -Wl,-S`, unsigned.
+- `reprotest`: every executable carries an LC_UUID; the second build of
+  each pair takes the runtime from a copy at another path; every sixteenth
+  program is built the same two ways with `GRASM_LINKER=cc`, and with each
+  linker keeping symbols. `LINK=` and `LINK_PROGRAMS=` let `linkcontrols`
+  run it on its corner.
+- `linkcontrols` adds five controls and `reprotest` to its baseline:
+  `nouuid` (`-strip` writes none) caught by `linkdiff` (c) and `reprotest`;
+  `pathuuid` (the hash takes the output's path too) by `linkdiff` (c) and
+  `reprotest`; `constuuid` (the hash of nothing) by `linkdiff` (c);
+  `ccnouuid` (a `strip` first on PATH that adds `-no_uuid`) by `linkdiff`
+  (b) and `reprotest`; `ccdebugmap` (a `cc` first on PATH that drops
+  `-Wl,-S`) by `reprotest`'s runtime at another path -- not by `linkdiff`,
+  whose links take one archive and whose capture runs the real `cc`.
+- `verify_release.sh`: a macOS archive's `grasm`, `grasm-link` and the
+  program it builds each carry an LC_UUID. CI's arm64 macOS job checks
+  `grasm-link` and a native hello for one and runs the hello.
+
+#### The final run, as far as it went
+
+On `da09471e`, in a gate worktree with its `target/` in scratch, each gate
+run by path. The first run, on `41ddfe17`, was stopped after `linkdiff`
+failed on `T-EXPORT`: its reference had been made by `strip -no_uuid`
+without the exports, which `strip` then takes out of the trie, 32 bytes
+short of what the build ships; `da09471e` gives it `-s` with the exports the
+build gives. Then:
+
+- `linkdiff` (3 min): "sampled: 168   byte-identical to the shipped build
+  without its UUID: 168   the shipped build with ld's UUID: 168
+  compiler/link's with its own: 168   distinct UUIDs: 168 of 168   tools
+  and sections agree: 168   C fixtures agree: 3 of 3   whole runtime (401
+  members) agrees: 1   (ld 1115.7.3)".
+- `linkdiff_x64` (5 min): "target: x86_64-apple-darwin   sampled: 165 of
+  648 programs, 330 links   byte-identical to ld and strip -no_uuid: 330
+  ld and strip's with ld's UUID: 330   compiler/link's with its own: 330
+  distinct UUIDs: 330 of 330   tools and sections agree: 330   C fixtures
+  agree: 3 of 3   whole runtime (306 members) agrees: 1   (ld 1115.7.3)".
+- `reprotest` (3 min): "built twice: 160   differ: 0   not buildable
+  natively: 18   also with ld and keeping symbols: 40   executables with
+  an LC_UUID: 560   without: 0".
+- `linkcontrols` (2 min): "baseline: 3 of 3   controls: 17   caught: 17".
+- `linktest` (33 min): "Grasm backend objects: in the subset: 648
+  identical: 648   failed: 0".
+- `x64controls` was stopped by the disk guard at 3,997 MB free, 23 minutes
+  in, other apps' swap having reached 16 GB; by the owner's rule the run
+  stopped there and the scratch was cleaned. Not yet run: `x64controls` to
+  its end, `objtest`, `inctest`, `s3subset`, `difftest`, `fixpoint`,
+  `clidiff` (`ONLY=build,journal`, stages 1 and 2), `clippy`,
+  `unittests`, `fmttest`, `gfmttest`, `linttest`, `gatecheck`,
+  `clicontrols` and litter.
 
 ## 7. Bootstrap and trust
 
