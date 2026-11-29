@@ -10697,6 +10697,189 @@ Not run here: the whole `clidiff`, which runs before the next macOS release
 (decision 6), and anything only CI can show -- that macOS 26.7 starts these
 builds is for CI's arm64 job on the push.
 
+### 6.29 Text stubs that list arm64e and not arm64
+
+CI's arm64 macOS job on `dca96aeb` (run 46237150462: macOS 26.7.2, Xcode
+26.6, SDK 26.5) built the `cc`-linked `grasm-link.stage`, which then linked
+nothing: building `compiler/link` with it stopped at "cannot find the C
+function(s) `Unwind_Resume`, `access`, `bzero`, ... `write`". The step that
+prints the SDK showed why. Every `targets:` list in that SDK's
+`usr/lib/libSystem.B.tbd`, in all 40 of its documents, is `[ x86_64-macos,
+x86_64-maccatalyst, arm64e-macos, arm64e-maccatalyst ]`. None lists
+`arm64-macos`, and `parse_tbd` counts only the entries that do, so it bound
+no symbol. This Mac's SDK (Command Line Tools, 15.2) lists `arm64-macos`
+everywhere it lists `arm64e-macos`, so no local gate saw the failure. The
+failure on SDK 26.5 is CI's observation, and the fix is shown only when CI's
+arm64 job passes.
+
+#### What was measured (2026-11-29, ld-1115.7.3 with TAPI 1600.0.11.9, SDK 15.2, macOS 26.1)
+
+The helpers are in scratch, not in the tree: `mksdk.py` makes the SDK copy,
+`tbdstat.py` counts targets lists, and `e2.sh` runs the synthetic stubs.
+
+- **This SDK's stubs.** `usr/lib` holds 378 text stubs, not counting
+  symlinks, with 456 documents between them (39 of them in
+  `libSystem.B.tbd`). 444 documents list both `arm64-macos` and
+  `arm64e-macos` at the top. The other 12 list `arm64e-macos` alone and
+  export nothing (`libgmalloc`, `libMainThreadChecker` and similar). Of the
+  692 entries under those documents (`exports`, `reexports`,
+  `reexported-libraries` and the rest), 640 list both and 52 list neither,
+  being x86-64 or Catalyst only. None lists only one of the two. So on this
+  SDK the arm64 entries and the arm64e entries are the same entries.
+- **An arm64e-only copy of the SDK.** `SDKSettings.json`, `SDKSettings.plist`
+  and `usr/lib` (52 MB) were copied with `arm64-macos` and
+  `arm64-maccatalyst` taken out of every targets list in every stub, the
+  `usr/lib/system/*.tbd` files included. That is 1,148 lists and 1,833 items
+  removed. Each list then reads as SDK 26.5's do, and all 640 entries list
+  `arm64e-macos` and not `arm64-macos`. The copy has to be named
+  `MacOSX.sdk`: clang takes its default deployment target from the sysroot's
+  name, and a copy called `sdk-e` gave `minos 16.0` instead of 15.2. That was the
+  only difference, apart from the UUID, which changed with it.
+- **ld links arm64 against it as against the real SDK.** A C program (malloc,
+  pthreads, a thread-local, `sin`) was linked by `cc` and by `cc -isysroot
+  <copy>`. Both outputs are the same 50,368 bytes, UUID included, and ld
+  printed no warning. `examples/hello.gr`'s objects as `grasm build --native`
+  hands them to `cc` (the runtime archive, `-dead_strip`, `-S`) were linked
+  three ways, with `SDKROOT=<copy>`, `-isysroot <copy>` and the real SDK. All
+  three are the same bytes. `LC_BUILD_VERSION`'s `sdk` is 15.2 each time,
+  since it comes from `SDKSettings.json` and not from the stubs, and so is
+  `minos`. Nothing ld writes changes.
+- **Today's `compiler/link` fails on it, as on CI.** Built on this tree from
+  the same captured objects, `compiler/link -strip -no_uuid` links hello
+  against the real SDK. With `-syslibroot <copy>` or `SDKROOT=<copy>` it
+  exits 1 with "Undefined symbols for architecture arm64: `_free`,
+  `_malloc`, ...". This is CI's failure, reproduced on this Mac.
+- **What ld takes is decided per document, by its top-level `targets`.**
+  Synthetic stubs were linked by ld, each listing a handful of entries and
+  each symbol referenced from a C `main`:
+  - A document whose top lists both kinds. An entry listing both binds. So
+    does an entry listing only `arm64-macos`. An entry listing only
+    `arm64e-macos` does not, and the order the top lists them in makes no
+    difference.
+  - A document whose top lists only `arm64e-macos`, or `x86_64-macos` and
+    `arm64e-macos`. Its `arm64e-macos` entries bind. An entry listing only
+    `arm64-macos` does not, and neither does an x86-64 one.
+  - A document whose top lists both but whose only entry lists
+    `arm64e-macos`: that entry does not bind. The top decides, not which
+    targets the entries happen to name.
+  - A top listing only `arm64-macos`: an `arm64e-macos` entry does not bind.
+  - Several documents in one file. Each decides for itself. A re-exported
+    document listing only `arm64e-macos`, under a main document listing
+    both, has its `arm64e-macos` symbols bound. A re-exported document
+    listing both, under an arm64e-only main document, binds its
+    `arm64-macos` entries and not its arm64e-only one. A
+    `reexported-libraries` entry listing only `arm64e-macos`, in a
+    document listing both, is not followed.
+  - A weak symbol in an arm64e-only document binds as weak
+    (`weak-def-coalesce`).
+  - A document listing neither kind is dropped with a warning ("tapi error:
+    missing required architecture arm64"). If it is the file's main
+    document, the whole file is ignored. If it is a re-exported document,
+    only that document is.
+
+  So ld takes the arm64 entries when the document's own top-level `targets`
+  lists `arm64-macos`, and the arm64e entries when that list has
+  `arm64e-macos` and not `arm64-macos`.
+- **Seen in passing; not this part's to change.** ld reads a library that
+  `libSystem` re-exports from the SDK's own file for it, for example
+  `usr/lib/system/libsystem_c.tbd`, when that file exists, and from the
+  document inlined in `libSystem.B.tbd` only when it does not. This was
+  shown three ways. A symbol added only to the file binds. One added only to
+  the inlined document does not. With `usr/lib/system` deleted, the link is
+  the same bytes. `compiler/link` reads only the inlined documents. On every
+  SDK seen the two agree, and the copy above changes both alike. Separately,
+  `read_macho` takes a fat dylib's slice by CPU type alone, so of an arm64
+  and an arm64e slice it would take the last, where ld takes arm64. The
+  corpus's one Mach-O library, Homebrew's SDL2, is thin arm64.
+
+#### What `compiler/link` keys on the target
+
+`dylib.read_tbd` passes `parse_tbd` one target, `x86_64-macos` or
+`arm64-macos`. `parse_tbd` tests each entry's `targets` for it and skips the
+top-level `targets` line entirely: the indent-0 branch handles it and
+continues. Nothing else in `compiler/link` reads a stub's targets. The
+`arm64e` in `objfile.gr` refuses arm64e objects by their CPU subtype, which
+this part leaves alone. The Grasm `grasm` command links through the same
+`compiler/link`. Linux ELF reads no stubs.
+
+#### The rule proposed
+
+For an arm64 link, each document gets one target, chosen from its top-level
+`targets`: `arm64-macos` when it lists that, else `arm64e-macos` when it
+lists that, else `arm64-macos`, as today. That last case is a document
+listing neither, which ld drops; this part leaves it as it is and records
+the difference. The choice is made once per document, from a first pass
+that reads each document's top-level list, wherever in the document the
+list stands. Then each entry is tested against that one string. An entry
+that lists both is counted once, under the one target its document chose,
+and an arm64e-only entry in a document that lists arm64 is skipped, as ld
+skips it. x86-64 keeps its single target `x86_64-macos`, with no fallback,
+so its path does not change.
+
+On any SDK whose documents list `arm64-macos`, every document chooses
+`arm64-macos`, which is today's behaviour. So every byte-identity gate on
+this Mac should hold unchanged, and this SDK's 12 arm64e-only documents
+export nothing. On the copy, every document chooses `arm64e-macos`, and
+those entries are exactly the ones that listed `arm64-macos` before. So the
+expected result is the real SDK's bytes. That is the prediction; the gate
+below is what will show it.
+
+#### The gate and the controls proposed
+
+- `linkdiff`, a new section. The gate builds the arm64e-only copy of the
+  installed SDK (`xcrun --show-sdk-path`) into `$WORK/arm64e/MacOSX.sdk`
+  with a helper, `scripts/link_sdk_arm64e.py`. The copy is never committed
+  and is removed with `$WORK`. Its counts are asserted, so a copy that
+  changed nothing fails: stubs rewritten, and no list that still holds
+  `arm64-macos`. Then, for every sampled program:
+  - (e) `compiler/link -strip -no_uuid -tool_version -syslibroot <copy>` must
+    be the reference's bytes, the same reference (a) compares with;
+  - (f) the unstripped `cc` link run again with `SDKROOT=<copy>` must be the
+    same bytes as the unstripped `cc` link against the real SDK.
+
+  The C fixtures and the whole runtime get the same two checks. One more
+  line on the result: "against an arm64e-only SDK: N of N   ld likewise:
+  N of N".
+- A text-stub fixture, also in `linkdiff`: committed stubs under
+  `scripts/fixtures/link/` in the shapes measured above, with a C `main`
+  referencing the symbols that ld binds. It must give the same
+  `dyld_info -fixups -exports`, `nm -m`, sections and symbols as `cc`'s
+  link. Each symbol that ld leaves undefined must also be undefined to
+  `compiler/link`, so that both refuse. This fixture never runs, because its
+  libraries do not exist, so it stays out of `LINK_FIXTURES`, which
+  `linktest` runs.
+- `linkcontrols`, with no new gate script:
+  - `tbdnoarm64e`: the fallback removed, which is today's parser. Caught by
+    `linkdiff` (e), since hello does not link against the copy, and by the
+    stub fixture.
+  - `tbdeither`: an entry counts when it lists either `arm64-macos` or
+    `arm64e-macos`, whatever its document says. On this SDK's stubs it
+    changes no byte, because no entry lists only one of the two. Only the
+    stub fixture catches it: the arm64e-only entry of a document listing
+    both would bind, and so would the arm64-only entry of an arm64e-only
+    document.
+  - `tbdfirstdoc` (optional): the main document's choice applied to every
+    document in the file. Only the stub fixture catches it, through the two
+    mixed multi-document shapes.
+
+  The count goes from 17 to 19 or 20, and the baseline stays 3 of 3.
+- `linkdiff_x64` unchanged. The copy keeps every x86-64 entry and the x86-64
+  rule does not change.
+
+#### For the coordinator to decide
+
+1. The rule above, with a document listing neither kind left as today (bound
+   nothing, still loaded), or matched to ld (dropped, the file ignored if it
+   is the main document).
+2. Whether the copy drops `arm64-maccatalyst` too, as SDK 26.5 shows, or
+   only `arm64-macos`. It was measured with both dropped, and a macOS link
+   does not read Catalyst entries.
+3. The gate: (e) and (f) and the stub fixture in `linkdiff`; the controls,
+   two or three.
+4. Whether to leave the two divergences found in passing as recorded here,
+   or treat either as its own part: ld preferring a re-exported library's
+   own stub file, and `read_macho` choosing a fat slice by CPU type alone.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
