@@ -10801,7 +10801,7 @@ Decided 2026-10-20:
    systems subset (§5).
 5. **Linux** in S7.
 
-## 11. Where it stands (2026-11-01)
+## 11. Where it stands (2026-11-29)
 
 Measured, not estimated; each line is a gate's result on master.
 
@@ -11087,14 +11087,26 @@ Measured, not estimated; each line is a gate's result on master.
 - **S7 done** (Linux ELF, §6.18): the ELF object writer, the backend and
   runtime for arm64 and x86-64 Linux, and `compiler/link` linking ELF
   against glibc to GNU ld's bytes; the corpus agreeing with the Cranelift
-  build for each triple and with the interpreter. Its exit, `crosstest` and
-  a Linux CI run, held on 2026-11-13: the five Linux gates passed in a
-  scratch OrbStack machine.
-- **Not started:** the rest of S8, and S9.
-
-S7 and S8 come next. S8 is also what S6's exit leaves: the `grasm` command's
-subcommands in Grasm, so that the gates which build, run, check and test
-through it can take the self-built compiler too.
+  build for each triple and with the interpreter. The five Linux gates
+  passed on 2026-11-13 in a scratch OrbStack machine on the development
+  Mac, not on CI; CI, running since 2026-11-26 on Linux x86-64 and arm64,
+  holds the Rust toolchain there and does not run those five gates.
+- **S8 parts two to ten done** (§6.19 to §6.27): `fmt`, `lint`, `test` and
+  `bench`; `doc`, `api` and `build` without `--native`; `deps`, `add`,
+  `publish` and one TOML reader; `lsp`, `dap` and `journal` with replay;
+  `test --schedules` and a panic in a task; the wasm32 backend from MIR and
+  the playground module built by it, reaching 10,000 calls; and the language
+  server on a query engine. Each part's figures are in its section.
+- **An LC_UUID in every macOS native build** (§6.28): every gate passed on
+  this Mac (macOS 26.1); whether arm64 macOS 26.7 starts the builds is shown
+  only by CI's arm64 job.
+- **Left in S8:** what §6.27 lists after part ten -- body granularity, if
+  measured to matter; the four slow modules of the command's check; `check`
+  on the engine; the debugger's cost per statement; `grasm-j`; the
+  scheduler's cost per switch; the in-task recursion bound of 10,999; a
+  recursion below 10,000 on an engine without JS promise integration; the
+  margin of the tiers measured on V8 alone; the site's switch, the owner's.
+- **Not started:** S9.
 
 ## References
 
