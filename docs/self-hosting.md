@@ -10682,8 +10682,8 @@ Every gate's line:
   1 only in socket handles after a net_close)   replays alike: 370
   printed alike: 370   mangled journals alike: 330   native recordings
   replayed alike: 45 of 45" -- §6.27's figures for both sections.
-- `clippy` (all targets, `-D warnings`): no warning. `unittests`: 45 test
-  binaries, 778 passed, 0 failed.
+- `clippy` (all targets, `-D warnings`): no warning. `unittests`: 45 "test
+  result" lines, 778 tests passed, 0 failed.
 - `fmttest`: "formatted: 2076   unformatted: 0   does not parse: 5
   exempt: 1"; `gfmttest`: "checked: 1539   disagreeing: 0"; `linttest`:
   "linted: 2077   findings: 1174   does not parse: 5   broke: 0".
