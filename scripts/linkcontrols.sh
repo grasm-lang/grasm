@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # The linker gates' controls (docs/self-hosting.md, stage S4): each plants one
 # fault in a copy of compiler/link's source -- or of codesig's, which signs
-# its output -- builds that linker, and runs `scripts/linktest.sh` and
-# `scripts/linkdiff.sh` with it on a small corner of the corpus. Every gate a
-# control names must fail, and fail for the reason it names:
+# its output -- builds that linker, and runs `scripts/linktest.sh`,
+# `scripts/linkdiff.sh` and `scripts/reprotest.sh` with it on a small corner
+# of the corpus; the last two put a tool first on PATH instead, a fault in
+# how `grasm build --native` links with `cc`. Every gate a control names must
+# fail, and fail for the reason it names:
 #
 #   branch26    every BRANCH26 one instruction past its target
 #               -> linktest (the programs run differently), linkdiff (bytes)
@@ -23,8 +25,25 @@
 #               every descriptor of an image it loads, so a program runs
 #               the same with the bind missing; only the image is wrong
 #
-# First the unmutated linker passes both gates on the same programs, so a
-# failure below is the fault's and not the corner's.
+# The LC_UUID (§6.28):
+#   nouuid      `-strip` writes no LC_UUID, as before §6.28
+#               -> linkdiff (c), reprotest (an executable without one)
+#   pathuuid    the UUID hashes the output's path too, so two identical
+#               links under two directories differ
+#               -> linkdiff (c), reprotest (not reproducible)
+#   constuuid   the UUID hashes nothing, the same whatever the bytes
+#               -> linkdiff (c: not the image's hash)
+#   ccnouuid    a `strip` first on PATH that adds `-no_uuid`, as the cc
+#               path ran it before §6.28
+#               -> linkdiff (b: the shipped build has none), reprotest
+#   ccdebugmap  a `cc` first on PATH that drops `-Wl,-S`, so ld writes a
+#               debug map naming the runtime archive and hashes it into its
+#               UUID -> reprotest (the runtime copied elsewhere: not
+#               reproducible). Not linkdiff: its own links take the same
+#               archive, and its capture runs the real cc
+#
+# First the unmutated linker passes the three gates on the same programs, so
+# a failure below is the fault's and not the corner's.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}
@@ -76,7 +95,7 @@ if ! "$GRASM" build "$WORK/src/compiler/link/src/main.gr" --native -o "$WORK/lin
     echo "error: compiler/link does not build"
     exit 1
 fi
-for gate in scripts/linktest.sh scripts/linkdiff.sh; do
+for gate in scripts/linktest.sh scripts/linkdiff.sh scripts/reprotest.sh; do
     if run_gate clean "$WORK/link-clean" "$gate"; then
         baseline=$((baseline + 1))
         echo "baseline: $(basename "$gate" .sh) passes unmutated"
@@ -101,6 +120,14 @@ control() {
         sed 's/^/    /' "$WORK/build-$name.log" | head -5
         return
     fi
+    expect "$name" "$linker" "$@"
+}
+
+# expect NAME LINKER GATE SYMPTOM ...: each gate, run with LINKER, must fail
+# with its symptom.
+expect() {
+    local name=$1 linker=$2
+    shift 2
     while [ $# -ge 2 ]; do
         local gate=$1 symptom=$2
         shift 2
@@ -157,12 +184,51 @@ control tlvbind compiler/link/src/apply.gr \
                         fx.addr.push(pc)" -- \
     scripts/linkdiff.sh "fixture tlv — dyld_info -fixups -exports differ"
 
+# The LC_UUID (docs/self-hosting.md §6.28).
+control nouuid compiler/link/src/main.gr \
+    "            l.strip = true
+            i += 1" \
+    "            l.strip = true
+            l.uuid = false
+            i += 1" -- \
+    scripts/linkdiff.sh "compiler/link -strip is not the reference with its UUID" \
+    scripts/reprotest.sh "no LC_UUID (build)"
+
+control pathuuid compiler/link/src/image.gr \
+    "crypto_hash.sha256_of(file.slice(0, sig_off))" \
+    "crypto_hash.sha256_of(file.slice(0, sig_off).concat(l.out.to_bytes()))" -- \
+    scripts/linkdiff.sh "compiler/link -strip is not the reference with its UUID" \
+    scripts/reprotest.sh "NOT REPRODUCIBLE (build)"
+
+control constuuid compiler/link/src/image.gr \
+    "crypto_hash.sha256_of(file.slice(0, sig_off))" \
+    "crypto_hash.sha256_of(file.slice(0, 0))" -- \
+    scripts/linkdiff.sh "compiler/link -strip is not the reference with its UUID"
+
+# shim NAME TOOL BODY -- GATE SYMPTOM ...: TOOL, a script with BODY, first on
+# PATH while the gates run with the unmutated linker.
+shim() {
+    local name=$1 tool=$2 body=$3
+    shift 4
+    mkdir -p "$WORK/shim-$name"
+    printf '#!/bin/bash\n%s\n' "$body" >"$WORK/shim-$name/$tool"
+    chmod +x "$WORK/shim-$name/$tool"
+    PATH="$WORK/shim-$name:$PATH" expect "$name" "$WORK/link-clean" "$@"
+}
+
+shim ccnouuid strip 'exec /usr/bin/strip -no_uuid "$@"' -- \
+    scripts/linkdiff.sh "the shipped file has no LC_UUID" \
+    scripts/reprotest.sh "no LC_UUID (cc)"
+
+shim ccdebugmap cc 'a=(); for x in "$@"; do [ "$x" = -Wl,-S ] || a+=("$x"); done; exec /usr/bin/cc "${a[@]}"' -- \
+    scripts/reprotest.sh "NOT REPRODUCIBLE (cc)"
+
 echo
-echo "baseline: $baseline of 2   controls: $controls   caught: $caught"
+echo "baseline: $baseline of 3   controls: $controls   caught: $caught"
 if [ ${#MISSED[@]} -gt 0 ]; then
     echo
     echo "NOT CAUGHT:"
     printf '  %s\n' "${MISSED[@]}"
     exit 1
 fi
-[ "$baseline" = 2 ] && [ "$controls" -gt 0 ] && [ "$caught" = "$controls" ]
+[ "$baseline" = 3 ] && [ "$controls" -gt 0 ] && [ "$caught" = "$controls" ]

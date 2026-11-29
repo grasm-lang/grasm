@@ -8,9 +8,16 @@
 # and the Grasm backend's (`s3 --target x86_64`), each with the Rust runtime
 # built for x86_64-apple-darwin, `-dead_strip`:
 #
-#   * byte for byte: `compiler/link -strip -tool_version <ld's>` against
-#     `cc -arch x86_64` followed by `strip -no_uuid`, as `linkdiff` holds
-#     arm64 links to what the native build ships;
+#   * byte for byte, as `linkdiff` holds arm64 links to what the native
+#     build ships (docs/self-hosting.md §6.28): `cc -arch x86_64 -Wl,-S`,
+#     as an x86-64 Mac's native build links, then `strip`, which keeps ld's
+#     LC_UUID, is the shipped build, and `strip -no_uuid` of ld's output the
+#     reference. (a) `compiler/link -strip -no_uuid -tool_version <ld's>`
+#     must be the reference's bytes; (b) the shipped build the reference
+#     with its own UUID put in (`scripts/link_uuid.py own`); (c)
+#     `compiler/link -strip -tool_version` the reference with compiler/link's
+#     SHA-256 UUID put in (`scripts/link_uuid.py sha256`); (d) as many
+#     distinct UUIDs from each as distinct references;
 #   * unstripped, against `cc -arch x86_64`: `dyld_info -fixups -exports`,
 #     `nm -m` and `otool -l` the same, minus what `linkdiff` explains for
 #     arm64 (the UUID, ld's tool entry, the symbol table's size and what
@@ -117,28 +124,50 @@ check_tools() { # LD_OUT OURS NAME
 }
 
 # One object, linked both ways: byte for byte stripped, and unstripped by the
-# tools and sections. Counts into `identical` and `compared`.
+# tools and sections. Counts into `identical`, `cc_uuid`, `our_uuid` and
+# `compared`.
 both() { # OBJ NAME
-    local obj=$1 name=$2
-    rm -rf "$WORK/ld" "$WORK/st" "$WORK/s" "$WORK/u"
-    mkdir -p "$WORK/ld" "$WORK/st" "$WORK/s" "$WORK/u"
-    if ! cc -arch x86_64 "$obj" "$S3_RT_X64" -Wl,-dead_strip -o "$WORK/ld/p" >"$WORK/cc.log" 2>&1; then
+    local obj=$1 name=$2 why
+    rm -rf "$WORK/ld" "$WORK/st" "$WORK/sh" "$WORK/n" "$WORK/s" "$WORK/u"
+    mkdir -p "$WORK/ld" "$WORK/st" "$WORK/sh" "$WORK/n" "$WORK/s" "$WORK/u"
+    if ! cc -arch x86_64 "$obj" "$S3_RT_X64" -Wl,-dead_strip -Wl,-S -o "$WORK/ld/p" >"$WORK/cc.log" 2>&1; then
         FAILED+=("$name — cc does not link it: $(head -2 "$WORK/cc.log" | tr '\n' ' ')")
         return
     fi
     cp "$WORK/ld/p" "$WORK/st/p"
-    if ! strip -no_uuid "$WORK/st/p" 2>"$WORK/strip.log"; then
+    cp "$WORK/ld/p" "$WORK/sh/p"
+    if ! strip -no_uuid "$WORK/st/p" 2>"$WORK/strip.log" || ! strip "$WORK/sh/p" 2>>"$WORK/strip.log"; then
         FAILED+=("$name — strip refuses ld's output: $(head -1 "$WORK/strip.log")")
         return
     fi
+    # (a)
+    if ! "$LINK" "$obj" "$S3_RT_X64" -dead_strip -strip -no_uuid -tool_version "$LD_VERSION" -o "$WORK/n/p" >"$WORK/link.log" 2>&1; then
+        FAILED+=("$name — compiler/link failed: $(head -2 "$WORK/link.log" | tr '\n' ' ')")
+        return
+    fi
+    if cmp -s "$WORK/st/p" "$WORK/n/p"; then
+        identical=$((identical + 1))
+    else
+        FAILED+=("$name — not the bytes ld and strip make (first difference at byte $(cmp "$WORK/st/p" "$WORK/n/p" | awk '{print $5}' | tr -d ,))")
+    fi
+    refs+=("$(shasum -a 256 "$WORK/st/p" | awk '{print $1}')")
+    # (b)
+    if why=$(python3 scripts/link_uuid.py own "$WORK/st/p" "$WORK/sh/p"); then
+        cc_uuid=$((cc_uuid + 1))
+        cc_uuids+=("$why")
+    else
+        FAILED+=("$name — ld and strip's build is not the reference with ld's UUID: $why")
+    fi
+    # (c)
     if ! "$LINK" "$obj" "$S3_RT_X64" -dead_strip -strip -tool_version "$LD_VERSION" -o "$WORK/s/p" >"$WORK/link.log" 2>&1; then
         FAILED+=("$name — compiler/link failed: $(head -2 "$WORK/link.log" | tr '\n' ' ')")
         return
     fi
-    if cmp -s "$WORK/st/p" "$WORK/s/p"; then
-        identical=$((identical + 1))
+    if why=$(python3 scripts/link_uuid.py sha256 "$WORK/st/p" "$WORK/s/p"); then
+        our_uuid=$((our_uuid + 1))
+        our_uuids+=("$why")
     else
-        FAILED+=("$name — not the bytes ld and strip make (first difference at byte $(cmp "$WORK/st/p" "$WORK/s/p" | awk '{print $5}' | tr -d ,))")
+        FAILED+=("$name — compiler/link -strip is not the reference with its UUID: $why")
     fi
     if ! "$LINK" "$obj" "$S3_RT_X64" -dead_strip -o "$WORK/u/p" >"$WORK/link.log" 2>&1; then
         FAILED+=("$name — compiler/link failed unstripped: $(head -2 "$WORK/link.log" | tr '\n' ' ')")
@@ -200,6 +229,9 @@ sampled=0
 links=0
 identical=0
 compared=0
+cc_uuid=0
+our_uuid=0
+declare -a refs=() cc_uuids=() our_uuids=()
 # The programs, after the fixtures and the runtime, which are quick: with
 # S3_STOP_AT_FIRST a difference there ends the run before them.
 for k in "${!S3_SRC[@]}"; do
@@ -232,15 +264,26 @@ for k in "${!S3_SRC[@]}"; do
     both "$WORK/p.o" "$src (Grasm backend)"
 done
 
+# (d) A UUID per link: as many distinct ones from each linker as there are
+# distinct references.
+distinct() { [ $# -eq 0 ] && echo 0 || printf '%s\n' "$@" | sort -u | grep -c .; }
+n_refs=$(distinct "${refs[@]}")
+n_cc=$(distinct "${cc_uuids[@]}")
+n_ours=$(distinct "${our_uuids[@]}")
+if [ "$n_cc" -ne "$n_refs" ] || [ "$n_ours" -ne "$n_refs" ]; then
+    FAILED+=("distinct UUIDs: ld's $n_cc, compiler/link's $n_ours, for $n_refs distinct links")
+fi
+
 echo
-echo "target: $TARGET   sampled: $sampled of $considered programs, $links links   byte-identical to ld and strip: $identical   tools and sections agree: $compared   C fixtures agree: $fx of ${#LINK_FIXTURES[@]}   whole runtime (${#members[@]} members) agrees: $whole   (ld $LD_VERSION)"
+echo "target: $TARGET   sampled: $sampled of $considered programs, $links links   byte-identical to ld and strip -no_uuid: $identical   ld and strip's with ld's UUID: $cc_uuid   compiler/link's with its own: $our_uuid   distinct UUIDs: $n_ours of $n_refs   tools and sections agree: $compared   C fixtures agree: $fx of ${#LINK_FIXTURES[@]}   whole runtime (${#members[@]} members) agrees: $whole   (ld $LD_VERSION)"
 if [ ${#FAILED[@]} -gt 0 ]; then
     echo
     echo "FAILED:"
     printf '  %s\n' "${FAILED[@]}"
     exit 1
 fi
-if [ "$identical" -ne "$links" ] || [ "$compared" -ne "$links" ] || [ "$fx" -ne ${#LINK_FIXTURES[@]} ] || [ "$whole" -ne 1 ]; then
+if [ "$identical" -ne "$links" ] || [ "$cc_uuid" -ne "$links" ] || [ "$our_uuid" -ne "$links" ] ||
+    [ "$compared" -ne "$links" ] || [ "$fx" -ne ${#LINK_FIXTURES[@]} ] || [ "$whole" -ne 1 ]; then
     echo "not every link was compared"
     exit 1
 fi

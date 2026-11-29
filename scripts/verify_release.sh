@@ -68,6 +68,19 @@ for a in "${archives[@]}"; do
     if ! out=$(./check 2>&1) || [ "$out" != "release ok 3" ]; then
         echo "FAIL $n: the native binary: $out"; fail=1; cd "$ROOT"; continue
     fi
+    # On macOS the binary and the archive's own linker carry an LC_UUID:
+    # arm64 macOS 26.7 starts no program without one (docs/self-hosting.md
+    # §6.28), and 1.1.1 shipped no macOS archive for want of it.
+    case "$n" in
+    *macos-*)
+        for f in check "$(dirname "$g")/grasm-link" "$g"; do
+            [ -f "$f" ] || continue
+            if ! otool -l "$f" | grep -cF 'cmd LC_UUID' >/dev/null; then
+                echo "FAIL $n: $(basename "$f") has no LC_UUID load command"; fail=1; cd "$ROOT"; continue 2
+            fi
+        done
+        ;;
+    esac
     # On arm64 macOS the archive's own linker made it, not cc: ld names
     # itself in LC_BUILD_VERSION and grasm-link names no tool.
     case "$n" in

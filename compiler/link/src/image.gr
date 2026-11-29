@@ -1,8 +1,8 @@
 // The image around the sections: `__LINKEDIT` (chained fixups, export trie,
 // function starts, data in code, symbol table, indirect symbols, strings,
 // code signature), the load commands and the header -- in the order and
-// shape ld-prime writes them, or, with `strip`, as `strip -no_uuid` leaves
-// them (what `grasm build --native` has shipped).
+// shape ld-prime writes them, or, with `strip`, as `strip` leaves them (what
+// `grasm build --native` ships; with `-no_uuid`, as `strip -no_uuid` does).
 import rd
 import state
 import layout
@@ -183,7 +183,7 @@ fn symbols(l: Ld, files: [i64]) -> (Syms, i64, i64, i64) {
     (out, nlocal, next, nund)
 }
 
-/// The symbol table `strip -no_uuid` leaves: its marker, then the header
+/// The symbol table `strip` leaves: its marker, then the header
 /// symbol (and the exports it is told to keep), then the imports.
 fn stripped_symbols(l: Ld) -> (Syms, i64, i64, i64) {
     let ord = ordinals(l)
@@ -916,6 +916,12 @@ pub fn finish(inout l: Ld, files: [i64], body: bytes, fx: Fixups, entry_addr: i6
     var file = img.concat(le_bytes)
     if l.uuid {
         // A content hash, not a timestamp: two links of the same inputs agree.
+        // It covers everything before the signature, the UUID's 16 bytes
+        // still zero, and the signature, written after, covers the UUID. The
+        // output's name reaches it only as ld's does: the name is the
+        // signature's identifier, whose length (in steps of 8 bytes) sizes the
+        // signature, and that size is in LC_CODE_SIGNATURE and __LINKEDIT's
+        // command (docs/self-hosting.md §6.28).
         let digest = crypto_hash.sha256_of(file.slice(0, sig_off))
         for k in 0..16 {
             var v = digest.at(k)

@@ -44,6 +44,14 @@ jobs:
           GRASM_LINKER=cc ./target/release/grasm build compiler/link/src/main.gr --native -o target/release/grasm-link.stage
           GRASM_LINKER="$PWD/target/release/grasm-link.stage" ./target/release/grasm build compiler/link/src/main.gr --native -o target/release/grasm-link
           rm target/release/grasm-link.stage
+          # Every native build carries an LC_UUID, which this runner's macOS
+          # (26.7) starts no program without (docs/self-hosting.md §6.28):
+          # the linker, and a program it links.
+          ./target/release/grasm build examples/hello.gr --native -o "$RUNNER_TEMP/hello"
+          for f in target/release/grasm-link "$RUNNER_TEMP/hello"; do
+            otool -l "$f" | grep -A2 'cmd LC_UUID' | grep -E '^ +uuid [0-9A-F-]{36}$' || { echo "$f has no LC_UUID"; exit 1; }
+          done
+          "$RUNNER_TEMP/hello"
       - name: Unit + integration tests
         # In release, as scripts/allgates.sh runs them: the CLI tests build
         # natively and find libgrasm_rt_abi.a beside the binary under test,

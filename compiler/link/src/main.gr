@@ -18,9 +18,11 @@
 //     -syslibroot <sdk>        the SDK (default: $SDKROOT, else MacOSX.sdk
 //                              in DEVELOPER_DIR or xcode-select's directory,
 //                              as xcrun finds it)
-//     -strip                   the symbol table `strip -no_uuid` leaves, and
-//                              no LC_UUID: what `grasm build --native` ships
-//     -no_uuid                 no LC_UUID
+//     -strip                   the symbol table `strip` leaves, with an
+//                              LC_UUID that hashes the image: what `grasm
+//                              build --native` ships
+//     -no_uuid                 no LC_UUID; with -strip, the very bytes `strip
+//                              -no_uuid` leaves (scripts/linkdiff.sh)
 //     -map <file>              an ld-style map of every atom's address
 //     -nostdlib                do not link libSystem
 //     -tool_version <x.y.z>    an LD tool entry in LC_BUILD_VERSION, which
@@ -40,8 +42,10 @@
 // native build is), an export trie, function starts, a symbol table, compact
 // unwind information, and an ad-hoc linker signature written by `codesig`.
 // Nothing in it depends on time, paths or hash order: the same inputs give
-// the same bytes. With `-strip` and `-tool_version`, the corpus links to the
-// very bytes `cc` and `strip -no_uuid` give (`scripts/linkdiff.sh`).
+// the same bytes. With `-strip -no_uuid` and `-tool_version`, the corpus
+// links to the very bytes `cc` and `strip -no_uuid` give, and with `-strip`
+// alone to those bytes with an LC_UUID put in and the signature redone
+// (`scripts/linkdiff.sh`, docs/self-hosting.md §6.28).
 //
 // What ld-prime does that this copies, found by comparing its output -- its
 // source is not published; ld64's is, and is where the rest comes from:
@@ -80,15 +84,18 @@
 //   * a thread-local descriptor's third word is its variable's offset in
 //     the template, and the descriptor's thunk is bound to __tlv_bootstrap.
 //
-// And what `strip -no_uuid` does after it, for `-strip`: a symbol table of
+// And what `strip` does after it, for `-strip`: a symbol table of
 // the `radr://5614542` marker, the header symbol, the exports it was told
 // to keep and the imports; the strings four NULs, those names, the marker's;
 // the export trie re-encoded by ld64's algorithm and zero-filled to the old
 // trie's size; the signature redone with the whole `__TEXT` as the limit.
 //
-// Where this linker's output differs from ld's, on purpose: no LC_UUID with
-// `-strip` (as shipped), and with symbols a SHA-256 content hash rather than
-// ld's MD5; no tool entry in LC_BUILD_VERSION; no debug map (N_OSO stabs) --
+// Where this linker's output differs from ld's, on purpose: the LC_UUID is a
+// SHA-256 of the image before the signature, the UUID's own bytes zero, with
+// the version nibble 8 and the RFC 4122 variant -- ld's is an MD5 of its own,
+// unpublished, over an image this linker does not write byte for byte -- and
+// `-strip` keeps it, as `strip` keeps ld's (§6.28: arm64 macOS 26.7 starts no
+// program without one); no tool entry in LC_BUILD_VERSION; no debug map (N_OSO stabs) --
 // the objects it would point at are in a directory deleted after the build,
 // and an N_OSO records a path and a time; and local symbols at one address
 // may be listed in another order. Not taken, and refused by name: arm64e,
@@ -441,8 +448,9 @@ pub fn parse_args(a: [str]) -> (Ld, [str]) {
             l.map_path = a[i + 1]
             i += 2
         } else if x == "-strip" {
+            // The UUID stays: `strip` keeps ld's, and arm64 macOS 26.7 starts
+            // no program without one (docs/self-hosting.md §6.28).
             l.strip = true
-            l.uuid = false
             i += 1
         } else if x == "-no_uuid" {
             l.uuid = false

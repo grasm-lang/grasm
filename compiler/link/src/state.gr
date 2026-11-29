@@ -40,8 +40,9 @@ type Ld = {
     /// `-exported_symbol` names (with their underscore), and whether any was given.
     exp_list: [str],
     exp_set: Map[str, bool],
-    /// Write the symbol table `strip` leaves (and no UUID unless asked).
+    /// Write the symbol table `strip` leaves.
     strip: bool,
+    /// Write an LC_UUID, a hash of the image (all but `-no_uuid`).
     uuid: bool,
     map_path: str,
     syslibroot: str,

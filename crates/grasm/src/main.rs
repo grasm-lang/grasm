@@ -2363,8 +2363,8 @@ fn build_native_incremental(
     let exports = exported_symbols(program);
     // On arm64 macOS, Grasm's own linker (docs/self-hosting.md, S4): the same
     // objects, runtime, libraries and exports `cc` is given below, and with
-    // `-strip` the symbol table `strip -no_uuid` would have left, so no
-    // second tool runs after it.
+    // `-strip` the symbol table `strip` would have left, with an LC_UUID that
+    // hashes the image (§6.28), so no second tool runs after it.
     let own = if cfg!(target_os = "macos") {
         find_linker()?
     } else {
@@ -2404,6 +2404,16 @@ fn build_native_incremental(
             }
             if cfg!(target_os = "macos") {
                 c.arg("-Wl,-dead_strip");
+                // No debug map. Its N_OSO entries name the runtime archive
+                // where this `grasm` is installed (and any object's
+                // directory), and ld's UUID hashes them, so the same program
+                // took a different UUID from a runtime at another path. A
+                // UUID is kept now (arm64 macOS 26.7 starts no program
+                // without one, docs/self-hosting.md §6.28), so it has to see
+                // nothing but the program. Symbols stay, for
+                // GRASM_KEEP_SYMBOLS: a profiler reads them; only lldb loses
+                // the runtime's DWARF in a cc-linked build that keeps them.
+                c.arg("-Wl,-S");
                 for e in &exports {
                     c.arg(format!("-Wl,-exported_symbol,_{e}"));
                 }
@@ -2505,9 +2515,13 @@ fn build_native_incremental(
     // about the thing that actually ships. The default is still to strip,
     // because the table is a quarter of the binary and no program reads it.
     // grasm-link strips as it links (`-strip`), so only `cc` needs the tool.
+    // It keeps ld's LC_UUID: arm64 macOS 26.7 refuses a program without one
+    // (`dyld: missing LC_UUID load command`), and with no debug map (`-S`,
+    // above) ld's UUID is a hash of the program alone, the same from any
+    // directory (docs/self-hosting.md §6.28). Until 1.1.1 this ran
+    // `strip -no_uuid`, for reproducibility, when ld's UUID still saw paths.
     if cfg!(target_os = "macos") && !keep && own.is_none() {
         let mut strip = std::process::Command::new("strip");
-        strip.arg("-no_uuid");
         // `strip` rebuilds the export trie from what it keeps, so an export it
         // is not told about is gone from it, and `dlsym` with it.
         if !exports.is_empty() {

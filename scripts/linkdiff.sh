@@ -7,16 +7,28 @@
 # library -- the Cranelift backend's objects and link line are captured from
 # `grasm build --native` (GRASM_LINKER=cc, `scripts/lib/linkcc/cc`), and:
 #
-#   * byte for byte: `compiler/link -strip`, told to write ld's tool entry in
-#     LC_BUILD_VERSION (`-tool_version`, the one thing it does not write by
-#     default), must give exactly the bytes the native build shipped -- ld,
-#     then `strip -no_uuid`: every section, every fixup chain, the export
-#     trie, function starts, symbol and string tables and the signature;
+#   * byte for byte, three ways (docs/self-hosting.md §6.28). The reference
+#     is the shipped build -- ld with `-S`, then `strip`, which keeps ld's
+#     LC_UUID -- put through `strip -no_uuid` under the same name:
+#       (a) `compiler/link -strip -no_uuid`, told to write ld's tool entry in
+#           LC_BUILD_VERSION (`-tool_version`, the one thing it does not
+#           write by default), must give exactly the reference's bytes:
+#           every section, every fixup chain, the export trie, function
+#           starts, symbol and string tables and the signature;
+#       (b) the shipped build must be the reference with an LC_UUID put in
+#           -- its own, ld's, not zero -- and the signature's page hashes
+#           redone, byte for byte (`scripts/link_uuid.py own`);
+#       (c) `compiler/link -strip -tool_version`, what it ships, must be the
+#           reference with compiler/link's UUID put in -- SHA-256 of the
+#           image before the signature, computed here from the reference
+#           alone -- and the page hashes redone (`scripts/link_uuid.py
+#           sha256`);
+#       (d) as many distinct UUIDs, from each linker, as distinct references;
 #   * unstripped, against `cc` with `-Wl,-dead_strip` and the same exports:
 #     `dyld_info -fixups -exports` and `nm -m` must print the same, and
 #     `otool -l` the same load commands, minus what legitimately differs:
-#       - LC_UUID's value: ld hashes its output, debug map included, with MD5;
-#         compiler/link hashes its own with SHA-256;
+#       - LC_UUID's value: ld hashes its output with MD5, compiler/link its
+#         own with SHA-256 (the stripped ones are held by (b) and (c));
 #       - LC_BUILD_VERSION's tool entry: ld names itself, compiler/link names
 #         no tool (it is not ld);
 #       - the symbol table's size and what follows it in __LINKEDIT (symoff..,
@@ -25,7 +37,9 @@
 #         for every object carrying DWARF -- the runtime's members, the Grasm
 #         backend's objects -- and compiler/link writes none, since those
 #         objects live in a temporary directory and an N_OSO records a path
-#         and a time. Symbols themselves are compared by `nm -m`.
+#         and a time. Symbols themselves are compared by `nm -m`. (Since
+#         §6.28 the build, and so this reference, links with `-S`, which
+#         leaves the debug map out; the comparison is left as it was.)
 #   * unstripped, also every section's bytes and the fixups, trie, function
 #     starts and data in code (`scripts/link_sections.py`);
 #   * the C fixtures (`scripts/fixtures/link/`, built with `cc -c`): the same
@@ -110,7 +124,10 @@ considered=0
 sampled=0
 identical=0
 compared=0
+cc_uuid=0
+our_uuid=0
 declare -a FAILED=()
+declare -a refs=() cc_uuids=() our_uuids=()
 
 check_tools() { # LD_OUT OURS NAME
     local ref=$1 ours=$2 name=$3 bad=0
@@ -164,16 +181,45 @@ for k in "${!S3_SRC[@]}"; do
     IFS=$'\n' read -r -d '' -a argv <<<"$args"
     mkdir -p "$WORK/s" "$WORK/u" "$WORK/ld"
     # Byte for byte against what the native build shipped. The output's
-    # name is the signature's identifier, so it is the build's: `cl`.
+    # name is the signature's identifier, so it is the build's: `cl`. The
+    # reference is the shipped build without its UUID, `strip -no_uuid`'s.
+    rm -rf "$WORK/r" "$WORK/n"
+    mkdir -p "$WORK/r" "$WORK/n"
+    cp "$WORK/cl" "$WORK/r/cl"
+    if ! strip -no_uuid "$WORK/r/cl" 2>"$WORK/strip.log"; then
+        FAILED+=("$src — strip -no_uuid refuses the shipped build: $(head -1 "$WORK/strip.log")")
+        continue
+    fi
+    # (a)
+    # shellcheck disable=SC2086
+    if ! "$LINK" "${argv[@]}" -strip -no_uuid -tool_version "$LD_VERSION" $EXTRA -o "$WORK/n/cl" >"$WORK/link.log" 2>&1; then
+        FAILED+=("$src — compiler/link failed: $(head -2 "$WORK/link.log" | tr '\n' ' ')")
+        continue
+    fi
+    if cmp -s "$WORK/r/cl" "$WORK/n/cl"; then
+        identical=$((identical + 1))
+    else
+        FAILED+=("$src — not the bytes the native build shipped (first difference at byte $(cmp "$WORK/r/cl" "$WORK/n/cl" | awk '{print $5}' | tr -d ,))")
+    fi
+    refs+=("$(shasum -a 256 "$WORK/r/cl" | awk '{print $1}')")
+    # (b)
+    if why=$(python3 scripts/link_uuid.py own "$WORK/r/cl" "$WORK/cl"); then
+        cc_uuid=$((cc_uuid + 1))
+        cc_uuids+=("$why")
+    else
+        FAILED+=("$src — the shipped build is not the reference with ld's UUID: $why")
+    fi
+    # (c)
     # shellcheck disable=SC2086
     if ! "$LINK" "${argv[@]}" -strip -tool_version "$LD_VERSION" $EXTRA -o "$WORK/s/cl" >"$WORK/link.log" 2>&1; then
         FAILED+=("$src — compiler/link failed: $(head -2 "$WORK/link.log" | tr '\n' ' ')")
         continue
     fi
-    if cmp -s "$WORK/cl" "$WORK/s/cl"; then
-        identical=$((identical + 1))
+    if why=$(python3 scripts/link_uuid.py sha256 "$WORK/r/cl" "$WORK/s/cl"); then
+        our_uuid=$((our_uuid + 1))
+        our_uuids+=("$why")
     else
-        FAILED+=("$src — not the bytes the native build shipped (first difference at byte $(cmp "$WORK/cl" "$WORK/s/cl" | awk '{print $5}' | tr -d ,))")
+        FAILED+=("$src — compiler/link -strip is not the reference with its UUID: $why")
     fi
     # Unstripped, against cc.
     ccargs=()
@@ -257,15 +303,26 @@ else
     FAILED+=("the whole runtime — cc does not link its ${#members[@]} members: $(head -2 "$WORK/rt.log" | tr '\n' ' ')")
 fi
 
+# (d) A UUID per program: as many distinct ones from each linker as there
+# are distinct programs (two corpus programs may build to the same bytes).
+distinct() { [ $# -eq 0 ] && echo 0 || printf '%s\n' "$@" | sort -u | grep -c .; }
+n_refs=$(distinct "${refs[@]}")
+n_cc=$(distinct "${cc_uuids[@]}")
+n_ours=$(distinct "${our_uuids[@]}")
+if [ "$n_cc" -ne "$n_refs" ] || [ "$n_ours" -ne "$n_refs" ]; then
+    FAILED+=("distinct UUIDs: ld's $n_cc, compiler/link's $n_ours, for $n_refs distinct programs")
+fi
+
 echo
-echo "sampled: $sampled   byte-identical to the shipped build: $identical   tools and sections agree: $compared   C fixtures agree: $fx of ${#LINK_FIXTURES[@]}   whole runtime (${#members[@]} members) agrees: $whole   (ld $LD_VERSION)"
+echo "sampled: $sampled   byte-identical to the shipped build without its UUID: $identical   the shipped build with ld's UUID: $cc_uuid   compiler/link's with its own: $our_uuid   distinct UUIDs: $n_ours of $n_refs   tools and sections agree: $compared   C fixtures agree: $fx of ${#LINK_FIXTURES[@]}   whole runtime (${#members[@]} members) agrees: $whole   (ld $LD_VERSION)"
 if [ ${#FAILED[@]} -gt 0 ]; then
     echo
     echo "FAILED:"
     printf '  %s\n' "${FAILED[@]}"
     exit 1
 fi
-if [ "$identical" -ne "$sampled" ] || [ "$compared" -ne "$sampled" ] || [ "$fx" -ne ${#LINK_FIXTURES[@]} ] || [ "$whole" -ne 1 ]; then
+if [ "$identical" -ne "$sampled" ] || [ "$cc_uuid" -ne "$sampled" ] || [ "$our_uuid" -ne "$sampled" ] ||
+    [ "$compared" -ne "$sampled" ] || [ "$fx" -ne ${#LINK_FIXTURES[@]} ] || [ "$whole" -ne 1 ]; then
     echo "not every sampled program was compared"
     exit 1
 fi

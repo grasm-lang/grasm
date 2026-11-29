@@ -34,7 +34,8 @@ link_capture() {
 
 # The arguments for `$LINK` that reproduce a captured link line `$1/args`:
 # the objects, the runtime, the library flags as given, -dead_strip, and each
-# `-exported_symbol`. One argument per line on stdout.
+# `-exported_symbol`; `-Wl,-S` (no debug map) has none, since compiler/link
+# writes no debug map at all. One argument per line on stdout.
 link_args() {
     local cap=$1 kind val
     while read -r kind val; do
@@ -50,6 +51,7 @@ link_args() {
         case "$val" in
         -o) skip_next=1 ;;
         -Wl,-dead_strip) echo "-dead_strip" ;;
+        -Wl,-S) ;;
         -Wl,-exported_symbol,*)
             echo "-exported_symbol"
             echo "${val#-Wl,-exported_symbol,}"
