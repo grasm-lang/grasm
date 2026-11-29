@@ -771,8 +771,10 @@ counts both from the tree each time it is written).
 ## Status
 
 Pre-alpha. v1.1.1 is the latest release, for Linux on x86-64 and arm64 only;
-for macOS, on arm64 and x86_64, the latest is v1.1.0, since arm64 macOS 26.7
-refuses to start a native build without an `LC_UUID` (`docs/known-issues.md`).
+for macOS, on arm64 and x86_64, the latest is v1.1.0. arm64 macOS 26.7
+refuses to start a native build without an `LC_UUID`, which v1.1.0's builds
+lack; master fixes it, shown by CI's arm64 macOS job, and the fix reaches
+macOS with the next macOS release (`docs/known-issues.md`).
 What ships is the Rust implementation: Grasm-Core (the
 master plan's §19 kernel language), modules, maps, self-contained builds, the
 Cranelift native backend, the wasm build behind the playground, the language
@@ -790,8 +792,8 @@ S8, the rest of the toolchain, continues; S9, the cutover, has not started, so
 the Rust toolchain stays the oracle and the bootstrap.
 
 CI runs on Linux x86-64, Linux arm64, arm64 macOS and x86-64 macOS since
-2026-11-26; every job passes but arm64 macOS's, which stops on the `LC_UUID`
-entry in `docs/known-issues.md`. CI runs the workflow's gates; the rest of
+2026-11-26; since 2026-11-29 every job passes, arm64 macOS's included,
+which had stopped on the `LC_UUID` entry in `docs/known-issues.md`. CI runs the workflow's gates; the rest of
 `scripts/allgates.sh` runs on one arm64 Mac, and the Grasm compiler's Linux
 gates in an Ubuntu virtual machine on it.
 

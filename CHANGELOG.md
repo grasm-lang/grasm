@@ -5,6 +5,24 @@ before 2.0. Anything marked `provisional` may change in a minor release with a
 migration note here; anything `experimental` may change in any release. See
 `docs/stability.md`.
 
+## Unreleased
+
+### Fixed
+
+- **arm64 macOS 26.7 refused to start a native build.** dyld there stops a
+  program with no `LC_UUID` load command, and every native build took the
+  UUID out for reproducibility. Every macOS native build now carries one
+  that depends on the program alone: `cc` links with no debug map
+  (`-Wl,-S`) and `strip` keeps ld's UUID; `grasm-link -strip` keeps a
+  SHA-256 of the image. Builds stay byte-for-byte reproducible
+  (`docs/self-hosting.md` §6.28). Affects 1.0.0 and 1.1.0 on arm64 macOS
+  26.7, by the code; shown fixed by CI's arm64 macOS job.
+- **`grasm-link` bound no symbol against SDK 26.5.** Xcode 26.6's text
+  stubs list `arm64e-macos` and not `arm64-macos`, and `grasm-link` read
+  only `arm64-macos` entries. It now chooses per document as ld does, and
+  reads a re-exported library from the SDK's own stub for it when there is
+  one (`docs/self-hosting.md` §6.29). `grasm-link` ships in no archive yet.
+
 ## 1.1.1 — 2026-11-27
 
 The first archives for Linux, on x86-64 and arm64, and only those: there is

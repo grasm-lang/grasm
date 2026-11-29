@@ -77,8 +77,9 @@ cd grasm<span class="op">-</span>linux<span class="op">-</span>x86_64
 
 <span class="op">.</span><span class="op">/</span>grasm run hello<span class="op">.</span>gr</code></pre><figcaption>v1.1.1: Linux only; a native build links with cc.</figcaption></figure>
 <p>v1.1.1 has no macOS archive: arm64 macOS 26.7 refuses to start a native
-build that has no <code>LC_UUID</code>, and Grasm's native builds take it out
-(<code>docs/known-issues.md</code>). macOS stays on v1.1.0 until that is fixed.</p>
+build that has no <code>LC_UUID</code>, and v1.1.0's native builds take it out
+(<code>docs/known-issues.md</code>). Master fixes it, shown by CI's arm64
+macOS job; macOS stays on v1.1.0 until the next macOS release.</p>
 <p>v1.1.0 links a native build with a C toolchain's <code>cc</code>. Grasm's
 own linker, <code>grasm-link</code>, exists: built from source, a native build
 on arm64 macOS links with it and runs no C compiler or system linker — it reads

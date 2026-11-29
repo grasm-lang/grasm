@@ -253,8 +253,9 @@ toolchain's `cc` to link with. Grasm's own linker, `grasm-link`, now exists:
 built from source, a native build on arm64 macOS links with it and runs no C
 compiler or system linker, and the arm64 macOS archive carries it from the
 next macOS release. v1.1.1 is Linux only: arm64 macOS 26.7 refuses to start a
-native build without an `LC_UUID`, so macOS stays on v1.1.0 until that is
-fixed ([`docs/known-issues.md`](docs/known-issues.md)). Checksums are in
+native build without an `LC_UUID`, which v1.1.0's builds lack. Master fixes
+it, shown by CI's arm64 macOS job; macOS stays on v1.1.0 until the next macOS
+release ([`docs/known-issues.md`](docs/known-issues.md)). Checksums are in
 `SHA256SUMS` beside each archive.
 [All downloads →](https://github.com/grasm-lang/grasm/releases)
 
@@ -274,4 +275,4 @@ reaches what you ship.
 | 🐛 Open defects, with reproducers | [`docs/known-issues.md`](docs/known-issues.md) |
 | 🔎 101 findings from building it | [`ProjectGold/FINDINGS.md`](ProjectGold/FINDINGS.md) |
 
-<p align="center"><sub>Pre-alpha. Released for macOS (v1.1.0: arm64; x86_64) and Linux (v1.1.1: x86-64, arm64). CI runs on all four since 26 Nov 2026; every job passes but arm64 macOS's. The Grasm compiler's own Linux gates run in a local virtual machine, not on CI.<br>Every number on this page comes from the gate run that produced it, recorded in <code>site/facts.json</code>, <code>docs/northstar.md</code> and <code>docs/self-hosting.md</code>.</sub></p>
+<p align="center"><sub>Pre-alpha. Released for macOS (v1.1.0: arm64; x86_64) and Linux (v1.1.1: x86-64, arm64). CI runs on all four since 26 Nov 2026; every job passes since 29 Nov. The Grasm compiler's own Linux gates run in a local virtual machine, not on CI.<br>Every number on this page comes from the gate run that produced it, recorded in <code>site/facts.json</code>, <code>docs/northstar.md</code> and <code>docs/self-hosting.md</code>.</sub></p>

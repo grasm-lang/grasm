@@ -5,10 +5,8 @@ Every defect that is known and not fixed, with its severity from
 to paste. S1 and S2 block a release; S3 and S4 do not, and this file is what
 makes shipping them honest rather than quiet.
 
-**Open S1: three, a `^` chain of 100,000 terms aborting `grasm check`, an
-`IoFailed` that `grasm run` and a native binary word differently, and a
-native build that arm64 macOS 26.7 refuses to start for its missing
-`LC_UUID`; one
+**Open S1: two, a `^` chain of 100,000 terms aborting `grasm check` and an
+`IoFailed` that `grasm run` and a native binary word differently; one
 under investigation; and one in `compiler/front`, which no release ships
 yet, `front tir` printing nothing for a TIR of 4 GB. Open S2: one, `grasm dap` running a program without the checker's facts,
 so that it computes other values than `grasm run` with no error. Open S3:
@@ -1821,23 +1819,29 @@ arm64 macOS and x86-64 macOS, with Rust pinned to 1.99.1, the local gates'
 toolchain. Its first eight runs found the faults recorded in CHANGELOG.md
 under 1.1.1 (libm on Linux, a stale lockfile, a Linux-only lint, a C
 prototype in a conformance program) and the `LC_UUID` entry below; on the
-eighth, every job passed but arm64 macOS's. CI runs the workflow's list of
+eighth, every job passed but arm64 macOS's. Since run 46258414656 (master
+a31dabb8, 2026-11-29) every job passes, arm64 macOS's included. CI runs the workflow's list of
 gates, not the whole of `scripts/allgates.sh`, which still runs on one arm64
 Mac.
 
-**arm64 macOS 26.7 refuses to start a native build -- S1, *open*.** GitHub's
-`macos-26-arm64` runner (macOS 26.7.2) stops a program that has no `LC_UUID`
-load command: `dyld: missing LC_UUID load command`. Every native build takes
-the UUID out, for reproducibility: `grasm build --native` runs `strip
--no_uuid` after `cc`, and `grasm-link -strip` writes none. Found as CI could
-not run `grasm-link.stage` (built by `cc` and stripped) to link `grasm-link`;
-macOS 26.1 on the development Mac and macOS 15 on CI's x86-64 runner start
-the same binaries. 1.1.0's native builds strip it the same way, so they are
-refused there too (inferred from the code, not tried on 26.7). The fix is a
-UUID computed from the output's own bytes, which `compiler/link` already
-writes when it does not strip; `scripts/linkdiff.sh` compares `-strip`
-output with `strip -no_uuid`'s byte for byte and has to change with it.
-Until then no release ships a macOS archive: 1.1.1 is Linux only.
+**arm64 macOS 26.7 refuses to start a native build -- S1, *closed on
+master, not released*.** GitHub's `macos-26-arm64` runner (macOS 26.7.2)
+stopped a program that has no `LC_UUID` load command: `dyld: missing
+LC_UUID load command`. Every native build took the UUID out, for
+reproducibility: `grasm build --native` ran `strip -no_uuid` after `cc`, and
+`grasm-link -strip` wrote none. Since §6.28 of `docs/self-hosting.md` every
+macOS native build carries one that depends on the program alone: `cc`
+links with `-Wl,-S` (no debug map) and `strip` keeps ld's UUID, and
+`grasm-link -strip` keeps its SHA-256 of the image. Behind it CI found a
+second fault, on the runner's SDK 26.5 (Xcode 26.6): its text stubs list
+`arm64e-macos` and no `arm64-macos`, and `grasm-link` bound none of
+libSystem's symbols; since §6.29 it reads a stub per document as ld does.
+CI's arm64 macOS job on master a31dabb8 (run 46258414656) built
+`grasm-link` with itself, linked and ran a program, checked both carry an
+`LC_UUID`, and passed every gate of the job. Not released: v1.1.0 is still
+the latest macOS archive, and its native builds take the UUID out, so
+arm64 macOS 26.7 is expected to refuse them (inferred from the code, not
+tried on 26.7). The fix reaches macOS users with the next macOS release.
 
 **Replay called C functions for real -- S1, *closed*.** Under `GRASM_REPLAY`
 an `extern fn` ran live: `unsafe { getpid() }` recorded 18839 and replayed
