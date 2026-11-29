@@ -182,11 +182,16 @@ for k in "${!S3_SRC[@]}"; do
     mkdir -p "$WORK/s" "$WORK/u" "$WORK/ld"
     # Byte for byte against what the native build shipped. The output's
     # name is the signature's identifier, so it is the build's: `cl`. The
-    # reference is the shipped build without its UUID, `strip -no_uuid`'s.
+    # reference is the shipped build without its UUID, `strip -no_uuid`'s,
+    # told the exports to keep as the build told `strip` (without them it
+    # takes them out of the export trie).
     rm -rf "$WORK/r" "$WORK/n"
     mkdir -p "$WORK/r" "$WORK/n"
     cp "$WORK/cl" "$WORK/r/cl"
-    if ! strip -no_uuid "$WORK/r/cl" 2>"$WORK/strip.log"; then
+    sed -n 's/^ARG -Wl,-exported_symbol,//p' "$WORK/cl.cap/args" >"$WORK/r.exports"
+    keep=()
+    [ -s "$WORK/r.exports" ] && keep=(-s "$WORK/r.exports")
+    if ! strip -no_uuid "${keep[@]}" "$WORK/r/cl" 2>"$WORK/strip.log"; then
         FAILED+=("$src — strip -no_uuid refuses the shipped build: $(head -1 "$WORK/strip.log")")
         continue
     fi
