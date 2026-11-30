@@ -81,10 +81,11 @@ nine (2026-11-25 and 26, §6.26) unless it says otherwise:
   with a main   the same: 651" and "lsp: 2092 sessions   the same: 2092".
 - **More targets** (S7, §6.16 and §6.18): x86-64 Mach-O, run under Rosetta,
   and Linux ELF on arm64 and x86-64, linked by its own linker to GNU ld's
-  bytes. The Linux gates passed on 2026-11-13 in an Ubuntu virtual machine on
-  the development Mac (OrbStack), not on CI: on each triple 647 of 648
-  programs identical to the Rust compiler's build, the one other agreeing with
-  the Cranelift build and not the interpreter, as listed.
+  bytes. The five Linux gates run on CI since 2026-11-30 (`.github/workflows/elf.yml`,
+  §6.30): a macOS runner compiles and links, GitHub's Ubuntu 24.04 runners on
+  x86-64 and arm64 run and compare. On the first green run, 46386060876, on
+  each triple 648 of 648 programs identical to the Rust compiler's build, and
+  324 of 324 links byte for byte GNU ld 2.42's.
 - **A playground module built by it** (`tools/playground`, §6.25): `playtest`
   holds it to the Rust module and `grasm run` -- 508 corpus programs compared,
   508 the same as both. It is 3,496,479 bytes against the Rust module's
@@ -454,10 +455,10 @@ params, `map`/`filter` (lowered as inline loops), and multi-module programs.
 architecture. A unit test emits a hello-world object for `x86_64` and `aarch64`
 Linux, `riscv64gc`, big-endian `s390x` and `x86_64` macOS, and checks only that
 one was written. Objects are linked and run on macOS, arm64 natively and x86_64
-under Rosetta (`scripts/crosstest.sh`), and for the two Linux triples in an
-Ubuntu virtual machine on the development Mac, where `elfsubset` links them with
-the Rust runtime built for the triple by the machine's GNU tools as its
-reference (`docs/self-hosting.md` §6.18) -- a local machine, not CI. The Rust
+under Rosetta (`scripts/crosstest.sh`), and for the two Linux triples on CI's
+Ubuntu 24.04 runners, x86-64 and arm64, where `elfsubset` holds them to the
+Rust runtime linked for the triple by the runner's GNU tools
+(`docs/self-hosting.md` §6.18, §6.30). The Rust
 `grasm` command builds and passes CI's gates on Linux x86-64 and arm64, and
 v1.1.1 ships it for both; the `grasm` command written in Grasm does not run on
 Linux yet. Host builds
@@ -795,8 +796,8 @@ the Rust toolchain stays the oracle and the bootstrap.
 CI runs on Linux x86-64, Linux arm64, arm64 macOS and x86-64 macOS since
 2026-11-26; since 2026-11-29 every job passes, arm64 macOS's included,
 which had stopped on the `LC_UUID` entry in `docs/known-issues.md`. CI runs the workflow's gates; the rest of
-`scripts/allgates.sh` runs on one arm64 Mac, and the Grasm compiler's Linux
-gates in an Ubuntu virtual machine on it.
+`scripts/allgates.sh` runs on one arm64 Mac. The Grasm compiler's five Linux
+gates run in `elf.yml` on every push to master since 2026-11-30.
 
 ## Project
 

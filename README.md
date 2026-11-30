@@ -177,7 +177,7 @@ Grasm, from its runs of 25 and 26 November 2026:
 | `s3subset` | its arm64 build against the Cranelift build | **648**, 0 mismatched |
 | `wasmsubset` | its wasm build against `grasm run` and native | **533**, all |
 | `playtest` | its playground module against the Rust one | **508**, all |
-| `elfsubset` | its Linux build, per triple, in a local VM (13 Nov) | **647 of 648** |
+| `elfsubset` | its Linux build, per triple, on CI's Ubuntu runners (30 Nov) | **648 of 648** |
 
 | Goal | Target | Measured |
 |---|---|---|
@@ -275,4 +275,4 @@ reaches what you ship.
 | 🐛 Open defects, with reproducers | [`docs/known-issues.md`](docs/known-issues.md) |
 | 🔎 101 findings from building it | [`ProjectGold/FINDINGS.md`](ProjectGold/FINDINGS.md) |
 
-<p align="center"><sub>Pre-alpha. Released for macOS (v1.1.0: arm64; x86_64) and Linux (v1.1.1: x86-64, arm64). CI runs on all four since 26 Nov 2026; every job passes since 29 Nov. The Grasm compiler's own Linux gates run in a local virtual machine, not on CI.<br>Every number on this page comes from the gate run that produced it, recorded in <code>site/facts.json</code>, <code>docs/northstar.md</code> and <code>docs/self-hosting.md</code>.</sub></p>
+<p align="center"><sub>Pre-alpha. Released for macOS (v1.1.0: arm64; x86_64) and Linux (v1.1.1: x86-64, arm64). CI runs on all four since 26 Nov 2026; every job passes since 29 Nov. The Grasm compiler's own Linux gates run on CI's Ubuntu runners since 30 Nov.<br>Every number on this page comes from the gate run that produced it, recorded in <code>site/facts.json</code>, <code>docs/northstar.md</code> and <code>docs/self-hosting.md</code>.</sub></p>

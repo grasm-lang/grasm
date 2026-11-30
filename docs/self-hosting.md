@@ -11066,6 +11066,520 @@ Not run:
 Disk: free space went no lower than 5,949 MB, with other apps' swap between
 15 and 17 GB.
 
+### 6.30 The five Linux gates on CI
+
+Written 2026-11-29 and 30, before any gate is changed, as the design to
+build to. **The owner's decision (2026-11-29):** the five Linux gates of
+§6.18 -- `objtest_elf`, `elfsubset`, `elfrtswap`, `linkdiff_elf` and
+`elfcontrols` -- run on CI on every push to master, for `aarch64-linux` on
+`ubuntu-24.04-arm` and for `x86_64-linux` on `ubuntu-latest`. x86-64 runs
+natively there, not through Rosetta. The references stay the ones the gates
+use today, nothing is weakened, and the local OrbStack path keeps working
+as it does. Everything below was written by the agent implementing this
+part. Each proposal waits for the coordinator's decision; they are listed
+at the end.
+
+The constraint that shapes it: `compiler/s3` and `compiler/link` run only on
+macOS. So a gate's compile and link half runs on a macOS runner and its run
+half on a Linux one. The linker needs the target's glibc (`-sysroot`), which
+the macOS runner does not have. The run half needs `grasm run`'s outputs,
+which only the Mac makes.
+
+#### What each gate does today, and where
+
+Every gate already has the two halves. The Mac's half writes a
+`machine.sh` into the gate's work directory, one `orb` call runs it in the
+machine, and the Mac reads what it left and compares. What runs where:
+
+| gate | on the Mac | in the machine | Mac to machine | machine to Mac |
+|---|---|---|---|---|
+| `objtest_elf` | `s3` twice per object, `llvm-readelf`, `elf_obj.py relocs` and `lines` (with `llvm-objdump`), `llvm-dwarfdump --verify`; the Grasm runtime built twice | GNU `readelf -a -W`; each object linked with the Rust runtime (gcc on arm64, the cross ld on x86-64), `--gc-sections`; the runtime `ld -r` | the objects, the runtime object, the Rust runtime archive | what readelf and ld printed |
+| `elfsubset` | `grasm tir`, `s3`, the Cranelift object (`grasm build --native --target`), `compiler/link -sysroot` of the Grasm backend's object, the glibc floor, `grasm run` once per program | the reference link (Cranelift object and Rust runtime, by gcc or the cross ld); both executables run, each with a /tmp of its own (`isolate.py`) | `s.x`, `c.o`, the Rust runtime | stdout, stderr, exit status of each run |
+| `elfrtswap` | the Grasm runtime and its poisoned build, their exported and called names (`llvm-nm`), `c.o`, `s.o`, three `compiler/link` links (Cranelift object with each Grasm runtime, the Grasm backend's object with the plain one) | four reference links (each object with the Rust runtime and its poisoned build), six runs | the objects, the three links, both Rust runtimes | the six runs' outputs |
+| `linkdiff_elf` | `compiler/link -start-object`, the Grasm runtime, `s.o` and `c.o` for every fourth program, each linked twice by `compiler/link`, the floor, the two refusals (the Rust archive, a link without `-strip`) | GNU ld's link of the same inputs | the objects, `_start`, the runtime, the `--defsym` list | ld's executables, then `cmp` and `elfcmp.py` on the Mac |
+| `elfcontrols` | builds each broken driver or linker, runs one of the four gates filtered with `S3_STOP_AT_FIRST=1`, and greps its log for the symptom planned | whatever that gate runs there | as for that gate | as for that gate |
+
+Two more things cross today without being copied. One is the sysroot: on
+arm64, `compiler/link` reads the machine's own `libc.so.6` through
+OrbStack's mount of its root, so it and ld read the same file (decision 15
+of §6.18). On x86-64 both read `GRASM_X64_ROOT`. The other is the checkout,
+which the machine sees at the same path: corpus programs run from its root.
+
+#### What was measured (2026-11-29 and 30, this Mac)
+
+This Mac is an M1 Pro with eight cores and 16 GB. Other work held its
+one-minute load between 3 and 13 and its swap at 15 to 15.6 GB of 16 GB, so
+every time below is an upper bound for an idle machine. The OrbStack machine
+was not running, so nothing below ran in Linux, and nothing for arm64 that
+needs the machine's root ran: the measurements of the Mac's half are for
+x86-64, against `GRASM_X64_ROOT` (glibc 2.42), except `objtest_elf`'s, which
+needs no root and ran for both. The scripts were copies of the gates with
+`linux_require`, `linux_a64_root` and `linux_isolate_check` taken out and an
+exit where `machine.sh` would be started; they are in scratch, not in the
+tree.
+
+- **Building.** `cargo build --release --workspace` from an empty target
+  directory: 52 s here, 129 s on CI's arm64 macOS runner (run 46258414656's
+  "Build" step), so the runner builds about 2.5 times slower with its three
+  cores. `grasm-link`, by `cc` and then by itself: 4 s. The Rust runtime for
+  each Linux triple and its poisoned build: 4 to 5 s each, four builds, each
+  archive 6.8 to 7.2 MB. `compiler/s3` built natively: 6 s.
+- **The Mac's half, `x86_64-linux` alone**, with the TIR of all 651
+  programs with a `main` collected first (`s3_collect`, 37 to 39 s each
+  time) and 12 to 17 s before it (the workspace no-op, `s3`, `compiler/link`
+  and the Grasm runtime built):
+  - `linkdiff_elf`: 209 s for 162 programs, two objects each, each linked
+    twice.
+  - `elfsubset`: 1,703 s for 648 programs. By the files' times: the
+    interpreter 1,253 s (74 %), `s3` 273 s, the Cranelift object 106 s,
+    `compiler/link` and the floor 21 s. The interpreter's median is 0.21 s
+    a program and its tail is long: `examples/parallel_map.gr` 140 s,
+    `packages/b29-demo` 133 s, `packages/crypto_hash-demo` 125 s,
+    `benchmarks/grasm/parmap.gr` 55 s, `packages/accounts-demo` 54 s.
+  - `elfrtswap`: 501 s for 648 programs.
+  - `objtest_elf`, both targets: 1,438 s, the objects of `aarch64-linux`
+    over 663 s and those of `x86_64-linux` over 712 s, after the TIR.
+
+  The interpreter runs once per program whatever the targets, and the rest
+  once per target, so for both targets `elfsubset`'s Mac half is about
+  37 + 1,253 + 2 x 400 = 2,090 s (35 min), `elfrtswap`'s about 950 s and
+  `linkdiff_elf`'s about 380 s (from the one-target times; estimates).
+- **What crosses, per triple** (x86-64, measured; arm64's are of the same
+  order, not measured):
+
+  | gate | files | bytes | as `tar` with `zstd -3` |
+  |---|---|---|---:|
+  | `elfsubset` | `s.x`, `c.o`, the interpreter's outputs | 138 MB + 169 MB + 0.5 MB | 82 MB |
+  | `elfrtswap` | `c.o`, `s.o`, `c.grasm.x`, `c.grasmp.x`, `s.grasm.x` | 169 + 178 + 162 + 162 + 138 MB | 107 MB |
+  | `linkdiff_elf` | `s.o`, `c.o`, `s.g`, `c.g` for 162 programs | 55 + 49 + 38 + 45 MB | 50 MB (zip) |
+  | `objtest_elf` | the 648 objects | 174 MB (arm64), 178 MB (x86-64) | 24 MB, 25 MB |
+
+  and once per gate the Rust runtime archives (14 MB raw per triple with
+  the poisoned one), the Grasm runtime object (1 MB) and `_start`. Many of
+  these are the same bytes from gate to gate, compared: all 162 of
+  `linkdiff_elf`'s `s.o` and `c.o` are `elfsubset`'s, its `s.g` are
+  `elfsubset`'s `s.x`, and all 648 of `elfrtswap`'s `s.grasm.x` are
+  `elfsubset`'s `s.x`; `objtest_elf`'s x86-64 objects total the same
+  178,135,064 bytes as `elfsubset`'s `s.o` (not compared file by file).
+  The Grasm runtime's object is not: two gates' builds
+  differed (at byte 543,264), as it is built from a copy of the package in
+  each gate's own directory and its line table names that path; the
+  executables linked from it, which are stripped, are the same. `tar` with
+  `zstd -3` took 4 s for `elfsubset`'s 506 MB, `zstd -19` 42 s for a few
+  percent less.
+- **The sysroot's files** (glibc 2.42's x86-64 ones, from the cross
+  packages; 2.39's are not on this Mac): `libc.so.6` 2,319,024 bytes,
+  `libm.so.6` 1,096,120, `ld-linux-x86-64.so.2` 262,000; 1.7 MB as a
+  `tar.gz`.
+- **The runners, from CI and from GitHub.** Run 46258414656, the last on
+  master: the arm64 macOS job took 46 min, the x86-64 macOS job 88 min (the
+  workflow's longest), the arm64 and x86-64 Linux jobs 42 and 37 min.
+  GitHub's list of the macOS 26 arm64 image (actions/runner-images,
+  `macos-26-arm64-Readme.md`, read 2026-11-29): Homebrew's `llvm@20`
+  (20.1.8) and no `llvm@21`; `bash` 3.2.57; no GNU `timeout`; `zstd` 1.5.7;
+  Xcode 26.6 by default.
+- **Bash 3.2.** The Mac halves of `linkdiff_elf`, `elfsubset` and
+  `elfrtswap`, filtered to `examples/hello.gr`, ran to the end under
+  `/bin/bash` 3.2.57 with no error, 12 to 17 s each.
+
+#### The split: a produce phase and a check phase, one bundle between
+
+Each of the four corpus gates gets two phases, chosen by `ELF_PHASE`:
+
+- `ELF_PHASE=produce ELF_BUNDLE=<dir>` runs on the Mac and needs no
+  machine. It does everything the Mac's half does today, up to the line that
+  now calls `linux_run machine.sh`, and writes into `<dir>` what the check
+  needs.
+- `ELF_PHASE=check ELF_BUNDLE=<dir>` runs the machine's half and the
+  comparison, prints the gate's lines, and gives the verdict. On a Linux
+  host it runs the machine's half directly. On the Mac it runs it in the
+  OrbStack machine, as now.
+- With no `ELF_PHASE`, the gate does both in turn, produce into its work
+  directory and then check from it, in one process. That is the local path
+  and `allgates.sh`'s, and the check reads only the bundle, so the local
+  path exercises the same hand-over CI does.
+
+The bundle is one directory per gate. Every path in it is relative to it,
+because the Mac's work directory does not exist on the Linux runner. It
+holds:
+
+- `MANIFEST`, one fact per line. The format version, the gate, the targets,
+  the commit (`git rev-parse HEAD`) and whether the tree was clean, the
+  macOS version and the reader versions the Mac used (`llvm-readelf
+  --version`), the sha256 of each sysroot file `compiler/link` read, of
+  each Rust runtime archive, and of every other file in the bundle.
+- `state.sh`, the Mac half's counts and lines, keyed by triple and not by
+  position, so one produce run serves both check jobs. This includes the
+  Mac-side `FAILED` lines, the floor's newest version and listed imports,
+  the external programs and whether `sdltest` covers them, and the stop
+  flag of `S3_STOP_AT_FIRST`.
+- `batch.txt`, as now, with relative directories.
+- The per-program files as now (`p/<triple>/<k>/`), the interpreter's
+  outputs (`i/<k>.out`, `.err`, `.code`), the runtime objects, `_start`,
+  the `--defsym` lists, and the Rust runtime archives copied in
+  (`rust/<triple>/libgrasm_rt_abi.a`, and the poisoned one).
+- `produce.log`, what the produce phase printed.
+
+The check refuses a bundle whose commit is not its own checkout's, whose
+files do not hash as the manifest says, or whose sysroot hashes are not the
+host's own files. The first matters because corpus programs run from the
+checkout and the interpreter's outputs are for those sources. The second
+catches a truncated or mixed artifact. The third keeps decision 15 of §6.18
+on CI: `compiler/link` on the macOS runner and ld on the Linux runner read
+the same bytes. Hashing about a gigabyte costs a few seconds.
+
+A failure the Mac found (a program the backend does not compile, a link
+`compiler/link` refuses, a floor above the list) is not printed and acted on
+by the produce phase. It goes into `state.sh` and the check prints it in its
+`FAILED:` list, as the gate prints it today. The produce phase fails only
+when it cannot make a whole bundle. So each gate has one verdict and one set
+of lines, and they come from the check.
+
+The machine's half becomes host-neutral. `scripts/lib/linux.sh` learns a
+second kind of machine: on a Linux host, `linux_require` checks that the
+host's instruction set is the triple's and that gcc, ld and readelf are
+there (or exits 77, saying which is missing), and `linux_run` runs the
+command itself. For each triple the check knows whether it runs natively.
+Locally arm64 is native and x86-64 goes through the cross root, exactly as
+now. On CI each runner is native for its own triple. For native x86-64 the
+x86-64 command lines stay what they are with the root set to `/`: `X64_LD`
+is the host's `ld`, the crt files, `libgcc_s.so.1`, `libc.so.6` and
+`libm.so.6` come from `/usr/lib/x86_64-linux-gnu`, and a program runs
+directly rather than through the cross loader's `--library-path`. So the
+x86-64 reference is linked by the same command as today, by the runner's ld.
+
+The lines. With no `ELF_PHASE` they are today's, character for character;
+the proof is one run of the five gates on the VM before the change and one
+after, with the lines compared (this needs the VM). A check run with
+`ELF_TARGETS=<t>` prints what a run with that one target prints today. One
+line names both triples whatever the targets are, `linkdiff_elf`'s "against
+... (arm64) and ... (x86-64)"; on a one-target check it names that
+target's ld only. The other lines that name a tool (`objtest_elf`'s "with
+problems", `elfsubset`'s "the references linked by", `elfrtswap`'s "with the
+Rust runtime, by") name the host's, which on CI is the runner's.
+
+#### The sysroot: three files per triple, packed on the runner that checks
+
+`compiler/link` reads exactly these files from `-sysroot`
+(`compiler/link/src/elfmain.gr`): `libm.so.6` and `libc.so.6`, which it
+adds after the inputs, and then each library's own `DT_NEEDED` ones, as ld
+reads them. `libm.so.6` needs `libc.so.6` and the loader, and `libc.so.6`
+needs the loader (read off glibc 2.42's x86-64 files with `llvm-readelf
+-d`). It looks in `<root>/lib/<multiarch>`, then `<root>/usr/lib/<multiarch>`,
+then `<root>/usr/<multiarch>/lib`. A `DT_NEEDED` library it cannot find is
+skipped without a word (`find_lib` answers "" and the loop goes on), and ld
+would find it, so a sysroot without the loader would give a link that is
+not ld's for a reason no line names. The packed sysroot is therefore, for
+each triple, these three files with links resolved:
+
+| triple | files, at `<root>/lib/<multiarch>/` | package |
+|---|---|---|
+| `aarch64-linux` | `libc.so.6`, `libm.so.6`, `ld-linux-aarch64.so.1` | `libc6` (arm64) |
+| `x86_64-linux` | `libc.so.6`, `libm.so.6`, `ld-linux-x86-64.so.2` | `libc6` (amd64) |
+
+and a `SYSROOT` file with each one's sha256, `ldd --version`'s first line,
+`ld --version`'s, `gcc --version`'s, `dpkg-query -W` of `libc6`,
+`libc6-dev`, `binutils`, `gcc` and `libgcc-s1`, `uname -m` and
+`/etc/os-release`'s `VERSION`. The same three hashes go into each gate's
+manifest, and the check compares them with the files the host has. A pack
+function joins `linux_x64_root_make` in `scripts/lib/linux.sh`, so the
+local path and CI pack one way.
+
+Why the runner and not a download: the check runner's own files are what
+ld reads there. A package fetched by URL could be a point release ahead or
+behind the image's.
+
+glibc 2.39, Ubuntu 24.04's, and §6.18's floor. The floor is the oldest
+glibc a linked program runs on, which is the newest version among its
+imports' (`.gnu.version_r`), and `compiler/link` binds each import to the
+default version the sysroot's `.gnu.version_d` gives, as ld does. A function's
+default is its newest version. Against 2.42 the gates' links need
+`__libc_start_main@GLIBC_2.34`, `hypot@GLIBC_2.35` and `fmod@GLIBC_2.38`,
+and nothing else above 2.34, so 2.42 has no newer version of these three
+and none above 2.34 of any other import. 2.39 is past 2.38 and so already
+has all three versions, and as glibc never takes a version away, they are
+2.39's defaults too, and every other import's default there is at most what
+it is in 2.42. So a link against 2.39 requires the same versions as against
+2.42: the floor check (`linux_glibc_floor`, `scripts/glibc_floor.txt`)
+reads the same and both listed functions are still needed. And 2.39 is
+newer than 2.38, the newest any link requires, so every program the gates
+link runs on the runner that checks it. This is reasoning from glibc's
+versioning rule and its history, not a measurement; the first CI run's
+floor lines will show it.
+
+#### The CI job graph
+
+```
+elf-sysroot (aarch64-linux on ubuntu-24.04-arm, x86_64-linux on ubuntu-24.04)
+    |  sysroot-<triple>: the three files and SYSROOT
+    v
+elf-produce (macOS arm64, three jobs: subset | objects | swap)
+    |  elf-<group>-<triple>: one tar.zst per group and triple
+    v
+elf-check (aarch64-linux on ubuntu-24.04-arm, x86_64-linux on ubuntu-24.04)
+    |  the gates' and the controls' logs
+    v
+elf-summary (any runner): both triples' lines, 24 controls of 24
+```
+
+- **`elf-sysroot`**, one job per triple. Checks out the tree (for
+  `scripts/lib/linux.sh`), packs the sysroot, and prints what the check
+  will depend on: the versions above, `kernel.apparmor_restrict_unprivileged_userns`,
+  whether `isolate.py` can mount a /tmp of its own, and the processor's
+  flags. The first runs are the diagnostic step §6.29 used: the runner says
+  what it has before anything depends on it. Artifact about 1.7 MB per
+  triple (measured for 2.42's x86-64 files, 2.39's estimated the same).
+  Time: under a minute (estimate).
+- **`elf-produce`**, on `macos-latest` (arm64), needs both sysroots. One
+  job would run the four produce phases and the controls one after another,
+  about 35 + 24 + 16 + 6 + 12 = 93 minutes here (the last an estimate),
+  longer than the workflow's longest job today. So three jobs of about 30
+  to 35 minutes each here, each starting with the
+  checkout, Rust 1.99.1 with the two Linux targets, Python 3.14, the build
+  (129 s on CI) and `grasm-link`:
+  - `subset`: `elfsubset`'s produce, both triples. About 35 min here, 35
+    to 45 on the runner (estimate: its cores are virtualized M1s, close to
+    this Mac's for one thread, and this half is one thread). The
+    interpreter is three quarters of it, and stays serial: fifteen of the
+    programs write under /tmp by name, and on the Mac nothing isolates
+    them.
+  - `objects`: `objtest_elf` and `linkdiff_elf`, both triples. 24 + 6 = 30
+    min here. Needs LLVM 21's readers (decision 3).
+  - `swap`: `elfrtswap`, both triples, then the 24 controls' produce
+    phases. About 16 + 12 = 28 min here (the controls estimated from the
+    filtered runs above). Needs LLVM 21's `llvm-nm`, and the controls
+    `objtest_elf`'s readers.
+
+  Each job packs its bundles per triple into one `tar` with `zstd -3`,
+  files with the same bytes hard-linked first so that `tar` stores them
+  once, and uploads it with `actions/upload-artifact`'s compression off.
+  Per triple: `subset` 82 MB (measured), `objects` about 25 + 50 MB, less
+  where `linkdiff_elf`'s objects are `objtest_elf`'s, and `swap` about
+  107 MB plus a few MB of controls (estimates from the measured parts). Retention one day:
+  they are worth nothing after the run.
+- **`elf-check`**, one job per triple, needs the three produce jobs. Checks
+  out the same commit, sets up Python 3.14, downloads its triple's three
+  artifacts, and runs each gate's check and each control's check as
+  `allgates.sh` runs a gate, exit 77 counted as not run, the log's counts
+  printed. No Rust, no build, no apt (decision 4). Time: not measured,
+  since nothing here runs Linux. Estimate from the work: `elfsubset` 648
+  reference links and 1,296 runs four at a time, `elfrtswap` 2,592 links
+  and 3,888 runs, `objtest_elf` 648 links and 1,296 `readelf`s, and
+  `linkdiff_elf` 324 links one at a time; at 0.1 to 0.3 s a link and a
+  median run well under a second, 15 to 30 min for the job, the long
+  interpreter cases being much quicker compiled.
+- **`elf-summary`** needs both checks, prints each triple's lines together
+  and requires 24 controls of 24.
+
+The whole: under a minute, then 35 to 50 min for the longest produce job
+(`subset`; the build, the LLVM install and the upload included), then 15 to
+30 for a check, about 55 to 80 min from push to verdict (estimate), next to the 88 min the x86-64 macOS job takes today; so the
+workflow's time does not grow, if the estimates hold. The cost is macOS
+time: three more macOS jobs a push, about two runner-hours (estimate). With
+today's two, that is five macOS jobs at once, which is the limit GitHub
+documents for Free and Team plans (not checked against this organization's
+plan); a second push in that window queues.
+
+Triggers: as the rest of `ci.yml`, every push to `main` or `master` and
+every pull request, and while iterating also `ci-linux` (removed before the
+merge). If every push is too much macOS time, decision 6 is the fallback:
+every push runs `objects` and `swap`, and `subset` runs nightly and on
+a pull request.
+
+#### What changes with Ubuntu 24.04's toolchain
+
+The gates were built against Ubuntu 25.10 in the VM: glibc 2.42, gcc 15.2,
+GNU ld and readelf 2.45, and for x86-64 the cross packages of the same
+release. Ubuntu 24.04 has glibc 2.39, gcc 13, binutils 2.42 and Python 3.12
+(Ubuntu's versions for the release, not yet read off a runner;
+`elf-sysroot` prints them). What that touches, gate by gate:
+
+- `linkdiff_elf` pins bytes. It requires `compiler/link`'s executable to be
+  GNU ld's byte for byte, and `compiler/link` was written to what ld 2.45
+  writes, read from 2.45's source (§6.18 step four: the symbol hash table's
+  order and growth, `.dynamic`'s tags and spare entries, the RELRO layout,
+  x86-64's separate-code pages and `.plt.got`, merge-section flags, the
+  arm64 section symbols). If 2.42 does any of these differently, the gate
+  fails on CI and passes locally, and `elfcmp.py` names the part. Nobody has
+  linked these inputs with 2.42, so it is not known; the risk is real, since
+  binutils changes its ELF linker between releases. The libraries change
+  too (2.39's `libc.so.6` has fewer symbols and versions than 2.42's), but
+  both linkers read the same file, so that is a check of the emulation on
+  new input, not a moved reference. The gate already says which ld: "against
+  GNU ld (GNU Binutils for Ubuntu) 2.42 (arm64) ..." comes from `ld
+  --version` on the host. Decision 2 below is what to do if 2.42 differs.
+- `objtest_elf` pins no bytes of ld's, but needs GNU readelf 2.42 to print
+  nothing on stderr for every object, and gcc 13's link of every object to
+  print nothing. An older readelf could warn about something 2.45 accepts.
+  Not expected (the objects are plain DWARF 4 and the common relocation
+  types), not measured.
+- `elfsubset` and `elfrtswap` pin behaviour, not bytes. The references are
+  linked by gcc 13 and ld 2.42 and run on glibc 2.39. The Grasm build and
+  the reference run on the same glibc and processor, so they still have to
+  agree exactly. What can move is agreement with the interpreter on the Mac:
+  a libm result or a `strerror` text that differs between 2.39 and 2.42, or
+  the processor. On x86-64 glibc picks `memcmp`'s implementation per
+  processor, and `T-EXTERN-POINTER` (listed in `elfsubset_known.txt`) reads
+  the half of the result register C leaves unspecified, so on the runner's
+  processor it may happen to agree with the interpreter. The gate then fails
+  with "listed ..., but agrees with the interpreter: take it off the list",
+  which is the gate working; decision 7 covers it. The interpreter itself
+  also moves: on CI it is the macOS runner's (26.7.2), not this Mac's (26.1),
+  and Apple's libm can change between releases.
+- The floor reads the same (above).
+- gcc on arm64: the reference link is `gcc c.o rt.a -lm -Wl,--gc-sections`
+  as now, with whatever defaults Ubuntu 24.04's gcc 13 hands ld in place of
+  25.10's gcc 15's; the reference's behaviour, not its bytes, is what the
+  gates compare. On x86-64 the reference keeps its ld
+  command with the host's crt files.
+- `isolate.py` needs an unprivileged user namespace that may mount. Ubuntu
+  24.04 restricts them through AppArmor
+  (`kernel.apparmor_restrict_unprivileged_userns`). Whether GitHub's images
+  leave that on is not known here; `linux_isolate_check` fails the gate
+  with "the machine cannot run a program with a /tmp of its own" if so.
+  Decision 5.
+- Processors: the arm64 runners' processors have pointer authentication
+  and Linux turns it on for user programs, so `paciasp` and `autiasp` are
+  checks there, where the VM made them no-ops. That is what they are for,
+  and no control depends on it (`elf-pac` is caught by `objtest_elf`
+  without a run).
+
+How each line says which tools it compared against: every line that names a
+tool takes it from the host (`ld --version`, `readelf --version`, `ldd
+--version`), so a CI line says 2.42 and 2.39 where a local one says 2.45 and
+2.42. The produce phase's tools (LLVM's readers, the macOS that ran the
+interpreter) are in the manifest; a check run apart from its produce
+(`ELF_PHASE=check`) prints them on a line of its own, which a local run,
+doing both, does not print, so the local lines do not change.
+
+#### `elfcontrols` on CI
+
+Each control plants one fault, builds the broken `s3` or linker, runs one
+gate filtered to a few programs with `S3_STOP_AT_FIRST=1`, and requires it
+to fail with the symptom planned for that control. Every control names one
+target, so the 24 fall to the two triples: 15 to `aarch64-linux`
+(`elf-alloc`, `elf-bind`, `elf-lo12`, `elf-tprel`, `elf-abbrev`,
+`elf-stack`, `elf-nondet`, `elf-pac`, `elf-tls`, `elf-variadic`,
+`elf-dirent`, `link-call26`, `link-version`, `link-relative`, `link-tls`)
+and 9 to `x86_64-linux` (`elf-addend`, `elf-locals`, `elf-line`,
+`elf-errno`, `elf-creat`, `elf-sockopt`, `link-slot`, `link-relro`,
+`floor-list`).
+
+Split as the gates are: on the Mac, `ELF_PHASE=produce` builds each broken
+binary and runs its gate's produce phase into a bundle of its own; on the
+triple's runner, `ELF_PHASE=check` runs each control's check and decides it.
+A control is caught only when the gate's check exits non-zero and the
+symptom is in the log of that gate's run, which is the produce log and the
+check log together. That is needed because some symptoms are found on the
+Mac and printed by the check (`objtest_elf`'s ten object controls and
+`elf-pac` stop on the Mac, `elf-errno`'s "undefined reference to" is
+`compiler/link`'s, `floor-list` is the floor check's), and others only on
+Linux (`elf-tls`, `elf-variadic`'s "s3 124", `elf-creat`, `elf-dirent`,
+`elf-sockopt`, the six linker controls in `elfcmp.py`'s part names). The
+symptom strings and the gate each control names do not change. A control
+whose gate exits 77 is missed, as now.
+
+The count: a one-target check expects the number of controls the table has
+for that target (15 or 9, counted from the table, not written twice), and a
+summary job that needs both checks adds their lines and requires 24 of 24,
+the local gate's own assertion.
+
+All 24 or a rotating subset: the cost is on the Mac (a build of `s3` or the
+linker, 6 seconds here, and a filtered produce phase, 12 to 17 seconds here
+for one program of `examples/`), so about 25 to 30 seconds a control here,
+12 minutes for 24; on the Linux side each is a few links and runs. That fits
+every push (estimate, below), so the proposal is all 24 every time, with a
+rotation (control `n` on run `n mod 3` and all of them nightly) only if a
+measured CI run says it does not fit.
+
+#### What could make CI differ from the VM, found while designing
+
+None of these weakens a check; each would show as a failure, and is here so
+that a first red run is read for what it is.
+
+- The checkout's path. The Mac's is `/Users/runner/work/grasm/grasm`, the
+  Linux runners' `/home/runner/work/grasm/grasm`, where locally the Mac and
+  the machine share one path. A program whose output held the checkout's
+  absolute path would agree locally and differ on CI. A grep of the corpus
+  for `getcwd`, `current_dir`, `realpath` and `exe_path` found only comments
+  (`pyposixpath`, `nodepath` and `perlfilespec` take the working directory
+  as an argument); that is a grep, not a proof.
+- The executable's path and how it is started. x86-64 programs run
+  directly on CI and through the cross loader locally, so
+  `/proc/self/exe` is the program on CI and the loader locally. Both builds
+  of a program are started the same way on each host, so they still have to
+  agree with each other.
+- The interpreter's macOS (above), and the processor's `memcmp` (above).
+- Bash 3.2. The macOS runner's `bash` is 3.2.57 and has no GNU `timeout`
+  (runner-images' macOS 26 arm64 list). The gates are written for 3.2
+  (`gatecheck.sh` says so), and the Mac halves of `linkdiff_elf`,
+  `elfsubset` and `elfrtswap` ran to the end under `/bin/bash` 3.2.57 here
+  on `examples/hello.gr`. Without `timeout`, `RUN_LIMIT` is empty and an
+  interpreted program has no wall clock on the runner; the existing macOS
+  CI steps live with that today. The Linux side has `timeout`.
+- Runner images move. `ubuntu-latest` is 24.04 today and will become a
+  later release, which would change glibc, gcc and ld under the gates
+  without a commit; decision 1.
+
+#### Decisions this note asks for
+
+Proposed by the agent implementing this part; none is taken until the
+coordinator rules.
+
+1. **The x86-64 runner.** `ubuntu-24.04` named, not `ubuntu-latest`, for the
+   Linux ELF jobs, so that the toolchain moves only with a commit.
+   `ubuntu-latest` is 24.04 today, so nothing else changes.
+2. **`linkdiff_elf`'s ld.** Compare with Ubuntu 24.04's ld 2.42 and see.
+   Whether `compiler/link` writes 2.42's bytes is unknown and cannot be
+   found on this Mac. It can be found in either
+   of two ways: the first CI run of the iteration branch shows it, gate and
+   all; or, with the VM running and before any gate changes, ld 2.42 from
+   Ubuntu 24.04's `binutils` packages unpacked in scratch as the x86-64 root
+   was (a download from Ubuntu's archive, nothing installed) links a sample
+   both ways. If 2.42
+   differs, the choices are: (a) the check jobs run in a container of the
+   release the VM has, so CI's ld is the local one -- the closest to "the
+   same references", but the brief names 24.04 and that release may be out
+   of support; (b) an ld 2.45 built on CI from GNU's tarball, pinned by its
+   hash and cached -- the same version, not Ubuntu's build of it; (c)
+   `compiler/link` writes 2.42's bytes where they differ, which would make
+   it follow two ld versions. Not proposed: listing the differences as
+   accepted, which would weaken the gate.
+3. **LLVM on the macOS runner.** The image has `llvm@20` (20.1.8), the
+   gates are held to `llvm@21` (21.1.8). Proposed: `brew install llvm@21` in
+   the `objects` and `swap` jobs (an install on the runner, its version printed in
+   `objtest_elf`'s line as today). The other way, `LLVM_READELF=` and the
+   rest pointed at `llvm@20`, puts a different reader under CI's line than
+   under the local one.
+4. **No apt.** gcc, binutils, `libc6-dev` and `libgcc-s1` come with GitHub's
+   Ubuntu images. Ubuntu's archive keeps only the newest build of each
+   package, so an apt line cannot pin an exact version for long anyway.
+   Proposed: install nothing, print every version, and require the host's
+   sysroot files to hash as the Mac's link read them.
+5. **User namespaces.** If the runner's AppArmor forbids `isolate.py`'s
+   namespace, `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`
+   in the check job before the gates: a setting of the throwaway runner,
+   with the program still running as the runner's user, as on the VM.
+6. **Every push, or a schedule.** Proposed: all five gates and all 24
+   controls on every push, as above. Fallback, only if a measured run says
+   the macOS time is too much: `subset` nightly and on pull requests, the
+   rest on every push.
+7. **What the first runs may show,** and who rules: a program whose
+   agreement with the interpreter moves on CI (the runner's macOS libm,
+   glibc 2.39, the runner's `memcmp` and `T-EXTERN-POINTER`). The gate fails;
+   the coordinator rules, case by case, as for `elfsubset_known.txt` today.
+   A list per host would be a change to the gate and is not proposed now.
+8. **The Rust runtimes are built on the Mac,** as locally, and copied into
+   the bundles. They are what `linkdiff_elf`'s refusal check reads on the
+   Mac, and the Linux jobs then need no Rust at all. Building them on Linux
+   would make the reference archive differ from the one the Mac checked.
+9. **The x86-64 reference command stays** with the host's root, run
+   directly: the same ld line, the runner's ld.
+10. **Dedupe by hard link and `tar` with `zstd -3`** per job and triple,
+    rather than `upload-artifact`'s zip of every file: `zstd -3` took
+    `elfsubset`'s 506 MB to 82 MB (16 %) in 4 s, zip `linkdiff_elf`'s 185 MB
+    to 50 MB (27 %).
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
