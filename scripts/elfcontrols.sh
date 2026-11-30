@@ -397,8 +397,8 @@ control link-hash-under $L \
 
 control link-export compiler/link/src/elfmain.gr \
     "            l.exports.push(a[i + 1])" "            let _dropped = a[i + 1]" -- \
-    "ELF_TARGETS=aarch64-linux $LD" "(exported) — not GNU ld's bytes" \
-    "ELF_TARGETS=x86_64-linux $LD" "(exported) — not GNU ld's bytes"
+    "ELF_TARGETS=aarch64-linux $LD" "(exported) (export_uncalled) — not GNU ld's bytes" \
+    "ELF_TARGETS=x86_64-linux $LD" "(exported) (export_uncalled) — not GNU ld's bytes"
 
 # The glibc floor: a list without `hypot`, and a program that calls it.
 grep -v '^hypot' scripts/glibc_floor.txt >"$WORK/floor-list.txt"

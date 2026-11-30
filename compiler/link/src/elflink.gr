@@ -420,11 +420,13 @@ pub fn link(inout l: El) -> bytes ! str {
     // Each `-exported_symbol`, as GNU ld's `--export-dynamic-symbol`
     // exports a definition from an executable (docs/self-hosting.md §6.32):
     // a dynamic symbol of its own, hashed in `.gnu.hash`, its version the
-    // global one. ld records it as dynamic when it reads the object that
-    // defines it -- a position-independent link has its dynamic sections
-    // from the first object on -- so before any import is bound: first in
-    // `.dynstr`, in the defining objects' symbol order. Its name is already
-    // in ld's hash table as the object's global, so `hash_count` is not
+    // global one. ld makes it dynamic when it sizes the dynamic sections
+    // (`bfd_elf_size_dynamic_sections`' walk of its hash table), after
+    // every library and its imports are read and before the versions they
+    // need are: so its name follows the libraries' names in `.dynstr` and
+    // precedes the version names (CI run 46422836147 had it first, and
+    // every string after it was 17 bytes off ld's). Its name is already in
+    // ld's hash table as the object's global, so `hash_count` is not
     // changed by it.
     for e in l.exports {
         let g = l.g_map.get(e) ?? -1
@@ -436,7 +438,6 @@ pub fn link(inout l: El) -> bytes ! str {
             fail("cannot export `{e}`: its section is not kept")
         }
         if not dyn.contains(g) {
-            l.g_disc[g] = l.g_y[g] - 1073741824
             dyn.push(g)
         }
     }
@@ -448,7 +449,10 @@ pub fn link(inout l: El) -> bytes ! str {
     for g in dyn {
         // Bucket, then the later-entered first within it.
         let b = (bfd_hash(dyn_key(l, g)) % size.as_u64()).as_i64()
-        keyed.push(b * 4194304 + (4194303 - l.g_disc[g]))
+        // An export's name was entered with its object, after the runtime's
+        // imports were: first in its bucket.
+        let later = if l.g_kind[g] == elfstate.G_DEF { 0 } else { 4194303 - l.g_disc[g] }
+        keyed.push(b * 4194304 + later)
     }
     var ordix: [i64] = []
     for i in 0..dyn.len() {
@@ -585,7 +589,9 @@ pub fn link(inout l: El) -> bytes ! str {
     var strs: [str] = []
     var byorder: [i64] = []
     for g in dynsyms {
-        byorder.push(g)
+        if imported(l, g) {
+            byorder.push(g)
+        }
     }
     byorder.sort_by(|g| l.g_disc[g])
     for g in byorder {
@@ -593,6 +599,12 @@ pub fn link(inout l: El) -> bytes ! str {
     }
     for fi in l.dt_needed {
         strs.push(l.f_soname[fi])
+    }
+    // The exports, in ld's hash table's order (`trav`).
+    for g in trav {
+        if l.g_kind[g] == elfstate.G_DEF {
+            strs.push(l.g_name[g])
+        }
     }
     for q in 0..vn_lib.len() {
         strs.push(l.f_soname[vn_lib[q]])
