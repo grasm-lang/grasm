@@ -132,7 +132,9 @@ fi
 # ----- self
 self="not built"
 if [ "$LINUX" = yes ]; then
-    ma=$(case "$(uname -m)" in x86_64) echo x86_64-linux-gnu ;; *) echo aarch64-linux-gnu ;; esac)
+    # An `if`, not a `case` inside `$( )`: bash 3.2, the macOS runners',
+    # does not parse a `case` pattern's bare `)` there.
+    if [ "$(uname -m)" = x86_64 ]; then ma=x86_64-linux-gnu; else ma=aarch64-linux-gnu; fi
     for f in libc.so.6 libm.so.6; do
         want=$(sed -n "s/^sysroot $f: //p" "$GD/BUILD-INFO")
         have=$(sha256sum "/lib/$ma/$f" 2>/dev/null | cut -d' ' -f1)
@@ -257,7 +259,7 @@ if [ "${HOSTCHECK_CONTROLS:-1}" != 0 ]; then
 fi
 
 echo
-echo "hostcheck $n ($(uname -s) $(uname -m)): IoFailed lines: $io of 2   replay: $replay   exports unjournaled_host: $exported   self-build: $self   subset: $sub_n of $sub_want programs, run the same: $sub_run, native the same: $sub_nat (against $("$REF" --version 2>/dev/null || echo 'no Rust command'))   controls: $ctl_n   caught: $ctl_caught"
+echo "hostcheck $n (on $(uname -s) $(uname -m)$( [ "$(uname -s)" = Darwin ] && file "$G" | grep -q x86_64 && [ "$(uname -m)" = arm64 ] && echo ", under Rosetta")): IoFailed lines: $io of 2   replay: $replay   exports unjournaled_host: $exported   self-build: $self   subset: $sub_n of $sub_want programs, run the same: $sub_run, native the same: $sub_nat (against $("$REF" --version 2>/dev/null || echo 'no Rust command'))   controls: $ctl_n   caught: $ctl_caught"
 if [ ${#FAILED[@]} -gt 0 ]; then
     echo
     echo "FAILED:"
