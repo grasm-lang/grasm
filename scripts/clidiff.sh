@@ -2034,7 +2034,7 @@ if want lines && [ $((lines_same + lines_elsewhere + lines_runtime + lines_targe
     echo "lines: the counts do not add up to $lines"
     exit 1
 fi
-if want lines && { [ "$lines" -lt 140 ] || [ "$lines_elsewhere" != 0 ] || [ "$lines_runtime" != 1 ] || [ "$lines_target" != 4 ]; }; then
+if want lines && { [ "$lines" -lt 140 ] || [ "$lines_elsewhere" != 0 ] || [ "$lines_runtime" != 2 ] || [ "$lines_target" != 3 ]; }; then
     echo "lines: too few compared ($lines, $lines_elsewhere not here, $lines_runtime runtime, $lines_target target)"
     exit 1
 fi
