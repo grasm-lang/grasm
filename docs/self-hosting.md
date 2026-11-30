@@ -11821,9 +11821,57 @@ bytes. `elfcontrols` gains `link-hash-over` and `link-hash-under`, the count
 one over and one under, each on both targets and each caught there as
 ".dynsym: contents differ": 28 controls, 17 for arm64 and 11 for x86-64.
 
-**Temporary, to be removed before the merge:** `.github/elf-diag-hashcount.sh`,
-the workflow's diagnostic step that runs it, the `diag-<target>` artifact,
-and the `ci-linux` push trigger.
+**Temporary, and removed before the merge** (in the commit after the first
+green run): `.github/elf-diag-hashcount.sh`, the workflow's diagnostic step
+that ran it, the `diag-<target>` artifact, and the `ci-linux` push trigger.
+`elf.yml` runs on a push to `main` or `master` and by hand.
+
+#### The first green run (2026-11-30)
+
+**46386060876**, on `ci-linux` at 52f62f9b, passed in every job: the two
+sysroot jobs; `produce` `subset`, `objects` and `swap` (48, 43 and 29
+minutes; `swap` started 5 minutes after the other two, the run's one wait
+for a macOS runner); both checks (about 3 minutes each); the summary. Its lines, the
+same on each target but for the counts named:
+
+- `objtest_elf`: "aarch64-linux: objects: 648   reproducible: 648   linked by
+  ld: 648   relocations: 3309629   literal loads on their lines: 137940 (of
+  literals loaded more than once: 31366)" and on x86-64 "objects: 648 ...
+  relocations: 3076459   literal loads on their lines: 68970 (of literals
+  loaded more than once: 15683)"; the runtime 1 of 1 on each (6390 and 5358
+  relocations); readers LLVM 21.1.8 on the Mac and GNU readelf 2.42.
+- `elfsubset`, each target: "subset: 648 in, 0 out, 3 external, of 651
+  programs with a main", "identical: 648   mismatched: 0   timed out: 0
+  agreeing with the Cranelift build and not the interpreter, as listed: 0",
+  "the newest glibc a link requires: 2.38 (floor 2.34; above it, as listed:
+  fmod 2.38 in 13 links, hypot 2.35 in 5 links)"; references by GNU ld 2.42,
+  run on glibc 2.39.
+- `elfrtswap`, each target: "Cranelift objects: identical: 648   poisoned
+  runtime, agreeing with no use after free: 648", "Grasm backend objects: in
+  the subset: 648   identical: 648", "runtime names the programs reference:
+  342 distinct, all taken from Grasm".
+- `linkdiff_elf`, each target: "programs: 162 (every fourth of the subset)
+  linked by compiler/link: 324   twice the same: 324   GNU ld's bytes: 324
+  different: 0   newest glibc required: 2.38 ...   refused as not linked yet:
+  2 of 2" and "at the hash table's growth points (hello padded to 12285,
+  12286, 24561 and 24562 names by compiler/link's count): linked twice the
+  same: 4   GNU ld's bytes: 4 of 4"; "against GNU ld (GNU Binutils for
+  Ubuntu) 2.42".
+- `elfcontrols`: "controls: 17   caught: 17   missed: 0 (for aarch64-linux, of
+  28 produced)" and "controls: 11   caught: 11   missed: 0 (for x86_64-linux,
+  of 28 produced)"; the summary "controls caught on both targets: 28 of 28".
+- The diagnostic, still in place for that run, read ld's counts again as
+  12252 and 12103, which `compiler/link` now counts.
+
+That run is of 52f62f9b, before f39e00ad's two refusals (whose line reads "3
+of 3" on arm64 and "4 of 4" on x86-64); the push of the merged master runs
+`ci.yml` and `elf.yml` together, and is the final check of both.
+
+**What stays as decided.** The local OrbStack path is unproven since the
+split: there is no machine, the owner decided not to recreate one, and the
+before-and-after run was not made. Without a machine each of the five gates
+still exits 77 with its "not run" line. Should a machine come back, the
+comparison of §6.30 above is the first thing to run on it.
 
 ## 7. Bootstrap and trust
 
