@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Temporary, while iterating on elf.yml (docs/self-hosting.md §6.30); removed
+# before the merge. Measures how many names GNU ld enters into its symbol
+# hash table for linkdiff_elf's first link (the Grasm backend's object of the
+# first program in its sample), on this runner's own glibc:
+#
+#   ld's table starts at 4051 entries and grows to the next of 8191, 16381,
+#   32749 whenever its count passes three quarters of its size, and ld
+#   writes .dynsym in the table's order -- by bfd_hash(name@@VERSION) modulo
+#   the size. So the link is made again with k padding --defsym names (each
+#   enters one name), k bisected for the least k at which .dynsym comes out
+#   in the order of a 32749-entry table: ld's count without them is then
+#   16381 * 3 / 4 + 1 - k = 12286 - k.
+#
+# Usage: .github/elf-diag-hashcount.sh <target> <unpacked bundles directory>
+set -uo pipefail
+t=$1
+B=$2/linkdiff_elf
+row=$(awk -F'\t' '$4 == "s" { print; exit }' "$B/batch-check.txt")
+d=$(cut -f3 <<<"$row")
+k=$(cut -f2 <<<"$row")
+W=$(mktemp -d)
+echo "the link: $d/s.o (program index $k), $B/rt-$t.o, $B/start-$t.o, $B/defsyms-$t.txt"
+FLAGS="-pie -z now -z relro --hash-style=gnu --gc-sections --build-id=none -s"
+
+# ld's link with `$1` padding names into `$W/k$1.ld`.
+link() {
+    local n=$1 pad="$W/pad$1.txt"
+    : >"$pad"
+    local j
+    for ((j = 0; j < n; j++)); do echo "--defsym=grasm_hashcount_pad_$j=0" >>"$pad"; done
+    if [ "$t" = aarch64-linux ]; then
+        ld $FLAGS -dynamic-linker /lib/ld-linux-aarch64.so.1 "$B/start-$t.o" "$d/s.o" "$B/rt-$t.o" \
+            /lib/aarch64-linux-gnu/libm.so.6 /lib/aarch64-linux-gnu/libc.so.6 @"$B/defsyms-$t.txt" @"$pad" -o "$W/k$n.ld"
+    else
+        ld $FLAGS -dynamic-linker /lib64/ld-linux-x86-64.so.2 -rpath-link /usr/lib/x86_64-linux-gnu "$B/start-$t.o" "$d/s.o" \
+            "$B/rt-$t.o" /usr/lib/x86_64-linux-gnu/libm.so.6 /usr/lib/x86_64-linux-gnu/libc.so.6 @"$B/defsyms-$t.txt" @"$pad" -o "$W/k$n.ld"
+    fi
+}
+
+# The table size `$1`'s .dynsym is in the order of: 16381, 32749, or "neither".
+order() {
+    readelf --dyn-syms -W "$1" | python3 -c '
+import sys
+M = (1 << 64) - 1
+def h(s):
+    x = 0
+    for c in s.encode():
+        x = (x + c + (c << 17)) & M
+        x ^= x >> 2
+    n = len(s.encode())
+    x = (x + n + (n << 17)) & M
+    x ^= x >> 2
+    return x
+keys = []
+for line in sys.stdin:
+    p = line.split()
+    if len(p) < 8 or not p[0].rstrip(":").isdigit() or p[0] == "0:":
+        continue
+    name = p[7]
+    if p[4] == "LOCAL":
+        continue
+    if "@" in name:
+        n, v = name.split("@", 1)
+        name = n + "@@" + v.lstrip("@")
+    keys.append(name)
+found = [size for size in (8191, 16381, 32749, 65521) if [h(k) % size for k in keys] == sorted(h(k) % size for k in keys)]
+print(" ".join(map(str, found)) or "neither", len(keys))
+'
+}
+
+link 0 || exit 1
+cmp -s "$W/k0.ld" "$d/s.ld" && echo "k=0: ld's link is the check's s.ld, byte for byte" || echo "k=0: ld's link is NOT the check's s.ld"
+echo "k=0: .dynsym in the order of a table of: $(order "$W/k0.ld")"
+lo=0
+hi=2000
+link $hi || exit 1
+echo "k=$hi: .dynsym in the order of a table of: $(order "$W/k$hi.ld")"
+case " $(order "$W/k$hi.ld") " in *" 32749 "*) ;; *) echo "k=$hi did not grow the table: no measure"; exit 1 ;; esac
+case " $(order "$W/k0.ld") " in *" 32749 "*) echo "k=0 already grown: no measure"; exit 1 ;; esac
+while [ $((hi - lo)) -gt 1 ]; do
+    mid=$(((lo + hi) / 2))
+    link $mid || exit 1
+    o=$(order "$W/k$mid.ld")
+    echo "k=$mid: $o"
+    case " $o " in *" 32749 "*) hi=$mid ;; *) lo=$mid ;; esac
+done
+echo "$t: least padding that grows ld's table to 32749: $hi; ld's count without it: $((12286 - hi)) ($(ld --version | head -1))"
+rm -rf "$W"

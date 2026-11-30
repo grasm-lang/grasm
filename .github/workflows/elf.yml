@@ -172,19 +172,22 @@ jobs:
           fi
       - name: Check
         run: scripts/elfci.sh check ${{ matrix.target }} "$RUNNER_TEMP/bundles"
-      - name: "Diagnostic, temporary: the first linkdiff_elf link both ways"
-        # While iterating (removed before the merge): the dynamic symbols of
+      - name: "Diagnostic, temporary: the first linkdiff_elf link both ways, and ld's hash table count"
+        # While iterating (removed before the merge, with
+        # .github/elf-diag-hashcount.sh): the dynamic symbols of
         # compiler/link's executable and GNU ld's for the first program, so
-        # the order each was written in can be read off (docs/self-hosting.md
-        # §6.30).
-        if: failure()
+        # the order each was written in can be read off, and the number of
+        # names ld enters into its symbol hash table for that link, measured
+        # by padding it until the table grows (docs/self-hosting.md §6.30).
+        if: always()
         run: |
-          d=$(awk -F'\t' 'NR == 1 { print $3 }' "$RUNNER_TEMP/bundles/linkdiff_elf/batch-check.txt")
+          d=$(awk -F'\t' '$4 == "s" { print $3; exit }' "$RUNNER_TEMP/bundles/linkdiff_elf/batch-check.txt")
           for f in "$d/s.g" "$d/s.ld"; do
             echo "== $f"
             readelf --dyn-syms -W "$f"
             readelf -V -W "$f" | sed -n '/Version needs/,$p'
           done
+          .github/elf-diag-hashcount.sh ${{ matrix.target }} "$RUNNER_TEMP/bundles"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
