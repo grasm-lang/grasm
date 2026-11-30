@@ -19,15 +19,15 @@ S=$(cd "$1" && pwd -P)
 export GRASM=${GRASM:-${CARGO_TARGET_DIR:-./target}/release/grasm}
 [ -x "$GRASM" ] || { echo "error: no stage 0 at $GRASM (cargo build --release -p grasm -p grasm_rt_abi)"; exit 1; }
 . scripts/lib/stages.sh
-step() {
-    local name=$1 t=$SECONDS
-    shift
+step() { # name, the stage's directory, then the command
+    local name=$1 dir=$2 t=$SECONDS
+    shift 2
     "$@" || { echo "error: $name failed"; exit 1; }
-    echo "$name: $(stage_cost "${@: -1}") wall $((SECONDS - t)) s"
+    echo "$name: $(stage_cost "$dir") wall $((SECONDS - t)) s"
 }
 stage_poison_src "$S/rt.poison.src" || { echo "error: the poisoned runtime's source"; exit 1; }
-step "stage 1" stage_one "$S/1"
-step "stage 2" stage_next "$S/1" "$S/2"
-step "the command's stage 1" driver_one "$S/d1" "$S/2/rt.o"
-step "the command's stage 2" driver_next "$S/d1" "$S/d2"
+step "stage 1" "$S/1" stage_one "$S/1"
+step "stage 2" "$S/2" stage_next "$S/1" "$S/2"
+step "the command's stage 1" "$S/d1" driver_one "$S/d1" "$S/2/rt.o"
+step "the command's stage 2" "$S/d2" driver_next "$S/d1" "$S/d2"
 ls -l "$S/d2/grasm" "$S/d2/rt.o"
