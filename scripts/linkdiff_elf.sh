@@ -45,7 +45,11 @@
 # What the linker does not link yet must be refused, never written wrong:
 # the Rust runtime's archive (unwind tables, section groups) is linked once
 # per target and must be refused with the reason; a link without `-strip`
-# must be refused (no symbol table or debug sections yet).
+# must be refused (no symbol table or debug sections yet); an executable
+# that links no shared library (`-nostdlib`), and on x86-64 one of nothing
+# but code (`scripts/elf_pad.py --start`), which `-z separate-code` would
+# lay out with no read-only data after the code, must be refused by name
+# -- each was a panic until 2026-11-30 (docs/self-hosting.md §6.30).
 #
 # Needs the OrbStack machine and `GRASM_X64_ROOT` (scripts/lib/linux.sh);
 # without them it does not run (exit 77). Counts are derived and asserted.
@@ -207,6 +211,26 @@ if elf_produces; then
         else
             FAILED+=("$t — a link without -strip was not refused (exit $code: $(head -1 "$WORK/nostrip-$t.log"))")
         fi
+        "$LINK" -nostdlib "$obj" -interpose "${GRASM_RT[$i]}" -dead_strip -strip -o "$WORK/nolib-$t.x" >"$WORK/nolib-$t.log" 2>&1
+        code=$?
+        if [ "$code" = 1 ] && grep -q 'an executable that links no shared library is not linked yet' "$WORK/nolib-$t.log" && [ ! -e "$WORK/nolib-$t.x" ]; then
+            REFUSED[$i]=$((REFUSED[$i] + 1))
+        else
+            FAILED+=("$t — a link of no shared library was not refused (exit $code: $(head -1 "$WORK/nolib-$t.log"))")
+        fi
+        if [ "$t" = x86_64-linux ]; then
+            if python3 scripts/elf_pad.py x86_64 0 "$WORK/codeonly-$t.o" --start >"$WORK/codeonly-$t.log" 2>&1; then
+                "$LINK" -nostart -sysroot "${ROOT[$i]}" "$WORK/codeonly-$t.o" -dead_strip -strip -o "$WORK/codeonly-$t.x" >"$WORK/codeonly-$t.log" 2>&1
+                code=$?
+            else
+                code=-1
+            fi
+            if [ "$code" = 1 ] && grep -q 'with no read-only section after the code is not written yet' "$WORK/codeonly-$t.log" && [ ! -e "$WORK/codeonly-$t.x" ]; then
+                REFUSED[$i]=$((REFUSED[$i] + 1))
+            else
+                FAILED+=("$t — an executable of nothing but code was not refused (exit $code: $(head -1 "$WORK/codeonly-$t.log"))")
+            fi
+        fi
     done
 
     # The growth points: hello and a padding object, counted to each. ld's
@@ -356,7 +380,7 @@ done <"$WORK/batch-check.txt"
 
 echo
 for i in $CHK; do
-    echo "${TG[$i]}: programs: ${CHOSEN[$i]} ($([ -z "${ELF_PROGRAMS:-}" ] && echo "every fourth of the subset" || echo "those ELF_PROGRAMS names"))   linked by compiler/link: ${LINKED[$i]}   twice the same: ${TWICE[$i]}   GNU ld's bytes: ${SAME[$i]}   different: ${DIFFER[$i]}   newest glibc required: ${FLOOR_MAX[$i]} (floor $LINUX_GLIBC_FLOOR; above it, as listed: $(linux_glibc_listed "$WORK/listed-${TG[$i]}.txt"))   refused as not linked yet: ${REFUSED[$i]} of 2"
+    echo "${TG[$i]}: programs: ${CHOSEN[$i]} ($([ -z "${ELF_PROGRAMS:-}" ] && echo "every fourth of the subset" || echo "those ELF_PROGRAMS names"))   linked by compiler/link: ${LINKED[$i]}   twice the same: ${TWICE[$i]}   GNU ld's bytes: ${SAME[$i]}   different: ${DIFFER[$i]}   newest glibc required: ${FLOOR_MAX[$i]} (floor $LINUX_GLIBC_FLOOR; above it, as listed: $(linux_glibc_listed "$WORK/listed-${TG[$i]}.txt"))   refused as not linked yet: ${REFUSED[$i]} of $([ "${TG[$i]}" = x86_64-linux ] && echo 4 || echo 3)"
     echo "${TG[$i]}: at the hash table's growth points (hello padded to ${GPOINTS[$i]:-no} names by compiler/link's count): linked twice the same: ${GROWN[$i]:-0}   GNU ld's bytes: ${GROWN_SAME[$i]} of 4"
 done
 # Which ld each target was compared against; a check of one target names
@@ -386,8 +410,9 @@ for i in $CHK; do
         echo "${TG[$i]}: ${SAME[$i]} of ${LINKED[$i]} links compared equal, of $((2 * CHOSEN[$i])) wanted"
         exit 1
     fi
-    if [ "${REFUSED[$i]}" -ne 2 ]; then
-        echo "${TG[$i]}: ${REFUSED[$i]} of 2 refusals checked"
+    want=$([ "${TG[$i]}" = x86_64-linux ] && echo 4 || echo 3)
+    if [ "${REFUSED[$i]}" -ne "$want" ]; then
+        echo "${TG[$i]}: ${REFUSED[$i]} of $want refusals checked"
         exit 1
     fi
     if [ "${GROWN[$i]:-0}" -ne 4 ] || [ "${GROWN_SAME[$i]}" -ne 4 ]; then

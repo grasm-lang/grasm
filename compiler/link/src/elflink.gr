@@ -1506,6 +1506,12 @@ pub fn link(inout l: El) -> bytes ! str {
                 o1 = o
             }
         }
+        // ld's -z separate-code makes three segments of these: headers and
+        // read-only data before the code, the code, read-only data after
+        // it. A link with no section on one side is not one held to ld's.
+        if r1 < 0 or x0 < 0 or o0 < 0 {
+            fail("an x86-64 executable with no {if r1 < 0 { "read-only section before" } else if x0 < 0 { "code" } else { "read-only section after" }} the code is not written yet")
+        }
         let e0 = l.o_off[r1] + l.o_size[r1]
         ph = phdr(out, ph, 1, 4, 0, 0, e0, e0, maxpage)
         let xs = l.o_addr[x0]

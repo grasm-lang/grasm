@@ -11796,9 +11796,19 @@ apigateway's inputs, against CI's glibc 2.39 files: **12252 on x86-64 and
 in a 16381-entry table's order. Against the VM-era glibc 2.42 cross root it
 counts 12710: past 12285 as the VM's matches required; that ld 2.45 counted
 exactly 12710 there is a prediction, the VM being gone. A link with no
-shared library at all cannot be shown: `compiler/link` panics on one
-("index -1 out of bounds"), before and after this change, rather than
-refusing it -- a gap of its own, reported and not fixed here.
+shared library at all panicked in `compiler/link` ("index -1 out of
+bounds", in `elflink.gr`'s x86-64 segment layout), with the old count and
+the new. On the coordinator's ruling (2026-11-30) it is refused now, by name:
+"an executable that links no shared library is not linked yet" (`elfmain.gr`,
+after the libraries are read). So is the second way to reach the same line,
+an x86-64 executable of nothing but code, with libc linked, for which `-z
+separate-code` would have no read-only data after the code: "an x86-64
+executable with no read-only section after the code is not written yet".
+`linkdiff_elf`'s produce phase holds both refusals, on the Mac, with the
+others it holds ("refused as not linked yet: 3 of 3" on arm64, "4 of 4" on
+x86-64), the second with an object `scripts/elf_pad.py --start` writes.
+Nothing of either is left unfixed: like the refusals before them, they say
+what is not linked rather than write it wrong.
 
 **The check that would have caught it** (`linkdiff_elf`, CI only): for each
 target, `examples/hello.gr`'s Grasm-backend object linked with a padding

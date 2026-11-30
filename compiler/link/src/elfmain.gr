@@ -243,6 +243,12 @@ pub fn run(inout l: El, start: bool, first: bytes) -> () ! str {
             elfresolve.add_shared(l, nf, disc)
         }
     }
+    // A Grasm program on Linux links glibc (docs/self-hosting.md §6.18), and
+    // the writer's layout, held to ld's, assumes the dynamic sections a
+    // shared library brings; an executable with none is not written yet.
+    if libs.len() == 0 {
+        fail("an executable that links no shared library is not linked yet (no libc.so.6: -nostdlib without -l)")
+    }
     try refuse_unsupported(l)
     try elfresolve.mark(l)
     let file = try elflink.link(l)
