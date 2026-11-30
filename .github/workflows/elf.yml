@@ -171,14 +171,6 @@ jobs:
           fi
       - name: Check
         run: scripts/elfci.sh check ${{ matrix.target }} "$RUNNER_TEMP/bundles"
-      # Temporary (docs/self-hosting.md §6.32), removed before the merge:
-      # both linkers' exporting links, to read ld's bytes where they differ.
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: diag-export-${{ matrix.target }}
-          path: ${{ runner.temp }}/bundles/**/export/*
-          retention-days: 7
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -22,9 +22,7 @@ name: Stage-2 archives
 # Nothing here publishes anything or replaces release.yml (part two).
 on:
   push:
-    # ci-s9p1 is the branch part one is iterated on; it is removed from this
-    # list before the merge, as elf.yml's ci-linux was (§6.30).
-    branches: [main, master, ci-s9p1]
+    branches: [main, master]
   workflow_dispatch:
 
 jobs:
