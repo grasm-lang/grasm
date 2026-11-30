@@ -12334,6 +12334,366 @@ G2 is published as missed if it is. Decisions (1) to (3) and (5) to (12) are
 accepted as proposed above. Part one, the command on every host, starts
 next; part five is the bar's.
 
+### 6.32 S9 part one: the command on every host, designed and measured
+
+Written 2026-11-30, as a design note and nothing else: **no code, gate or
+workflow is changed by it**. Part one's exit, from §6.31: four stage-2
+archives -- arm64 and x86-64 macOS, arm64 and x86-64 Linux -- each built by
+stage 2 and each passing `scripts/verify_release.sh`'s checks on its own
+platform, the command on each host building for that host by default. This
+section lists every place the command, the packages it is built from and
+the runtime assume their host; says how each was known, **tried** (run on
+this Mac, natively or as x86-64 under Rosetta, or measured from glibc's
+headers and library with this Mac's tools) or **read** (from the source,
+from a header or from documentation, not run); proposes how the command
+learns its host and what changes; and plans the CI that builds and checks
+the three archives this Mac cannot check natively. Every proposal is
+numbered (P1) to (P10) and waits for the coordinator's decision.
+
+**How it was measured.** In scratch, from master `39f29b72` (whose
+`compiler/`, `tools/` and `packages/` are `28ea7781`'s, §6.31's), with the
+S9 design's stage-2 builds (`grasm` 4,848,152 bytes, its stage-2 `link`, and
+its x86-64 macOS command and runtime object). This Mac: M1 Pro, Rosetta
+installed, macOS 26.1, the Command Line Tools' SDK 15.2; a one-minute load of
+2.3 to 4.1 and 12.2 to 12.5 GB of 13 GB swap in use by other work; times
+below are under that load. glibc's facts come from the x86-64 glibc 2.42
+cross root of §6.18 (`GRASM_X64_ROOT`): its headers through `clang -target
+x86_64-linux-gnu` and its `libc.so.6` through `llvm-readelf`. There is no
+arm64 glibc here, so arm64 Linux's are read.
+
+#### What the command assumes about its host
+
+The command (`compiler/grasm`) and what it is built from: `compiler/front`,
+`compiler/s3` and its backends, `compiler/link`, `tools/tirinterp`,
+`tools/gfmt` and seven packages. Its own C calls, every `extern fn` in that
+closure: `stat`, `_NSGetExecutablePath` and `chmod` in the command,
+`realpath` in `front`, `chmod` in `link`, and `dlsym`, `strerror_r`, `read`
+and `write` in `tirinterp`. Everything else it does reaches the system
+through the runtime.
+
+| # | assumption | where | arm64 macOS | x86-64 macOS | arm64 Linux | x86-64 Linux | known by |
+|---|---|---|---|---|---|---|---|
+| 1 | `st_mode` is at offset 4 of the buffer `stat` fills | `build.gr` `file_kind`, `file_mode` (`build`'s checks of `-o`, `find_runtime`, `publish`'s copies) | right | **wrong: 8** | **wrong: 16** | **wrong: 24** | **tried** on both macOS: a program calling `stat` as the command does, built by stage 2 for each and run (x86-64 under Rosetta), finds the mode of a file, a directory and `/etc/hosts` at offset 4 on arm64 and at 8 on x86-64; **tried** for x86-64 Linux from glibc 2.42's headers (`offsetof(struct stat, st_mode)` 24, `sizeof` 144); **read** for arm64 Linux (glibc's generic layout, 16) |
+| 2 | `stat` is the 64-bit-inode call | the same | yes | **no**: the command imports `_stat`, the old call with a 32-bit inode (`nm -u`), which fails with `EOVERFLOW` for an inode past 2^32 | yes (`stat@GLIBC_2.33`) | yes (`stat@GLIBC_2.33`, tried in `libc.so.6`) | **tried** (`nm`), the overflow **read** |
+| 3 | the executable's own path is `_NSGetExecutablePath(3)`'s | `bundle.gr` `own_exe`, called at **every start** (`run_if_bundle`), by `find_runtime` and by `build` without `--native` | right | right (tried: `version`, `run`, a bundle built and run, under Rosetta) | **does not link** | **does not link** (tried by §6.31: "undefined reference to `_NSGetExecutablePath'") | tried |
+| 4 | `realpath` writes at most 1,024 bytes | `front/loader.gr` `canonicalize` (every import, `same_dir`, `own_dir`) | right (`PATH_MAX` 1,024, tried from the SDK's headers) | right; the command imports `_realpath`, not `_realpath$DARWIN_EXTSN`; with a buffer the two agree for the paths `run`, `build` and `--source` met under Rosetta (tried); other paths not compared | **wrong: up to 4,096** | **wrong: 4,096** (tried from the headers): a resolved path past 1,023 bytes is written past the end of the `bytes`, into the heap | tried and read |
+| 5 | `strerror_r` is the XSI one, answering 0 | `tirinterp/builtins.gr` `errno_text`, which `os_words` calls 255 times for every `IoFailed` | right | right (tried: `IoFailed(Is a directory (os error 21))` under Rosetta, as the Rust command) | **wrong** | **wrong**: glibc's default `strerror_r@@GLIBC_2.2.5` is the GNU one, returning the message's address (tried: the 2.42 header declares `char *strerror_r` under `_GNU_SOURCE` and redirects the XSI form to `__xpg_strerror_r@@GLIBC_2.3.4`; both in `libc.so.6`) | tried and read |
+| 6 | `dlsym`'s handle for every loaded image is -2 | `tirinterp/cabi.gr` `find`, on every `extern fn` a program `grasm run`s calls | right | right (tried: `getpid` through `grasm run` under Rosetta) | **wrong** | **wrong**: glibc's `RTLD_DEFAULT` is 0 (tried from the header); -2 is taken for a `struct link_map` pointer (read) | tried and read |
+| 7 | `build --native` writes an arm64 Mach-O program | `build.gr` `cmd_build`: `compile(..., false, false)` | right | **wrong** (§6.31) | **wrong** | **wrong** | read, and tried by §6.31 |
+| 8 | the link is the Mach-O linker's | `build.gr` `link_executable` calls `link.parse_args` and `link.run`; the ELF linker is reached only from `link`'s own `main` | right | right (the same linker takes x86-64 objects) | **no ELF link** | **no ELF link** | read |
+| 9 | the SDK is found as `xcrun` finds it; `minos` is the SDK's version unless `MACOSX_DEPLOYMENT_TARGET` says | `link/main.gr` `sdk_path`, `run` | the stage-2 `grasm`'s `LC_BUILD_VERSION` says minos 15.2, sdk 15.2; the Rust archive's `grasm` minos 11.0 (tried, `otool -l`) | the same | -- | -- | tried |
+| 10 | `rt.o` is beside the command or in `../lib/grasm` | `build.gr` `find_runtime` | right | right once (1) is (tried, below) | right once (1) and (3) are | the same | read, and tried for x86-64 macOS |
+| 11 | the runtime package's object for a target is what `grasm build compiler/rt/src/main.gr --native [--target T]` writes | `build.gr` `build_runtime` | right | right (`--target x86_64-apple-darwin`) | **refused**: the Linux runtime is a copy with `os/linux.gr` as `src/os.gr`, made by `linux_rt_build` | the same | read |
+
+What the runtime and the backends already do per target, read and not
+changed by this part: `__error` is glibc's `__errno_location` and x86-64
+macOS's `opendir`/`readdir` are the `$INODE64` ones (`s3`'s `c_name`, for
+the runtime only, never a program's names); `open`'s and `fcntl`'s variadic
+argument goes where each target's convention puts it (each backend's
+`variadic_fixed`) -- **tried** on x86-64 macOS: a file the program above
+creates is mode 0644, not 0; `os/linux.gr`'s constants. Those constants'
+comments say a gate `elfrtlayout` holds them to glibc's headers; there is no
+such gate (§6.18 says it was not made). Probed here instead, all fifteen
+that `os/linux.gr` takes from C (`EAGAIN` to `AI_ADDR`; `RTLD_MAIN` is
+`RTLD_DEFAULT` by design) are glibc 2.42's x86-64 values (tried); arm64's
+are read as the same. `chmod`, `read` and `write` are the same calls on all
+four (read).
+
+Two more facts a Linux archive inherits:
+
+- **Its glibc floor.** `compiler/link` binds each import to the version the
+  sysroot's glibc makes default, as ld does (§6.30). The x86-64 Linux command
+  §6.31 linked against 2.42 needs `fmod@GLIBC_2.38`, `hypot@GLIBC_2.35`,
+  `__libc_start_main`, `dlsym` and the `pthread` calls `@GLIBC_2.34` and
+  `stat@GLIBC_2.33` (tried, `llvm-readelf -V`), so it starts on glibc 2.38
+  or later: not Ubuntu 22.04 (2.35) or Debian 12 (2.36). Linked against
+  Ubuntu 24.04's 2.39 it needs the same versions (§6.30's reasoning, read).
+  The Rust-built Linux archives' floor was not measured.
+- **The macOS `minos`.** An archive cross-built on `macos-latest` (macOS 26,
+  Xcode 26.6) would carry minos 26.x, and `macos-15-intel` would refuse to
+  start it (read; not tried). The Grasm linker writes chained fixups
+  (`LC_DYLD_CHAINED_FIXUPS`, tried with `otool`), which macOS reads from 12
+  on (ld's floor for them; read, not tried on an older macOS).
+
+#### How the command learns its host
+
+The command has to know, at run time, which of four hosts it is on: the
+`stat` offset, the path call, the `strerror_r` form, the `dlsym` handle, the
+default target, the linker. Grasm has no compile-time condition on the
+target, and the language is frozen until part six (§6.31 decision (12)), so
+there are three ways:
+
+- **(A) Ask the system once, at run time.** `uname(3)` exists in every C
+  library the command links against, and its first field is the system's
+  name at offset 0 on both (tried: `struct utsname` is 1,280 bytes on macOS
+  with `machine` at 1,024, 390 on glibc with `machine` at 260). Its machine
+  is `arm64` or `x86_64` on macOS, `aarch64` or `x86_64` on Linux; a
+  process under Rosetta is told `x86_64` (tried, `arch -x86_64 uname -m`, and
+  `sysctl.proc_translated` 1). One source is right on every host: the
+  command a user builds with `grasm build compiler/grasm/src/main.gr
+  --native` on Linux is a Linux command. Every C name it calls has to exist
+  on all four; so `_NSGetExecutablePath`, which glibc lacks, is reached
+  through `dlsym` and `call_c` on macOS, and Linux reads
+  `readlink("/proc/self/exe")`, as Rust's `current_exe` does there (read).
+- **(B) A per-target module, swapped at build time**, as the runtime's Linux
+  build swaps `os.gr` (§6.18). The loader does not swap, so every build of
+  the command for another host goes through a script, and the same source
+  built without it is wrong on that host without a word -- (1) above is
+  exactly such a command. It would also touch three packages (`grasm`,
+  `front`'s buffer aside, `tirinterp`), each with its own swapped file.
+- **(C) A compile-time condition in the language.** Refused: the freeze.
+
+**Proposed, (P1): (A).** A small module, `host.gr`, answers the system and
+the machine from one `uname` call; it is asked once per command where it
+matters and passed down, never read from a top-level `let` (which is
+recomputed at every read). An unknown system or machine is refused by name,
+not defaulted to arm64 macOS. **Where it lives, (P2):** a package of its
+own, `compiler/host`, that `tirinterp` and `grasm` both depend on (`tirinterp`
+does not depend on `front`, and `grasm` depends on both); the wasm runtime
+(`compiler/rtwasm`) gains a `uname` that names no system, so the playground
+module still links and `tirinterp` there behaves as today.
+
+What each assumption becomes under (A), proposed:
+
+1. `file_kind` and `file_mode` read `st_mode` at the host's offset (4, 8, 16,
+   24) from a 256-byte buffer.
+2. x86-64 macOS's 32-bit-inode `stat` is kept for part one, its
+   `EOVERFLOW` said in `docs/known-issues.md` as an S3 (a path that cannot
+   be asked reads as absent): `stat$INODE64` is not a name an `extern fn`
+   can declare, and binding it through `dlsym` is possible but more than
+   part one needs. **(P3)**, the coordinator's.
+3. `own_exe`: `readlink("/proc/self/exe")` on Linux (a 4,096-byte buffer,
+   the length it answers), `_NSGetExecutablePath` through `dlsym(-2)` and
+   `call_c` on macOS.
+4. `canonicalize`'s buffer is 4,096 bytes on every host (`PATH_MAX` on
+   Linux, four times macOS's; nothing changes on macOS).
+5. `errno_text`: on Linux `strerror(code)`, the message's address, read up
+   to its 0 -- glibc's `strerror` keeps no shared buffer for a known error
+   since 2.32 (read, glibc's release notes; not tried) -- and on macOS
+   `strerror_r` as now, which works there (tried). **(P4)**; the other way
+   is `__xpg_strerror_r` through `dlsym` and `call_c`, which keeps the XSI
+   call on both.
+6. `find`'s handle: 0 on Linux, -2 on macOS.
+7. `build --native` compiles for the host: `(x86_64, linux)` from `uname`.
+   `--target`'s object-only path and its message are unchanged (`clidiff`'s
+   `target` section holds them).
+8. On Linux `link_executable` links through the ELF linker in process with
+   `-sysroot /`, `-dead_strip`, `-interpose rt.o` and `-strip`, as
+   `linkdiff_elf` links: `elfmain` gains the in-memory inputs the Mach-O
+   linker has (`mem_path`, `mem_data`), so nothing is written but the
+   executable. **(P5)**, three things the ELF linker does not do yet, each
+   to be refused by name on Linux in part one and left to later: an `export
+   fn` (`-exported_symbol` is refused for ELF, §6.18 decisions 11 to 13; the
+   Rust command gives `ld` `--export-dynamic-symbol`), `GRASM_KEEP_SYMBOLS`
+   (only a stripped executable is written yet), and a library outside
+   `/lib/<multiarch>`, `/usr/lib/<multiarch>` and `-L` (`/usr/local/lib`,
+   `LIBRARY_PATH` and linker scripts are not read). `link_failed` learns the
+   ELF linker's "undefined reference to" lines, so a missing C function is
+   still "cannot find the C function(s) ...".
+9. **(P6)** The archives' binaries are linked with
+   `MACOSX_DEPLOYMENT_TARGET=12.0` on both macOS: no older than chained
+   fixups allow, older than any runner. It raises the minimum macOS of the
+   arm64 archive from the Rust one's 11.0 and of the x86-64 one from 10.12
+   (rustc's defaults), which (P6) states as the release's floor. The
+   programs a user builds keep today's `minos`.
+10. `find_runtime` is unchanged.
+11. **(P7)** `build_runtime` learns Linux: for a `*-linux-gnu` target, or by
+    default on a Linux host, the runtime package is loaded with
+    `os/linux.gr`'s text as `src/os.gr` -- in memory, through the loader's
+    `load_sources_shown`, which `run_bundle` already uses -- so `grasm build
+    compiler/rt/src/main.gr --native` on Linux writes the Linux `rt.o`, and
+    `driver_next` and `fixpoint` work on a Linux host as on the Mac. The
+    alternative is to leave the copy to `linux_rt_build` and package from
+    it; then a Linux command cannot build its own runtime.
+
+#### `IoFailed` on glibc
+
+What a user sees comes from two places. A native program's text is the
+runtime's: `strerror`'s message, which glibc and macOS word alike for these
+errors ("Is a directory"). `grasm run`'s is the interpreter's: the same
+message, then `os_words` adds " (os error N)" when `errno_text(N)` is that
+message, which is the Rust command's wording. With glibc's GNU `strerror_r`
+as declared today, `errno_text` answers "" for every number, so the
+stage-2 `grasm run` on Linux would print `IoFailed(Is a directory)` where
+the Rust one prints `IoFailed(Is a directory (os error 21))` -- the
+suffix lost, not the whole text as §6.31 put it (read). With (5) the two
+commands print the same on Linux, and the S1 between `run` and a native
+build (§6.31 Step 6) stays exactly what it is on the Mac; part three
+decides it. The check is a line, held on each host: `grasm run` of a
+program reading `/` prints `IoFailed(Is a directory (os error 21))` and its
+native build `IoFailed(Is a directory)`, with a control that plants
+`errno_text` answering "" and is caught.
+
+#### Tried on x86-64 macOS: a prototype in scratch
+
+To try (A) where this Mac can, a copy of the sources in scratch (not the
+tree) was given a `host.gr` in `compiler/grasm` answering `(x86_64, linux)`
+from `uname`, with (1) and (7) changed through it: `st_mode` at the host's
+offset, and `build --native` compiling for the host. Nothing else was
+changed; this is not the proposed code (no `dlsym` path, no ELF link).
+
+- The stage-2 arm64 command checked the copy (`ok`, 299 s) and
+  cross-built it for `x86_64-apple-darwin` (315 s, 588 MB peak, load 2.3 to
+  4.1); stage 2's `link -interpose rt.o -dead_strip -strip` linked it with
+  §6.31's x86-64 `rt.o`: a 5,412,192-byte x86-64 executable with an
+  `LC_UUID`.
+- **Its archive passes `verify_release.sh`'s checks under Rosetta**: packed
+  as `grasm-macos-x86_64` with `rt.o` beside `grasm`, and checked by a copy
+  of the script that requires `rt.o` in place of `libgrasm_rt_abi.a` (its
+  one changed line): "ok grasm-macos-x86_64: run, build --native and the
+  native binary all work from the archive alone". The binary `build
+  --native` writes is now x86-64 Mach-O (63,224 bytes for the program below)
+  with an `LC_UUID`, minos 15.2.
+- `build -o` into a directory that is not there says "`...` is not a
+  directory", as on arm64: `file_kind` reads x86-64's `struct stat` right.
+- A program reading `/` and a missing file prints, under the prototype
+  `grasm run`, `IoFailed(Is a directory (os error 21))` and
+  `NotFound(/no/such/file)`, and its native build `IoFailed(Is a
+  directory)`: the arm64 stage-2 and Rust commands' lines, the S1 of §6.31
+  unchanged.
+- **The x86-64 command built itself under Rosetta**: `grasm build
+  compiler/grasm/src/main.gr --native`, 467 s, 774 MB peak -- a
+  5,408,576-byte command, which is **not** the cross-built one's bytes
+  (5,412,192). The cause is the cross link's command line, not the
+  compiler: the command links a program with `-exported_symbol` for each
+  `export fn` (the command has one, `unjournaled_host`, `main.gr`), and the
+  hand-made link above gave none. The cross-built object linked again with
+  `-exported_symbol _unjournaled_host` is the self-built command byte for
+  byte. Two smaller programs agree the same way: `examples/hello.gr`'s and
+  `compiler/link`'s x86-64 objects are the same bytes from the arm64 and the
+  x86-64 command, and each executable the same from the `link` program and
+  from the command's own link.
+
+So on x86-64 macOS, (1) and (7) are the only two of the eleven that stand
+between stage 2 and a working archive, and the self-build comparison of
+(P9) is worth its time: on its first run it caught a link line that
+differed from the command's. The archive script has to link the command as
+the command links a program; (P8) takes that line from the same place.
+Not tried here: `clidiff` under Rosetta, the arm64 command built from the
+changed copy (it changes nothing on arm64 by construction, which `clidiff`
+is there to show), and any Linux path.
+
+#### Building and checking the three archives on CI
+
+Linux is reached only through CI (§6.30), and the x86-64 macOS archive is
+checked natively there on `macos-15-intel`, which `release.yml` and `ci.yml`
+already use. A workflow of its own, **`.github/workflows/stage2.yml`**,
+beside `elf.yml` and borrowing its pattern -- produce on the Mac, check on
+the target's runner, a bundle between:
+
+```
+sysroot (ubuntu-24.04-arm, ubuntu-24.04: elfci.sh sysroot, as elf.yml)
+    v
+stage2 (macos-latest): cargo build (stage 0), stages 1 and 2 (stages.sh),
+    the command's stages 1 and 2 (driver_one, driver_next);
+    archive macos-arm64
+    v
+cross (macos-latest, one job per host: macos-x86_64, linux-x86_64,
+    linux-arm64): rt.o and the command's object by stage 2 --target,
+    linked by stage 2's link (-sysroot for Linux); the archive
+    v
+check (macos-latest, macos-15-intel, ubuntu-24.04, ubuntu-24.04-arm)
+    v
+summary: four archives, four "ok" lines, each check's counts
+```
+
+- **Every archive** is built by one script, `scripts/stage2_package.sh
+  <triple>` (P8), which also runs on this Mac: the archive holds `grasm`,
+  `rt.o`, on arm64 macOS `grasm-link` (stage 2's `link`, decision (9)),
+  README, licence, notice, language pack, and `BUILD-INFO` naming the
+  commit, the builder (`stage 2 of <commit>`, stage 0's `rustc -V`), the
+  target, and for Linux the sysroot's three SHA-256s. It ends with
+  `verify_release.sh` where the archive runs here (arm64; x86-64 under
+  Rosetta). `package.sh` and `release.yml` are not touched (part two).
+- **`verify_release.sh` learns `rt.o`**: an archive whose `BUILD-INFO` says
+  stage 2 must hold `rt.o` and no `libgrasm_rt_abi.a`, one that says rustc
+  the reverse -- by `BUILD-INFO`, never by which file happens to be there,
+  so neither kind passes for the other. The rest of its checks are as they
+  are; Linux gains the binary's `PT_INTERP`, its `DT_NEEDED`
+  (`libc.so.6`, `libm.so.6` only) and its glibc floor printed.
+- **`check`**, per archive on its runner: the checkout, the archive, then
+  `scripts/hostcheck.sh` (P9): `verify_release.sh`; the `IoFailed` line and
+  its control; `build --native` of a program with `export fn` refused by
+  name on Linux; then the hosted command builds itself from the checkout
+  (`grasm build compiler/grasm/src/main.gr --native`) and the result is
+  compared with the archive's `grasm`. On Linux the sysroot's hashes are
+  checked to be the runner's files (as `elf.yml` does), so the self-built
+  command must be the archive's byte for byte: the cross build and the
+  hosted build, two ways, one answer. The runners' checkouts are at
+  different paths, which does not matter if the stripped command names
+  none: the S9 design's stage-2 arm64 command and its x86-64 Linux one hold
+  no `/Users/` string (tried, `strings`). On `macos-15-intel` the SDK is that
+  runner's, not `macos-latest`'s, so the bytes are compared and the
+  differing load commands printed, equality asserted only when both SDK
+  versions are the same. Last, the corpus subset: every tenth program with
+  a `main` (65), `grasm run` and `build --native` by the hosted command
+  against the Rust command built on the same runner (`cargo build -p grasm`,
+  as `ci.yml` builds it there), stdout, stderr and exit status, the count
+  asserted at 65 so it cannot pass on nothing.
+- **Time**, estimated from §6.31's and §6.30's measurements, none on CI
+  yet: `stage2` about 2 (cargo, 129 s on CI) + 1.5 + 6.5 minutes here's
+  worth, so 10 to 15 minutes; each `cross` job about 6 minutes (the object
+  316 s here, `rt.o` 20 s, the link 1 to 2 s) plus its setup; each `check`
+  the Rust build (2 to 4 minutes), the self-build (4 to 8, on runners of
+  unmeasured speed) and the subset (a few minutes). About 35 to 45 minutes
+  end to end, waits for runners aside. One `cross` job per host keeps the
+  wall time down at the price of three macOS runner starts; one job doing
+  all three would take about 20 minutes longer. **(P10)** the shape, and
+  the triggers: a push to `main` or `master` and by hand, as `elf.yml`, with
+  `ci-s9p1` as a temporary trigger while it is iterated, removed before the
+  merge as §6.30 removed `ci-linux`'s.
+
+Locally, on this Mac, part one's gates are those of the brief, plus: the
+arm64 archive and the x86-64 one (under Rosetta) built by
+`stage2_package.sh` and passed through `verify_release.sh` and
+`hostcheck.sh`; `clidiff`'s `lines` section run by the x86-64 command under
+Rosetta (`ONLY=lines`, its counts checked); and `clidiff` on the arm64
+command for the sections the change touches (`lines`, `build`, `target`,
+`bundle`, `run`), because on arm64 macOS nothing it prints may change.
+`clidiff` itself does not run on Linux (`sed -i ''`, `stat -f`): not
+ported in part one.
+
+#### The proposals
+
+(P1) The host asked of `uname` at run time, not a module swapped at build
+time.
+
+(P2) `compiler/host`, a package `grasm` and `tirinterp` depend on; a
+`uname` in `compiler/rtwasm` naming no system.
+
+(P3) x86-64 macOS keeps the 32-bit-inode `stat` for part one, its
+`EOVERFLOW` recorded as an S3.
+
+(P4) `strerror` on Linux, `strerror_r` on macOS, in `errno_text`.
+
+(P5) The ELF link in process with in-memory inputs and `-sysroot /`; `export
+fn`, `GRASM_KEEP_SYMBOLS` and libraries outside the multiarch directories
+refused by name on Linux in part one.
+
+(P6) `MACOSX_DEPLOYMENT_TARGET=12.0` for both macOS archives' binaries, the
+release's stated floor; and the Linux archives' glibc floor of 2.38
+accepted for part one -- or, the other way, the Linux archives linked
+against an older glibc (Ubuntu 22.04's 2.35 through `ELF_CHECK_IMAGE`'s
+container) to start on 2.35. The floor is part two's to set; part one
+prints it.
+
+(P7) `build_runtime` builds the Linux runtime itself, `os/linux.gr` taken in
+memory.
+
+(P8) `scripts/stage2_package.sh` beside `package.sh`, linking each
+cross-built command with the command's own link line -- `-exported_symbol`
+for each `export fn`, taken from the program as `link_executable` takes it,
+not written out by hand -- and `verify_release.sh` choosing the runtime it
+requires by `BUILD-INFO`.
+
+(P9) `scripts/hostcheck.sh` as the per-host gate, with its controls (a
+planted `stat` offset, `errno_text` answering "", `own_exe` answering "");
+locally a `run_gate` line in `allgates.sh` for the arm64 archive and one
+for the x86-64 archive under Rosetta.
+
+(P10) `stage2.yml` with one `cross` job per host, on a push to `main` or
+`master` and by hand.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
@@ -12767,8 +13127,14 @@ Measured, not estimated; each line is a gate's result on master.
   build's time on `bench.sh`'s eight programs, and its frontend 13 times the
   Rust one's on G3's program, both under load and not to be quoted. Each of
   the 257 gates has its oracle after the cutover proposed there.
-- **Next:** the owner's decisions of §6.31, the bar among them. S9's parts
-  have not started: no Rust has been removed.
+- **S9 part one's design note** (§6.32, 2026-11-30), nothing in the tree
+  changed: eleven places the command assumes arm64 macOS, each tried or
+  read, and the plan to learn the host from `uname` at run time. A copy
+  changed in scratch for two of them gives an x86-64 macOS archive that
+  passes `verify_release.sh`'s checks under Rosetta, and an x86-64 command
+  that builds itself to the cross-built command's bytes. Linux was not run.
+- **Next:** the coordinator's decisions (P1) to (P10) of §6.32, then part
+  one's changes and `stage2.yml`. No Rust has been removed.
 
 ## References
 
