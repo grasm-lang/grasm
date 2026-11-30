@@ -8,7 +8,9 @@
 #
 # DIR/d2 then holds the stage-2 command, `grasm`, and the runtime object it
 # links every program with, `rt.o`: what `scripts/stage2_package.sh` makes
-# the archives from. GRASM= names stage 0 (default: the Rust command in
+# the archives from; and `STAGE0`, the rustc that built stage 0 and stage
+# 0's SHA-256, which the archives' BUILD-INFO names -- recorded here, where
+# stage 0 was built, since an archive may be packed on another machine. GRASM= names stage 0 (default: the Rust command in
 # CARGO_TARGET_DIR, else ./target). Every build runs from this checkout's
 # root, as the stage gates build, because an object carries its directory.
 set -uo pipefail
@@ -30,4 +32,9 @@ step "stage 1" "$S/1" stage_one "$S/1"
 step "stage 2" "$S/2" stage_next "$S/1" "$S/2"
 step "the command's stage 1" "$S/d1" driver_one "$S/d1" "$S/2/rt.o"
 step "the command's stage 2" "$S/d2" driver_next "$S/d1" "$S/d2"
+{
+    echo "rustc: $(${RUSTC:-rustc} -V 2>/dev/null || echo unknown)"
+    echo "grasm sha256: $(shasum -a 256 "$GRASM" | cut -d' ' -f1)"
+} >"$S/d2/STAGE0"
 ls -l "$S/d2/grasm" "$S/d2/rt.o"
+cat "$S/d2/STAGE0"

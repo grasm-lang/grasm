@@ -29,8 +29,9 @@
 #               commands here
 #
 # with README.md, LICENSE, NOTICE, the language pack when dist/ has it, and
-# BUILD-INFO: the commit, the builder (`stage 2`, stage 0's rustc and the
-# stage-2 command's SHA-256), the target, and for Linux the SHA-256 of each
+# BUILD-INFO: the commit, the builder (`stage 2`, stage 0's rustc as
+# `stage2_build.sh` recorded it in STAGE2/STAGE0, and the stage-2 command's
+# SHA-256), the target, and for Linux the SHA-256 of each
 # file of the C library it was linked against. macOS binaries are linked for
 # macOS 12.0 and later (MACOSX_DEPLOYMENT_TARGET, the coordinator's decision
 # (P6)); Linux ones against the sysroot GRASM_A64_ROOT or GRASM_X64_ROOT
@@ -107,7 +108,7 @@ DIRTY=no
     echo "commit: $(git rev-parse HEAD)"
     echo "uncommitted changes: $DIRTY"
     echo "target: $TRIPLE"
-    echo "builder: stage 2 (stage 0: $(${RUSTC:-rustc} -V 2>/dev/null || echo 'rustc unknown'); stage-2 grasm sha256 $(shasum -a 256 "$G" | cut -d' ' -f1))"
+    echo "builder: stage 2 (stage 0: $(sed -n 's/^rustc: //p' "$S2/STAGE0" 2>/dev/null | grep . || echo 'not recorded'); stage-2 grasm sha256 $(shasum -a 256 "$G" | cut -d' ' -f1))"
     case "$TRIPLE" in
     *-apple-darwin) echo "macos minimum: $MACOSX_DEPLOYMENT_TARGET" ;;
     *)

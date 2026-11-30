@@ -76,6 +76,7 @@ jobs:
           path: |
             ${{ runner.temp }}/st/d2/grasm
             ${{ runner.temp }}/st/d2/rt.o
+            ${{ runner.temp }}/st/d2/STAGE0
           retention-days: 1
       - uses: actions/upload-artifact@v4
         with:
