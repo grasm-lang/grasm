@@ -11620,6 +11620,29 @@ on master's tree and one on the branch's, and the lines are compared line
 by line, each difference accounted for; on a one-target run,
 `linkdiff_elf`'s "against" line is the one expected to change.
 
+**That run was not made.** There is no OrbStack `ubuntu` machine any more
+(`orb list` shows none, and `orb start ubuntu` answers "machine not
+found"), and the owner decided on 2026-11-30 not to recreate it: CI's Linux
+runners are where these gates run now. So the local OrbStack path is
+unproven since the split. Its code is the one the CI checks run, with the
+OrbStack machine in place of the host, but no gate has run on it since;
+it is to be proven again, with the before-and-after comparison above, if a
+machine ever comes back. What was shown locally (2026-11-30, `allgates.sh`
+on b0a99d03 with `GRASM_X64_ROOT` set): without the machine each of the
+five still stops at its start with exit 77 and its "not run" line, which
+allgates counts apart --
+
+```
+objtest_elf      NOT RUN  not run: the OrbStack machine `ubuntu` is not running (a gate never starts it; docs/self-hosting.md §6.18)
+elfsubset        NOT RUN  not run: the OrbStack machine `ubuntu` is not running (a gate never starts it; docs/self-hosting.md §6.18)
+elfrtswap        NOT RUN  not run: the OrbStack machine `ubuntu` is not running (a gate never starts it; docs/self-hosting.md §6.18)
+linkdiff_elf     NOT RUN  not run: the OrbStack machine `ubuntu` is not running (a gate never starts it; docs/self-hosting.md §6.18)
+elfcontrols      NOT RUN  not run: the OrbStack machine `ubuntu` is not running (a gate never starts it; docs/self-hosting.md §6.18)
+```
+
+-- and the same run's "7 gate(s) passed; 5 did not run here: objtest_elf
+elfsubset elfrtswap linkdiff_elf elfcontrols".
+
 #### What was built to them
 
 - `scripts/lib/elfphase.sh`: `ELF_PHASE` (unset, `produce`, `check`) and
