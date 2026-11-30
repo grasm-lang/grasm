@@ -211,7 +211,7 @@ if elf_produces; then
         esac
     done
     elf_bundle_seal objtest_elf llvm TG TRIPLE stopped problems FAILED CHECKED IDENTICAL LINES REPEATED RELOCS LINKED \
-        RT_RELOCS RT_OK DIRS READELF_VERSION
+        RT_RELOCS RT_OK S3_SRC DIRS READELF_VERSION
 fi
 elf_checks || exit 0
 
