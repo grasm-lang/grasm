@@ -11685,6 +11685,136 @@ elfsubset elfrtswap linkdiff_elf elfcontrols".
   phase making its 24 rows, 15 for arm64 and 9 for x86-64. Not checked
   here: any check on Linux, and the arm64 produce phases.
 
+#### CI's first runs, and ld's symbol hash table (2026-11-29 and 30)
+
+Four runs of `elf.yml` on the public `ci-linux` branch, each on the
+coordinator's push, with the logs kept under `cilog/elf1` to `cilog/elf4`:
+
+- **46310711555** (6356a877). The sysroot jobs: Ubuntu 24.04.5, GNU ld and
+  readelf 2.42 (`2.42-4ubuntu2.10`), glibc `2.39-0ubuntu8.12`, gcc 13.3.0. On
+  both runners `isolate.py`'s probe first failed, and passed once the check
+  job had set `kernel.apparmor_restrict_unprivileged_userns=0`. The produce
+  jobs took 47, 35 and 30 minutes, the check jobs about 3 each. Three
+  things failed:
+  - `elfsubset` and `elfrtswap`, on both targets, for 10 programs whose
+    executables are byte for byte another's: `elfbundle.py pack` stored the
+    twin as a hard link with mode 0644, which extraction set on the inode
+    both names share, and `isolate.py` could not execute either. The link
+    now carries its file's own mode.
+  - `T-EXTERN-POINTER`, on both targets, listed in `elfsubset_known.txt`
+    and agreeing with the interpreter: the list had gone stale with
+    a465f4ae (2026-11-26), which declared `memcmp` and `atoi` as returning
+    `i32`. Both entries were removed (the coordinator's ruling).
+  - `linkdiff_elf` on x86-64, 0 of 324 links GNU ld's bytes, every one
+    differing in `.dynsym`, `.gnu.version` and what follows from their
+    order, nothing in layout; arm64 324 of 324 against the same ld 2.42.
+- **46358057002** (299bf9c5). Every gate passed on arm64, and on x86-64 all
+  but `linkdiff_elf`. A temporary diagnostic step measured the number of
+  names ld enters into its symbol hash table for `linkdiff_elf`'s first
+  link (apigateway's Grasm-backend object): it links again with k padding
+  `--defsym` names and bisects k for the least at which `.dynsym` comes out
+  in a 32749-entry table's order, the count being then 12286 − k. **12252
+  names on x86-64, 12103 on arm64.**
+- **46364591968** (c63b0b68). The same, and a probe: each runner's `-pie`
+  script printed, and every name it assigns and every name bfd's ELF code
+  makes tested with `-u` on top of one padding name short of growth (a
+  name ld already counts leaves the table at 16381 entries; an uncounted
+  one grows it). Counted: `_DYNAMIC`, `_GLOBAL_OFFSET_TABLE_`, `_edata`,
+  `__bss_start`, `_end` on both, and on arm64 `_TLS_MODULE_BASE_`,
+  `__bss_start__`, `_bss_end__`, `__bss_end__`, `__end__`; no `PROVIDE` or
+  `PROVIDE_HIDDEN` name.
+- **46370630776** (78bd557f). The map with `--cref` of the same link,
+  whose symbol list against the names derived so far had five more on
+  arm64 and one on x86-64: `__compat_bdflush`, and on arm64
+  `__compat_create_module`, `__compat_get_kernel_syms`,
+  `__compat_query_module`, `__compat_uselib` -- the names of `libc.so.6`'s
+  `.gnu.warning.<name>` sections.
+
+**The cause.** ld writes `.dynsym` in the order of its symbol hash table, by
+bucket of bfd's string hash modulo the table's size, and the size depends on
+how many names the link has entered. `compiler/link` estimated the count
+(`hash_size`, with a fixed `+12`); on CI's x86-64 inputs its estimate was
+12338, past 12285, so it laid the symbols out for a 32749-entry table where
+ld's had stayed at 16381 -- shown for all 162 programs of the sample by
+reproducing ld's first dynamic symbol from a 16381-entry table and
+`compiler/link`'s whole order from a 32749-entry one. It was no difference
+between ld 2.42 and 2.45 (`bfd/hash.c` and the rules below read the same
+in both): the estimate counted glibc's version-name symbols three times
+over, missed the warning names, and stood a constant for what differs by
+target. On the VM's glibc 2.42 inputs and CI's arm64 ones, the estimate and
+ld's count lay on the same side of every growth point, so no link
+there showed it.
+
+**ld's rule, from binutils 2.42's source** (tag `binutils-2_42`, read from
+the GNU mirror of the repository, gnu.googlesource.com; 2.45's reads the
+same where it matters):
+
+- `bfd/hash.c`, `bfd_hash_insert` (line 604): each new name counts one, and
+  the table, 4051 entries to start (`DEFAULT_SIZE`, line 345), grows to
+  `higher_prime_number (size)` -- 4093, 8191, 16381, 32749, 65521, ... --
+  whenever `!table->frozen && table->count > table->size * 3 / 4` (line 621).
+  `bfd_hash_traverse` (line 802) freezes it while it traverses. What counts
+  is what is entered before `.dynsym` is numbered.
+- `bfd/elflink.c`, `_bfd_elf_merge_symbol` (lines 1089, 1092): every name a
+  file brings is entered by its lookup. That is each object's global names.
+- `bfd/elflink.c`, `elf_link_add_object_symbols`, for a shared library:
+  first, for each section `.gnu.warning.<name>` (line 4319), `<name>` as a
+  warning symbol unless it is already defined (line 4359); then each
+  global dynamic symbol under the name formed at line 5020: the version is
+  appended only when the symbol is hidden, or of a version past the base
+  and not an absolute non-function -- `name@@VER` when defined and not
+  hidden, `name@VER` otherwise -- so that glibc's version-name symbols
+  (`GLIBC_2.2.5`, absolute objects) are entered under the plain name alone.
+- `bfd/elflink.c`, `_bfd_elf_add_default_symbol` (line 1856): for a defined
+  `name@@VER`, `name` and, at `nondefault:`, `name@VER`.
+- `bfd/elflink.c`, `bfd_elf_record_link_assignment` (line 633), called by
+  `ld/ldelf.c`'s `ldelf_find_exp_assignment` (line 1642) for every
+  assignment of the script and the command line: `create = !provide`, so
+  each `--defsym` name and each plain assignment of the `-pie` script is
+  entered, and no `PROVIDE`. The plain ones are `_edata`, `__bss_start` and
+  `_end` (`ld/scripttempl/elf.sc` lines 690, 693, 727 under `CREATE_PIE`),
+  and on arm64 also `__bss_start__`, `_bss_end__`, `__bss_end__` and
+  `__end__` (`ld/emulparams/aarch64linux.sh` lines 30 to 32).
+- `_DYNAMIC`, by `_bfd_elf_link_create_dynamic_sections` (`elflink.c` line
+  318), and `_GLOBAL_OFFSET_TABLE_`, by `_bfd_elf_create_got_section`
+  (line 186) and on arm64 `elfnn-aarch64.c`'s own (line 7764): both made
+  when a shared library is linked.
+- `_TLS_MODULE_BASE_` on arm64 when the output has thread-local data
+  (`elfNN_aarch64_always_size_sections`, `elfnn-aarch64.c` line 9607,
+  created); x86-64 only looks it up (`elfxx-x86.c` line 3016).
+
+**The fix** (`compiler/link`, `hash_count` in `elflink.gr`): one set of
+names, by those rules -- the absolute flag (`dl_abs`) and the warning
+sections' names kept per library by `elfin.gr`, the versions a library
+needs read so that its references are named as ld names them, the
+linker-made names per target and `_DYNAMIC` and `_GLOBAL_OFFSET_TABLE_`
+only when a shared library is linked, 4093 in the growth list; the `+12`
+gone. `-print-hash-count` says the count and the size on stderr and
+changes no byte (the same link with and without it, compared). On
+apigateway's inputs, against CI's glibc 2.39 files: **12252 on x86-64 and
+12103 on arm64**, ld's measured counts, and the x86-64 link's `.dynsym` now
+in a 16381-entry table's order. Against the VM-era glibc 2.42 cross root it
+counts 12710: past 12285 as the VM's matches required; that ld 2.45 counted
+exactly 12710 there is a prediction, the VM being gone. A link with no
+shared library at all cannot be shown: `compiler/link` panics on one
+("index -1 out of bounds"), before and after this change, rather than
+refusing it -- a gap of its own, reported and not fixed here.
+
+**The check that would have caught it** (`linkdiff_elf`, CI only): for each
+target, `examples/hello.gr`'s Grasm-backend object linked with a padding
+object of K global names (`scripts/elf_pad.py`, which reads back what it
+writes and counts its names), K chosen by `-print-hash-count` so that the
+link holds the last count before growth and the first after, at the first
+two growth points hello does not already pass -- 12285, 12286, 24561 and
+24562 names on CI's inputs -- each count asserted, each link held to ld's
+bytes. `elfcontrols` gains `link-hash-over` and `link-hash-under`, the count
+one over and one under, each on both targets and each caught there as
+".dynsym: contents differ": 28 controls, 17 for arm64 and 11 for x86-64.
+
+**Temporary, to be removed before the merge:** `.github/elf-diag-hashcount.sh`,
+the workflow's diagnostic step that runs it, the `diag-<target>` artifact,
+and the `ci-linux` push trigger.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
