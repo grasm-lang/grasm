@@ -11580,6 +11580,88 @@ coordinator rules.
     `elfsubset`'s 506 MB to 82 MB (16 %) in 4 s, zip `linkdiff_elf`'s 185 MB
     to 50 MB (27 %).
 
+#### The coordinator's decisions (2026-11-30)
+
+Taken by the coordinator on 2026-11-30 on the ten proposals above:
+
+1. The Linux runners are named: `ubuntu-24.04` and `ubuntu-24.04-arm`, not
+   `ubuntu-latest`.
+2. ld 2.42: nothing is downloaded on the development Mac; the first CI run
+   shows it (the sysroot job prints the runner's `ld --version`). If
+   `linkdiff_elf` shows that 2.42 writes other bytes, option (a): the check
+   jobs run in a container of the VM's Ubuntu release (25.10), its image
+   pinned by digest, with the gcc and binutils packages it installs named
+   and pinned. Not (b) or (c), and never a list of accepted differences.
+   The switch is to be one line of the workflow.
+3. `brew install llvm@21` on the macOS runner; its version goes into the
+   MANIFEST, and the check refuses a bundle whose LLVM version is not the
+   one the gate names.
+4. No apt installs on the host runners: the versions printed, the sysroot
+   hashes required to match.
+5. The AppArmor setting is changed in the check jobs only if
+   `isolate.py`'s probe fails, and the job says which case happened.
+6. All five gates and all 24 controls on every push to master, in a
+   workflow of their own, `.github/workflows/elf.yml`, so that `ci.yml`
+   stays as it is; with `workflow_dispatch`, and a `push` trigger for
+   `ci-linux` while iterating, removed before the merge. If jobs queue
+   behind `ci.yml`'s two macOS jobs, the measured wait is reported before
+   anything changes.
+7. Agreement that moves on CI: the coordinator rules on each case; a
+   program goes into `scripts/elfsubset_known.txt` only with its reason
+   and triple, as today.
+8. The Rust runtimes are built on the Mac and shipped in the bundle, their
+   sha256 in the MANIFEST.
+9. The reference ld command line stays, with the host's root.
+10. Packing is a hard-link-deduplicated `tar` with `zstd -3`.
+
+The local path's lines must be identical before and after the split:
+the coordinator starts the `ubuntu` machine for one run of the five gates
+on master's tree and one on the branch's, and the lines are compared line
+by line, each difference accounted for; on a one-target run,
+`linkdiff_elf`'s "against" line is the one expected to change.
+
+#### What was built to them
+
+- `scripts/lib/elfphase.sh`: `ELF_PHASE` (unset, `produce`, `check`) and
+  `ELF_BUNDLE`; the state the produce phase saves (`declare -p` into
+  `state.sh`, read by bash 3.2 and 5 alike, checked here both ways); the
+  check's targets (`ELF_TARGETS`, by name), and the produce phase's failure
+  lines and `batch.txt` rows kept to them, its work directory's path made
+  the check's. `LINUX_LLVM_VERSION=21.1.8` in `scripts/lib/linux.sh` is the
+  version a gate names: a produce phase that reads objects with LLVM's
+  tools stops under another, and the check refuses its bundle.
+- `scripts/elfbundle.py`: `seal` writes the MANIFEST, `open` refuses a
+  bundle of another gate, commit or LLVM, made from or checked in a tree
+  with changes when the phases run apart, with a file missing or changed,
+  or whose sysroot files are not the bytes the check's own machine links
+  against; `pack` and `unpack`, with a hard link for each file of 4 KB or
+  more already in the archive, and the `zstd` command where a Python
+  before 3.14 cannot read zstd.
+- `scripts/lib/linux.sh`: a Linux host as the machine (`linux_host`;
+  `linux_run` runs there; `linux_native_require` refuses a target of
+  another instruction set with exit 77), `linux_machine_tools` (x86-64's
+  commands with the host's root), `linux_link_roots` (the produce phase's
+  sysroots from `GRASM_A64_ROOT` and `GRASM_X64_ROOT`) and
+  `linux_sysroot_pack`.
+- The four corpus gates: the produce block ends by sealing; the check
+  begins by opening. `elfcontrols`' produce writes `controls.tsv` and a
+  bundle per control's gate; its check judges each row of its targets on
+  the produce log and the check log together, and requires the table's 24.
+- `scripts/elfci.sh` drives the jobs; `.github/workflows/elf.yml` is the
+  workflow. `ELF_CHECK_IMAGE`, one line of it, runs the sysroot and check
+  jobs in a container, where `scripts/elfci.sh container-setup` installs
+  what `scripts/elf_container_packages.txt` pins and refuses while it pins
+  nothing (it is empty: decision 2 waits for the first run).
+- Checked on this Mac, without the VM: the produce phase of each gate on
+  `examples/` filtered (x86-64, the arm64 root not being readable), under
+  `/bin/bash` 3.2.57; the bundles packed, unpacked, and opened, and refused
+  for another gate, commit, LLVM, a changed file and a wrong `libm.so.6`;
+  each check phase run from an unpacked bundle by a copy of the gate that
+  takes this Mac for a Linux host, through its lines (every link failing,
+  this Mac's ld not being GNU ld, as expected); `elfcontrols`' produce
+  phase making its 24 rows, 15 for arm64 and 9 for x86-64. Not checked
+  here: any check on Linux, and the arm64 produce phases.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
