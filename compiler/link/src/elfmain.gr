@@ -7,6 +7,10 @@
 //     -e <symbol>             the entry point (default _start)
 //     -dead_strip             drop what the entry and the exports do not
 //                             reach (ld's --gc-sections)
+//     -print-hash-count       say on stderr how many names GNU ld's symbol
+//                             hash table holds for this link and its size,
+//                             which order the dynamic symbols (a debug
+//                             option; nothing written changes)
 //     -strip                  no symbol table and no debug sections (ld's -s);
 //                             required: only a stripped executable is
 //                             written yet
@@ -72,6 +76,9 @@ pub fn parse(a: [str]) -> (El, bool, [str]) {
             i += 1
         } else if x == "-strip" {
             l.strip = true
+            i += 1
+        } else if x == "-print-hash-count" {
+            l.print_hash = true
             i += 1
         } else if x == "-sysroot" and more {
             l.sysroot = a[i + 1]
@@ -195,7 +202,7 @@ pub fn run(inout l: El, start: bool, first: bytes) -> () ! str {
             objs.push(-1)
         }
     }
-    let aliases = elfresolve.interpose(l)
+    let _offered = elfresolve.interpose(l)
     // Resolution in command-line order.
     var disc = 0
     var libs: [i64] = []
@@ -238,7 +245,7 @@ pub fn run(inout l: El, start: bool, first: bytes) -> () ! str {
     }
     try refuse_unsupported(l)
     try elfresolve.mark(l)
-    let file = try elflink.link(l, aliases)
+    let file = try elflink.link(l)
     let tmp = l.out + ".link-tmp"
     match write_bytes(tmp, file) {
         Ok(_) -> ()

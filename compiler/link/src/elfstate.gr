@@ -175,6 +175,18 @@ type El = {
     dl_bind: [i64],
     dl_type: [i64],
     dl_size: [i64],
+    /// Defined in the absolute section (SHN_ABS): glibc's version-name
+    /// symbols are, and ld enters such a symbol, when it is no function,
+    /// under its plain name (`elf_link_add_object_symbols`).
+    dl_abs: [bool],
+    /// Each shared library's `.gnu.warning.<name>` sections' names, the run
+    /// of `warn` from `f_warn0`.
+    f_warn0: [i64],
+    f_nwarn: [i64],
+    warn: [str],
+    /// `-print-hash-count`: say how many names ld's symbol hash table holds
+    /// for this link, and its size, on stderr.
+    print_hash: bool,
     /// A shared library's DT_NEEDED names.
     f_needed0: [i64],
     f_nneeded: [i64],
@@ -230,7 +242,8 @@ pub fn new_el() -> El {
         y_name: [], y_bind: [], y_type: [], y_other: [], y_shndx: [], y_value: [], y_size: [], y_sec: [], y_g: [],
         g_name: [], g_map: {}, g_kind: [], g_y: [], g_weak: [], g_lib: [], g_ver: [], g_stype: [], g_ssize: [], g_addr: [], g_disc: [],
         g_used: [], g_sref: [], g_plt: [], g_got: [], g_dyn: [], g_vidx: [],
-        dl_name: [], dl_ver: [], dl_hidden: [], dl_def: [], dl_bind: [], dl_type: [], dl_size: [], f_needed0: [], f_nneeded: [], needed: [], dt_needed: [],
+        dl_name: [], dl_ver: [], dl_hidden: [], dl_def: [], dl_bind: [], dl_type: [], dl_size: [], dl_abs: [], f_warn0: [], f_nwarn: [], warn: [],
+        print_hash: false, f_needed0: [], f_nneeded: [], needed: [], dt_needed: [],
         o_name: [], o_kind: [], o_type: [], o_flags: [], o_align: [], o_entsize: [], o_link: [], o_info: [], o_addr: [], o_off: [],
         o_size: [], o_data: [], o_in0: [], o_inn: [], oi: [], o_order: [],
         dyn_syms: [], dynstr_names: [], plt_syms: [], got_syms: [], rd_off: [], rd_type: [], rd_sym: [], rd_add: [],

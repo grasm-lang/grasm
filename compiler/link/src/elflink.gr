@@ -15,7 +15,7 @@
 //     ends on a page (64 KiB on arm64, 4 KiB on x86-64);
 //   * the dynamic symbols in the order ld's hash table holds them: by bucket
 //     of bfd's string hash of `name@@VERSION`, in a table of the size ld's
-//     grows to for the symbols the link enters (`hash_size`); the PLT and
+//     grows to for the symbols the link enters (`hash_count`); the PLT and
 //     its GOT slots in that order; `.dynstr` holding the symbols' names in
 //     the order the libraries bound them, the libraries' names, then the
 //     version names, each string once and one that ends another inside it;
@@ -109,25 +109,65 @@ fn imported(l: El, g: i64) -> bool {
 
 // ----- the hash table ld's dynamic symbols come out of ------------------------------
 
-/// The size ld's symbol hash table has grown to by the end of the link: it
-/// starts at 4051 entries and is replaced by the next prime near twice its
-/// size whenever more than three quarters full. The entries are every
-/// global name the objects hold, the `--defsym` names the interposition
-/// stands for, and for each dynamic symbol of each library ld reads (its
-/// DT_NEEDED ones too): `name@@VER`, `name` and `name@VER` for a default
-/// version, `name@VER` for a hidden one or a reference, `name` unversioned.
-fn hash_size(l: El, aliases: i64) -> i64 {
+/// The names GNU ld enters into its symbol hash table for this link, and
+/// the size the table has grown to by the time `.dynsym` is numbered, which
+/// decides the dynamic symbols' order (docs/self-hosting.md §6.30). Each
+/// rule is binutils 2.42's (2.45 reads the same):
+///
+///   * every global name of the objects (`_bfd_elf_merge_symbol`'s lookup
+///     creates it), and each `--defsym` name the interposition stands for
+///     (`bfd_elf_record_link_assignment`, from `ldelf_find_exp_assignment`);
+///   * for each shared library, in order: the <name> of each of its
+///     `.gnu.warning.<name>` sections (`elf_link_add_object_symbols` adds
+///     it as a warning symbol unless it is defined already), then each
+///     global dynamic symbol as `elf_link_add_object_symbols` names it --
+///     `name@@VER` when defined, not hidden and of a version past the base,
+///     `name@VER` when hidden or a reference to such a version, the plain
+///     name otherwise, and the plain name too for an absolute symbol that is
+///     no function, which is how glibc's version-name symbols are entered --
+///     and, for each `name@@VER`, `name` and `name@VER`
+///     (`_bfd_elf_add_default_symbol`);
+///   * what ld makes itself: `_DYNAMIC` (`_bfd_elf_link_create_dynamic_sections`)
+///     and `_GLOBAL_OFFSET_TABLE_` (`_bfd_elf_create_got_section`, and
+///     elfnn-aarch64.c's own) when a shared library is linked; the plain
+///     assignments of the `-pie` script, `_edata`, `__bss_start` and `_end`
+///     (scripttempl/elf.sc), with arm64's `__bss_start__`, `_bss_end__`,
+///     `__bss_end__` and `__end__` (emulparams/aarch64linux.sh), entered by
+///     `bfd_elf_record_link_assignment` -- its `PROVIDE` ones are not; and on
+///     arm64, when the output has thread-local data, `_TLS_MODULE_BASE_`
+///     (`elfNN_aarch64_always_size_sections`).
+///
+/// The table starts at 4051 entries and is replaced by the next of bfd's
+/// primes whenever more than three quarters full (`bfd_hash_insert`,
+/// bfd/hash.c). Answers (the names' count, the size).
+fn hash_count(l: El) -> (i64, i64) {
     var names: Map[str, bool] = {}
     for y in 0..l.y_name.len() {
         if l.y_g[y] >= 0 {
             names.set(l.y_name[y], true)
         }
     }
-    var count = names.len() + aliases
-    var seen: Map[str, bool] = {}
+    // The interposition's `--defsym grasm_<n>=grt_<n>`, one for each
+    // `grt_<n>` an interposed object defines (`elfresolve.interpose`).
+    for fi in 0..l.f_path.len() {
+        if l.f_kind[fi] != 0 or not l.f_interposed[fi] {
+            continue
+        }
+        for y in l.f_sym0[fi]..l.f_sym0[fi] + l.f_nsym[fi] {
+            let n = l.y_name[y]
+            if l.y_bind[y] != elfstate.STB_LOCAL and l.y_shndx[y] != 0 and n.starts_with("grt_") {
+                names.set("grasm_" + n.substr(4, n.len() - 4), true)
+            }
+        }
+    }
+    var shared = false
     for fi in 0..l.f_path.len() {
         if l.f_kind[fi] != 1 {
             continue
+        }
+        shared = true
+        for w in l.warn.slice(l.f_warn0[fi], l.f_warn0[fi] + l.f_nwarn[fi]) {
+            names.set(w, true)
         }
         for k in l.f_sym0[fi] + 1..l.f_sym0[fi] + l.f_nsym[fi] {
             if l.dl_bind[k] == elfstate.STB_LOCAL {
@@ -135,37 +175,56 @@ fn hash_size(l: El, aliases: i64) -> i64 {
             }
             let n = l.dl_name[k]
             let v = l.dl_ver[k]
-            if v == "" {
-                if not names.has(n) and not seen.has(n) {
-                    seen.set(n, true)
-                    count += 1
-                }
+            let func = l.dl_type[k] == elfstate.STT_FUNC or l.dl_type[k] == elfstate.STT_GNU_IFUNC
+            if v == "" and not l.dl_hidden[k] {
+                names.set(n, true)
+            } else if not l.dl_hidden[k] and l.dl_abs[k] and not func {
+                names.set(n, true)
             } else if l.dl_def[k] and not l.dl_hidden[k] {
-                for key in [n + "@@" + v, n, n + "@" + v] {
-                    if not names.has(key) and not seen.has(key) {
-                        seen.set(key, true)
-                        count += 1
-                    }
-                }
+                names.set(n + "@@" + v, true)
+                names.set(n, true)
+                names.set(n + "@" + v, true)
             } else {
-                let key = n + "@" + v
-                if not seen.has(key) {
-                    seen.set(key, true)
-                    count += 1
-                }
+                names.set(n + "@" + v, true)
             }
         }
     }
-    // What the script and the dynamic sections define.
-    count += 12
+    var made: [str] = ["_edata", "__bss_start", "_end"]
+    if shared {
+        made.push("_DYNAMIC")
+        made.push("_GLOBAL_OFFSET_TABLE_")
+    }
+    if not l.x64 {
+        for n in ["__bss_start__", "_bss_end__", "__bss_end__", "__end__"] {
+            made.push(n)
+        }
+        if has_tls(l) {
+            made.push("_TLS_MODULE_BASE_")
+        }
+    }
+    for n in made {
+        names.set(n, true)
+    }
+    let count = names.len()
     var size = 4051
-    let primes = [8191, 16381, 32749, 65521, 131071, 262139, 524287, 1048573]
+    let primes = [4093, 8191, 16381, 32749, 65521, 131071, 262139, 524287, 1048573, 2097143, 4194301]
     var p = 0
     while count > size * 3 / 4 and p < primes.len() {
         size = primes[p]
         p += 1
     }
-    size
+    (count, size)
+}
+
+/// Whether a live input section holds thread-local data, so that the
+/// output has a TLS section.
+fn has_tls(l: El) -> bool {
+    for s in 0..l.s_file.len() {
+        if l.s_live[s] and l.s_flags[s].bit_and(elfstate.SHF_TLS) != 0 and l.s_flags[s].bit_and(elfstate.SHF_ALLOC) != 0 {
+            return true
+        }
+    }
+    false
 }
 
 /// The key ld's hash table holds dynamic symbol `g` under.
@@ -313,7 +372,7 @@ fn script_order() -> [str] {
 // ----- the link ------------------------------------------------------------------------
 
 /// Everything after resolution and marking: the executable's bytes.
-pub fn link(inout l: El, aliases: i64) -> bytes ! str {
+pub fn link(inout l: El) -> bytes ! str {
     let x64 = l.x64
     // ----- what the live code needs from the dynamic linker
     var plt: Map[i64, bool] = {}
@@ -358,7 +417,10 @@ pub fn link(inout l: El, aliases: i64) -> bytes ! str {
             dyn.push(g)
         }
     }
-    let size = hash_size(l, aliases)
+    let (hash_names, size) = hash_count(l)
+    if l.print_hash {
+        eprint("hash table: {hash_names} names, size {size}")
+    }
     var keyed: [i64] = []
     for g in dyn {
         // Bucket, then the later-entered first within it.

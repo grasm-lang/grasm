@@ -56,6 +56,8 @@ pub fn read_object(inout l: El, path: str, d: bytes, interposed: bool) -> i64 ! 
     l.f_interposed.push(interposed)
     l.f_needed0.push(0)
     l.f_nneeded.push(0)
+    l.f_warn0.push(l.warn.len())
+    l.f_nwarn.push(0)
     let sec0 = l.s_file.len()
     l.f_sec0.push(sec0)
     l.f_nsec.push(shnum)
@@ -144,20 +146,35 @@ pub fn read_shared(inout l: El, path: str, d: bytes) -> i64 ! str {
         fail("{path}: machine {m}, not this link's")
     }
     let shnum = rd.u16(d, 0x3C)
+    let shstrndx = rd.u16(d, 0x3E)
     var dynsym = -1
     var versym = -1
     var verdef = -1
+    var verneed = -1
     var dynamic = -1
+    var warns: [str] = []
     for k in 0..shnum {
-        let t = shdr(d, k)[1]
+        let sh = shdr(d, k)
+        let t = sh[1]
         if t == elfstate.SHT_DYNSYM {
             dynsym = k
         } else if t == elfstate.SHT_GNU_VERSYM {
             versym = k
         } else if t == elfstate.SHT_GNU_VERDEF {
             verdef = k
+        } else if t == elfstate.SHT_GNU_VERNEED {
+            verneed = k
         } else if t == elfstate.SHT_DYNAMIC {
             dynamic = k
+        }
+        // `.gnu.warning.<name>`: ld enters <name> as a warning symbol
+        // before the library's own symbols, unless it is defined already
+        // (`elf_link_add_object_symbols`, bfd/elflink.c).
+        if shstrndx > 0 and shstrndx < shnum {
+            let name = rd.cstr(d, shdr(d, shstrndx)[4] + sh[0])
+            if name.starts_with(".gnu.warning.") and name.len() > 13 {
+                warns.push(name.substr(13, name.len() - 13))
+            }
         }
     }
     if dynsym < 0 {
@@ -170,7 +187,13 @@ pub fn read_shared(inout l: El, path: str, d: bytes) -> i64 ! str {
     l.f_interposed.push(false)
     l.f_sec0.push(l.s_file.len())
     l.f_nsec.push(0)
-    // Version definitions: index to name.
+    l.f_warn0.push(l.warn.len())
+    l.f_nwarn.push(warns.len())
+    for w in warns {
+        l.warn.push(w)
+    }
+    // Version definitions, and the versions the library needs of others:
+    // index to name (the two sets of indices are disjoint).
     var vnames: Map[i64, str] = {}
     if verdef >= 0 {
         let h = shdr(d, verdef)
@@ -182,6 +205,30 @@ pub fn read_shared(inout l: El, path: str, d: bytes) -> i64 ! str {
             let aux = rd.u32(d, at + 12)
             let next = rd.u32(d, at + 16)
             vnames.set(ndx, rd.cstr(d, strs[4] + rd.u32(d, at + aux)))
+            if next == 0 {
+                break
+            }
+            at += next
+            k += 1
+        }
+    }
+    if verneed >= 0 {
+        let h = shdr(d, verneed)
+        let strs = shdr(d, h[6])
+        var at = h[4]
+        var k = 0
+        while k < h[7] {
+            let cnt = rd.u16(d, at + 2)
+            var a = at + rd.u32(d, at + 8)
+            for _j in 0..cnt {
+                vnames.set(rd.u16(d, a + 6), rd.cstr(d, strs[4] + rd.u32(d, a + 8)))
+                let anext = rd.u32(d, a + 12)
+                if anext == 0 {
+                    break
+                }
+                a += anext
+            }
+            let next = rd.u32(d, at + 12)
             if next == 0 {
                 break
             }
@@ -240,6 +287,7 @@ pub fn read_shared(inout l: El, path: str, d: bytes) -> i64 ! str {
         l.dl_ver.push(ver)
         l.dl_hidden.push(hidden)
         l.dl_def.push(shndx != 0)
+        l.dl_abs.push(shndx == 0xFFF1)
         l.dl_bind.push(info.ushr(4))
         l.dl_type.push(info.bit_and(15))
         l.dl_size.push(rd.u64(d, at + 16))
