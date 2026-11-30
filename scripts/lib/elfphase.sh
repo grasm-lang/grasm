@@ -111,8 +111,10 @@ elf_bundle_seal() {
         --llvm "$([ "$llvm" = llvm ] && elf_llvm_version || echo none)")
     for i in "${!TG[@]}"; do
         [ -n "${ROOT[$i]:-}" ] && args+=(--sysroot "${TG[$i]}=${ROOT[$i]}")
-        [ -n "${RUST_RT[$i]:-}" ] && args+=(--rust "${TG[$i]}=${RUST_RT[$i]}")
-        [ -n "${RUST_RTP[$i]:-}" ] && args+=(--rust "${TG[$i]}=${RUST_RTP[$i]}")
+        # The Rust runtimes the check links with, copied in; a gate that
+        # only reads one on the Mac (linkdiff_elf's refusal) ships none.
+        case ${RUST_RT[$i]:-} in "$WORK"/*) args+=(--rust "${TG[$i]}=${RUST_RT[$i]}") ;; esac
+        case ${RUST_RTP[$i]:-} in "$WORK"/*) args+=(--rust "${TG[$i]}=${RUST_RTP[$i]}") ;; esac
     done
     if ! python3 scripts/elfbundle.py "${args[@]}"; then
         echo "error: the bundle in $WORK cannot be sealed"

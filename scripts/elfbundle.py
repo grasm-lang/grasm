@@ -136,8 +136,11 @@ def seal(a):
     for t, root in sorted(pairs(a.sysroot, "sysroot").items()):
         for name, path in sysroot_files(t, root).items():
             lines.append(f"sysroot {t} {name} {sha256(path)}")
-    for t, path in sorted(pairs(a.rust, "rust").items()):
-        lines.append(f"rust {t} {sha256(path)} {os.path.relpath(path, a.work)}")
+    for t, path in a.rust or []:
+        rel = os.path.relpath(os.path.abspath(path), a.work)
+        if rel.startswith(".."):
+            raise SystemExit(f"--rust {path} is not in the bundle")
+        lines.append(f"rust {t} {sha256(path)} {rel}")
     for rel in wanted(a.work):
         lines.append(f"file {tag(rel)} {sha256(os.path.join(a.work, rel))} {rel}")
     with open(os.path.join(a.work, "MANIFEST"), "w") as f:
@@ -287,7 +290,7 @@ def main():
         s.add_argument("--sysroot", action="append")
         if cmd == "seal":
             s.add_argument("--macos", required=True)
-            s.add_argument("--rust", action="append")
+            s.add_argument("--rust", action="append", type=lambda v: tuple(v.split("=", 1)))
         else:
             s.add_argument("--split", required=True)
     s = sub.add_parser("pack")
