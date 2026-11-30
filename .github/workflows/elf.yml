@@ -1,0 +1,202 @@
+name: Linux ELF gates
+
+# The five Linux gates of docs/self-hosting.md §6.18 -- objtest_elf,
+# elfsubset, elfrtswap, linkdiff_elf and elfcontrols -- on real Linux
+# machines (§6.30). compiler/s3 and compiler/link run on macOS only, so
+# each gate's produce phase runs on the macOS runner and its check phase on
+# the Linux runner of its target, with a bundle between them
+# (scripts/lib/elfphase.sh, scripts/elfbundle.py, scripts/elfci.sh):
+#
+#   sysroot (each Linux runner: the glibc files compiler/link links against)
+#     -> produce (three macOS jobs: subset, objects, swap)
+#       -> check (each Linux runner, its own target)
+#         -> summary (both targets' lines, the 24 controls)
+#
+# The Ubuntu runners are named, not ubuntu-latest, so the toolchain under
+# the gates moves only with a commit (decision 1 of §6.30). Nothing is
+# installed with apt on them (decision 4): gcc, binutils, libc6-dev and
+# libgcc-s1 come with the image, and the check requires the glibc files
+# compiler/link read on the Mac to be the ones the runner links with.
+on:
+  push:
+    # ci-linux: while the workflow is iterated on; removed before the merge.
+    branches: [main, master, ci-linux]
+  workflow_dispatch:
+
+env:
+  # Decision 2 of §6.30: when set (an image pinned by digest), the sysroot
+  # and check jobs run in that container, with the packages
+  # scripts/elf_container_packages.txt pins, instead of on the runner.
+  ELF_CHECK_IMAGE: ""
+
+jobs:
+  sysroot:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            target: aarch64-linux
+          - os: ubuntu-24.04
+            target: x86_64-linux
+    runs-on: ${{ matrix.os }}
+    name: sysroot ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pack the sysroot, and say what the runner has
+        # The first runs are the diagnostic: the versions every check line
+        # will name, whether isolate.py's namespace is allowed, the processor.
+        run: |
+          scripts/elfci.sh sysroot "$RUNNER_TEMP/sysroot"
+          echo "apparmor_restrict_unprivileged_userns: $(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo absent)"
+          echo "processor: $(grep -m1 -E '^(model name|Features|flags)' /proc/cpuinfo)"
+          echo "cores: $(nproc)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sysroot-${{ matrix.target }}
+          path: ${{ runner.temp }}/sysroot
+          retention-days: 1
+
+  produce:
+    needs: sysroot
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [subset, objects, swap]
+    runs-on: macos-latest
+    name: produce ${{ matrix.group }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+          targets: aarch64-unknown-linux-gnu,x86_64-unknown-linux-gnu
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: LLVM 21's readers
+        # The image has llvm@20; the gates are held to llvm@21 (decision 3),
+        # and a bundle made with another version is refused.
+        if: matrix.group != 'subset'
+        run: |
+          brew install llvm@21
+          "$(brew --prefix llvm@21)/bin/llvm-readelf" --version
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sysroot-*
+          path: ${{ runner.temp }}/sysroot
+      - name: Build
+        run: cargo build --release --workspace
+      - name: Produce
+        env:
+          GRASM_A64_ROOT: ${{ runner.temp }}/sysroot/sysroot-aarch64-linux
+          GRASM_X64_ROOT: ${{ runner.temp }}/sysroot/sysroot-x86_64-linux
+        run: |
+          sw_vers
+          scripts/elfci.sh produce ${{ matrix.group }} "$RUNNER_TEMP/bundles"
+      - name: Pack, one archive per target
+        run: |
+          du -sh "$RUNNER_TEMP"/bundles/*/
+          for t in aarch64-linux x86_64-linux; do
+            mkdir -p "$RUNNER_TEMP/packed/$t"
+            python3 scripts/elfbundle.py pack "$RUNNER_TEMP/packed/$t/elf-${{ matrix.group }}-$t.tar.zst" --triple "$t" "$RUNNER_TEMP"/bundles/*/ || exit 1
+            ls -l "$RUNNER_TEMP/packed/$t"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: elf-${{ matrix.group }}-aarch64-linux
+          path: ${{ runner.temp }}/packed/aarch64-linux
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: elf-${{ matrix.group }}-x86_64-linux
+          path: ${{ runner.temp }}/packed/x86_64-linux
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: produce-logs-${{ matrix.group }}
+          path: ${{ runner.temp }}/bundles/*.produce.log
+          retention-days: 7
+
+  check:
+    needs: produce
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            target: aarch64-linux
+          - os: ubuntu-24.04
+            target: x86_64-linux
+    runs-on: ${{ matrix.os }}
+    name: check ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: elf-*-${{ matrix.target }}
+          path: ${{ runner.temp }}/packed
+      - name: Unpack
+        run: |
+          for f in "$RUNNER_TEMP"/packed/*/*.tar.zst; do
+            python3 scripts/elfbundle.py unpack "$f" "$RUNNER_TEMP/bundles" || exit 1
+          done
+          ls "$RUNNER_TEMP/bundles"
+      - name: A /tmp of its own for each program
+        # isolate.py runs each program in a user and mount namespace of its
+        # own. Decision 5 of §6.30: the AppArmor setting is changed only if
+        # the probe fails, and this step says which happened.
+        if: env.ELF_CHECK_IMAGE == ''
+        run: |
+          probe() {
+            rm -rf "$RUNNER_TEMP/probe" && mkdir -p "$RUNNER_TEMP/probe" &&
+              python3 scripts/lib/isolate.py "$RUNNER_TEMP/probe" sh -c 'echo probe >/tmp/grasm-isolate-probe' &&
+              [ -f "$RUNNER_TEMP/probe/grasm-isolate-probe" ]
+          }
+          if probe; then
+            echo "isolate.py's probe passed; kernel.apparmor_restrict_unprivileged_userns left as it is ($(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo absent))"
+          else
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            if probe; then
+              echo "isolate.py's probe failed; kernel.apparmor_restrict_unprivileged_userns set to 0, and the probe then passed"
+            else
+              echo "isolate.py's probe fails with kernel.apparmor_restrict_unprivileged_userns at 0 too"
+              exit 1
+            fi
+          fi
+      - name: Check
+        run: scripts/elfci.sh check ${{ matrix.target }} "$RUNNER_TEMP/bundles"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: check-logs-${{ matrix.target }}
+          path: |
+            ${{ runner.temp }}/bundles/*.log
+            ${{ runner.temp }}/bundles/results-*.txt
+          retention-days: 7
+
+  summary:
+    needs: check
+    runs-on: ubuntu-24.04
+    name: summary
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: check-logs-*
+          path: logs
+      - name: Both targets, and the 24 controls
+        run: |
+          cat logs/*/results-*.txt
+          for t in aarch64-linux x86_64-linux; do
+            n=$(grep -c ' PASS  ' "logs/check-logs-$t/results-$t.txt")
+            [ "$n" = 5 ] || { echo "$t: $n of 5 gates passed"; exit 1; }
+          done
+          caught=$(cat logs/*/elfcontrols-*.log | sed -n 's/^controls: \([0-9]*\)   caught: \([0-9]*\)   missed: 0 .*/\2/p' | awk '{ s += $1 } END { print s + 0 }')
+          echo "controls caught on both targets: $caught of 24"
+          [ "$caught" = 24 ]

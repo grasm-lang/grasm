@@ -272,8 +272,20 @@ def pack(a):
 
 def unpack(a):
     os.makedirs(a.dir, exist_ok=True)
-    with tarfile.open(a.archive, "r:zst") as tar:
+    try:
+        with tarfile.open(a.archive, "r:zst") as tar:
+            tar.extractall(a.dir, filter="data")
+        return
+    except tarfile.CompressionError:
+        pass
+    # A Python before 3.14 reads no zstd: the `zstd` command does.
+    import subprocess
+
+    p = subprocess.Popen(["zstd", "-dc", a.archive], stdout=subprocess.PIPE)
+    with tarfile.open(fileobj=p.stdout, mode="r|") as tar:
         tar.extractall(a.dir, filter="data")
+    if p.wait() != 0:
+        raise SystemExit(f"zstd cannot read {a.archive}")
 
 
 def main():

@@ -1,0 +1,5 @@
+# The packages `scripts/elfci.sh container-setup` installs when the Linux
+# gates' check runs in a container (`ELF_CHECK_IMAGE`, decision 2 of
+# docs/self-hosting.md §6.30), one a line: the name and its exact version.
+# Empty while the gates check on the runners' own Ubuntu 24.04: a container
+# check refuses to run until its toolchain is named here.
