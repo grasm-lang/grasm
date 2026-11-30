@@ -79,84 +79,188 @@
 # built and given to the gates as `LINK`. Needs what the gates need
 # (scripts/lib/linux.sh); without the machine or the x86-64 root it does
 # not run (exit 77).
+#
+# In two phases (scripts/lib/elfphase.sh, docs/self-hosting.md §6.30). With
+# `ELF_PHASE=produce`, on the Mac, each control's broken binary is built and
+# its gate's produce phase run into a bundle of its own inside `ELF_BUNDLE`,
+# with a row of `controls.tsv` saying which control, target, gate and
+# symptom it is. With `ELF_PHASE=check`, on the target's machine, each row
+# for the targets `ELF_TARGETS` names has its gate's check run from that
+# bundle, and is caught only when the check fails and the symptom is in the
+# gate's log, its produce phase's and its check's together. Unset, each
+# gate runs both phases at once, as before.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}
 . scripts/lib/linux.sh
-linux_require
-linux_x64_root_require
+. scripts/lib/elfphase.sh
+elf_phase_require
+[ -z "$ELF_PHASE" ] && linux_x64_root_require
 . scripts/lib/fresh.sh
-fresh_or_stop "./target/release/grasm"
+elf_produces && fresh_or_stop "./target/release/grasm"
 
-WORK=$(linux_workdir)
-trap 'rm -rf "$WORK"' EXIT
+elf_workdir
+BLD="$WORK/build"
+TABLE="$WORK/controls.tsv"
+mkdir -p "$BLD"
 
 controls=0
 caught=0
 declare -a MISSED=()
+
+# The verdict on one gate's run for control `$1`: gate `$2`, symptom `$3`,
+# its exit status `$4` and its log `$5`.
+judge() {
+    local name=$1 gate=$2 symptom=$3 code=$4 log=$5
+    if [ "$code" = 77 ]; then
+        MISSED+=("$name: $gate did not run: $(tail -1 "$log")")
+    elif [ "$code" != 0 ] && grep -cF -- "$symptom" "$log" >/dev/null; then
+        caught=$((caught + 1))
+        echo "caught: $name by $gate (exit $code; \"$symptom\")"
+    elif [ "$code" != 0 ]; then
+        MISSED+=("$name: $gate failed (exit $code) but not with \"$symptom\"; see its last lines below")
+        tail -5 "$log" | sed 's/^/    /'
+    else
+        MISSED+=("$name: $gate passed with the fault in place")
+    fi
+}
+
+# The target a gate's words name (`ELF_TARGETS=<t>`).
+cmd_target() {
+    local w
+    for w in "$@"; do
+        case $w in ELF_TARGETS=*) echo "${w#ELF_TARGETS=}" ;; esac
+    done
+}
+
+# Runs gate `$2` (words, VAR=value ones first) for control `$1`, which
+# must fail with symptom `$3`, the rest being the control's own VAR=value
+# words for it. Both phases at once: run and judged here. Produce: the
+# gate's produce phase into a bundle of its own, and a row of the table.
+gate_run() {
+    local name=$1 gatestr=$2 symptom=$3
+    shift 3
+    local -a cmd
+    read -ra cmd <<<"$gatestr"
+    local base
+    base=$(basename "${cmd[${#cmd[@]} - 1]}" .sh)
+    controls=$((controls + 1))
+    if [ "$ELF_PHASE" = produce ]; then
+        env "$@" ELF_PHASE=produce ELF_BUNDLE="$WORK/$name-$base" "${cmd[@]}" >"$WORK/$name-$base.produce.log" 2>&1
+        local code=$?
+        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$(cmd_target "${cmd[@]}")" "$gatestr" "$symptom" "$code" "$name-$base" >>"$TABLE"
+        return
+    fi
+    local log="$WORK/$name-$base.log"
+    env "$@" "${cmd[@]}" >"$log" 2>&1
+    judge "$name" "$base" "$symptom" $? "$log"
+}
+
+# A control that cannot be planted: missed. In the produce phase a row for
+# each of its gates says so, so the check counts it missed for its target.
+plant_missed() {
+    local name=$1 why=$2
+    shift 2
+    if [ "$ELF_PHASE" = produce ]; then
+        local -a cmd
+        while [ $# -ge 2 ]; do
+            read -ra cmd <<<"$1"
+            printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$(cmd_target "${cmd[@]}")" "$1" "$2" "missed: $why" - >>"$TABLE"
+            controls=$((controls + 1))
+            shift 2
+        done
+    fi
+    MISSED+=("$name: $why")
+}
 
 # control NAME FILE OLD NEW -- GATE SYMPTOM [GATE SYMPTOM] ...
 # A gate may start with VAR=value words, set for it alone.
 control() {
     local name=$1 file=$2 old=$3 new=$4
     shift 5
-    rm -rf "$WORK/src"
-    mkdir -p "$WORK/src"
-    cp -R compiler "$WORK/src/"
-    ln -s "$PWD/packages" "$WORK/src/packages"
-    if ! python3 scripts/s3_mutate.py "$WORK/src/$file" "$old" "$new"; then
-        MISSED+=("$name: the mutation does not apply")
+    rm -rf "$BLD/src"
+    mkdir -p "$BLD/src"
+    cp -R compiler "$BLD/src/"
+    ln -s "$PWD/packages" "$BLD/src/packages"
+    if ! python3 scripts/s3_mutate.py "$BLD/src/$file" "$old" "$new"; then
+        plant_missed "$name" "the mutation does not apply" "$@"
         return
     fi
-    local driver="$WORK/s3-$name"
+    local driver="$BLD/s3-$name"
     local -a linker=()
     case $file in
     compiler/link/*)
         # The linker's fault: the backend is the checkout's, the linker the
         # mutated one.
-        driver="$WORK/s3"
-        if [ ! -x "$driver" ] && ! "$GRASM" build compiler/s3/src/main.gr --native -o "$driver" >"$WORK/build-s3.log" 2>&1; then
-            MISSED+=("$name: compiler/s3 does not build")
+        driver="$BLD/s3"
+        if [ ! -x "$driver" ] && ! "$GRASM" build compiler/s3/src/main.gr --native -o "$driver" >"$BLD/build-s3.log" 2>&1; then
+            plant_missed "$name" "compiler/s3 does not build" "$@"
             return
         fi
-        if ! "$GRASM" build "$WORK/src/compiler/link/src/main.gr" --native -o "$WORK/link-$name" >"$WORK/build-$name.log" 2>&1; then
-            MISSED+=("$name: the mutated linker does not build")
-            sed 's/^/    /' "$WORK/build-$name.log" | head -5
+        if ! "$GRASM" build "$BLD/src/compiler/link/src/main.gr" --native -o "$BLD/link-$name" >"$BLD/build-$name.log" 2>&1; then
+            plant_missed "$name" "the mutated linker does not build" "$@"
+            sed 's/^/    /' "$BLD/build-$name.log" | head -5
             return
         fi
-        linker=("LINK=$WORK/link-$name")
+        linker=("LINK=$BLD/link-$name")
         ;;
     *)
-        if ! "$GRASM" build "$WORK/src/compiler/s3/src/main.gr" --native -o "$driver" >"$WORK/build-$name.log" 2>&1; then
-            MISSED+=("$name: the mutated backend does not build")
-            sed 's/^/    /' "$WORK/build-$name.log" | head -5
+        if ! "$GRASM" build "$BLD/src/compiler/s3/src/main.gr" --native -o "$driver" >"$BLD/build-$name.log" 2>&1; then
+            plant_missed "$name" "the mutated backend does not build" "$@"
+            sed 's/^/    /' "$BLD/build-$name.log" | head -5
             return
         fi
         ;;
     esac
     while [ $# -ge 2 ]; do
-        local gate=$1 symptom=$2
+        gate_run "$name" "$1" "$2" S3="$driver" ELF_RT_SRC="$BLD/src/compiler/rt" S3_STOP_AT_FIRST=1 ${linker[@]+"${linker[@]}"}
         shift 2
-        controls=$((controls + 1))
-        local -a cmd
-        read -ra cmd <<<"$gate"
-        gate=${cmd[${#cmd[@]} - 1]}
-        local log="$WORK/$name-$(basename "$gate" .sh).log"
-        S3="$driver" ELF_RT_SRC="$WORK/src/compiler/rt" S3_STOP_AT_FIRST=1 env ${linker[@]+"${linker[@]}"} "${cmd[@]}" >"$log" 2>&1
-        local code=$?
-        if [ "$code" = 77 ]; then
-            MISSED+=("$name: $(basename "$gate" .sh) did not run: $(tail -1 "$log")")
-        elif [ "$code" != 0 ] && grep -cF -- "$symptom" "$log" >/dev/null; then
-            caught=$((caught + 1))
-            echo "caught: $name by $(basename "$gate" .sh) (exit $code; \"$symptom\")"
-        elif [ "$code" != 0 ]; then
-            MISSED+=("$name: $(basename "$gate" .sh) failed (exit $code) but not with \"$symptom\"; see its last lines below")
-            tail -5 "$log" | sed 's/^/    /'
-        else
-            MISSED+=("$name: $(basename "$gate" .sh) passed with the fault in place")
-        fi
     done
 }
+
+# The check phase run apart: each row of the produce phase's table for the
+# targets named, its gate's check run from its bundle, and judged.
+if [ "$ELF_PHASE" = check ]; then
+    . "$WORK/state.sh"
+    ELF_SYSROOT_CHECK=no
+    elf_bundle_open elfcontrols none
+    rows=$(grep -c . "$TABLE")
+    expect=0
+    while IFS=$'\t' read -r name target gatestr symptom status b; do
+        elf_chk_target "$target" || continue
+        expect=$((expect + 1))
+        controls=$((controls + 1))
+        read -ra cmd <<<"$gatestr"
+        base=$(basename "${cmd[${#cmd[@]} - 1]}" .sh)
+        case $status in
+        missed:*)
+            MISSED+=("$name: ${status#missed: }")
+            continue
+            ;;
+        esac
+        log="$WORK/$name-$base.log"
+        cp "$WORK/$b.produce.log" "$log"
+        code=$status
+        if [ "$code" = 0 ]; then
+            env ELF_PHASE=check ELF_BUNDLE="$WORK/$b" "${cmd[@]}" >>"$log" 2>&1
+            code=$?
+        fi
+        judge "$name" "$base" "$symptom" "$code" "$log"
+    done <"$TABLE"
+    echo
+    echo "controls: $controls   caught: $caught   missed: ${#MISSED[@]}   (for ${ELF_CHECK_TARGETS:-${TG[*]}}, of $rows produced)"
+    if [ ${#MISSED[@]} -gt 0 ]; then
+        echo
+        echo "MISSED:"
+        printf '  %s\n' "${MISSED[@]}"
+        exit 1
+    fi
+    if [ "$rows" -ne 24 ] || [ "$controls" -ne "$expect" ] || [ "$caught" -ne "$controls" ] || [ "$controls" -eq 0 ]; then
+        echo "expected the produce phase's 24 controls, this target's caught; it made $rows, and ran $controls and caught $caught"
+        exit 1
+    fi
+    exit 0
+fi
 
 E=compiler/elf/src/main.gr
 D=compiler/macho/src/dwarf.gr
@@ -270,21 +374,17 @@ control link-relro $L \
 
 # The glibc floor: a list without `hypot`, and a program that calls it.
 grep -v '^hypot' scripts/glibc_floor.txt >"$WORK/floor-list.txt"
-controls=$((controls + 1))
-ELF_GLIBC_LIST="$WORK/floor-list.txt" ELF_TARGETS=x86_64-linux DIRS=spec/conformance ELF_PROGRAMS=L-LIB-MATH S3_STOP_AT_FIRST=1 \
-    scripts/linkdiff_elf.sh >"$WORK/floor-list.log" 2>&1
-code=$?
-symptom="hypot@GLIBC_2.35 -- above the floor 2.34"
-if [ "$code" = 77 ]; then
-    MISSED+=("floor-list: linkdiff_elf did not run: $(tail -1 "$WORK/floor-list.log")")
-elif [ "$code" != 0 ] && grep -cF -- "$symptom" "$WORK/floor-list.log" >/dev/null; then
-    caught=$((caught + 1))
-    echo "caught: floor-list by linkdiff_elf (exit $code; \"$symptom\")"
-elif [ "$code" != 0 ]; then
-    MISSED+=("floor-list: linkdiff_elf failed (exit $code) but not with \"$symptom\"")
-    tail -5 "$WORK/floor-list.log" | sed 's/^/    /'
-else
-    MISSED+=("floor-list: linkdiff_elf passed with hypot unlisted")
+gate_run floor-list "ELF_GLIBC_LIST=$WORK/floor-list.txt ELF_TARGETS=x86_64-linux DIRS=spec/conformance ELF_PROGRAMS=L-LIB-MATH scripts/linkdiff_elf.sh" \
+    "hypot@GLIBC_2.35 -- above the floor 2.34" S3_STOP_AT_FIRST=1
+
+# The produce phase run apart ends with the table, sealed.
+if [ "$ELF_PHASE" = produce ]; then
+    TG=(aarch64-linux x86_64-linux)
+    echo "controls produced: $controls   for aarch64-linux: $(awk -F'\t' '$2 == "aarch64-linux"' "$TABLE" | wc -l | tr -d ' ')   for x86_64-linux: $(awk -F'\t' '$2 == "x86_64-linux"' "$TABLE" | wc -l | tr -d ' ')   not planted: ${#MISSED[@]}"
+    declare -a ROOT=()
+    elf_bundle_seal elfcontrols none TG
+    [ "$controls" -eq 24 ] || { echo "expected 24 controls, produced $controls"; exit 1; }
+    exit 0
 fi
 
 echo

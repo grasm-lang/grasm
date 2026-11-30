@@ -39,147 +39,185 @@
 # `ELF_RT_X64=`, `ELF_RTP_A64=` and `ELF_RTP_X64=` name the Rust runtimes
 # and their poisoned builds, otherwise built into `${CARGO_TARGET_DIR:-
 # ./target}` (the poisoned ones under `elf-poison/` there).
+#
+# In two phases (scripts/lib/elfphase.sh, docs/self-hosting.md §6.30): the
+# Mac's half (`ELF_PHASE=produce`) and the machine's half and the
+# comparison (`ELF_PHASE=check`), with a bundle between them; unset, both
+# in turn.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}
 . scripts/lib/linux.sh
-linux_require
+. scripts/lib/elfphase.sh
+elf_phase_require
 . scripts/lib/fresh.sh
-fresh_or_stop "./target/release/grasm"
+elf_produces && fresh_or_stop "./target/release/grasm"
 . scripts/lib/corpus.sh
 CORPUS_DIRS=${DIRS:-$CORPUS_DIRS}
-corpus_require
+elf_produces && corpus_require
 
-WORK=$(linux_workdir)
-trap 'rm -rf "$WORK"' EXIT
-linux_x64_root
-linux_a64_root
-linux_isolate_check
+elf_workdir
+case "$ELF_PHASE" in
+"")
+    linux_x64_root
+    linux_a64_root
+    linux_isolate_check
+    ;;
+produce) linux_link_roots ;;
+esac
 . scripts/lib/s3.sh
-s3_driver
 . scripts/lib/link.sh
-link_driver
-NM=${LLVM_NM:-/opt/homebrew/opt/llvm@21/bin/llvm-nm}
-TARGETS=${ELF_TARGETS:-aarch64-linux x86_64-linux}
-# shellcheck disable=SC2206
-TG=($TARGETS)
-CARGO_OUT=${CARGO_TARGET_DIR:-./target}
-moved=$(awk '!/^#/ && NF >= 2 { print $2 }' compiler/rt/families.txt | LC_ALL=C sort -u)
-declare -a TRIPLE=() ROOT=() RRT=() RRTP=() GRT=() GRTP=()
-for i in "${!TG[@]}"; do
-    t=${TG[$i]}
-    case $t in
-    aarch64-linux) triple=aarch64-unknown-linux-gnu; v=A64; ROOT[$i]=$A64_ROOT ;;
-    x86_64-linux) triple=x86_64-unknown-linux-gnu; v=X64; ROOT[$i]=$X64_ROOT ;;
-    *) echo "error: ELF_TARGETS names $t"; exit 1 ;;
-    esac
-    TRIPLE[$i]=$triple
-    var=ELF_RT_$v
-    if [ -n "${!var:-}" ]; then
-        RRT[$i]=${!var}
-    else
-        if [ "${GRASM_NO_BUILD:-}" != 1 ] && ! cargo build --release -q -p grasm_rt_abi --target "$triple"; then
-            echo "error: the runtime for $triple does not build (rustup target add $triple)"
-            exit 1
-        fi
-        RRT[$i]="$(cd "$CARGO_OUT/$triple/release" && pwd -P)/libgrasm_rt_abi.a"
-    fi
-    var=ELF_RTP_$v
-    if [ -n "${!var:-}" ]; then
-        RRTP[$i]=${!var}
-    else
-        if [ "${GRASM_NO_BUILD:-}" != 1 ] && ! cargo build --release -q -p grasm_rt_abi --features grasm_rt/poison --target "$triple" --target-dir "$CARGO_OUT/elf-poison"; then
-            echo "error: the poisoned runtime for $triple does not build"
-            exit 1
-        fi
-        RRTP[$i]="$(cd "$CARGO_OUT/elf-poison/$triple/release" && pwd -P)/libgrasm_rt_abi.a"
-    fi
-    for f in "${RRT[$i]}" "${RRTP[$i]}"; do
-        [ -f "$f" ] || { echo "error: $f is missing"; exit 1; }
-    done
-    GRT[$i]="$WORK/rt-$t.o"
-    GRTP[$i]="$WORK/rt-$t.poison.o"
-    for f in "${GRT[$i]}:" "${GRTP[$i]}:poison"; do
-        if ! linux_rt_build "$t" "${f%%:*}" "${f#*:}"; then
-            echo "error: the Grasm runtime for $t (${f#*:}) does not build:"
-            sed 's/^/  /' "${f%%:*}.log" | head -20
-            exit 1
-        fi
-    done
-    # Its names: exactly the moved ones, and no Rust runtime name called.
-    exported=$("$NM" -g --defined-only "${GRT[$i]}" | awk '$3 ~ /^grt_/ { sub(/^grt_/, "", $3); print $3 }' | LC_ALL=C sort -u)
-    called=$("$NM" -u "${GRT[$i]}" | awk '$NF ~ /^grasm_/ { print $NF }' | tr '\n' ' ')
-    if [ "$exported" != "$moved" ]; then
-        echo "error: the Grasm runtime for $t does not export exactly the names families.txt lists:"
-        diff <(echo "$moved") <(echo "$exported") | head -10
-        exit 1
-    fi
-    if [ -n "$called" ]; then
-        echo "error: the Grasm runtime for $t calls the Rust runtime's $called"
-        exit 1
-    fi
-    linux_defsyms "${GRT[$i]}" "$WORK/defsyms-$t.txt" || exit 1
-done
-echo "the Grasm runtime for ${TG[*]}: $(echo "$moved" | grep -c .) names moved, exported as families.txt lists; it calls none of the Rust runtime's"
-
-# Links object `$2` with the Grasm runtime `$3` alone into `$d/$1.x`, by
-# compiler/link; what it says, and its exit status when not 0, go to
-# `$d/$1.link`, which the machine's half reads as a failed link.
-glink() {
-    "$LINK" -sysroot "${ROOT[$i]}" "$2" -interpose "$3" -dead_strip -strip -o "$d/$1.x" >"$d/$1.link" 2>&1 ||
-        echo "compiler/link: exit $?" >>"$d/$1.link"
-}
-
-s3_collect
-linux_filter_programs
-external=0
-declare -a EXTERNAL=() FAILED=() TIMEDOUT=()
-: >"$WORK/batch.txt"
-: >"$WORK/refs.txt"
-for k in "${!S3_SRC[@]}"; do
-    src=${S3_SRC[$k]}
-    rule=${S3_RULE[$k]}
-    case "$rule" in
-    external:*)
-        external=$((external + 1))
-        EXTERNAL+=("$src")
-        continue
-        ;;
-    esac
+if elf_produces; then
+    s3_driver
+    link_driver
+    elf_llvm_require
+    NM=${LLVM_NM:-/opt/homebrew/opt/llvm@21/bin/llvm-nm}
+    TARGETS=${ELF_TARGETS:-aarch64-linux x86_64-linux}
+    # shellcheck disable=SC2206
+    TG=($TARGETS)
+    CARGO_OUT=${CARGO_TARGET_DIR:-./target}
+    moved=$(awk '!/^#/ && NF >= 2 { print $2 }' compiler/rt/families.txt | LC_ALL=C sort -u)
+    declare -a TRIPLE=() ROOT=() RRT=() RRTP=() GRT=() GRTP=()
     for i in "${!TG[@]}"; do
         t=${TG[$i]}
-        d="$WORK/p/$t/$k"
-        mkdir -p "$d"
-        if ! "$GRASM" build "$src" --native --target "${TRIPLE[$i]}" -o "$d/c.o" >"$d/c.log" 2>&1 || [ ! -f "$d/c.o" ]; then
-            FAILED+=("$t $src — the Cranelift build for ${TRIPLE[$i]} fails: $(head -1 "$d/c.log")")
-            continue
-        fi
-        "$NM" -u "$d/c.o" | awk -v k="$t $k" '$NF ~ /^grasm_/ { print k, $NF }' >>"$WORK/refs.txt"
-        s=0
-        if [ "$rule" = in ]; then
-            if "$S3" "${S3_TIR[$k]}" -o "$d/s.o" --target "$t" >"$d/s3.log" 2>&1; then
-                s=1
-            else
-                FAILED+=("$t $src — in the subset, and the backend does not compile it: $(head -1 "$d/s3.log")")
+        case $t in
+        aarch64-linux) triple=aarch64-unknown-linux-gnu; v=A64; ROOT[$i]=$A64_ROOT ;;
+        x86_64-linux) triple=x86_64-unknown-linux-gnu; v=X64; ROOT[$i]=$X64_ROOT ;;
+        *) echo "error: ELF_TARGETS names $t"; exit 1 ;;
+        esac
+        TRIPLE[$i]=$triple
+        var=ELF_RT_$v
+        if [ -n "${!var:-}" ]; then
+            RRT[$i]=${!var}
+        else
+            if [ "${GRASM_NO_BUILD:-}" != 1 ] && ! cargo build --release -q -p grasm_rt_abi --target "$triple"; then
+                echo "error: the runtime for $triple does not build (rustup target add $triple)"
+                exit 1
             fi
+            RRT[$i]="$(cd "$CARGO_OUT/$triple/release" && pwd -P)/libgrasm_rt_abi.a"
         fi
-        # The links with the Grasm runtime alone, here: compiler/link runs
-        # on the Mac.
-        glink c.grasm "$d/c.o" "${GRT[$i]}"
-        glink c.grasmp "$d/c.o" "${GRTP[$i]}"
-        if [ "$s" = 1 ]; then
-            glink s.grasm "$d/s.o" "${GRT[$i]}"
+        var=ELF_RTP_$v
+        if [ -n "${!var:-}" ]; then
+            RRTP[$i]=${!var}
+        else
+            if [ "${GRASM_NO_BUILD:-}" != 1 ] && ! cargo build --release -q -p grasm_rt_abi --features grasm_rt/poison --target "$triple" --target-dir "$CARGO_OUT/elf-poison"; then
+                echo "error: the poisoned runtime for $triple does not build"
+                exit 1
+            fi
+            RRTP[$i]="$(cd "$CARGO_OUT/elf-poison/$triple/release" && pwd -P)/libgrasm_rt_abi.a"
         fi
-        printf '%s\t%s\t%s\t%s\n' "$i" "$k" "$d" "$s" >>"$WORK/batch.txt"
+        for f in "${RRT[$i]}" "${RRTP[$i]}"; do
+            [ -f "$f" ] || { echo "error: $f is missing"; exit 1; }
+        done
+        RRT[$i]=$(elf_rust_copy "$triple" "${RRT[$i]}" plain) || exit 1
+        RRTP[$i]=$(elf_rust_copy "$triple" "${RRTP[$i]}" poison) || exit 1
+        GRT[$i]="$WORK/rt-$t.o"
+        GRTP[$i]="$WORK/rt-$t.poison.o"
+        for f in "${GRT[$i]}:" "${GRTP[$i]}:poison"; do
+            if ! linux_rt_build "$t" "${f%%:*}" "${f#*:}"; then
+                echo "error: the Grasm runtime for $t (${f#*:}) does not build:"
+                sed 's/^/  /' "${f%%:*}.log" | head -20
+                exit 1
+            fi
+        done
+        # Its names: exactly the moved ones, and no Rust runtime name called.
+        exported=$("$NM" -g --defined-only "${GRT[$i]}" | awk '$3 ~ /^grt_/ { sub(/^grt_/, "", $3); print $3 }' | LC_ALL=C sort -u)
+        called=$("$NM" -u "${GRT[$i]}" | awk '$NF ~ /^grasm_/ { print $NF }' | tr '\n' ' ')
+        if [ "$exported" != "$moved" ]; then
+            echo "error: the Grasm runtime for $t does not export exactly the names families.txt lists:"
+            diff <(echo "$moved") <(echo "$exported") | head -10
+            exit 1
+        fi
+        if [ -n "$called" ]; then
+            echo "error: the Grasm runtime for $t calls the Rust runtime's $called"
+            exit 1
+        fi
+        linux_defsyms "${GRT[$i]}" "$WORK/defsyms-$t.txt" || exit 1
     done
+    moved_n=$(echo "$moved" | grep -c .)
+
+    # Links object `$2` with the Grasm runtime `$3` alone into `$d/$1.x`, by
+    # compiler/link; what it says, and its exit status when not 0, go to
+    # `$d/$1.link`, which the machine's half reads as a failed link.
+    glink() {
+        "$LINK" -sysroot "${ROOT[$i]}" "$2" -interpose "$3" -dead_strip -strip -o "$d/$1.x" >"$d/$1.link" 2>&1 ||
+            echo "compiler/link: exit $?" >>"$d/$1.link"
+    }
+
+    s3_collect
+    linux_filter_programs
+    external=0
+    declare -a EXTERNAL=() FAILED=() TIMEDOUT=()
+    : >"$WORK/batch.txt"
+    : >"$WORK/refs.txt"
+    for k in "${!S3_SRC[@]}"; do
+        src=${S3_SRC[$k]}
+        rule=${S3_RULE[$k]}
+        case "$rule" in
+        external:*)
+            external=$((external + 1))
+            EXTERNAL+=("$src")
+            continue
+            ;;
+        esac
+        for i in "${!TG[@]}"; do
+            t=${TG[$i]}
+            d="$WORK/p/$t/$k"
+            mkdir -p "$d"
+            if ! "$GRASM" build "$src" --native --target "${TRIPLE[$i]}" -o "$d/c.o" >"$d/c.log" 2>&1 || [ ! -f "$d/c.o" ]; then
+                FAILED+=("$t $src — the Cranelift build for ${TRIPLE[$i]} fails: $(head -1 "$d/c.log")")
+                continue
+            fi
+            "$NM" -u "$d/c.o" | awk -v k="$t $k" '$NF ~ /^grasm_/ { print k, $NF }' >>"$WORK/refs.txt"
+            s=0
+            if [ "$rule" = in ]; then
+                if "$S3" "${S3_TIR[$k]}" -o "$d/s.o" --target "$t" >"$d/s3.log" 2>&1; then
+                    s=1
+                else
+                    FAILED+=("$t $src — in the subset, and the backend does not compile it: $(head -1 "$d/s3.log")")
+                fi
+            fi
+            # The links with the Grasm runtime alone, here: compiler/link runs
+            # on the Mac.
+            glink c.grasm "$d/c.o" "${GRT[$i]}"
+            glink c.grasmp "$d/c.o" "${GRTP[$i]}"
+            if [ "$s" = 1 ]; then
+                glink s.grasm "$d/s.o" "${GRT[$i]}"
+            fi
+            printf '%s\t%s\t%s\t%s\n' "$i" "$k" "$d" "$s" >>"$WORK/batch.txt"
+        done
+    done
+
+    # The Mac's half ends here: its state into the bundle.
+    DIRS=${DIRS:-}
+    RUST_RT=(${RRT[@]+"${RRT[@]}"})
+    RUST_RTP=(${RRTP[@]+"${RRTP[@]}"})
+    elf_bundle_seal elfrtswap llvm TG TRIPLE moved_n external EXTERNAL FAILED TIMEDOUT S3_SRC DIRS
+fi
+elf_checks || exit 0
+
+. "$WORK/state.sh"
+if [ "$ELF_PHASE" = check ]; then
+    linux_machine_tools
+    linux_isolate_check
+fi
+elf_bundle_open elfrtswap llvm
+CHK_TG=""
+for i in $CHK; do
+    CHK_TG="$CHK_TG${CHK_TG:+ }${TG[$i]}"
+    RRT[$i]="$WORK/rust/${TRIPLE[$i]}/plain/libgrasm_rt_abi.a"
+    RRTP[$i]="$WORK/rust/${TRIPLE[$i]}/poison/libgrasm_rt_abi.a"
 done
+echo "the Grasm runtime for $CHK_TG: $moved_n names moved, exported as families.txt lists; it calls none of the Rust runtime's"
+elf_failed_select
+elf_batch_select
 
 # The machine's half, in one start of it: each object linked with each
 # runtime and run, four programs at a time. A run past the limit exits 124.
 {
     echo '#!/bin/bash'
     echo "cd '$PWD'"
-    for i in "${!TG[@]}"; do
+    for i in $CHK; do
         echo "TG[$i]=${TG[$i]}; RRT[$i]='${RRT[$i]}'; RRTP[$i]='${RRTP[$i]}'"
     done
     cat <<EOF
@@ -228,7 +266,7 @@ prog() {
 while IFS="\$(printf '\t')" read -r i k d s; do
     prog "\$i" "\$d" "\$s" &
     while [ "\$(jobs -pr | wc -l)" -ge 4 ]; do sleep 0.05; done
-done <"$WORK/batch.txt"
+done <"$WORK/batch-check.txt"
 wait
 EOF
 } >"$WORK/machine.sh"
@@ -290,10 +328,10 @@ while IFS=$'\t' read -r i k d s; do
             FAILED+=("$t $src ($which) — $why")
         fi
     done
-done <"$WORK/batch.txt"
+done <"$WORK/batch-check.txt"
 
 echo
-for i in "${!TG[@]}"; do
+for i in $CHK; do
     t=${TG[$i]}
     distinct=$(awk -v t="$t" '$1 == t { print $3 }' "$WORK/refs.txt" | LC_ALL=C sort -u)
     nd=$(echo "$distinct" | grep -c .)

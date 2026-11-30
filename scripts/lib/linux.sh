@@ -1,5 +1,6 @@
 # What the Linux gates share (docs/self-hosting.md §6.18, stage S7): the
-# machine Linux runs in, and the x86-64 C library and linker for it.
+# machine Linux runs in, the x86-64 C library and linker for it, and, on CI
+# (§6.30), the Linux host a gate's check phase runs on.
 #
 # Linux runs in an OrbStack machine on this Mac (the owner's decision,
 # 2026-11-03), `ubuntu` unless `GRASM_LINUX_MACHINE` names another: arm64,
@@ -25,8 +26,33 @@ LINUX_NOT_RUN=77
 LINUX_TIMEOUT=""
 command -v timeout >/dev/null 2>&1 && LINUX_TIMEOUT="timeout 60"
 
-# Stops the gate as not run when the machine cannot be reached.
+# The version of LLVM's readers (`llvm-readelf`, `llvm-objdump`,
+# `llvm-dwarfdump`, `llvm-nm`) the Linux gates are held to: Homebrew's
+# `llvm@21`, here and on the macOS runner (§6.30). A bundle made with
+# another is refused.
+LINUX_LLVM_VERSION=21.1.8
+
+# Whether this is a Linux host: CI's runners, where a gate's check phase
+# (scripts/lib/elfphase.sh) runs on the host itself, with its own C
+# library and GNU tools, rather than in the OrbStack machine.
+linux_host() {
+    [ "$(uname -s)" = Linux ]
+}
+
+# Stops the gate as not run when the machine cannot be reached. On a Linux
+# host the machine is the host, which needs gcc, ld, readelf, python3 and
+# timeout.
 linux_require() {
+    if linux_host; then
+        local tool
+        for tool in gcc ld readelf python3 timeout; do
+            if ! command -v "$tool" >/dev/null 2>&1; then
+                echo "not run: this Linux host has no $tool (docs/self-hosting.md §6.30)"
+                exit "$LINUX_NOT_RUN"
+            fi
+        done
+        return 0
+    fi
     if ! command -v orb >/dev/null 2>&1; then
         echo "not run: OrbStack's \`orb\` is not installed, and the Linux gates run in its machine \`$LINUX_MACHINE\` (docs/self-hosting.md §6.18)"
         exit "$LINUX_NOT_RUN"
@@ -47,9 +73,60 @@ linux_require() {
     exit "$LINUX_NOT_RUN"
 }
 
-# Runs a command in the machine.
+# Runs a command in the machine: on a Linux host, here.
 linux_run() {
-    orb -m "$LINUX_MACHINE" "$@"
+    if linux_host; then
+        "$@"
+    else
+        orb -m "$LINUX_MACHINE" "$@"
+    fi
+}
+
+# Stops the gate as not run when target `$1` cannot be checked in this
+# machine: on a Linux host, a target of another instruction set. (In the
+# OrbStack machine arm64 is native and x86-64 runs through the cross root
+# and Rosetta.)
+linux_native_require() {
+    linux_host || return 0
+    local m
+    m=$(uname -m)
+    if [ "${1%-linux}" != "$m" ]; then
+        echo "not run: this Linux host is $m, and $1's programs are checked on a ${1%-linux} host (docs/self-hosting.md §6.30)"
+        exit "$LINUX_NOT_RUN"
+    fi
+}
+
+# The root of the C library the machine links target `$1`'s references
+# against, as this shell reads it: the host's own on a Linux host, else the
+# machine's root through OrbStack's mount (`A64_ROOT`) or `X64_ROOT`.
+linux_machine_root() {
+    if linux_host; then
+        echo /
+    elif [ "$1" = aarch64-linux ]; then
+        echo "$A64_ROOT"
+    else
+        echo "$X64_ROOT"
+    fi
+}
+
+# What a check phase run apart needs of the machine: `X64_*` as
+# `linux_x64_root` sets them, and `A64_ROOT`. On a Linux host the x86-64
+# commands keep their shape with the host's root: its ld, its crt files and
+# libraries under /usr/lib/x86_64-linux-gnu, and a program run directly
+# rather than through the cross loader (§6.30).
+linux_machine_tools() {
+    if linux_host; then
+        X64_ROOT=""
+        X64_LIB=/usr/lib/x86_64-linux-gnu
+        X64_LD="$WORK/x64-ld"
+        X64_RUN=""
+        printf '#!/bin/sh\nexec ld "$@"\n' >"$X64_LD"
+        chmod +x "$X64_LD"
+        A64_ROOT=/
+        return 0
+    fi
+    linux_x64_root
+    linux_a64_root
 }
 
 # A work directory both the Mac and the machine see at the same path.
@@ -70,6 +147,63 @@ linux_x64_root_require() {
         echo "not run: GRASM_X64_ROOT does not name the unpacked x86-64 cross packages (make one with \`linux_x64_root_make <dir>\` from scripts/lib/linux.sh; docs/self-hosting.md §6.18)"
         exit "$LINUX_NOT_RUN"
     fi
+}
+
+# For a produce phase run apart (scripts/lib/elfphase.sh), which links on
+# the Mac and runs nothing: `X64_ROOT` and `A64_ROOT`, the sysroots
+# `compiler/link` reads, from `GRASM_X64_ROOT` and `GRASM_A64_ROOT` (what
+# `linux_sysroot_pack` packs, or the roots the local path uses), for the
+# targets `ELF_TARGETS` names. Stops the gate when one holds no `libc.so.6`
+# where `compiler/link` looks.
+linux_link_roots() {
+    local v t root ma
+    for v in ${ELF_TARGETS:-aarch64-linux x86_64-linux}; do
+        case $v in
+        aarch64-linux) t=A64; ma=aarch64-linux-gnu ;;
+        x86_64-linux) t=X64; ma=x86_64-linux-gnu ;;
+        *) echo "error: ELF_TARGETS names $v"; exit 1 ;;
+        esac
+        eval "root=\${GRASM_${t}_ROOT:-}"
+        if [ -z "$root" ] || { [ ! -f "$root/lib/$ma/libc.so.6" ] && [ ! -f "$root/usr/lib/$ma/libc.so.6" ] &&
+            [ ! -f "$root/usr/$ma/lib/libc.so.6" ]; }; then
+            echo "error: GRASM_${t}_ROOT does not name a sysroot holding $ma's libc.so.6 (linux_sysroot_pack; docs/self-hosting.md §6.30)"
+            exit 1
+        fi
+        eval "${t}_ROOT=\$(cd \"\$root\" && pwd -P)"
+    done
+}
+
+# Packs, on a Linux host, the sysroot `compiler/link -sysroot` reads for
+# the host's own triple into `$1`: `lib/<multiarch>/` holding `libc.so.6`,
+# `libm.so.6` and the loader -- the two libraries it adds after its inputs
+# and the one their DT_NEEDED entries name, which it reads as ld does and
+# would skip without a word if missing -- copied with links resolved, and
+# `$1/SYSROOT` saying what they are and what the host's tools are.
+linux_sysroot_pack() {
+    local m ma loader f
+    m=$(uname -m)
+    case $m in
+    aarch64) ma=aarch64-linux-gnu; loader=ld-linux-aarch64.so.1 ;;
+    x86_64) ma=x86_64-linux-gnu; loader=ld-linux-x86-64.so.2 ;;
+    *) echo "error: no Linux target for $m"; return 1 ;;
+    esac
+    mkdir -p "$1/lib/$ma" || return 1
+    for f in libc.so.6 libm.so.6 "$loader"; do
+        cp -L "/lib/$ma/$f" "$1/lib/$ma/$f" || return 1
+    done
+    {
+        echo "triple $m-linux"
+        for f in libc.so.6 libm.so.6 "$loader"; do
+            echo "sha256 $f $(sha256sum "$1/lib/$ma/$f" | cut -d' ' -f1)"
+        done
+        echo "os $(. /etc/os-release && echo "$PRETTY_NAME")"
+        echo "kernel $(uname -r)"
+        echo "glibc $(ldd --version | head -1)"
+        echo "ld $(ld --version | head -1)"
+        echo "readelf $(readelf --version | head -1)"
+        echo "gcc $(gcc --version | head -1)"
+        dpkg-query -W -f 'package ${Package} ${Version} ${Architecture}\n' libc6 libc6-dev binutils gcc libgcc-s1 2>/dev/null
+    } >"$1/SYSROOT"
 }
 
 # Stops the gate as not run when the x86-64 root is missing; otherwise sets

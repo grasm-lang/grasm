@@ -46,136 +46,167 @@
 # `ELF_PROGRAMS=<regex>` the programs (no floor then);
 # `ELF_RT_A64=`/`ELF_RT_X64=` name the Rust runtimes, otherwise built into
 # `${CARGO_TARGET_DIR:-./target}`.
+#
+# In two phases (scripts/lib/elfphase.sh, docs/self-hosting.md §6.30): the
+# Mac's half (`ELF_PHASE=produce`) and the machine's half and the agreement
+# (`ELF_PHASE=check`), with a bundle between them; unset, both in turn.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}
 . scripts/lib/linux.sh
-linux_require
+. scripts/lib/elfphase.sh
+elf_phase_require
 . scripts/lib/fresh.sh
-fresh_or_stop "./target/release/grasm"
+elf_produces && fresh_or_stop "./target/release/grasm"
 . scripts/lib/trace.sh
 . scripts/lib/corpus.sh
 CORPUS_DIRS=${DIRS:-$CORPUS_DIRS}
-corpus_require
+elf_produces && corpus_require
 
-WORK=$(linux_workdir)
-trap 'rm -rf "$WORK"' EXIT
-linux_x64_root
-linux_a64_root
-linux_isolate_check
+elf_workdir
+case "$ELF_PHASE" in
+"")
+    linux_x64_root
+    linux_a64_root
+    linux_isolate_check
+    ;;
+produce) linux_link_roots ;;
+esac
 . scripts/lib/s3.sh
-s3_driver
 . scripts/lib/link.sh
-link_driver
 KNOWN=scripts/elfsubset_known.txt
-TARGETS=${ELF_TARGETS:-aarch64-linux x86_64-linux}
-# shellcheck disable=SC2206
-TG=($TARGETS)
-CARGO_OUT=${CARGO_TARGET_DIR:-./target}
-declare -a TRIPLE=() ROOT=() RUST_RT=() GRASM_RT=()
-for i in "${!TG[@]}"; do
-    t=${TG[$i]}
-    case $t in
-    aarch64-linux) triple=aarch64-unknown-linux-gnu; var=ELF_RT_A64; ROOT[$i]=$A64_ROOT ;;
-    x86_64-linux) triple=x86_64-unknown-linux-gnu; var=ELF_RT_X64; ROOT[$i]=$X64_ROOT ;;
-    *) echo "error: ELF_TARGETS names $t"; exit 1 ;;
-    esac
-    TRIPLE[$i]=$triple
-    if [ -z "${!var:-}" ]; then
-        if [ "${GRASM_NO_BUILD:-}" != 1 ] && ! cargo build --release -q -p grasm_rt_abi --target "$triple"; then
-            echo "error: the runtime for $triple does not build (rustup target add $triple)"
-            exit 1
-        fi
-        RUST_RT[$i]="$(cd "$CARGO_OUT/$triple/release" && pwd -P)/libgrasm_rt_abi.a"
-    else
-        RUST_RT[$i]=${!var}
-    fi
-    [ -f "${RUST_RT[$i]}" ] || { echo "error: ${RUST_RT[$i]} is missing"; exit 1; }
-    GRASM_RT[$i]="$WORK/rt-$t.o"
-    if ! linux_rt_build "$t" "${GRASM_RT[$i]}"; then
-        echo "error: the Grasm runtime for $t does not build:"
-        sed 's/^/  /' "${GRASM_RT[$i]}.log" | head -20
-        exit 1
-    fi
-done
-
-s3_collect
-linux_filter_programs
-STOP=${S3_STOP_AT_FIRST:-}
-stopped=0
-external=0
-declare -a IN_SUBSET=() OUT_SUBSET=() PASS=() FAIL=() TIMEDOUT=() KNOWN_N=() FLOOR_MAX=()
-declare -a FAILED=() TIMEDOUT_L=() EXTERNAL=() KNOWN_L=()
-for i in "${!TG[@]}"; do
-    IN_SUBSET[$i]=0; OUT_SUBSET[$i]=0; PASS[$i]=0; FAIL[$i]=0; TIMEDOUT[$i]=0; KNOWN_N[$i]=0; FLOOR_MAX[$i]=none
-done
-: >"$WORK/batch.txt"
-mkdir -p "$WORK/i"
-
-# The Mac's half: compile, and run the interpreter once per program.
-for k in "${!S3_SRC[@]}"; do
-    src=${S3_SRC[$k]}
-    tir=${S3_TIR[$k]}
-    rule=${S3_RULE[$k]}
-    case "$rule" in
-    external:*)
-        external=$((external + 1))
-        EXTERNAL+=("$src")
-        continue
-        ;;
-    esac
-    want_run=0
+if elf_produces; then
+    s3_driver
+    link_driver
+    TARGETS=${ELF_TARGETS:-aarch64-linux x86_64-linux}
+    # shellcheck disable=SC2206
+    TG=($TARGETS)
+    CARGO_OUT=${CARGO_TARGET_DIR:-./target}
+    declare -a TRIPLE=() ROOT=() RUST_RT=() GRASM_RT=()
     for i in "${!TG[@]}"; do
         t=${TG[$i]}
-        d="$WORK/p/$t/$k"
-        mkdir -p "$d"
-        "$S3" "$tir" -o "$d/s.o" --target "$t" >"$d/s3.out" 2>"$d/s3.err"
-        code=$?
-        if [ "$rule" != "in" ]; then
-            OUT_SUBSET[$i]=$((OUT_SUBSET[$i] + 1))
-            if [ "$code" != 3 ]; then
-                FAIL[$i]=$((FAIL[$i] + 1))
-                FAILED+=("$t $src — outside the subset ($rule), but the backend answered $code, not a refusal: $(head -1 "$d/s3.err")")
+        case $t in
+        aarch64-linux) triple=aarch64-unknown-linux-gnu; var=ELF_RT_A64; ROOT[$i]=$A64_ROOT ;;
+        x86_64-linux) triple=x86_64-unknown-linux-gnu; var=ELF_RT_X64; ROOT[$i]=$X64_ROOT ;;
+        *) echo "error: ELF_TARGETS names $t"; exit 1 ;;
+        esac
+        TRIPLE[$i]=$triple
+        if [ -z "${!var:-}" ]; then
+            if [ "${GRASM_NO_BUILD:-}" != 1 ] && ! cargo build --release -q -p grasm_rt_abi --target "$triple"; then
+                echo "error: the runtime for $triple does not build (rustup target add $triple)"
+                exit 1
             fi
-            continue
-        fi
-        IN_SUBSET[$i]=$((IN_SUBSET[$i] + 1))
-        if [ "$code" != 0 ]; then
-            FAIL[$i]=$((FAIL[$i] + 1))
-            FAILED+=("$t $src — in the subset, and the backend answered $code: $(head -3 "$d/s3.err" | tr '\n' ' ')")
-            continue
-        fi
-        if ! "$GRASM" build "$src" --native --target "${TRIPLE[$i]}" -o "$d/c.o" >"$d/c.log" 2>&1 || [ ! -f "$d/c.o" ]; then
-            FAIL[$i]=$((FAIL[$i] + 1))
-            FAILED+=("$t $src — the Cranelift build for ${TRIPLE[$i]} fails: $(head -1 "$d/c.log")")
-            continue
-        fi
-        # compiler/link, here on the Mac; a failed link leaves `s.link`
-        # not empty, which the machine's half and the agreement read.
-        if "$LINK" -sysroot "${ROOT[$i]}" "$d/s.o" -interpose "${GRASM_RT[$i]}" -dead_strip -strip -o "$d/s.x" >"$d/s.link" 2>&1; then
-            if ! linux_glibc_floor "$d/s.x" "$WORK/listed-$t.txt" >"$d/s.floor"; then
-                FAIL[$i]=$((FAIL[$i] + 1))
-                FAILED+=("$t $src — $(cat "$d/s.floor")")
-            fi
-            v=$LINUX_GLIBC_NEWEST
-            if [ "$v" != none ] && { [ "${FLOOR_MAX[$i]}" = none ] || linux_version_newer "$v" "${FLOOR_MAX[$i]}"; }; then
-                FLOOR_MAX[$i]=$v
-            fi
+            RUST_RT[$i]="$(cd "$CARGO_OUT/$triple/release" && pwd -P)/libgrasm_rt_abi.a"
         else
-            echo "compiler/link: exit $?" >>"$d/s.link"
+            RUST_RT[$i]=${!var}
         fi
-        printf '%s\t%s\t%s\n' "$i" "$k" "$d" >>"$WORK/batch.txt"
-        want_run=1
+        [ -f "${RUST_RT[$i]}" ] || { echo "error: ${RUST_RT[$i]} is missing"; exit 1; }
+        RUST_RT[$i]=$(elf_rust_copy "$triple" "${RUST_RT[$i]}" plain) || exit 1
+        GRASM_RT[$i]="$WORK/rt-$t.o"
+        if ! linux_rt_build "$t" "${GRASM_RT[$i]}"; then
+            echo "error: the Grasm runtime for $t does not build:"
+            sed 's/^/  /' "${GRASM_RT[$i]}.log" | head -20
+            exit 1
+        fi
     done
-    if [ "$want_run" = 1 ]; then
-        $RUN_LIMIT "$GRASM" run "$src" >"$WORK/i/$k.out" 2>"$WORK/i/$k.err" </dev/null
-        echo $? >"$WORK/i/$k.code"
-    fi
-    if [ -n "$STOP" ] && [ "${#FAILED[@]}" -gt 0 ]; then
-        stopped=1
-        break
-    fi
+
+    s3_collect
+    linux_filter_programs
+    STOP=${S3_STOP_AT_FIRST:-}
+    stopped=0
+    external=0
+    declare -a IN_SUBSET=() OUT_SUBSET=() PASS=() FAIL=() TIMEDOUT=() KNOWN_N=() FLOOR_MAX=()
+    declare -a FAILED=() TIMEDOUT_L=() EXTERNAL=() KNOWN_L=()
+    for i in "${!TG[@]}"; do
+        IN_SUBSET[$i]=0; OUT_SUBSET[$i]=0; PASS[$i]=0; FAIL[$i]=0; TIMEDOUT[$i]=0; KNOWN_N[$i]=0; FLOOR_MAX[$i]=none
+    done
+    : >"$WORK/batch.txt"
+    mkdir -p "$WORK/i"
+
+    # The Mac's half: compile, and run the interpreter once per program.
+    for k in "${!S3_SRC[@]}"; do
+        src=${S3_SRC[$k]}
+        tir=${S3_TIR[$k]}
+        rule=${S3_RULE[$k]}
+        case "$rule" in
+        external:*)
+            external=$((external + 1))
+            EXTERNAL+=("$src")
+            continue
+            ;;
+        esac
+        want_run=0
+        for i in "${!TG[@]}"; do
+            t=${TG[$i]}
+            d="$WORK/p/$t/$k"
+            mkdir -p "$d"
+            "$S3" "$tir" -o "$d/s.o" --target "$t" >"$d/s3.out" 2>"$d/s3.err"
+            code=$?
+            if [ "$rule" != "in" ]; then
+                OUT_SUBSET[$i]=$((OUT_SUBSET[$i] + 1))
+                if [ "$code" != 3 ]; then
+                    FAIL[$i]=$((FAIL[$i] + 1))
+                    FAILED+=("$t $src — outside the subset ($rule), but the backend answered $code, not a refusal: $(head -1 "$d/s3.err")")
+                fi
+                continue
+            fi
+            IN_SUBSET[$i]=$((IN_SUBSET[$i] + 1))
+            if [ "$code" != 0 ]; then
+                FAIL[$i]=$((FAIL[$i] + 1))
+                FAILED+=("$t $src — in the subset, and the backend answered $code: $(head -3 "$d/s3.err" | tr '\n' ' ')")
+                continue
+            fi
+            if ! "$GRASM" build "$src" --native --target "${TRIPLE[$i]}" -o "$d/c.o" >"$d/c.log" 2>&1 || [ ! -f "$d/c.o" ]; then
+                FAIL[$i]=$((FAIL[$i] + 1))
+                FAILED+=("$t $src — the Cranelift build for ${TRIPLE[$i]} fails: $(head -1 "$d/c.log")")
+                continue
+            fi
+            # compiler/link, here on the Mac; a failed link leaves `s.link`
+            # not empty, which the machine's half and the agreement read.
+            if "$LINK" -sysroot "${ROOT[$i]}" "$d/s.o" -interpose "${GRASM_RT[$i]}" -dead_strip -strip -o "$d/s.x" >"$d/s.link" 2>&1; then
+                if ! linux_glibc_floor "$d/s.x" "$WORK/listed-$t.txt" >"$d/s.floor"; then
+                    FAIL[$i]=$((FAIL[$i] + 1))
+                    FAILED+=("$t $src — $(cat "$d/s.floor")")
+                fi
+                v=$LINUX_GLIBC_NEWEST
+                if [ "$v" != none ] && { [ "${FLOOR_MAX[$i]}" = none ] || linux_version_newer "$v" "${FLOOR_MAX[$i]}"; }; then
+                    FLOOR_MAX[$i]=$v
+                fi
+            else
+                echo "compiler/link: exit $?" >>"$d/s.link"
+            fi
+            printf '%s\t%s\t%s\n' "$i" "$k" "$d" >>"$WORK/batch.txt"
+            want_run=1
+        done
+        if [ "$want_run" = 1 ]; then
+            $RUN_LIMIT "$GRASM" run "$src" >"$WORK/i/$k.out" 2>"$WORK/i/$k.err" </dev/null
+            echo $? >"$WORK/i/$k.code"
+        fi
+        if [ -n "$STOP" ] && [ "${#FAILED[@]}" -gt 0 ]; then
+            stopped=1
+            break
+        fi
+    done
+
+    # The Mac's half ends here: its state into the bundle.
+    DIRS=${DIRS:-}
+    cp "$LINUX_GLIBC_LIST" "$WORK/glibc-list.txt" || exit 1
+    elf_bundle_seal elfsubset none TG TRIPLE STOP stopped external IN_SUBSET OUT_SUBSET PASS FAIL TIMEDOUT \
+        KNOWN_N FLOOR_MAX FAILED TIMEDOUT_L EXTERNAL KNOWN_L S3_SRC S3_NOTIR DIRS LINUX_GLIBC_LIST
+fi
+elf_checks || exit 0
+
+. "$WORK/state.sh"
+if [ "$ELF_PHASE" = check ]; then
+    linux_machine_tools
+    linux_isolate_check
+fi
+elf_bundle_open elfsubset none
+for i in "${!TG[@]}"; do
+    RUST_RT[$i]="$WORK/rust/${TRIPLE[$i]}/plain/libgrasm_rt_abi.a"
 done
+elf_failed_select
+elf_batch_select
 
 # The machine's half, in one start of it: each program linked twice and run
 # twice, four at a time. A run past the limit exits 124.
@@ -211,7 +242,7 @@ one() {
 while IFS="\$(printf '\t')" read -r i k d; do
     one "\$i" "\$d" &
     while [ "\$(jobs -pr | wc -l)" -ge 4 ]; do sleep 0.05; done
-done <"$WORK/batch.txt"
+done <"$WORK/batch-check.txt"
 wait
 EOF
 } >"$WORK/machine.sh"
@@ -269,14 +300,14 @@ while IFS=$'\t' read -r i k d; do
             stopped=1
         fi
     fi
-done <"$WORK/batch.txt"
+done <"$WORK/batch-check.txt"
 
 echo
-for i in "${!TG[@]}"; do
+for i in $CHK; do
     echo "${TG[$i]}: subset: ${IN_SUBSET[$i]} in, ${OUT_SUBSET[$i]} out, $external external, of ${#S3_SRC[@]} programs with a main"
     echo "${TG[$i]}: identical: ${PASS[$i]}   mismatched: ${FAIL[$i]}   timed out: ${TIMEDOUT[$i]}   agreeing with the Cranelift build and not the interpreter, as listed: ${KNOWN_N[$i]}"
 done
-for i in "${!TG[@]}"; do
+for i in $CHK; do
     echo "${TG[$i]}: linked by compiler/link; the newest glibc a link requires: ${FLOOR_MAX[$i]} (floor $LINUX_GLIBC_FLOOR; above it, as listed: $(linux_glibc_listed "$WORK/listed-${TG[$i]}.txt"))"
 done
 # On a whole run, a listed function no link needed is a stale line.
@@ -286,7 +317,7 @@ if [ -z "${DIRS:-}" ]; then
         if ! cat "$WORK"/listed-*.txt 2>/dev/null | awk -v n="$name" -v v="$ver" '$1 == n && $2 == v { found = 1 } END { exit !found }'; then
             FAILED+=("$LINUX_GLIBC_LIST lists $name $ver, which no link needed: take it off the list")
         fi
-    done <"$LINUX_GLIBC_LIST"
+    done <"$WORK/glibc-list.txt"
 fi
 echo "the references linked by $(linux_run sh -c 'ld --version | head -1'); run on glibc $(linux_run sh -c 'ldd --version | head -1 | sed "s/.* //"')"
 if [ "$external" -gt 0 ]; then
@@ -318,7 +349,7 @@ if [ "$stopped" = 1 ]; then
     exit 1
 fi
 [ ${#FAILED[@]} -eq 0 ] && [ ${#TIMEDOUT_L[@]} -eq 0 ] && [ ${#S3_NOTIR[@]} -eq 0 ] || exit 1
-for i in "${!TG[@]}"; do
+for i in $CHK; do
     if [ $((IN_SUBSET[$i] + OUT_SUBSET[$i] + external)) -ne ${#S3_SRC[@]} ]; then
         echo "${TG[$i]}: the counts do not add up"
         exit 1

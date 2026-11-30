@@ -40,154 +40,184 @@
 # (every matching program, not every fourth) and `ELF_RT_A64=`/`ELF_RT_X64=`
 # as for `scripts/elfsubset.sh`; `S3_STOP_AT_FIRST=1` stops at the first
 # difference (the controls, `scripts/elfcontrols.sh`).
+#
+# In two phases (scripts/lib/elfphase.sh, docs/self-hosting.md §6.30): the
+# Mac's half (`ELF_PHASE=produce`) and GNU ld's links and the bytes
+# compared (`ELF_PHASE=check`), with a bundle between them; unset, both in
+# turn.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}
 . scripts/lib/linux.sh
-linux_require
+. scripts/lib/elfphase.sh
+elf_phase_require
 . scripts/lib/fresh.sh
-fresh_or_stop "./target/release/grasm"
+elf_produces && fresh_or_stop "./target/release/grasm"
 . scripts/lib/corpus.sh
 CORPUS_DIRS=${DIRS:-$CORPUS_DIRS}
-corpus_require
+elf_produces && corpus_require
 
-WORK=$(linux_workdir)
-trap 'rm -rf "$WORK"' EXIT
-linux_x64_root
-linux_a64_root
+elf_workdir
+case "$ELF_PHASE" in
+"")
+    linux_x64_root
+    linux_a64_root
+    ;;
+produce) linux_link_roots ;;
+esac
 . scripts/lib/s3.sh
-s3_driver
 . scripts/lib/link.sh
-link_driver
-TARGETS=${ELF_TARGETS:-aarch64-linux x86_64-linux}
-# shellcheck disable=SC2206
-TG=($TARGETS)
-CARGO_OUT=${CARGO_TARGET_DIR:-./target}
-declare -a TRIPLE=() ROOT=() RUST_RT=() GRASM_RT=() START=()
-for i in "${!TG[@]}"; do
-    t=${TG[$i]}
-    case $t in
-    aarch64-linux) triple=aarch64-unknown-linux-gnu; var=ELF_RT_A64; arch=aarch64; ROOT[$i]=$A64_ROOT ;;
-    x86_64-linux) triple=x86_64-unknown-linux-gnu; var=ELF_RT_X64; arch=x86_64; ROOT[$i]=$X64_ROOT ;;
-    *) echo "error: ELF_TARGETS names $t"; exit 1 ;;
-    esac
-    TRIPLE[$i]=$triple
-    if [ -z "${!var:-}" ]; then
-        if [ "${GRASM_NO_BUILD:-}" != 1 ] && ! cargo build --release -q -p grasm_rt_abi --target "$triple"; then
-            echo "error: the runtime for $triple does not build (rustup target add $triple)"
-            exit 1
-        fi
-        RUST_RT[$i]="$(cd "$CARGO_OUT/$triple/release" && pwd -P)/libgrasm_rt_abi.a"
-    else
-        RUST_RT[$i]=${!var}
-    fi
-    [ -f "${RUST_RT[$i]}" ] || { echo "error: ${RUST_RT[$i]} is missing"; exit 1; }
-    GRASM_RT[$i]="$WORK/rt-$t.o"
-    if ! linux_rt_build "$t" "${GRASM_RT[$i]}"; then
-        echo "error: the Grasm runtime for $t does not build:"
-        sed 's/^/  /' "${GRASM_RT[$i]}.log" | head -20
-        exit 1
-    fi
-    if ! linux_defsyms "${GRASM_RT[$i]}" "$WORK/defsyms-$t.txt"; then
-        echo "error: the Grasm runtime for $t defines no runtime name"
-        exit 1
-    fi
-    START[$i]="$WORK/start-$t.o"
-    if ! "$LINK" -start-object "$arch" -o "${START[$i]}" >"$WORK/start.log" 2>&1; then
-        echo "error: compiler/link does not write _start for $arch: $(head -1 "$WORK/start.log")"
-        exit 1
-    fi
-done
-
-s3_collect
-linux_filter_programs
-STOP=${S3_STOP_AT_FIRST:-}
-stopped=0
-declare -a CHOSEN=() LINKED=() SAME=() DIFFER=() FLOOR_MAX=() REFUSED=() TWICE=()
-declare -a FAILED=()
-for i in "${!TG[@]}"; do
-    CHOSEN[$i]=0; LINKED[$i]=0; SAME[$i]=0; DIFFER[$i]=0; FLOOR_MAX[$i]=none; REFUSED[$i]=0; TWICE[$i]=0
-done
-: >"$WORK/batch.txt"
-
-# The Mac's half: compile, and link with compiler/link.
-in_n=0
-for k in "${!S3_SRC[@]}"; do
-    [ "${S3_RULE[$k]}" = in ] || continue
-    in_n=$((in_n + 1))
-    if [ -z "${ELF_PROGRAMS:-}" ] && [ $((in_n % 4)) -ne 1 ]; then
-        continue
-    fi
-    src=${S3_SRC[$k]}
+if elf_produces; then
+    s3_driver
+    link_driver
+    elf_llvm_require
+    TARGETS=${ELF_TARGETS:-aarch64-linux x86_64-linux}
+    # shellcheck disable=SC2206
+    TG=($TARGETS)
+    CARGO_OUT=${CARGO_TARGET_DIR:-./target}
+    declare -a TRIPLE=() ROOT=() RUST_RT=() GRASM_RT=() START=()
     for i in "${!TG[@]}"; do
         t=${TG[$i]}
-        d="$WORK/p/$t/$k"
-        mkdir -p "$d"
-        CHOSEN[$i]=$((CHOSEN[$i] + 1))
-        if ! "$S3" "${S3_TIR[$k]}" -o "$d/s.o" --target "$t" >"$d/s3.log" 2>&1; then
-            FAILED+=("$t $src — the Grasm backend does not compile it: $(head -1 "$d/s3.log")")
+        case $t in
+        aarch64-linux) triple=aarch64-unknown-linux-gnu; var=ELF_RT_A64; arch=aarch64; ROOT[$i]=$A64_ROOT ;;
+        x86_64-linux) triple=x86_64-unknown-linux-gnu; var=ELF_RT_X64; arch=x86_64; ROOT[$i]=$X64_ROOT ;;
+        *) echo "error: ELF_TARGETS names $t"; exit 1 ;;
+        esac
+        TRIPLE[$i]=$triple
+        if [ -z "${!var:-}" ]; then
+            if [ "${GRASM_NO_BUILD:-}" != 1 ] && ! cargo build --release -q -p grasm_rt_abi --target "$triple"; then
+                echo "error: the runtime for $triple does not build (rustup target add $triple)"
+                exit 1
+            fi
+            RUST_RT[$i]="$(cd "$CARGO_OUT/$triple/release" && pwd -P)/libgrasm_rt_abi.a"
+        else
+            RUST_RT[$i]=${!var}
+        fi
+        [ -f "${RUST_RT[$i]}" ] || { echo "error: ${RUST_RT[$i]} is missing"; exit 1; }
+        GRASM_RT[$i]="$WORK/rt-$t.o"
+        if ! linux_rt_build "$t" "${GRASM_RT[$i]}"; then
+            echo "error: the Grasm runtime for $t does not build:"
+            sed 's/^/  /' "${GRASM_RT[$i]}.log" | head -20
+            exit 1
+        fi
+        if ! linux_defsyms "${GRASM_RT[$i]}" "$WORK/defsyms-$t.txt"; then
+            echo "error: the Grasm runtime for $t defines no runtime name"
+            exit 1
+        fi
+        START[$i]="$WORK/start-$t.o"
+        if ! "$LINK" -start-object "$arch" -o "${START[$i]}" >"$WORK/start.log" 2>&1; then
+            echo "error: compiler/link does not write _start for $arch: $(head -1 "$WORK/start.log")"
+            exit 1
+        fi
+    done
+
+    s3_collect
+    linux_filter_programs
+    STOP=${S3_STOP_AT_FIRST:-}
+    stopped=0
+    declare -a CHOSEN=() LINKED=() SAME=() DIFFER=() FLOOR_MAX=() REFUSED=() TWICE=()
+    declare -a FAILED=()
+    for i in "${!TG[@]}"; do
+        CHOSEN[$i]=0; LINKED[$i]=0; SAME[$i]=0; DIFFER[$i]=0; FLOOR_MAX[$i]=none; REFUSED[$i]=0; TWICE[$i]=0
+    done
+    : >"$WORK/batch.txt"
+
+    # The Mac's half: compile, and link with compiler/link.
+    in_n=0
+    for k in "${!S3_SRC[@]}"; do
+        [ "${S3_RULE[$k]}" = in ] || continue
+        in_n=$((in_n + 1))
+        if [ -z "${ELF_PROGRAMS:-}" ] && [ $((in_n % 4)) -ne 1 ]; then
             continue
         fi
-        if ! "$GRASM" build "$src" --native --target "${TRIPLE[$i]}" -o "$d/c.o" >"$d/c.log" 2>&1 || [ ! -f "$d/c.o" ]; then
-            FAILED+=("$t $src — the Cranelift build for ${TRIPLE[$i]} fails: $(head -1 "$d/c.log")")
-            continue
-        fi
-        for w in s c; do
-            if ! nice -n 10 "$LINK" -sysroot "${ROOT[$i]}" "$d/$w.o" -interpose "${GRASM_RT[$i]}" -dead_strip -strip \
-                -o "$d/$w.g" >"$d/$w.glog" 2>&1; then
-                FAILED+=("$t $src ($w) — compiler/link does not link it: $(head -2 "$d/$w.glog" | tr '\n' ' ')")
+        src=${S3_SRC[$k]}
+        for i in "${!TG[@]}"; do
+            t=${TG[$i]}
+            d="$WORK/p/$t/$k"
+            mkdir -p "$d"
+            CHOSEN[$i]=$((CHOSEN[$i] + 1))
+            if ! "$S3" "${S3_TIR[$k]}" -o "$d/s.o" --target "$t" >"$d/s3.log" 2>&1; then
+                FAILED+=("$t $src — the Grasm backend does not compile it: $(head -1 "$d/s3.log")")
                 continue
             fi
-            LINKED[$i]=$((LINKED[$i] + 1))
-            if nice -n 10 "$LINK" -sysroot "${ROOT[$i]}" "$d/$w.o" -interpose "${GRASM_RT[$i]}" -dead_strip -strip \
-                -o "$d/$w.g2" >/dev/null 2>&1 && cmp -s "$d/$w.g" "$d/$w.g2"; then
-                TWICE[$i]=$((TWICE[$i] + 1))
-            else
-                FAILED+=("$t $src ($w) — linked twice, two executables")
+            if ! "$GRASM" build "$src" --native --target "${TRIPLE[$i]}" -o "$d/c.o" >"$d/c.log" 2>&1 || [ ! -f "$d/c.o" ]; then
+                FAILED+=("$t $src — the Cranelift build for ${TRIPLE[$i]} fails: $(head -1 "$d/c.log")")
+                continue
             fi
-            rm -f "$d/$w.g2"
-            if ! linux_glibc_floor "$d/$w.g" "$WORK/listed-$t.txt" >"$d/$w.floor"; then
-                FAILED+=("$t $src ($w) — $(cat "$d/$w.floor")")
-            fi
-            v=$LINUX_GLIBC_NEWEST
-            if [ "$v" != none ] && { [ "${FLOOR_MAX[$i]}" = none ] || linux_version_newer "$v" "${FLOOR_MAX[$i]}"; }; then
-                FLOOR_MAX[$i]=$v
-            fi
-            printf '%s\t%s\t%s\t%s\n' "$i" "$k" "$d" "$w" >>"$WORK/batch.txt"
+            for w in s c; do
+                if ! nice -n 10 "$LINK" -sysroot "${ROOT[$i]}" "$d/$w.o" -interpose "${GRASM_RT[$i]}" -dead_strip -strip \
+                    -o "$d/$w.g" >"$d/$w.glog" 2>&1; then
+                    FAILED+=("$t $src ($w) — compiler/link does not link it: $(head -2 "$d/$w.glog" | tr '\n' ' ')")
+                    continue
+                fi
+                LINKED[$i]=$((LINKED[$i] + 1))
+                if nice -n 10 "$LINK" -sysroot "${ROOT[$i]}" "$d/$w.o" -interpose "${GRASM_RT[$i]}" -dead_strip -strip \
+                    -o "$d/$w.g2" >/dev/null 2>&1 && cmp -s "$d/$w.g" "$d/$w.g2"; then
+                    TWICE[$i]=$((TWICE[$i] + 1))
+                else
+                    FAILED+=("$t $src ($w) — linked twice, two executables")
+                fi
+                rm -f "$d/$w.g2"
+                if ! linux_glibc_floor "$d/$w.g" "$WORK/listed-$t.txt" >"$d/$w.floor"; then
+                    FAILED+=("$t $src ($w) — $(cat "$d/$w.floor")")
+                fi
+                v=$LINUX_GLIBC_NEWEST
+                if [ "$v" != none ] && { [ "${FLOOR_MAX[$i]}" = none ] || linux_version_newer "$v" "${FLOOR_MAX[$i]}"; }; then
+                    FLOOR_MAX[$i]=$v
+                fi
+                printf '%s\t%s\t%s\t%s\n' "$i" "$k" "$d" "$w" >>"$WORK/batch.txt"
+            done
         done
+        if [ -n "$STOP" ] && [ "${#FAILED[@]}" -gt 0 ]; then
+            stopped=1
+            break
+        fi
     done
-    if [ -n "$STOP" ] && [ "${#FAILED[@]}" -gt 0 ]; then
-        stopped=1
-        break
-    fi
-done
 
-# What is not linked yet is refused: the Rust runtime's archive, and a link
-# without -strip.
+    # What is not linked yet is refused: the Rust runtime's archive, and a link
+    # without -strip.
+    for i in "${!TG[@]}"; do
+        t=${TG[$i]}
+        obj=$(awk -F'\t' -v i="$i" '$1 == i && $4 == "c" { print $3 "/c.o"; exit }' "$WORK/batch.txt")
+        [ -n "$obj" ] || continue
+        "$LINK" -sysroot "${ROOT[$i]}" "$obj" "${RUST_RT[$i]}" -dead_strip -strip -o "$WORK/rust-$t.x" >"$WORK/rust-$t.log" 2>&1
+        code=$?
+        if [ "$code" = 1 ] && grep -q 'unwind tables (.eh_frame) are not linked yet' "$WORK/rust-$t.log" && [ ! -e "$WORK/rust-$t.x" ]; then
+            REFUSED[$i]=$((REFUSED[$i] + 1))
+        else
+            FAILED+=("$t — the Rust runtime's archive was not refused for its unwind tables (exit $code: $(head -1 "$WORK/rust-$t.log"))")
+        fi
+        "$LINK" -sysroot "${ROOT[$i]}" "$obj" -interpose "${GRASM_RT[$i]}" -dead_strip -o "$WORK/nostrip-$t.x" >"$WORK/nostrip-$t.log" 2>&1
+        code=$?
+        if [ "$code" = 1 ] && grep -q 'written stripped only' "$WORK/nostrip-$t.log" && [ ! -e "$WORK/nostrip-$t.x" ]; then
+            REFUSED[$i]=$((REFUSED[$i] + 1))
+        else
+            FAILED+=("$t — a link without -strip was not refused (exit $code: $(head -1 "$WORK/nostrip-$t.log"))")
+        fi
+    done
+
+    # The Mac's half ends here: its state into the bundle.
+    DIRS=${DIRS:-}
+    ELF_PROGRAMS=${ELF_PROGRAMS:-}
+    elf_bundle_seal linkdiff_elf llvm TG TRIPLE STOP stopped CHOSEN LINKED SAME DIFFER FLOOR_MAX REFUSED TWICE \
+        FAILED S3_SRC DIRS ELF_PROGRAMS
+fi
+elf_checks || exit 0
+
+. "$WORK/state.sh"
+[ "$ELF_PHASE" = check ] && linux_machine_tools
+elf_bundle_open linkdiff_elf llvm
 for i in "${!TG[@]}"; do
-    t=${TG[$i]}
-    obj=$(awk -F'\t' -v i="$i" '$1 == i && $4 == "c" { print $3 "/c.o"; exit }' "$WORK/batch.txt")
-    [ -n "$obj" ] || continue
-    "$LINK" -sysroot "${ROOT[$i]}" "$obj" "${RUST_RT[$i]}" -dead_strip -strip -o "$WORK/rust-$t.x" >"$WORK/rust-$t.log" 2>&1
-    code=$?
-    if [ "$code" = 1 ] && grep -q 'unwind tables (.eh_frame) are not linked yet' "$WORK/rust-$t.log" && [ ! -e "$WORK/rust-$t.x" ]; then
-        REFUSED[$i]=$((REFUSED[$i] + 1))
-    else
-        FAILED+=("$t — the Rust runtime's archive was not refused for its unwind tables (exit $code: $(head -1 "$WORK/rust-$t.log"))")
-    fi
-    "$LINK" -sysroot "${ROOT[$i]}" "$obj" -interpose "${GRASM_RT[$i]}" -dead_strip -o "$WORK/nostrip-$t.x" >"$WORK/nostrip-$t.log" 2>&1
-    code=$?
-    if [ "$code" = 1 ] && grep -q 'written stripped only' "$WORK/nostrip-$t.log" && [ ! -e "$WORK/nostrip-$t.x" ]; then
-        REFUSED[$i]=$((REFUSED[$i] + 1))
-    else
-        FAILED+=("$t — a link without -strip was not refused (exit $code: $(head -1 "$WORK/nostrip-$t.log"))")
-    fi
+    GRASM_RT[$i]="$WORK/rt-${TG[$i]}.o"
+    START[$i]="$WORK/start-${TG[$i]}.o"
 done
+elf_failed_select
+elf_batch_select
 
 # The machine's half, in one start of it: GNU ld's links.
 {
     echo '#!/bin/bash'
-    for i in "${!TG[@]}"; do
+    for i in $CHK; do
         echo "TG[$i]=${TG[$i]}; GRT[$i]='${GRASM_RT[$i]}'; ST[$i]='${START[$i]}'; DS[$i]='$WORK/defsyms-${TG[$i]}.txt'"
     done
     cat <<EOF
@@ -199,11 +229,11 @@ while IFS="\$(printf '\t')" read -r i k d w; do
     else
         nice -n 10 "\$X64_LD" \$FLAGS -dynamic-linker /lib64/ld-linux-x86-64.so.2 -rpath-link "\$XR\$XL" "\${ST[\$i]}" "\$d/\$w.o" "\${GRT[\$i]}" "\$XR\$XL/libm.so.6" "\$XR\$XL/libc.so.6" @"\${DS[\$i]}" -o "\$d/\$w.ld" >"\$d/\$w.ldlog" 2>&1 || echo "exit \$?" >>"\$d/\$w.ldlog"
     fi
-done <"$WORK/batch.txt"
+done <"$WORK/batch-check.txt"
 EOF
 } >"$WORK/machine.sh"
 chmod +x "$WORK/machine.sh"
-if [ "$stopped" = 0 ] && [ -s "$WORK/batch.txt" ]; then
+if [ "$stopped" = 0 ] && [ -s "$WORK/batch-check.txt" ]; then
     linux_run "$WORK/machine.sh"
 fi
 
@@ -227,13 +257,23 @@ while IFS=$'\t' read -r i k d w; do
             stopped=1
         fi
     fi
-done <"$WORK/batch.txt"
+done <"$WORK/batch-check.txt"
 
 echo
-for i in "${!TG[@]}"; do
+for i in $CHK; do
     echo "${TG[$i]}: programs: ${CHOSEN[$i]} ($([ -z "${ELF_PROGRAMS:-}" ] && echo "every fourth of the subset" || echo "those ELF_PROGRAMS names"))   linked by compiler/link: ${LINKED[$i]}   twice the same: ${TWICE[$i]}   GNU ld's bytes: ${SAME[$i]}   different: ${DIFFER[$i]}   newest glibc required: ${FLOOR_MAX[$i]} (floor $LINUX_GLIBC_FLOOR; above it, as listed: $(linux_glibc_listed "$WORK/listed-${TG[$i]}.txt"))   refused as not linked yet: ${REFUSED[$i]} of 2"
 done
-echo "against $(linux_run sh -c 'ld --version | head -1') (arm64) and $(linux_run sh -c "'$X64_LD' --version | head -1") (x86-64)"
+# Which ld each target was compared against; a check of one target names
+# its own alone.
+against=""
+for i in $CHK; do
+    if [ "${TG[$i]}" = aarch64-linux ]; then
+        against="$against${against:+ and }$(linux_run sh -c 'ld --version | head -1') (arm64)"
+    else
+        against="$against${against:+ and }$(linux_run sh -c "'$X64_LD' --version | head -1") (x86-64)"
+    fi
+done
+echo "against $against"
 if [ ${#FAILED[@]} -gt 0 ]; then
     echo
     echo "FAILED:"
@@ -245,7 +285,7 @@ if [ "$stopped" = 1 ]; then
     exit 1
 fi
 [ ${#FAILED[@]} -eq 0 ] || exit 1
-for i in "${!TG[@]}"; do
+for i in $CHK; do
     if [ "${LINKED[$i]}" -ne $((2 * CHOSEN[$i])) ] || [ "${SAME[$i]}" -ne "${LINKED[$i]}" ] || [ "${TWICE[$i]}" -ne "${LINKED[$i]}" ]; then
         echo "${TG[$i]}: ${SAME[$i]} of ${LINKED[$i]} links compared equal, of $((2 * CHOSEN[$i])) wanted"
         exit 1
