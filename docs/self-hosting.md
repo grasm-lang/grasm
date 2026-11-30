@@ -11873,6 +11873,458 @@ before-and-after run was not made. Without a machine each of the five gates
 still exits 77 with its "not run" line. Should a machine come back, the
 comparison of §6.30 above is the first thing to run on it.
 
+### 6.31 S9: the cutover, planned and measured
+
+Written 2026-11-30, as a design note and nothing else: **no Rust code, crate,
+gate or workflow is removed or disabled by it.** S9 is "a release built
+entirely by stage 2; the DDC check published; Rust removed from the main
+branch and kept on the tag `rust-final`; the bootstrap documented; the
+language freeze lifted" (§6). This section says what stage 2 can build today
+on each of the four release platforms, what the Rust tree does today that
+must not be lost, what stage 2's code costs against the Cranelift build, how
+the diverse double-compiling check is to be run, what the bootstrap after the
+cutover is, what blocks a stage-2 release, and a proposed order of parts.
+Every decision below is proposed, numbered (1) to (12), and is the owner's;
+the benchmark-ratio bar is offered as candidates, not chosen.
+
+**How it was measured.** On this branch (master `28ea7781`), in scratch,
+never in the checkout's `target/`: stage 0 is the Rust `grasm` built by
+rustc 1.99.1 (`cargo build --release -p grasm -p grasm_rt_abi`, 45 s), with
+`grasm-link` built by it as `scripts/package.sh` builds it; stage 1 and stage
+2 are `scripts/lib/stages.sh`'s; the `grasm` command's stage 1 and stage 2
+are its `driver_one` and `driver_next`, as `fixpoint` builds them. This Mac
+is an M1 Pro, eight cores, 16 GB, with 12.2 to 12.5 GB of 13 GB swap in use
+by other work all afternoon and a one-minute load average of 1.0 to 4.6;
+every timing below names its load, and none of them was taken on a quiet
+machine. The builds' costs, wall time and peak memory as `stage_cost` adds
+them: stage 1 20.6 s (124 MB), stage 2 74.8 s (220 MB); the command's stage
+1, built by the Rust `grasm`, 177.7 s (307 MB); its stage 2, built by that,
+211.5 s (601 MB) -- `rt.o` 10.1 s, the command 201.4 s.
+
+#### Step 1: what stage 2 can build, by platform
+
+What a release archive holds today (`scripts/package.sh`): the Rust `grasm`,
+`libgrasm_rt_abi.a`, on arm64 macOS `grasm-link`, the README, licence and
+notice, the language pack and `BUILD-INFO`; `scripts/verify_release.sh`
+unpacks it into an empty directory and requires `grasm run`, `grasm build
+--native` and the binary it built to work, an `LC_UUID` in the macOS
+binaries, and on arm64 macOS a binary linked by `grasm-link`. A stage-2
+archive holds the stage-2 `grasm` and the runtime object it links every
+program with, `rt.o`, which it looks for beside itself or in
+`../lib/grasm/` (`find_runtime`, `compiler/grasm/src/build.gr`); it links in
+its own process, so `grasm-link` is no longer needed to build, and is a
+tool of its own. Each platform was tried, not read:
+
+| platform | built by stage 2 here | what happened |
+|---|---|---|
+| arm64 macOS | `grasm` 4,848,152 bytes, `rt.o` 555,416, `grasm-link` (stage 2's `link`) 955,656; the archive 2,051,157 bytes under `tar -czf` (the same files from the Rust build: 5,690,336) | **works.** From an empty directory, `verify_release.sh`'s three checks as it makes them: `grasm run` prints `release ok 3`; `grasm build --native` writes a 67,560-byte binary ("Grasm") that prints it; the binary and `grasm` each carry an `LC_UUID`; the binary names no tool in `LC_BUILD_VERSION`. 22 command lines (below) exit as the Rust command's do, with the same first line but for the sizes `build` reports |
+| x86-64 macOS | cross-built on this Mac: `rt.o` for x86-64 by stage 2's `grasm build compiler/rt/src/main.gr --native --target x86_64-apple-darwin` (560,160 bytes, 20 s), the command's object the same way (7,578,904 bytes, 315 s at a load of about 4), linked by stage 2's `link -interpose rt.o` (1.2 s): a 5,537,392-byte x86-64 executable with an `LC_UUID` | **runs under Rosetta, cannot build natively.** `version` and `run` work. `build --native` with `rt.o` beside it says "error: cannot find the Grasm runtime (rt.o)". The likely cause, read from the binary and not yet confirmed by a fix: `file_kind` declares `extern fn stat` and reads `st_mode` at offset 4, arm64's `struct stat`; on x86-64 macOS the name `_stat` binds the old call whose `st_mode` is at offset 8 (the 64-bit-inode one is `_stat$INODE64`). Past that, from the source: a native build is arm64 Mach-O whatever the host (`compile(tir_of(f), path, false, false, false)`), so an x86-64 command would write arm64 programs. `--target x86_64-apple-darwin` writes an object only, and its message still says to link it with `libgrasm_rt_abi.a` |
+| x86-64 Linux | cross-built here: `rt.o` from a copy of `compiler/rt` with `os/linux.gr`, by stage 2's `front tir` and `s3 --runtime --target x86_64-linux` (1.2 s); the command's ELF object by stage 2's `grasm --target x86_64-unknown-linux-gnu` (316 s, same load) | **does not link.** `compiler/link -sysroot` (the x86-64 glibc 2.42 cross root of §6.18) refuses: "undefined reference to `_NSGetExecutablePath'" (`compiler/grasm/src/bundle.gr`'s `own_exe`). With that one name stubbed by a C object, for this experiment only, it links: a 5,437,456-byte PIE needing `libc.so.6` and `libm.so.6`, its 87 imported names all resolved in them. **Not run**: there is no Linux here (§6.30). From the source, what a Linux host would meet next: `file_kind`'s `stat` offset (16 on arm64 Linux, 24 on x86-64); `realpath` into a 1,024-byte buffer where Linux's `PATH_MAX` is 4,096; `strerror_r`, which glibc gives in its GNU form returning a pointer where the interpreter's `errno_text` reads the XSI form's status, so every `IoFailed` would lose its text; the native build's Mach-O default and the macOS SDK lookup in `link_executable`; and `-sysroot /` for linking on the host |
+| arm64 Linux | the command's ELF object (312 s) and `rt.o` compiled as for x86-64 | **not linked here**: no arm64 glibc is on this Mac (the root was read through the OrbStack machine, which is gone, §6.30). The same `_NSGetExecutablePath` stands in the way |
+
+Nothing delegates to Rust: each of these ran in the stage-2 command alone --
+`version`, `check`, `tir`, `tokens`, `ast`, `run`, `build`, `build
+--native`, `--target` for x86-64 macOS and for Linux, `--source`, `fmt
+--check`, `lint`, `test`, `bench`, `doc`, `api`, `deps`, `deps --locked`,
+`links`, `toml`, `journal`, and `lsp` under `scripts/lsp_latency.py`
+(Step 3); `dap`, `add` and `publish` were not tried here, and `clidiff`
+holds them. It imports `fork` and `execvp` -- the runtime's
+process builtins, which the link keeps -- and no `posix_spawn`, `system` or
+`popen`; `clidiff` holds that it starts no process. A program that
+links SDL is refused alike by both commands here ("library 'SDL2' not
+found"), so that is not a stage-2 difference.
+
+So **one platform of four is releasable by stage 2 today.** The other three
+need the command to run where it is hosted -- its few C calls given per
+platform, and a native build for the host rather than for arm64 macOS -- and,
+for Linux, a host to run it on: CI's Linux runners, as §6.30 already uses
+them for the check phase.
+
+#### Step 2: what the Rust tree does that must not be lost
+
+`scripts/allgates.sh` runs 257 gates (232 `run_gate` lines and the 25
+`fuzz_*.py`), then `sitefacts` and `site` when all pass. A text scan finds
+247 of the 257 scripts reading `GRASM=` (or the Python equivalent) for the
+command under test; `crosstest`, `fmttest` and `linttest` name
+`target/release/grasm` outright; `clippy` and `unittests` are cargo,
+`litter` a function of the runner; four (`tirccall`, `gatecheck`,
+`grammar`, `findings`) take no command. Each group,
+its oracle today, and what it becomes -- proposed, decision (1):
+
+| group | gates | oracle today | after the cutover |
+|---|---|---|---|
+| A1 the frontend against the Rust frontend (12) | `tokentest`, `asttest`, `parsediag`, `fuzz_front`, `loaddiff`, `tomldiff`, `tirdiff`, `tirrefuse`, `fuzz_tir`, `diagdiff`, `fuzz_diag`, `frontsmoke` | `grasm tokens`/`ast`/`tir`/`check`, the Rust loader and TOML reader (`tomldiff` also `tomllib`) | **kept against `rust-final`**, on the frozen language: they already run with `GRASM=` naming the reference and `FRONT=` the subject, so `GRASM=$RUST_FINAL`. When the freeze lifts, a program `rust-final` refuses for a new feature leaves the comparison counted, never silently (each gate's floor asserted); new syntax is held by the conformance suite and the engines' agreement (B) instead |
+| A2 the interpreter (1) | `tirinterp` | the Rust `grasm run` | kept against `rust-final` on the frozen corpus; the definitional engine becomes `tools/tirinterp` |
+| A3 the backend (5) | `s3subset`, `xs3subset`, `elfsubset`, `fuzz_s3`, `fuzz_x64` | the Cranelift build (and the interpreter) | kept against `rust-final`'s Cranelift build while the language is frozen; the interpreter half stays and is the lasting oracle. `xs3subset` is already crosstest self-hosted |
+| A4 the runtime (21) | `rtswap`, `xrtswap`, `elfrtswap`, `rtlayout`, the 17 `fuzz_rt*` | the Rust runtime, `libgrasm_rt_abi.a` | kept against `rust-final`'s archive for as long as the ABI is today's; §4 redesigns the runtime "only after", and the first change to the ABI retires them, each replaced by the same generator comparing the runtime's answers with the interpreter's. `rtlayout` probes the Rust runtime and retires with the first layout change, its constants moved into the ABI's document |
+| A5 the command (1) | `clidiff` | the Rust command | kept against `rust-final` on the frozen language; it is the only gate that holds every subcommand's output, so it outlives the freeze on the programs `rust-final` accepts |
+| A6 wasm (3) | `wasmsubset`, `playtest`, `fuzz_wasmmath` | the Rust playground module (`crates/grasm_wasm`) and `grasm run` | the Rust module is kept as a file at `rust-final`'s bytes, its SHA-256 in the repository, for as long as the site serves it; `grasm run` stays the lasting oracle |
+| A7 the stages (3) | `fixpoint`, `stagediff`, `fixpointcontrols` | stage 1 built by the Rust `grasm` | **moved**: stage 0 becomes the pinned previous release (Step 5); `ddc` is the gate that keeps `rust-final` as a builder |
+| A8 the mutation controls (11) | `frontcontrols`, `tircontrols`, `diagcontrols`, `s3controls`, `x64controls`, `elfcontrols`, `linkcontrols`, `rtcontrols`, `rtdialectcontrols`, `clicontrols`, `wasmcontrols` | broken copies built by the Rust `grasm build --native` | **moved**: built by stage 0 (or the stage-2 command, which builds natively); the planted faults are unchanged |
+| B1 the toolchain as the subject, its own engines (13) | `difftest`, `agreetest`, `leakcheck`, `usecheck`, `nativegaps`, `tirtest`, `tirccall`, `reprotest`, `replaytest`, `depth`, `panics`, `gold`, `northstar` | the Rust command's interpreter against its own native build and bundle | **moved** to `GRASM=` the stage-2 command: the interpreter is `tools/tirinterp`, the native build the Grasm backend, the bundle the command's own. They stop comparing a Rust engine with a Rust engine and start comparing the shipping engines -- what they are for. `difftest` and `agreetest` share one frontend then (`compiler/front`), which A1 keeps honest on the frozen corpus |
+| B2 the generators (21) | `fuzz_builder` to `fuzz_tls`, and `fuzz_rows` | three engines: the interpreter, the Cranelift build, the Grasm backend (`s3engine.py`); `fuzz_rows` checks only | **moved**: two Grasm engines, and `rust-final`'s two as the third and fourth while the language is frozen; a generated program that uses a new feature runs on the Grasm two alone |
+| B3 Rust-only (6) | `inctest`, `crosstest`, `wasmtest`, `gfmttest`, `clippy`, `unittests` | the Rust incremental cache, Cranelift's x86-64 cross build, the Rust playground module, the Rust formatter, cargo | **retired**, each with its successor named: `crosstest` by `xs3subset`; `wasmtest` by `wasmsubset` and `playtest`; `gfmttest` by `fmttest` once `tools/gfmt` is `fmt`; `clippy` and `unittests` with the crates. `inctest` holds a cache the Grasm command does not have -- it builds the whole program every time -- so its retirement is decision (2) |
+| C the Grasm components against outside tools (16) | `encodetest`, `encodetest_x64`, `encodetest_wasm`, `objtest`, `objtest_x64`, `objtest_elf`, `ra_check`, `ra_check_x64`, `s3rc`, `linktest`, `linkdiff`, `linkdiff_x64`, `linkdiff_elf`, `rtdialect`, `rtlint`, `querytest` | `clang`, `as`, `llvm-mc`, LLVM's and the system's readers, `cc`, ld-prime, GNU ld | **unchanged**, but for the half of each that builds its reference with the Rust command (`objtest_elf`'s and `linkdiff_elf`'s Cranelift objects, `linktest`'s): `rust-final`'s |
+| D packages and programs against outside oracles (138) | the `*diff` and `*test` package gates, `grasmwire`, `kvcrash`, `asminterop`, `gitinterop` | Python, Go, Node, Ruby, Perl, OpenSSL, Git, ffmpeg, ... | **unchanged**: `GRASM=` the stage-2 command. Their oracles are not Rust |
+| E the tree and the gates (8) | `gatecheck`, `findings`, `litter`, `sitefacts`, `site`, `fmttest`, `linttest`, `grammar` | the tree; `grasm fmt`/`lint` | `fmttest` and `linttest` take `GRASM=` (they name `target/release/grasm` today) |
+
+Three things live in the Rust tree that are not gates and must be carried out
+of it before it goes:
+
+- **The conformance runner.** CI's "Specification conformance" and "The
+  kernel split holds" are `cargo test -p grasm_spec`
+  (`crates/grasm_spec/tests/conformance.rs`, 771 lines: every program in
+  `spec/conformance/` against its `//! expect:` header, and every tag in
+  `spec/*.md` with a program; and `core.rs`, 399 lines, the Core rewrite and
+  the interpreter's 5,000-line budget). Ported to a script over the command,
+  decision (3); the budget has to be restated for `tools/tirinterp`, whose
+  size is not the Rust interpreter's.
+- **Programs held as Rust string literals.** `parsediag`, `diagdiff`,
+  `tirrefuse` and `querytest` read their programs out of the Rust test suites
+  (`scripts/lib/rust_sources.py` over `check_tests.rs`, `parser_tests.rs` and
+  the rest). They are written out to a committed corpus before the crates go,
+  and the gates' floors kept.
+- **The Rust tests themselves** (`cargo test --workspace`): what each suite
+  asserts that no gate does is to be listed before deletion -- not done in
+  this note.
+
+#### Step 3: the bar
+
+Measured with `scripts/bench.sh`'s eight programs, each built five ways from
+the same source: **cl**, the Rust `grasm build --native` (Cranelift, the Rust
+runtime, `grasm-link`); **s2**, the stage-2 command's `grasm build --native`
+(the Grasm backend, the Grasm runtime, its own link) -- what a stage-2 release
+gives a user; **s2rr**, stage 2's `s3` object linked with the Rust runtime
+archive; **clgr**, the Cranelift object linked `-interpose` with the Grasm
+runtime; **rs**, `benchmarks/rust` by `rustc -O`. Every binary printed what
+`grasm run` prints before any was timed; each ran once untimed (the first-run
+charge); then 31 rounds, one run of each binary a round, the order rotated
+every round, wall time of one spawn; the figure is the median and, beside it,
+the minimum. The parallel rows have serial proxies, `par_map` replaced by
+`map`. `nop` is `fn main() {}`, the process floor. 2026-11-30 14:28-14:30, at
+a one-minute load of 2.7 to 4.6 (over `bench.sh`'s 2.8 on the parallel rows):
+not publishable, and labelled so. A first session two minutes earlier
+(21 rounds, cl/s2/rs only, load 2.2 to 4.1) gave the same ratios to within 1%
+on every serial row (geomean s2/cl 2.650 against 2.646).
+
+| program | cl ms | s2 ms | rs ms | s2rr ms | clgr ms | s2/cl | (min) | s2rr/cl, the backend | s2/s2rr, the runtime |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `nop` | 2.15 | 2.12 | 2.30 | 2.13 | 2.15 | 0.99 | 0.99 | 0.99 | 1.00 |
+| `fib` | 5.18 | 7.63 | 5.09 | 7.72 | 5.25 | 1.47 | 1.53 | 1.49 | 0.99 |
+| `sieve` | 6.56 | 13.41 | 7.17 | 13.59 | 7.21 | 2.04 | 2.06 | 2.07 | 0.99 |
+| `matmul` | 5.26 | 14.02 | 5.11 | 14.04 | 5.36 | 2.67 | 2.75 | 2.67 | 1.00 |
+| `wordfreq` | 16.47 | 92.64 | 26.90 | 50.15 | 26.09 | 5.63 | 5.86 | 3.05 | 1.85 |
+| `tree` | 19.36 | 53.74 | 9.92 | 26.83 | 30.24 | 2.78 | 2.81 | 1.39 | 2.00 |
+| `sort` | 10.43 | 10.45 | 11.53 | 11.00 | 9.57 | 1.00 | 0.98 | 1.06 | 0.95 |
+| `parmap` | 56.81 | 116.30 | 54.62 | 116.14 | 57.60 | 2.05 | 2.05 | 2.04 | 1.00 |
+| `parwords` | 11.78 | 110.16 | 11.48 | 50.42 | 11.65 | 9.35 | 8.38 | 4.28 | 2.19 |
+| `parmap`, serial | 401.85 | 694.87 | -- | 694.90 | 401.58 | 1.73 | 1.73 | 1.73 | 1.00 |
+| `parwords`, serial | 17.60 | 246.13 | -- | 110.29 | 18.93 | 13.98 | 14.62 | 6.27 | 2.23 |
+
+Geometric means of the ratios (median; minimum; with the 2.15 ms floor
+subtracted from both sides):
+
+| set | s2/cl | s2rr/cl | s2/s2rr | clgr/cl |
+|---|---|---|---|---|
+| the eight | **2.65**; 2.65; 3.07 | 2.06; 2.04; 2.37 | 1.29 | 1.13 |
+| the eight, serial proxies for the two parallel rows | **2.72**; 2.78; 3.13 | 2.11 | 1.29 | 1.14 |
+| the six serial programs | 2.24; 2.28; 2.63 | 1.82 | 1.23 | 1.17 |
+
+And the north star's G2 (Rust's time over Grasm's, at least 0.95x), the same
+runs: the Cranelift build 0.987 (0.982 floor-subtracted), **the stage-2 build
+0.373 (0.320)**. So a release built by stage 2 today would carry code 2.65
+times as slow as the Rust-built release's on these programs, and G2 would go
+from met to missed. Of the 2.65, the backend is about 2.06 and the runtime
+about 1.29 on top of it; `wordfreq`, `tree` and `parwords` -- strings, maps
+and a tree walk -- carry most of both. §6.15's "3.17 to 2.05" was the
+backend on the Rust runtime (s2rr here, 2.06 today); the Grasm runtime was
+not in it. Why each program costs what it does was not measured here.
+
+The compiler's own speed belongs in the bar too, because the cutover changes
+it for every user. `scripts/northstar.sh` with `GRASM=` each command, run
+twice alternating (load 1.5 to 1.7):
+
+| row | the Rust command | the stage-2 command |
+|---|---|---|
+| G3 frontend throughput, ≥ 500k lines/s | 466,294 and 441,895 lines/s (76,006 lines in 163 and 172 ms) | **33,645 and 33,946** (2,259 and 2,239 ms): 13.4 times the time |
+| G3 edit to diagnostic (`lsp`), ≤ 50 ms | p50 16.3 ms, p95 18.9 and 17.8 | **p50 270.3 and 267.6 ms**, p95 279.2 and 278.2 |
+| G5 hello world, ≤ 300 KB | 85 KB | 49 KB |
+| G11 tokens against Python | 1.04x | 1.04x |
+
+And five builds of each, alternating (load 2.1 to 2.7): `hello` `build
+--native` 0.109 s against 0.087 s (0.81x); `compiler/link`'s `build --native
+--no-incremental` 1.747 s against 7.539 s (4.32x); `check` of
+`compiler/link` 0.865 s against 3.291 s (3.80x), of `compiler/front` 4.041 s
+against 26.562 s (6.57x). The Rust command also keeps an incremental cache
+the Grasm one does not have (decision (2)), which these cold builds do not
+show. The owner moved the command's check cost past S9 on 2026-11-29
+(§11); these rows are here because at the cutover they become the figures
+of the command that ships.
+
+**Candidate bars**, for the owner to choose among or replace -- decision (4);
+none is chosen here:
+
+- **(4a) No regression, as the risk table words it.** Every program of
+  `bench.sh` at most 1.05 times the Cranelift build's median (a margin over
+  the 1-2% by which interleaved runs differ here), and G2 still met; check speed and the
+  language server at their G3 targets. Today: 2.65x, G2 0.373, G3 34k
+  lines/s and 270 ms. It holds the cutover until the backend and the runtime
+  match Cranelift's code -- the plan's "Cranelift-class" (§9) read strictly.
+- **(4b) Cranelift-class, bounded.** The geometric mean of the eight, serial
+  proxies for the two parallel rows, at most 1.25x the Cranelift build's, no
+  program over 2x; the frontend at least 250k lines/s (half of G3) and the
+  language server's p50 under 50 ms. G2 would read about 0.79 at the bar's
+  edge: missed, and published as missed.
+- **(4c) Ship at a stated cost.** Cut over when the gates and the platforms
+  are done, whatever the ratio, with the measured ratios published in the
+  release notes and in `docs/northstar.md`, and each performance gap a
+  tracked item -- on the reading that the plan's goal is the toolchain in
+  Grasm and that speed is recovered after it. It is the bar the risk table
+  rules out as written ("S9 does not ship a regression"), so choosing it
+  changes that line.
+
+Whichever is chosen becomes `selfperf` (§8 names it; it does not exist yet):
+the bar asserted on two sessions taken apart, interleaved, on a machine
+below `bench.sh`'s load limit.
+
+#### Step 4: diverse double-compiling
+
+Wheeler's check, for this compiler: a compiler source **S** (`compiler/grasm`
+and everything it imports, with `compiler/rt`), a binary **c** that claims to
+be S compiled by itself (the release's `grasm` and its `rt.o`), and a
+trusted compiler **T** of different descent. T compiles S into X; X
+compiles S into Y. If Y is c, byte for byte, then c is S's compilation and
+nothing in c's own ancestry put anything into it that S does not say -- as
+long as T and c's ancestors do not share the same trick. It needs what
+`fixpoint` already proves: a compiler that answers one input one way.
+
+The procedure, proposed (decision (5)):
+
+1. **c**: the release archive's `grasm` and `rt.o`, as downloaded, checked
+   against `SHA256SUMS`.
+2. **T1**: `rust-final`'s `grasm`, built from the tag by the pinned rustc
+   (1.99.1) -- Cranelift, the Rust runtime, and `grasm-link` built as
+   `package.sh` builds it. **T2**: the same source by another rustc (here
+   1.98.0), so that the trusted half does not rest on one compiler binary.
+   **T3**: `rust-final` building the compiler for the other architecture
+   (Cranelift's x86-64 backend and the Rust runtime for x86-64), run under
+   Rosetta -- a different backend and a different processor (translated)
+   taking the same source to the same arm64 bytes.
+3. For each T: X = T's `grasm build compiler/grasm/src/main.gr --native
+   --no-incremental` (stage 1, as `driver_one` builds it), then Y = X's
+   `grasm build compiler/rt/src/main.gr --native -o rt.o` and X's build of
+   the command (stage 2, `driver_next`), **in the directory the release was
+   built in** (an object names it; Step 6).
+4. Compare Y with c: `grasm` and `rt.o`, byte for byte, and their SHA-256s
+   published with the release. A difference is DDC FAILED, with the first
+   differing offset and section.
+5. Where: on arm64 macOS for that archive. The x86-64 macOS and Linux
+   archives are cross-built on the Mac (Step 1), so the same three paths,
+   ending in the cross build, compare them there; once a Linux-hosted
+   command exists, the Linux archives are checked again on Linux.
+6. When: at the cutover, and at every release that `rust-final` can still
+   build (§7). Once the compiler's source uses a feature `rust-final` does
+   not know, the chain is: `rust-final` builds the cutover release's source,
+   that builds the next release's source, and so on to the release under
+   test -- every link a source and a build anyone can repeat. `ddc` is the
+   gate, and its controls plant a fault in c's bytes and in X's.
+
+**The dry run**, in scratch, 2026-11-30 14:38-14:56, at loads of 1.8 to
+5.3, every build from this worktree's directory. **c** is the command's stage
+3: `grasm` and `rt.o` built by the command built by itself (`driver_next` of
+the command's stage 2; 333.8 s, 650 MB), SHA-256 `8010b4894bfca687...d15004`
+and `41d4e140f2a72b68...1ca210`.
+
+- **T1** (rustc 1.99.1): X is the command's stage 1 (5,328,216 bytes), Y its
+  stage 2: `grasm` and `rt.o` **the same bytes as c**.
+- **T2** (rustc 1.98.0; its cargo build 52 s): its Rust `grasm` is not T1's
+  bytes (11,653,992 against 11,478,864), and its X is not T1's X (5,328,200
+  bytes: the Rust runtime that X links was compiled by the other rustc). Its
+  Y, built by that X in 178.6 and 211.0 s: `grasm` and `rt.o` **the same
+  bytes as c**.
+- **T3** (Cranelift's x86-64 backend, the Rust runtime for
+  `x86_64-apple-darwin`, `cc -arch x86_64`, run under Rosetta): X is the
+  stage pipeline's four programs, not the command -- the x86-64 command
+  cannot find its runtime (Step 1) -- and Y their stage 2 (132 s under
+  Rosetta): **all 16 artifacts the same bytes as the arm64 path's** stage 2,
+  each runtime's TIR and object and each program's TIR, object and
+  executable; its `rt.o` is c's. That the command built by the pipeline is
+  the command built by itself is `fixpoint`'s check, not this one's.
+
+So two rustc binaries, and Cranelift's two backends on two processors, one
+translated, each reach c's bytes. What the dry run is not: its c was built
+here, from the same sources, minutes before, and its own ancestry passes
+through T1, so it proves the procedure and the determinism it rests on, not
+the independence a real run has -- there, c is the published archive's,
+built by a chain of releases, and T is `rust-final` rebuilt from source. All
+three T share `rust-final`'s source (Cranelift and the Rust runtime as
+written); what differs is the compilers of that source and the machine, as
+in Wheeler's account. Not done here: the fault-planting controls for `ddc`.
+
+#### Step 5: the bootstrap after the cutover
+
+**Stage 0 is a pinned previous release** (§7): its archive's URL and
+SHA-256 in the repository (a `bootstrap.toml`, or a line in
+`scripts/package.sh`), downloaded and checked before anything is built, and
+named with its SHA-256 in every archive's `BUILD-INFO` in place of today's
+`rustc:` line.
+
+**The first stage-2 release has no Grasm-built predecessor.** Every release
+so far is Rust-built; v1.1.1 is Linux-only, and v1.1.0's macOS binaries
+carry no `LC_UUID`, which macOS 26.7 refuses to start (§6.28). So its stage 0
+is `rust-final` built from source by the pinned rustc -- the DDC path T1 --
+and the releases after it build from it.
+
+**The policy: release N builds with release N-1 or later** (§7, and
+decision (6)). One correction: §7 calls this Go's policy, and Go's is looser
+-- Go 1.N bootstraps from 1.(N-2) rounded down to even (References). The
+stricter N-1 is proposed as written; what it means for the language is that
+the compiler's own source can use a new feature only in the release after
+the one that ships it. A gate holds it: the release's stage 0 is the
+previous release's archive, not a newer build, and `fixpoint` runs from it.
+
+**The wasm seed** (§6.24): what exists, what is missing, its size.
+
+- *Exists:* the wasm32 backend from MIR (`compiler/wasm32`), the wasm C
+  library and runtime host (`compiler/rtwasm`), and the playground module
+  built by them (`front` and `tirinterp`, 3,496,479 bytes, 821,266 under
+  `gzip -9`, §6.25). §6.24 compiled the whole command to wasm with five C
+  names stubbed: 7,880,225 bytes, 1,761,775 under `gzip -9`, 3,066
+  functions, valid to V8 and `wasm_validate.py`, a 65 s link at a peak of
+  672 MB. Again today, by stage 2's `s3 --target wasm32` with the runtime
+  and `compiler/rtwasm`, in scratch, with three C names stubbed in a copy of
+  `compiler/rtwasm` (`_NSGetExecutablePath`, `stat`, `chmod`; `realpath`
+  and `strerror_r` are in it now): **8,168,113 bytes, 1,821,984 under `gzip
+  -9`**, valid to V8 (node 25.2.1), from a TIR of 16,162,010 bytes, in 49 s
+  at a peak of 560 MB, under load. Its imports are the playground's host
+  (`env.grasm_write`, `grasm_now_millis`, `grasm_monotonic_millis`,
+  `grasm_sleep_millis`, `grasm_entropy`, `grasm_deeper`), not WASI's; its
+  exports `memory`, `_start`, `_args`, `_deep`. Not run.
+- *Missing:* a host over WASI preview 1 (files, arguments, the clock, exit)
+  in place of the playground's imports; the command's few C calls given by
+  that host (`stat`, `realpath`, `chmod`, the executable's path); a native
+  build for the host *outside* the module -- the seed writes a stage 1 for
+  the machine it runs on, so it needs `--target` for every host and the
+  macOS SDK's or glibc's files read through WASI; and the gate that is
+  itself the bootstrap: the seed, run by `node:wasi`, builds stage 1 from
+  the sources, which builds a stage 2 that must be the release's to the
+  byte.
+- *Size*: the module above, 8.2 MB and 1.8 MB under `gzip -9`, is the
+  estimate; the WASI host and the per-host targets are not in it, and are
+  estimated at a few percent more. Committed compressed, it is a binary of
+  about 1.8 MB in the repository, replaced at each release.
+
+#### Step 6: what blocks a stage-2 release
+
+`docs/release-scope.md`: a release ships with S1 and S2 at zero and every gate
+green. Against a stage-2 release, each open item tried or read again:
+
+| item | severity | stage 2 | estimate (labelled) |
+|---|---|---|---|
+| An `IoFailed` worded otherwise by `grasm run` and a native binary | S1, open | **still there**: the stage-2 `grasm run` prints `IoFailed(Is a directory (os error 21))`, its native build `IoFailed(Is a directory)` -- as the Rust command's two do | the wording is [L-LIB-IO]'s to decide first; then one engine changed and `difftest` given a case: a day after the decision |
+| `front tir` printing nothing for a TIR of 4 GB | S1, open, in `compiler/front` | shipped by a stage-2 release as `grasm tir`; not tried here (4 GB) | not investigated; a string past 2^31 bytes is the guess: two to four days |
+| fresh binaries refused at launch under heavy load (ASP) | under investigation | the Grasm command has no `GRASM_LINKER=cc` to fall back to: it links in its own process | the investigation's alternating run: one to two days; a fix unknown |
+| a `^` chain of 100,000 terms aborting `grasm check` | S1, open, in the Rust frontend | **gone**: the stage-2 `grasm check` answers `ok`; the Rust one still dies with "fatal runtime error: stack overflow, aborting" (134) | none; it leaves with the Rust command |
+| `grasm dap` running a program without the checker's facts | S2, open, in the Rust adapter | the Grasm adapter runs the program as `grasm run` does (§6.22, held by `clidiff`) | none; it leaves with the Rust adapter |
+| the closure bound by `let` taken for another function's parameter | S3, both checkers | the same in `compiler/front`, as recorded (not tried here) | does not block; "at or after S9" |
+| x86-64 macOS: the runtime not found, the native build arm64 | platform | measured above | the C calls per platform and the host target: two to four days |
+| Linux, both: not linked (`_NSGetExecutablePath`), not run | platform | measured above | the C calls, the host target and `-sysroot /`, a Linux CI job that runs the cross-built command through `verify_release.sh` and a corpus subset: one to two weeks |
+| `rt.o` names the directory it was built in | S4, open (§6.14) | **shipped in the archive**: the stage-2 `rt.o` holds this worktree's path, so the archive's bytes depend on where it was built and it publishes a path of the builder's | DWARF's compile directory written relative, or the archive built in one fixed directory: a day |
+| the release machinery is cargo's | -- | `package.sh`, `verify_release.sh` (which requires `libgrasm_rt_abi.a`), `release.yml`, `ci.yml` | two to three days |
+| the bar (Step 3) | the owner's | 2.65x, G2 0.373, G3 34k lines/s, 270 ms | depends on the bar: (4c) none; (4b) and (4a) weeks to months, not estimable before the gap is measured per program |
+| the gates moved (Step 2) | -- | 247 of 257 already take `GRASM=` | `RUST_FINAL=` and the B groups switched, the conformance runner ported, the Rust literals written out, the controls rebuilt: one to two weeks, most of it gate run time |
+
+#### Step 7: the parts, proposed
+
+Each part ends with every gate green and nothing of the Rust tree removed
+until the last; decision (7) is the order.
+
+1. **Part one: the command on every host.** The C calls per platform
+   (`stat`, `realpath`, `strerror_r`, the executable's path) behind
+   `compiler/rt`'s OS layer or a per-target module, as the runtime's Linux
+   one is built; a native build for the host by default; `-sysroot /` on
+   Linux; `rt.o` per triple. Gates: `verify_release.sh` taught `rt.o`, run on
+   all four archives on their runners (the Linux ones on CI, as §6.30 runs
+   its check phase); `clidiff`'s command lines run by the x86-64 command
+   under Rosetta. *Exit:* four stage-2 archives each pass
+   `verify_release.sh` on its platform.
+2. **Part two: the release machinery.** `package.sh` building with a stage
+   0 (`rust-final` for the first release), `BUILD-INFO` naming stage 0's
+   SHA-256, `rt.o`'s directory out of its bytes, `release.yml` and `ci.yml`
+   without the Rust build. Gates: `reprotest` of the archive -- built twice,
+   in two directories, the same bytes; `ddc` with its controls. *Exit:* a
+   trial release of the four archives, not published, reproducible and
+   passing `ddc` on T1, T2 and T3.
+3. **Part three: the open S1s.** `IoFailed`'s wording (after the
+   specification says which), the 4 GB TIR, the ASP investigation
+   concluded. *Exit:* `docs/known-issues.md` with S1 and S2 at zero for the
+   Grasm toolchain.
+4. **Part four: the gates off the Rust tree.** `RUST_FINAL=` for groups A1
+   to A6 and C's references, with floors; B1 and B2 on the stage-2 command;
+   A7 and A8 from stage 0; the conformance runner and the kernel check
+   ported; the Rust literals written out; B3 retired; `selfperf` with the
+   chosen bar. *Exit:* `allgates.sh` green with `GRASM=` the stage-2
+   command, run with no `cargo` and no `rustc` on the `PATH`, every gate
+   that keeps `rust-final` naming its binary's SHA-256.
+5. **Part five: the bar.** Whatever (4) asks of the backend, the runtime,
+   the frontend and the language server, measured per program before it is
+   built (the repository's rule: measure the ceiling first). *Exit:*
+   `selfperf` passing on two sessions.
+6. **Part six: the cutover.** Tag `rust-final` at the last commit with the
+   crates; remove `crates/`, `Cargo.toml`, `Cargo.lock` and the Rust jobs;
+   publish the release built by stage 2 with its DDC result; lift the
+   language freeze; §7 rewritten as what is, not what will be. *Exit:* the
+   release on all four platforms, `verify_release.sh --tag` green on each
+   runner, the DDC result in its notes.
+7. **After S9, not blocking it: the wasm seed** with its WASI host and its
+   bootstrap gate (Step 5) -- decision (8).
+
+#### The decisions
+
+(1) The oracle map above: groups A1 to A6 kept against `rust-final` while
+the language is frozen and counted when it is not; A7, A8, B1 and B2 moved
+to Grasm; B3 retired; C, D and E unchanged. The alternative is to retire
+the A groups at the cutover, on the reading that they proved the
+replacement and are done; refused here, because they are the only oracle
+the frontend and the backend have that is not themselves.
+
+(2) `inctest`: retire it, and the incremental cache with the Rust command,
+until the query engine (§6.27) gives native builds one; or port the cache
+first. A cold build of `compiler/link` takes 4.3 times the Rust command's
+today, so a user feels this either way.
+
+(3) The conformance runner as a Python script over `grasm run`, `grasm
+check` and `grasm test`, like the other gates; the kernel budget restated
+for `tools/tirinterp`.
+
+(4) The bar: (4a), (4b) or (4c), or another. Not chosen.
+
+(5) DDC: T1, T2 and T3 as above, at the cutover and every release after
+that `rust-final` can build, then through the chain of release sources.
+
+(6) N-1, not Go's N-2-rounded-to-even, with §7's wording corrected.
+
+(7) The order of the parts: one and two before three; four before six;
+five whenever the bar asks.
+
+(8) The wasm seed after the cutover, not in it: S9 says "the bootstrap
+documented", and the pinned release and DDC document it; the seed adds a
+third path, for platforms with no release.
+
+(9) `grasm-link` stays in the arm64 macOS archive, built by stage 2, for
+users who link objects by hand; the command neither needs it nor reads
+`GRASM_LINKER` (the Rust command's way back to `cc`, which goes with it).
+
+(10) The `rust-final` binary is built from the tag in CI, not kept as a
+binary in the repository; its SHA-256 for each rustc is recorded, so a
+rebuild that differs is seen.
+
+(11) Until part six, every gate keeps running on the Rust toolchain as it
+does today; nothing is switched in the main checkout before its part.
+
+(12) The language freeze is lifted in part six, not before: until the
+crates go, a new feature would be built twice.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
@@ -11977,7 +12429,7 @@ Decided 2026-10-20:
    systems subset (§5).
 5. **Linux** in S7.
 
-## 11. Where it stands (2026-11-29)
+## 11. Where it stands (2026-11-30)
 
 Measured, not estimated; each line is a gate's result on master.
 
@@ -12297,9 +12749,17 @@ Measured, not estimated; each line is a gate's result on master.
   `docs/known-issues.md`); the margin of the tiers measured on V8 alone; and
   the site's switch to the Grasm playground, the owner's. Each stays where
   its section records it and is S9-or-later work; none is claimed done.
-- **Next:** the five Linux gates on CI (§6.30, the owner's decision of
-  2026-11-29), then S9's design note. S9 has not started: no Rust has been
-  removed, and the cutover waits on the owner's benchmark-ratio bar.
+- **The five Linux gates on CI** (§6.30): passing on CI since 2026-11-30.
+- **S9's design note** (§6.31, 2026-11-30), measured in scratch, nothing
+  removed: stage 2 builds an arm64 macOS archive that passes
+  `verify_release.sh`'s checks; the x86-64 macOS command runs under Rosetta
+  but cannot find its runtime, and the Linux one does not link
+  (`_NSGetExecutablePath`). Stage 2's code took 2.65 times the Cranelift
+  build's time on `bench.sh`'s eight programs, and its frontend 13 times the
+  Rust one's on G3's program, both under load and not to be quoted. Each of
+  the 257 gates has its oracle after the cutover proposed there.
+- **Next:** the owner's decisions of §6.31, the bar among them. S9's parts
+  have not started: no Rust has been removed.
 
 ## References
 
