@@ -12325,6 +12325,15 @@ does today; nothing is switched in the main checkout before its part.
 (12) The language freeze is lifted in part six, not before: until the
 crates go, a new feature would be built twice.
 
+**The owner's decisions, 2026-11-30.** The bar is **(4b), Cranelift-class,
+bounded**: the geometric mean of `bench.sh`'s eight programs (serial proxies
+for the two parallel rows) at most 1.25 times the Cranelift build's, no
+program over 2 times, the frontend at least 250k lines/s, and the language
+server's p50 under 50 ms, asserted by `selfperf` on two sessions taken apart;
+G2 is published as missed if it is. Decisions (1) to (3) and (5) to (12) are
+accepted as proposed above. Part one, the command on every host, starts
+next; part five is the bar's.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
@@ -12408,7 +12417,7 @@ the plan depends on.
 | The compiler in Grasm is slow (refcounted trees are Grasm's slowest path) | data-oriented design (§3.5); Perceus RC (§4); `selfperf` budgets from S2 on |
 | A ten-times-larger program exposes Rust-compiler bugs | expected and wanted: each one is fixed in the Rust compiler with a test while it is still the reference |
 | Deep recursion in parser and checker | iterative algorithms where depth is input-controlled; the `depth` gate |
-| Our backend's code is slower than Cranelift's | measured from S3; the release allocator and mid-end close the gap before S9 (§6.15's first steps: 3.17 to 2.05 times Cranelift's time on `bench.sh`'s programs, under load), and S9 does not ship a regression |
+| Our backend's code is slower than Cranelift's | measured from S3; the release allocator and mid-end close the gap before S9 (§6.15's first steps: 3.17 to 2.05 times Cranelift's time on `bench.sh`'s programs, under load), and S9 ships only at the owner's bar of 2026-11-30, (4b) in §6.31: at most 1.25 times Cranelift's time as a geometric mean, no program over 2 times |
 | Apple's linker conventions (ld-prime layouts, chained fixups, signatures) | the existing reader packages are checked against `dyld_info`, `codesign` and `nm`; `linkdiff` compares with ld-prime on every object |
 | Two compilers to keep in step | the language freeze (§3.4) |
 | macOS changes underneath | libSystem only; no private interfaces |

@@ -102,7 +102,10 @@ it left is cost and limits, moved past S9 -- among them the debugger's cost
 per statement and a recursion below 10,000 calls on a wasm engine without JS
 promise integration (open in `docs/known-issues.md`). S9, the cutover -- a release built entirely by stage
 2, the diverse double-compiling check, Rust removed from the main branch --
-has not started.
+is planned and measured (§6.31): stage 2 builds a working arm64 macOS
+archive today, its programs run 2.65 times the Cranelift build's time
+(geometric mean, under load), and the owner's bar is at most 1.25 times. No
+Rust has been removed.
 
 ### Something built with it
 
@@ -790,7 +793,7 @@ against it on every program, on the host and on a cross-compiled target.
 The self-hosted toolchain (Phase 4, `docs/self-hosting.md`) is under way and
 does not ship: the compiler in Grasm builds itself to a fixed point and targets
 arm64 and x86-64 macOS and Linux and wasm32 ("The compiler in Grasm", above).
-S8, the rest of the toolchain, is closed; S9, the cutover, has not started, so
+S8, the rest of the toolchain, is closed; S9, the cutover, is planned (§6.31) and no Rust is removed yet, so
 the Rust toolchain stays the oracle and the bootstrap.
 
 CI runs on Linux x86-64, Linux arm64, arm64 macOS and x86-64 macOS since
