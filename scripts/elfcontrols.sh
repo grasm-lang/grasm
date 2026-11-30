@@ -67,6 +67,12 @@
 #                  variant, below the thread pointer
 #   link-relro     PT_GNU_RELRO stops a word short of the GOT's end, so the
 #                  last slot stays writable
+#   link-hash-over compiler/link counts one name more than ld enters into its
+#                  symbol hash table, so at a growth point it thinks the
+#                  table grown where ld's is not, and writes .dynsym in
+#                  another order (on each target, by linkdiff_elf's growth
+#                  points, docs/self-hosting.md §6.30)
+#   link-hash-under  one name fewer, the other way
 #
 # And the glibc floor:
 #
@@ -146,9 +152,11 @@ gate_run() {
     base=$(basename "${cmd[${#cmd[@]} - 1]}" .sh)
     controls=$((controls + 1))
     if [ "$ELF_PHASE" = produce ]; then
-        env "$@" ELF_PHASE=produce ELF_BUNDLE="$WORK/$name-$base" "${cmd[@]}" >"$WORK/$name-$base.produce.log" 2>&1
+        local b
+        b="$name-$base-$(cmd_target "${cmd[@]}")"
+        env "$@" ELF_PHASE=produce ELF_BUNDLE="$WORK/$b" "${cmd[@]}" >"$WORK/$b.produce.log" 2>&1
         local code=$?
-        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$(cmd_target "${cmd[@]}")" "$gatestr" "$symptom" "$code" "$name-$base" >>"$TABLE"
+        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$(cmd_target "${cmd[@]}")" "$gatestr" "$symptom" "$code" "$b" >>"$TABLE"
         return
     fi
     local log="$WORK/$name-$base.log"
@@ -238,7 +246,7 @@ if [ "$ELF_PHASE" = check ]; then
             continue
             ;;
         esac
-        log="$WORK/$name-$base.log"
+        log="$WORK/$b.log"
         cp "$WORK/$b.produce.log" "$log"
         code=$status
         if [ "$code" = 0 ]; then
@@ -255,8 +263,8 @@ if [ "$ELF_PHASE" = check ]; then
         printf '  %s\n' "${MISSED[@]}"
         exit 1
     fi
-    if [ "$rows" -ne 24 ] || [ "$controls" -ne "$expect" ] || [ "$caught" -ne "$controls" ] || [ "$controls" -eq 0 ]; then
-        echo "expected the produce phase's 24 controls, this target's caught; it made $rows, and ran $controls and caught $caught"
+    if [ "$rows" -ne 28 ] || [ "$controls" -ne "$expect" ] || [ "$caught" -ne "$controls" ] || [ "$controls" -eq 0 ]; then
+        echo "expected the produce phase's 28 controls, this target's caught; it made $rows, and ran $controls and caught $caught"
         exit 1
     fi
     exit 0
@@ -372,6 +380,16 @@ control link-relro $L \
     "    l.relro_end = d2" "    l.relro_end = d2 - 8" -- \
     "ELF_TARGETS=x86_64-linux $LD" "GNU_RELRO"
 
+control link-hash-over $L \
+    "    let count = names.len()" "    let count = names.len() + 1" -- \
+    "ELF_TARGETS=aarch64-linux $LD" ".dynsym: contents differ" \
+    "ELF_TARGETS=x86_64-linux $LD" ".dynsym: contents differ"
+
+control link-hash-under $L \
+    "    let count = names.len()" "    let count = names.len() - 1" -- \
+    "ELF_TARGETS=aarch64-linux $LD" ".dynsym: contents differ" \
+    "ELF_TARGETS=x86_64-linux $LD" ".dynsym: contents differ"
+
 # The glibc floor: a list without `hypot`, and a program that calls it.
 grep -v '^hypot' scripts/glibc_floor.txt >"$WORK/floor-list.txt"
 gate_run floor-list "ELF_GLIBC_LIST=$WORK/floor-list.txt ELF_TARGETS=x86_64-linux DIRS=spec/conformance ELF_PROGRAMS=L-LIB-MATH scripts/linkdiff_elf.sh" \
@@ -383,7 +401,7 @@ if [ "$ELF_PHASE" = produce ]; then
     echo "controls produced: $controls   for aarch64-linux: $(awk -F'\t' '$2 == "aarch64-linux"' "$TABLE" | wc -l | tr -d ' ')   for x86_64-linux: $(awk -F'\t' '$2 == "x86_64-linux"' "$TABLE" | wc -l | tr -d ' ')   not planted: ${#MISSED[@]}"
     declare -a ROOT=()
     elf_bundle_seal elfcontrols none TG
-    [ "$controls" -eq 24 ] || { echo "expected 24 controls, produced $controls"; exit 1; }
+    [ "$controls" -eq 28 ] || { echo "expected 28 controls, produced $controls"; exit 1; }
     exit 0
 fi
 
@@ -395,8 +413,8 @@ if [ ${#MISSED[@]} -gt 0 ]; then
     printf '  %s\n' "${MISSED[@]}"
     exit 1
 fi
-if [ "$controls" -ne 24 ] || [ "$caught" -ne 24 ]; then
-    echo "expected 24 controls caught, ran $controls and caught $caught"
+if [ "$controls" -ne 28 ] || [ "$caught" -ne 28 ]; then
+    echo "expected 28 controls caught, ran $controls and caught $caught"
     exit 1
 fi
 exit 0

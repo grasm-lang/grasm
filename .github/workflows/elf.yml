@@ -10,7 +10,7 @@ name: Linux ELF gates
 #   sysroot (each Linux runner: the glibc files compiler/link links against)
 #     -> produce (three macOS jobs: subset, objects, swap)
 #       -> check (each Linux runner, its own target)
-#         -> summary (both targets' lines, the 24 controls)
+#         -> summary (both targets' lines, the 28 controls)
 #
 # The Ubuntu runners are named, not ubuntu-latest, so the toolchain under
 # the gates moves only with a commit (decision 1 of §6.30). Nothing is
@@ -213,7 +213,7 @@ jobs:
         with:
           pattern: check-logs-*
           path: logs
-      - name: Both targets, and the 24 controls
+      - name: Both targets, and the 28 controls
         run: |
           cat logs/*/results-*.txt
           for t in aarch64-linux x86_64-linux; do
@@ -221,5 +221,5 @@ jobs:
             [ "$n" = 5 ] || { echo "$t: $n of 5 gates passed"; exit 1; }
           done
           caught=$(cat logs/*/elfcontrols-*.log | sed -n 's/^controls: \([0-9]*\)   caught: \([0-9]*\)   missed: 0 .*/\2/p' | awk '{ s += $1 } END { print s + 0 }')
-          echo "controls caught on both targets: $caught of 24"
-          [ "$caught" = 24 ]
+          echo "controls caught on both targets: $caught of 28"
+          [ "$caught" = 28 ]
