@@ -73,6 +73,11 @@
 #                  another order (on each target, by linkdiff_elf's growth
 #                  points, docs/self-hosting.md §6.30)
 #   link-hash-under  one name fewer, the other way
+#   link-export    `-exported_symbol` read and dropped, so an `export fn` is
+#                  not in `.dynsym` where ld's `--export-dynamic-symbol`
+#                  puts it (on each target, by linkdiff_elf's exporting
+#                  links; the `grasm` command's own `unjournaled_host` is
+#                  such an export, docs/self-hosting.md §6.32)
 #
 # And the glibc floor:
 #
@@ -263,8 +268,8 @@ if [ "$ELF_PHASE" = check ]; then
         printf '  %s\n' "${MISSED[@]}"
         exit 1
     fi
-    if [ "$rows" -ne 28 ] || [ "$controls" -ne "$expect" ] || [ "$caught" -ne "$controls" ] || [ "$controls" -eq 0 ]; then
-        echo "expected the produce phase's 28 controls, this target's caught; it made $rows, and ran $controls and caught $caught"
+    if [ "$rows" -ne 30 ] || [ "$controls" -ne "$expect" ] || [ "$caught" -ne "$controls" ] || [ "$controls" -eq 0 ]; then
+        echo "expected the produce phase's 30 controls, this target's caught; it made $rows, and ran $controls and caught $caught"
         exit 1
     fi
     exit 0
@@ -390,6 +395,11 @@ control link-hash-under $L \
     "ELF_TARGETS=aarch64-linux $LD" ".dynsym: contents differ" \
     "ELF_TARGETS=x86_64-linux $LD" ".dynsym: contents differ"
 
+control link-export compiler/link/src/elfmain.gr \
+    "            l.exports.push(a[i + 1])" "            let _dropped = a[i + 1]" -- \
+    "ELF_TARGETS=aarch64-linux $LD" "(exported) — not GNU ld's bytes" \
+    "ELF_TARGETS=x86_64-linux $LD" "(exported) — not GNU ld's bytes"
+
 # The glibc floor: a list without `hypot`, and a program that calls it.
 grep -v '^hypot' scripts/glibc_floor.txt >"$WORK/floor-list.txt"
 gate_run floor-list "ELF_GLIBC_LIST=$WORK/floor-list.txt ELF_TARGETS=x86_64-linux DIRS=spec/conformance ELF_PROGRAMS=L-LIB-MATH scripts/linkdiff_elf.sh" \
@@ -401,7 +411,7 @@ if [ "$ELF_PHASE" = produce ]; then
     echo "controls produced: $controls   for aarch64-linux: $(awk -F'\t' '$2 == "aarch64-linux"' "$TABLE" | wc -l | tr -d ' ')   for x86_64-linux: $(awk -F'\t' '$2 == "x86_64-linux"' "$TABLE" | wc -l | tr -d ' ')   not planted: ${#MISSED[@]}"
     declare -a ROOT=()
     elf_bundle_seal elfcontrols none TG
-    [ "$controls" -eq 28 ] || { echo "expected 28 controls, produced $controls"; exit 1; }
+    [ "$controls" -eq 30 ] || { echo "expected 30 controls, produced $controls"; exit 1; }
     exit 0
 fi
 
@@ -413,8 +423,8 @@ if [ ${#MISSED[@]} -gt 0 ]; then
     printf '  %s\n' "${MISSED[@]}"
     exit 1
 fi
-if [ "$controls" -ne 28 ] || [ "$caught" -ne 28 ]; then
-    echo "expected 28 controls caught, ran $controls and caught $caught"
+if [ "$controls" -ne 30 ] || [ "$caught" -ne 30 ]; then
+    echo "expected 30 controls caught, ran $controls and caught $caught"
     exit 1
 fi
 exit 0

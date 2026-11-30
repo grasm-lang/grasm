@@ -1,0 +1,185 @@
+name: Stage-2 archives
+
+# S9 part one (docs/self-hosting.md §6.32): the `grasm` command built by
+# stage 2 -- the Grasm compiler built by itself -- for all four hosts, each
+# archive checked on its own machine. Stage 2 runs on arm64 macOS only, so
+# every archive is built there, the others cross-built (`--target`) and
+# linked by stage 2's own linker, the Linux ones against the glibc files of
+# the runner that checks them; then each archive goes to its runner:
+#
+#   sysroot (each Linux runner: its glibc files, and its OS numbers held
+#            to the runtime's, scripts/elfrtlayout.sh)
+#   stage2  (macos-latest: stage 0 by cargo, stage 2 by scripts/stage2_build.sh,
+#            the arm64 macOS archive)
+#     -> cross (macos-latest, one job per other host: its archive)
+#       -> check (the archive's own runner: scripts/hostcheck.sh -- the
+#                 release checks, the IoFailed line, record and replay, the
+#                 command building itself to the archive's bytes, a tenth of
+#                 the corpus against the Rust command built there, and four
+#                 controls)
+#         -> summary (four hosts, four controls caught on each)
+#
+# Nothing here publishes anything or replaces release.yml (part two).
+on:
+  push:
+    # ci-s9p1 is the branch part one is iterated on; it is removed from this
+    # list before the merge, as elf.yml's ci-linux was (§6.30).
+    branches: [main, master, ci-s9p1]
+  workflow_dispatch:
+
+jobs:
+  sysroot:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            target: aarch64-linux
+          - os: ubuntu-24.04
+            target: x86_64-linux
+    runs-on: ${{ matrix.os }}
+    name: sysroot ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pack the sysroot
+        run: scripts/elfci.sh sysroot "$RUNNER_TEMP/sysroot"
+      - name: The runtime's Linux numbers against this glibc's headers
+        run: scripts/elfrtlayout.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: s2sysroot-${{ matrix.target }}
+          path: ${{ runner.temp }}/sysroot
+          retention-days: 1
+
+  stage2:
+    runs-on: macos-latest
+    name: stage 2, and the arm64 macOS archive
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Stage 0
+        run: cargo build --release -p grasm -p grasm_rt_abi
+      - name: Stage 2
+        run: |
+          sw_vers
+          scripts/stage2_build.sh "$RUNNER_TEMP/st"
+      - name: The arm64 macOS archive
+        run: scripts/stage2_package.sh "$RUNNER_TEMP/st/d2" aarch64-apple-darwin "$RUNNER_TEMP/dist"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage2-command
+          path: |
+            ${{ runner.temp }}/st/d2/grasm
+            ${{ runner.temp }}/st/d2/rt.o
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archive-macos-arm64
+          path: ${{ runner.temp }}/dist/grasm-macos-arm64.tar.gz
+          retention-days: 7
+
+  cross:
+    needs: [sysroot, stage2]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - triple: x86_64-apple-darwin
+            name: macos-x86_64
+          - triple: x86_64-unknown-linux-gnu
+            name: linux-x86_64
+          - triple: aarch64-unknown-linux-gnu
+            name: linux-arm64
+    runs-on: macos-latest
+    name: cross ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: stage2-command
+          path: ${{ runner.temp }}/s2
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: s2sysroot-*
+          path: ${{ runner.temp }}/sysroot
+      - name: The archive, built by stage 2
+        env:
+          GRASM_A64_ROOT: ${{ runner.temp }}/sysroot/s2sysroot-aarch64-linux
+          GRASM_X64_ROOT: ${{ runner.temp }}/sysroot/s2sysroot-x86_64-linux
+        run: |
+          chmod +x "$RUNNER_TEMP/s2/grasm"
+          scripts/stage2_package.sh "$RUNNER_TEMP/s2" ${{ matrix.triple }} "$RUNNER_TEMP/dist"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archive-${{ matrix.name }}
+          path: ${{ runner.temp }}/dist/grasm-${{ matrix.name }}.tar.gz
+          retention-days: 7
+
+  check:
+    needs: cross
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            name: macos-arm64
+          - os: macos-15-intel
+            name: macos-x86_64
+          - os: ubuntu-24.04
+            name: linux-x86_64
+          - os: ubuntu-24.04-arm
+            name: linux-arm64
+    runs-on: ${{ matrix.os }}
+    name: check ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: The Rust command, the subset's reference
+        run: cargo build --release -p grasm -p grasm_rt_abi
+      - uses: actions/download-artifact@v4
+        with:
+          name: archive-${{ matrix.name }}
+          path: ${{ runner.temp }}/archive
+      - name: The archive on its own host
+        run: |
+          uname -a
+          scripts/hostcheck.sh "$RUNNER_TEMP/archive/grasm-${{ matrix.name }}.tar.gz" 2>&1 | tee "$RUNNER_TEMP/hostcheck-${{ matrix.name }}.log"
+          exit "${PIPESTATUS[0]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hostcheck-${{ matrix.name }}
+          path: ${{ runner.temp }}/hostcheck-${{ matrix.name }}.log
+          retention-days: 7
+
+  summary:
+    needs: check
+    runs-on: ubuntu-24.04
+    name: summary
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: hostcheck-*
+          path: logs
+      - name: Four hosts, four controls caught on each
+        run: |
+          n=0
+          for h in macos-arm64 macos-x86_64 linux-x86_64 linux-arm64; do
+            line=$(grep "^hostcheck " "logs/hostcheck-$h/hostcheck-$h.log" | tail -1)
+            echo "$line"
+            case "$line" in
+              *"controls: 4   caught: 4") n=$((n + 1)) ;;
+            esac
+          done
+          echo "hosts checked with every control caught: $n of 4"
+          [ "$n" = 4 ]

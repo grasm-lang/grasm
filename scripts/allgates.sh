@@ -195,6 +195,13 @@ run_gate fixpointcontrols scripts/fixpointcontrols.sh
 run_gate clidiff       scripts/clidiff.sh
 run_gate clicontrols   scripts/clicontrols.sh
 run_gate reprotest     scripts/reprotest.sh
+# S9 part one (docs/self-hosting.md §6.32): the stage-2 archive for each
+# macOS host, built and checked on it -- arm64 natively, x86-64 under
+# Rosetta -- and the runtime's OS numbers against the C library's headers.
+# The Linux archives are checked on CI (.github/workflows/stage2.yml).
+run_gate elfrtlayout   scripts/elfrtlayout.sh
+run_gate hostarm64     scripts/hostgate.sh aarch64-apple-darwin
+run_gate hostx64       scripts/hostgate.sh x86_64-apple-darwin
 run_gate inctest       python3 scripts/inctest.py
 run_gate brokertest    scripts/broker_test.sh
 run_gate audiodiff     scripts/audio_diff.sh

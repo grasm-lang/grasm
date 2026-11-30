@@ -14,12 +14,13 @@
 #               is not here, on stderr, and exits 1 (docs/self-hosting.md
 #               §6.17); the Rust one does whatever it does. Since §6.22 it
 #               covers every one, and no line has this tag
-#   runtime     a runtime package built `--native`: the Grasm command writes
-#               the runtime's object; the Rust one says there is no `main`
+#   runtime     a runtime package built `--native`, for this host or for a
+#               `--target` (for Linux its `os/linux.gr` taken as `src/os.gr`,
+#               docs/self-hosting.md §6.32): the Grasm command writes the
+#               runtime's object; the Rust one says there is no `main`
 #   target      a `--target` the Grasm backend does not write: refused in its
 #               words, where the Rust command emits an object or refuses in
-#               Cranelift's; or a runtime package built for Linux, refused
-#               (its Linux object is built from a copy, §6.18)
+#               Cranelift's
 #
 # Lines starting with `#` and blank lines are not cases.
 
@@ -155,7 +156,7 @@ build examples/hello.gr --native --target aarch64-unknown-linux-gnu -o h.o
 build examples/hello.gr --native --target x86_64-linux-gnu -o h
 build examples/hello.gr --native --target aarch64-linux-gnu
 target build examples/hello.gr --native --target x86_64-unknown-linux-musl
-target build compiler/rt/src/main.gr --native --target aarch64-linux-gnu -o rt.o
+runtime build compiler/rt/src/main.gr --native --target aarch64-linux-gnu -o rt.o
 target build examples/hello.gr --native --target wasm32-unknown-unknown
 target build examples/hello.gr --native --target bogus
 

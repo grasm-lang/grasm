@@ -222,8 +222,8 @@ control backend-name '^DIFF: grasm build examples/hello.gr --native -o h ' ONLY=
     'print("built `{out}` natively ({size} bytes, Cranelift)")'
 
 control wrong-target '^DIFF: grasm build --native examples/hello.gr ' "ONLY=build FILES=$WORK/two" "$BUILD" \
-    '    let bytes = compile(tir_of(f), path, false, false, false)' \
-    '    let bytes = compile(tir_of(f), path, false, true, false)'
+    '    let bytes = compile(tir_of(f), path, false, h.x64, h.linux)' \
+    '    let bytes = compile(tir_of(f), path, false, true, h.linux)'
 
 control linux-refused '^DIFF: grasm build examples/hello.gr --native --target x86_64-unknown-linux-gnu ' ONLY=lines "$BUILD" \
     '    if gnu and parts[0] == "x86_64" {' \

@@ -93,6 +93,8 @@ type Cx = {
     fn_at: Map[i64, i64],
     fn_addr_of: Map[i64, i64],
     c_addrs: Map[i64, bool],
+    // `dlsym`'s handle for every loaded image on this host (`cabi`).
+    c_handle: i64,
     // Each thread-local cell's address ([T-TLS]), by name: an allocation of
     // the sandbox's, which `mem_free` refuses.
     cells: Map[str, i64],
@@ -237,6 +239,7 @@ pub fn new_cx(p: TirProg, args: [str]) -> Cx {
         fn_at: map(),
         fn_addr_of: map(),
         c_addrs: map(),
+        c_handle: cabi.rtld_default(),
         cells: map(),
         cell_at: map(),
         trap: false,

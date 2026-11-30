@@ -21,6 +21,7 @@ import cst
 import memo
 import ast
 import toml
+import host
 
 let MAX_PACKAGE_DEPTH = 64
 
@@ -150,7 +151,9 @@ pub fn tidy(path: str) -> str {
 }
 
 // `std::fs::canonicalize` is `realpath(3)`. The resolved name is written
-// into a buffer of `PATH_MAX` bytes the call is handed.
+// into a buffer of `PATH_MAX` bytes the call is handed: 4,096 on Linux, four
+// times macOS's 1,024, so the larger serves both (docs/self-hosting.md
+// §6.32).
 extern fn realpath(path: str, resolved: bytes) -> i64
 
 /// `std::fs::canonicalize`: the path's absolute name with every symbolic
@@ -160,7 +163,7 @@ pub fn canonicalize(p: str) -> str {
     if p.contains("\0") {
         return "\0"
     }
-    let buf = bytes_filled(1024, 0)
+    let buf = bytes_filled(4096, 0)
     let rc = unsafe { realpath(p, buf) }
     if rc == 0 {
         return "\0"
@@ -1372,6 +1375,20 @@ type Ctx = {
     dep_names: [str],
     found: Map[str, str],
     runtime: Map[str, str],
+    /// A file whose text is `swap_text` rather than what is on disk ("\0"
+    /// for none): the runtime's `os.gr` with the Linux one's text, which is
+    /// how `grasm build` makes the Linux runtime (`load_swapped`).
+    swap_path: str,
+    swap_text: str,
+}
+
+/// The text of the module file at `path`: `swap_text` for `swap_path`,
+/// else what is on disk.
+fn module_text(cx: Ctx, path: str) -> Option[str] {
+    if cx.swap_path != "\0" and path == cx.swap_path {
+        return Some(cx.swap_text)
+    }
+    read_text(path)
 }
 
 /// The module name an import written in `importer` as `written` resolves
@@ -1445,7 +1462,7 @@ fn provide(inout cx: Ctx, name: str) -> str {
         if path == "\0" {
             return "\0"
         }
-        match read_text(path) {
+        match module_text(cx, path) {
             Some(src) -> {
                 note(cx, name, path)
                 return src
@@ -1455,7 +1472,7 @@ fn provide(inout cx: Ctx, name: str) -> str {
     }
     let rel = dotted_to_path(name) + ".gr"
     let sibling = join(cx.entry_src_dir, rel)
-    match read_text(sibling) {
+    match module_text(cx, sibling) {
         Some(src) -> {
             note(cx, name, sibling)
             return src
@@ -1475,7 +1492,7 @@ fn provide(inout cx: Ctx, name: str) -> str {
     if path == "\0" {
         return "\0"
     }
-    match read_text(path) {
+    match module_text(cx, path) {
         Some(src) -> {
             note(cx, name, path)
             src
@@ -1487,11 +1504,23 @@ fn provide(inout cx: Ctx, name: str) -> str {
 /// An I/O error as Rust's `io::Error` displays one: the system's message and
 /// its number, `No such file or directory (os error 2)`. The runtime's
 /// `IoError` carries the message alone, so the number is found from it, in
-/// this system's `strerror` table (macOS, errors 1 to 107).
+/// this system's `strerror` table: macOS's, errors 1 to 107, written out;
+/// on Linux glibc's, asked of `strerror_r` for 1 to 255, whose numbers and
+/// words are not macOS's (docs/self-hosting.md §6.32).
 pub fn io_error_text(e: IoError) -> str {
     let msg = match e {
         NotFound(_) -> "No such file or directory"
         IoFailed(m) -> m
+    }
+    let h = host.host()
+    if h.linux {
+        for code in 1..256 {
+            let t = host.errno_text(h, code)
+            if t != "" and not t.starts_with("Unknown error") and t == msg {
+                return "{msg} (os error {code})"
+            }
+        }
+        return msg
     }
     let table = ["Operation not permitted", "No such file or directory", "No such process", "Interrupted system call", "Input/output error", "Device not configured", "Argument list too long", "Exec format error", "Bad file descriptor", "No child processes", "Resource deadlock avoided", "Cannot allocate memory", "Permission denied", "Bad address", "Block device required", "Resource busy", "File exists", "Cross-device link", "Operation not supported by device", "Not a directory", "Is a directory", "Invalid argument", "Too many open files in system", "Too many open files", "Inappropriate ioctl for device", "Text file busy", "File too large", "No space left on device", "Illegal seek", "Read-only file system", "Too many links", "Broken pipe", "Numerical argument out of domain", "Result too large", "Resource temporarily unavailable", "Operation now in progress", "Operation already in progress", "Socket operation on non-socket", "Destination address required", "Message too long", "Protocol wrong type for socket", "Protocol not available", "Protocol not supported", "Socket type not supported", "Operation not supported", "Protocol family not supported", "Address family not supported by protocol family", "Address already in use", "Can't assign requested address", "Network is down", "Network is unreachable", "Network dropped connection on reset", "Software caused connection abort", "Connection reset by peer", "No buffer space available", "Socket is already connected", "Socket is not connected", "Can't send after socket shutdown", "Too many references: can't splice", "Operation timed out", "Connection refused", "Too many levels of symbolic links", "File name too long", "Host is down", "No route to host", "Directory not empty", "Too many processes", "Too many users", "Disc quota exceeded", "Stale NFS file handle", "Too many levels of remote in path", "RPC struct is bad", "RPC version wrong", "RPC prog. not avail", "Program version wrong", "Bad procedure for program", "No locks available", "Function not implemented", "Inappropriate file type or format", "Authentication error", "Need authenticator", "Device power is off", "Device error", "Value too large to be stored in data type", "Bad executable (or shared library)", "Bad CPU type in executable", "Shared library version mismatch", "Malformed Mach-o file", "Operation canceled", "Identifier removed", "No message of desired type", "Illegal byte sequence", "Attribute not found", "Bad message", "EMULTIHOP (Reserved)", "No message available on STREAM", "ENOLINK (Reserved)", "No STREAM resources", "Not a STREAM", "Protocol error", "STREAM ioctl timeout", "Operation not supported on socket", "Policy not found", "State not recoverable", "Previous owner died", "Interface output queue is full", "Capabilities insufficient"]
     for i in 0..table.len() {
@@ -1655,6 +1684,35 @@ pub fn load_text(entry_path: str, resolved: Map[str, str], entry_src: str) -> Lo
 /// before (the language server's query engine, docs/self-hosting.md §6.27).
 /// Every file-system question is asked again.
 pub fn load_text_m(inout pm: ParseMemo, entry_path: str, resolved: Map[str, str], entry_src: str) -> Loaded {
+    load_text_swap(pm, entry_path, resolved, entry_src, "\0", "")
+}
+
+/// The program from `entry_path` with the module file at `swap_path` read as
+/// `swap_text` (docs/self-hosting.md §6.32): the runtime package with its
+/// Linux `os.gr`, as `scripts/lib/linux.sh` makes it by copying, but with
+/// every path the package's own. The entry itself is read from disk.
+pub fn load_swapped(entry_path: str, swap_path: str, swap_text: str) -> Loaded {
+    let g = registry_packages(entry_path)
+    if g.fatal != "" {
+        return empty_loaded(g.fatal)
+    }
+    var resolved: Map[str, str] = map()
+    for i in 0..g.names.len() {
+        resolved.set(g.names[i], g.dirs[i])
+    }
+    let entry_display = tidy(entry_path)
+    let entry_bytes = match read_bytes(entry_path) {
+        Ok(b) -> b
+        Err(e) -> return empty_loaded("cannot read `{entry_display}`: {io_error_text(e)}")
+    }
+    if not utf8_ok(entry_bytes) {
+        return empty_loaded("cannot read `{entry_display}`: stream did not contain valid UTF-8")
+    }
+    var pm = memo.off()
+    load_text_swap(pm, entry_path, resolved, entry_bytes.to_str(), swap_path, swap_text)
+}
+
+fn load_text_swap(inout pm: ParseMemo, entry_path: str, resolved: Map[str, str], entry_src: str, swap_path: str, swap_text: str) -> Loaded {
     var entry_src_dir = parent(entry_path)
     if entry_src_dir == "\0" {
         entry_src_dir = ""
@@ -1700,7 +1758,7 @@ pub fn load_text_m(inout pm: ParseMemo, entry_path: str, resolved: Map[str, str]
             dep_names.push(v)
         }
     }
-    var cx = Ctx{ entry_src_dir: entry_src_dir, entry_src: entry_src, deps: deps, resolved: resolved, prefix_keys: all_keys, prefix_dirs: all_prefixes, canon: canon, entry_declares: declared, dep_names: dep_names, found: map(), runtime: map() }
+    var cx = Ctx{ entry_src_dir: entry_src_dir, entry_src: entry_src, deps: deps, resolved: resolved, prefix_keys: all_keys, prefix_dirs: all_prefixes, canon: canon, entry_declares: declared, dep_names: dep_names, found: map(), runtime: map(), swap_path: swap_path, swap_text: swap_text }
     let ep = parent(entry_path)
     if ep != "\0" {
         let pkg = runtime_package(ep)

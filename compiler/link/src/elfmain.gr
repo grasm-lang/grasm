@@ -23,8 +23,8 @@
 //     -interpose <obj>        link <obj>, a runtime written in Grasm, where
 //                             it stands, binding the other objects'
 //                             undefined `grasm_<name>` to its `grt_<name>`
-//     -exported_symbol <sym>  export it from the executable (repeatable);
-//                             refused for ELF yet
+//     -exported_symbol <sym>  export it from the executable (repeatable),
+//                             as GNU ld's --export-dynamic-symbol does
 //
 // Inputs are relocatable objects, GNU archives and shared libraries, in
 // order; the linker's `_start` (`elfstart.gr`) goes first, and libm and libc
@@ -104,8 +104,6 @@ pub fn parse(a: [str]) -> (El, bool, [str]) {
             l.in_arg.push(a[i + 1])
             i += 2
         } else if x == "-exported_symbol" and more {
-            // Kept for the command line's sake: the ELF writer has no
-            // exported symbols yet, so a link that names one is refused.
             l.exports.push(a[i + 1])
             i += 2
         } else if x.starts_with("-") {
@@ -117,6 +115,17 @@ pub fn parse(a: [str]) -> (El, bool, [str]) {
         }
     }
     (l, start, [])
+}
+
+/// An input object's bytes: from memory when the caller gave them, else
+/// from the file.
+fn input_bytes(l: El, path: str) -> bytes ! str {
+    for k in 0..l.mem_path.len() {
+        if l.mem_path[k] == path {
+            return l.mem_data[k]
+        }
+    }
+    read_file_bytes(path)
 }
 
 fn read_file_bytes(path: str) -> bytes ! str {
@@ -133,9 +142,6 @@ pub fn run(inout l: El, start: bool, first: bytes) -> () ! str {
     // written yet (docs/self-hosting.md §6.18).
     if not l.strip {
         fail("an ELF executable is written stripped only (-strip): no symbol table or debug sections yet")
-    }
-    if l.exports.len() > 0 {
-        fail("an ELF executable exports no symbol yet (-exported_symbol {l.exports[0]})")
     }
     l.x64 = elfin.machine(first) == elfstate.EM_X86_64
     // Inputs in order, the start first and the C library last.
@@ -183,7 +189,7 @@ pub fn run(inout l: El, start: bool, first: bytes) -> () ! str {
             path = p
             d = try read_file_bytes(p)
         } else {
-            d = try read_file_bytes(path)
+            d = try input_bytes(l, path)
             if d.len() >= 8 and d.slice(0, 8).to_str() == "!<arch>\n" {
                 kinds[k] = "a"
             } else if elfin.is_elf(d) and rd.u16(d, 16) == 3 {

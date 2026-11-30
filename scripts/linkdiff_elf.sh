@@ -42,6 +42,14 @@
 # asserted, and each link must be ld's bytes. A count wrong by any amount,
 # either way, makes one link of a pair differ.
 #
+# The exports (docs/self-hosting.md §6.32): `scripts/fixtures/link/
+# export_uncalled.gr`, whose `export fn` nothing in the program calls, and
+# `export_called.gr`, whose the program calls too, each linked by
+# compiler/link with `-exported_symbol <name>` and by ld with
+# `--export-dynamic-symbol=<name>`, twice the same and ld's bytes. The `grasm`
+# command exports `unjournaled_host` so that its runtime never journals the
+# command's own reads (§6.22, decision (2)); on Linux that export is this.
+#
 # What the linker does not link yet must be refused, never written wrong:
 # the Rust runtime's archive (unwind tables, section groups) is linked once
 # per target and must be refused with the reason; a link without `-strip`
@@ -300,11 +308,45 @@ if elf_produces; then
         done
     done
 
+    # The exports: each fixture's Grasm-backend object, linked exporting its
+    # one `export fn`.
+    declare -a EXPORTED=()
+    for i in "${!TG[@]}"; do
+        t=${TG[$i]}
+        EXPORTED[$i]=0
+        d="$WORK/p/$t/export"
+        mkdir -p "$d"
+        for pair in export_uncalled:fixture_uncalled export_called:fixture_called; do
+            w=${pair%%:*}
+            sym=${pair#*:}
+            src=scripts/fixtures/link/$w.gr
+            if ! "${FRONT:-$GRASM}" tir "$src" >"$d/$w.tir" 2>"$d/$w.tir.log" ||
+                ! "$S3" "$d/$w.tir" -o "$d/$w.o" --target "$t" >"$d/$w.s3.log" 2>&1; then
+                FAILED+=("$t $src (exported) — the Grasm backend does not compile it: $(cat "$d/$w.tir.log" "$d/$w.s3.log" 2>/dev/null | head -1)")
+                continue
+            fi
+            if ! "$LINK" -sysroot "${ROOT[$i]}" "$d/$w.o" -interpose "${GRASM_RT[$i]}" -dead_strip -exported_symbol "$sym" -strip \
+                -o "$d/$w.g" >"$d/$w.glog" 2>&1; then
+                FAILED+=("$t $src (exported) — compiler/link does not link it: $(head -2 "$d/$w.glog" | tr '\n' ' ')")
+                continue
+            fi
+            if "$LINK" -sysroot "${ROOT[$i]}" "$d/$w.o" -interpose "${GRASM_RT[$i]}" -dead_strip -exported_symbol "$sym" -strip \
+                -o "$d/$w.g2" >/dev/null 2>&1 && cmp -s "$d/$w.g" "$d/$w.g2"; then
+                EXPORTED[$i]=$((EXPORTED[$i] + 1))
+            else
+                FAILED+=("$t $src (exported) — linked twice, two executables")
+            fi
+            rm -f "$d/$w.g2"
+            echo "$sym" >"$d/$w.export"
+            printf '%s\t%s\t%s\t%s\n' "$i" "export" "$d" "$w" >>"$WORK/batch.txt"
+        done
+    done
+
     # The Mac's half ends here: its state into the bundle.
     DIRS=${DIRS:-}
     ELF_PROGRAMS=${ELF_PROGRAMS:-}
     elf_bundle_seal linkdiff_elf llvm TG TRIPLE STOP stopped CHOSEN LINKED SAME DIFFER FLOOR_MAX REFUSED TWICE \
-        GROWN GPOINTS FAILED S3_SRC DIRS ELF_PROGRAMS
+        GROWN GPOINTS EXPORTED FAILED S3_SRC DIRS ELF_PROGRAMS
 fi
 elf_checks || exit 0
 
@@ -330,10 +372,12 @@ FLAGS="-pie -z now -z relro --hash-style=gnu --gc-sections --build-id=none -s"
 while IFS="\$(printf '\t')" read -r i k d w; do
     pad=""
     [ -f "\$d/\$w.pad.o" ] && pad="\$d/\$w.pad.o"
+    exp=""
+    [ -f "\$d/\$w.export" ] && exp="--export-dynamic-symbol=\$(cat "\$d/\$w.export")"
     if [ "\${TG[\$i]}" = aarch64-linux ]; then
-        nice -n 10 ld \$FLAGS -dynamic-linker /lib/ld-linux-aarch64.so.1 "\${ST[\$i]}" "\$d/\$w.o" \$pad "\${GRT[\$i]}" /lib/aarch64-linux-gnu/libm.so.6 /lib/aarch64-linux-gnu/libc.so.6 @"\${DS[\$i]}" -o "\$d/\$w.ld" >"\$d/\$w.ldlog" 2>&1 || echo "exit \$?" >>"\$d/\$w.ldlog"
+        nice -n 10 ld \$FLAGS \$exp -dynamic-linker /lib/ld-linux-aarch64.so.1 "\${ST[\$i]}" "\$d/\$w.o" \$pad "\${GRT[\$i]}" /lib/aarch64-linux-gnu/libm.so.6 /lib/aarch64-linux-gnu/libc.so.6 @"\${DS[\$i]}" -o "\$d/\$w.ld" >"\$d/\$w.ldlog" 2>&1 || echo "exit \$?" >>"\$d/\$w.ldlog"
     else
-        nice -n 10 "\$X64_LD" \$FLAGS -dynamic-linker /lib64/ld-linux-x86-64.so.2 -rpath-link "\$XR\$XL" "\${ST[\$i]}" "\$d/\$w.o" \$pad "\${GRT[\$i]}" "\$XR\$XL/libm.so.6" "\$XR\$XL/libc.so.6" @"\${DS[\$i]}" -o "\$d/\$w.ld" >"\$d/\$w.ldlog" 2>&1 || echo "exit \$?" >>"\$d/\$w.ldlog"
+        nice -n 10 "\$X64_LD" \$FLAGS \$exp -dynamic-linker /lib64/ld-linux-x86-64.so.2 -rpath-link "\$XR\$XL" "\${ST[\$i]}" "\$d/\$w.o" \$pad "\${GRT[\$i]}" "\$XR\$XL/libm.so.6" "\$XR\$XL/libc.so.6" @"\${DS[\$i]}" -o "\$d/\$w.ld" >"\$d/\$w.ldlog" 2>&1 || echo "exit \$?" >>"\$d/\$w.ldlog"
     fi
 done <"$WORK/batch-check.txt"
 EOF
@@ -344,13 +388,15 @@ if [ "$stopped" = 0 ] && [ -s "$WORK/batch-check.txt" ]; then
 fi
 
 # The bytes.
-declare -a GROWN_SAME=()
-for i in "${!TG[@]}"; do GROWN_SAME[$i]=0; done
+declare -a GROWN_SAME=() EXPORT_SAME=()
+for i in "${!TG[@]}"; do GROWN_SAME[$i]=0; EXPORT_SAME[$i]=0; done
 while IFS=$'\t' read -r i k d w; do
     [ "$stopped" = 1 ] && break
     t=${TG[$i]}
     if [ "$k" = growth ]; then
         src="examples/hello.gr with ${w#h} names"
+    elif [ "$k" = export ]; then
+        src="scripts/fixtures/link/$w.gr (exported)"
     else
         src=${S3_SRC[$k]}
     fi
@@ -361,15 +407,18 @@ while IFS=$'\t' read -r i k d w; do
     if cmp -s "$d/$w.g" "$d/$w.ld"; then
         if [ "$k" = growth ]; then
             GROWN_SAME[$i]=$((GROWN_SAME[$i] + 1))
+        elif [ "$k" = export ]; then
+            EXPORT_SAME[$i]=$((EXPORT_SAME[$i] + 1))
         else
             SAME[$i]=$((SAME[$i] + 1))
         fi
     else
-        [ "$k" = growth ] || DIFFER[$i]=$((DIFFER[$i] + 1))
+        [ "$k" = growth ] || [ "$k" = export ] || DIFFER[$i]=$((DIFFER[$i] + 1))
         FAILED+=("$t $src ($w) — not GNU ld's bytes")
         what="the Grasm backend's object"
         [ "$w" = c ] && what="the Cranelift object"
         [ "$k" = growth ] && what="the Grasm backend's object and a padding object, at a growth point of ld's hash table"
+        [ "$k" = export ] && what="the Grasm backend's object, its export fn exported"
         echo "DIFFERENT: $t $src ($what)"
         python3 scripts/elfcmp.py "$d/$w.g" "$d/$w.ld" | head -12 | sed 's/^/  /'
         if [ -n "$STOP" ]; then
@@ -382,6 +431,7 @@ echo
 for i in $CHK; do
     echo "${TG[$i]}: programs: ${CHOSEN[$i]} ($([ -z "${ELF_PROGRAMS:-}" ] && echo "every fourth of the subset" || echo "those ELF_PROGRAMS names"))   linked by compiler/link: ${LINKED[$i]}   twice the same: ${TWICE[$i]}   GNU ld's bytes: ${SAME[$i]}   different: ${DIFFER[$i]}   newest glibc required: ${FLOOR_MAX[$i]} (floor $LINUX_GLIBC_FLOOR; above it, as listed: $(linux_glibc_listed "$WORK/listed-${TG[$i]}.txt"))   refused as not linked yet: ${REFUSED[$i]} of $([ "${TG[$i]}" = x86_64-linux ] && echo 4 || echo 3)"
     echo "${TG[$i]}: at the hash table's growth points (hello padded to ${GPOINTS[$i]:-no} names by compiler/link's count): linked twice the same: ${GROWN[$i]:-0}   GNU ld's bytes: ${GROWN_SAME[$i]} of 4"
+    echo "${TG[$i]}: exported (scripts/fixtures/link/export_uncalled.gr and export_called.gr, -exported_symbol and --export-dynamic-symbol): linked twice the same: ${EXPORTED[$i]:-0}   GNU ld's bytes: ${EXPORT_SAME[$i]} of 2"
 done
 # Which ld each target was compared against; a check of one target names
 # its own alone.
@@ -417,6 +467,10 @@ for i in $CHK; do
     fi
     if [ "${GROWN[$i]:-0}" -ne 4 ] || [ "${GROWN_SAME[$i]}" -ne 4 ]; then
         echo "${TG[$i]}: ${GROWN_SAME[$i]} of 4 growth-point links GNU ld's bytes"
+        exit 1
+    fi
+    if [ "${EXPORTED[$i]:-0}" -ne 2 ] || [ "${EXPORT_SAME[$i]}" -ne 2 ]; then
+        echo "${TG[$i]}: ${EXPORT_SAME[$i]} of 2 exporting links GNU ld's bytes"
         exit 1
     fi
     if [ -z "${ELF_PROGRAMS:-}" ] && [ "${CHOSEN[$i]}" -lt $((S3_SUBSET_FLOOR / 4)) ]; then

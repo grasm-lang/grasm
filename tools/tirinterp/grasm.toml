@@ -7,3 +7,9 @@ version = "0.1.0"
 # §6.22).
 [dependencies.gfmt]
 path = "../gfmt"
+
+# The host, asked at run time (docs/self-hosting.md §6.32): `dlsym`'s handle
+# for every loaded image, and the form of `strerror_r`'s answer, differ
+# between macOS and Linux.
+[dependencies.host]
+path = "../../compiler/host"

@@ -320,8 +320,7 @@ if want lines; then
             ;;
         target)
             if [ "$g_rc" = 1 ] && [ ! -s "$WORK/l/g.files" ] &&
-                { [[ "$(cat "$WORK/l/g.err")" == "error: unsupported target \`"*"\`: the Grasm backend writes objects for x86_64 and aarch64 macOS and Linux (glibc) only" ]] ||
-                    [[ "$(cat "$WORK/l/g.err")" == "error: unsupported target \`"*"-linux-gnu\` for a runtime package: its Linux object is built from a copy with \`os/linux.gr\` as \`src/os.gr\` (docs/self-hosting.md §6.18)" ]]; }; then
+                [[ "$(cat "$WORK/l/g.err")" == "error: unsupported target \`"*"\`: the Grasm backend writes objects for x86_64 and aarch64 macOS and Linux (glibc) only" ]]; then
                 lines_target=$((lines_target + 1))
             else
                 fail "grasm $rest -- the target not refused (exit $g_rc): $(head -1 "$WORK/l/g.err")"

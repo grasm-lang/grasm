@@ -417,6 +417,29 @@ pub fn link(inout l: El) -> bytes ! str {
             dyn.push(g)
         }
     }
+    // Each `-exported_symbol`, as GNU ld's `--export-dynamic-symbol`
+    // exports a definition from an executable (docs/self-hosting.md §6.32):
+    // a dynamic symbol of its own, hashed in `.gnu.hash`, its version the
+    // global one. ld records it as dynamic when it reads the object that
+    // defines it -- a position-independent link has its dynamic sections
+    // from the first object on -- so before any import is bound: first in
+    // `.dynstr`, in the defining objects' symbol order. Its name is already
+    // in ld's hash table as the object's global, so `hash_count` is not
+    // changed by it.
+    for e in l.exports {
+        let g = l.g_map.get(e) ?? -1
+        if g < 0 or l.g_kind[g] != elfstate.G_DEF {
+            fail("cannot export `{e}`: it is not defined")
+        }
+        let s = l.y_sec[l.g_y[g]]
+        if s < 0 or not l.s_live[s] {
+            fail("cannot export `{e}`: its section is not kept")
+        }
+        if not dyn.contains(g) {
+            l.g_disc[g] = l.g_y[g] - 1073741824
+            dyn.push(g)
+        }
+    }
     let (hash_names, size) = hash_count(l)
     if l.print_hash {
         eprint("hash table: {hash_names} names, size {size}")
@@ -460,7 +483,7 @@ pub fn link(inout l: El) -> bytes ! str {
     var hashed: [i64] = []
     var dynsyms: [i64] = []
     for g in trav {
-        if pltgot_ix.has(g) {
+        if pltgot_ix.has(g) or l.g_kind[g] == elfstate.G_DEF {
             hashed.push(g)
         } else {
             dynsyms.push(g)
@@ -1257,6 +1280,15 @@ pub fn link(inout l: El) -> bytes ! str {
                 let e = at + 24 * (k2 + 1 + nlocal)
                 rd.put32(out, e, dsoff.get(l.g_name[g]) ?? 0)
                 let bind = if l.g_weak[g] { elfstate.STB_WEAK } else { elfstate.STB_GLOBAL }
+                if l.g_kind[g] == elfstate.G_DEF {
+                    // An export: its own type, section, address and size.
+                    let y = l.g_y[g]
+                    rd.put8(out, e + 4, bind.shl(4).bit_or(l.y_type[y]))
+                    rd.put16(out, e + 6, 1 + l.s_out[l.y_sec[y]])
+                    rd.put64(out, e + 8, sym_addr(l, y))
+                    rd.put64(out, e + 16, l.y_size[y])
+                    continue
+                }
                 // An indirect function is imported as a function.
                 let ty = if l.g_stype[g] == elfstate.STT_GNU_IFUNC { elfstate.STT_FUNC } else { l.g_stype[g] }
                 rd.put8(out, e + 4, bind.shl(4).bit_or(ty))

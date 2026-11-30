@@ -5,8 +5,9 @@ entry = "src/main.gr"
 
 # The `grasm` command in Grasm (docs/self-hosting.md §6.17, stage S8 part
 # one). It reads sources and manifests, writes objects and executables and
-# asks the file system what a path is (`stat(2)`) and where this program is
-# (`_NSGetExecutablePath(3)`): `io` and `unsafe`. The rest is `grasm run`'s:
+# asks the file system what a path is (`stat64(2)`) and where this program
+# is (`readlink` of `/proc/self/exe` on Linux, `_NSGetExecutablePath(3)`
+# through `dlsym` on macOS): `io` and `unsafe`. The rest is `grasm run`'s:
 # the TIR interpreter performs, for the program it runs, every effect that
 # program may -- the network, other processes, raw memory, tasks -- as the
 # Rust `grasm run` does. The command itself starts no process: nothing in
@@ -16,6 +17,10 @@ capabilities = ["io", "unsafe", "async", "mem", "net", "proc"]
 
 [dependencies.front]
 path = "../front"
+
+# The host it runs on, asked at run time (docs/self-hosting.md §6.32).
+[dependencies.host]
+path = "../host"
 
 [dependencies.s3]
 path = "../s3"

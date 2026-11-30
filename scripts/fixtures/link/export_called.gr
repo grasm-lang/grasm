@@ -1,0 +1,13 @@
+// An `export fn` the program calls too ([T-EXPORT]): kept by the program's
+// own call and exported besides. `scripts/linkdiff_elf.sh` links it with
+// `compiler/link -exported_symbol fixture_called` and GNU ld with
+// `--export-dynamic-symbol=fixture_called`, the two to be the same bytes,
+// beside `export_uncalled.gr`, whose export nothing in the program reaches
+// (docs/self-hosting.md §6.32).
+export fn fixture_called(n: i64) -> i64 {
+    n * 2 + 1
+}
+
+fn main() {
+    print("fixture_called: {fixture_called(20)}")
+}

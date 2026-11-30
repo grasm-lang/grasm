@@ -1,0 +1,13 @@
+[package]
+name = "host"
+version = "0.1.0"
+entry = "src/main.gr"
+
+# The machine the toolchain runs on, asked of the system at run time
+# (docs/self-hosting.md §6.32, the coordinator's decision (P1)): the `grasm`
+# command and its TIR interpreter are one source for arm64 and x86-64 macOS
+# and Linux, and Grasm has no condition on the target when a program is
+# compiled. Its C calls, `uname(3)` and `strerror_r(3)`, are in every C
+# library they link against, which is why it is `unsafe` and `io`; glibc's
+# `strerror_r` answers the message's address, read as raw memory (`mem`).
+capabilities = ["io", "unsafe", "mem"]

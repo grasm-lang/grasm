@@ -67,6 +67,7 @@ import pkg
 import journalcmd
 import lsp
 import dap
+import host
 
 /// The toolchain's version, `grasm --version`'s: the workspace's, which the
 /// Rust command takes from its manifest. `clidiff` holds the two equal.
@@ -82,6 +83,13 @@ export fn unjournaled_host() -> i64 {
 }
 
 fn main() {
+    // A host the toolchain does not run on is refused before anything is
+    // asked of it (docs/self-hosting.md §6.32).
+    let h = host.host()
+    if not h.known {
+        eprint("error: {host.unknown_text(h)}")
+        exit(1)
+    }
     // Started as a bundle (`grasm build` without `--native`): the program
     // it carries is all there is, and the command line is its.
     if bundle.run_if_bundle() {

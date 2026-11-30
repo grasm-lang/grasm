@@ -8,7 +8,14 @@
 # Each archive is unpacked into an empty directory outside the source tree --
 # so nothing from a checkout or `target/` can stand in for a missing file --
 # and must: run a program with `grasm run`, build it with `--native`, and run
-# the binary that built. With --tag, the assets are downloaded with `gh`
+# the binary that built. Which runtime it must hold is what its BUILD-INFO
+# says built it: the Rust command's archive `libgrasm_rt_abi.a` and no
+# `rt.o`; a stage-2 archive (`builder: stage 2 ...`, docs/self-hosting.md
+# §6.32) the Grasm runtime's `rt.o` and no `libgrasm_rt_abi.a` -- so neither
+# kind passes for the other by carrying a stray file. On Linux the binary
+# it builds must name its loader and need only libc and libm, and the
+# newest glibc version it requires is printed. With --tag, the assets are
+# downloaded with `gh`
 # first and every archive is checked against the release's SHA256SUMS, which
 # must list it. This is the check v1.0.0 never had.
 set -euo pipefail
@@ -51,11 +58,26 @@ for a in "${archives[@]}"; do
     mkdir -p "$d/unpacked" "$d/project"
     tar -xzf "$a" -C "$d/unpacked"
     g=$(ls -d "$d/unpacked"/*/grasm)
-    need=(grasm libgrasm_rt_abi.a BUILD-INFO)
+    gd=$(dirname "$g")
+    [ -f "$gd/BUILD-INFO" ] || { echo "FAIL $n: the archive has no BUILD-INFO"; fail=1; continue; }
+    if grep -q '^builder: stage 2' "$gd/BUILD-INFO"; then
+        kind="stage 2"
+        need=(grasm rt.o)
+        absent=libgrasm_rt_abi.a
+    elif grep -q '^rustc: ' "$gd/BUILD-INFO"; then
+        kind="rustc"
+        need=(grasm libgrasm_rt_abi.a)
+        absent=rt.o
+    else
+        echo "FAIL $n: BUILD-INFO names neither a rustc nor stage 2 as the builder"; fail=1; continue
+    fi
     case "$n" in *macos-arm64) need+=(grasm-link) ;; esac
     for f in "${need[@]}"; do
-        [ -f "$(dirname "$g")/$f" ] || { echo "FAIL $n: the archive has no $f"; fail=1; continue 2; }
+        [ -f "$gd/$f" ] || { echo "FAIL $n: the archive ($kind) has no $f"; fail=1; continue 2; }
     done
+    if [ -e "$gd/$absent" ]; then
+        echo "FAIL $n: the archive ($kind) holds $absent, which only the other kind holds"; fail=1; continue
+    fi
     cd "$d/project"
     printf 'fn main() {\n    let xs = [3, 1, 2]\n    print("release ok {xs.len()}")\n}\n' > check.gr
     # Nothing from the environment may point back at a build tree.
@@ -81,6 +103,25 @@ for a in "${archives[@]}"; do
         done
         ;;
     esac
+    # On Linux the binary asks for its loader and for libc and libm alone,
+    # and says the newest glibc it needs (docs/self-hosting.md §6.32).
+    extra=""
+    case "$n" in
+    *linux-*)
+        interp=$(readelf -l check | sed -n 's/.*Requesting program interpreter: \(.*\)]/\1/p')
+        needed=$(readelf -d check | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | sort | tr '\n' ' ')
+        case "$interp" in
+        /lib64/ld-linux-x86-64.so.2 | /lib/ld-linux-aarch64.so.1) ;;
+        *) echo "FAIL $n: the native binary's loader is \"$interp\""; fail=1; cd "$ROOT"; continue ;;
+        esac
+        if [ "$kind" = "stage 2" ] && [ "$needed" != "libc.so.6 libm.so.6 " ]; then
+            echo "FAIL $n: the native binary needs $needed, not libc.so.6 and libm.so.6"; fail=1; cd "$ROOT"; continue
+        fi
+        newest=$(readelf -V -W check | grep -oE 'Name: GLIBC_[0-9.]+' | sed 's/Name: GLIBC_//' | sort -t. -k1,1n -k2,2n | tail -1)
+        newest_g=$(readelf -V -W "$g" | grep -oE 'Name: GLIBC_[0-9.]+' | sed 's/Name: GLIBC_//' | sort -t. -k1,1n -k2,2n | tail -1)
+        extra=", glibc $newest_g or later for grasm, $newest for the binary it built"
+        ;;
+    esac
     # On arm64 macOS the archive's own linker made it, not cc: ld names
     # itself in LC_BUILD_VERSION and grasm-link names no tool.
     case "$n" in
@@ -91,7 +132,7 @@ for a in "${archives[@]}"; do
         fi
         ;;
     esac
-    echo "ok $n: run, build --native and the native binary all work from the archive alone ($(grep '^commit' "$(dirname "$g")/BUILD-INFO"))"
+    echo "ok $n: run, build --native and the native binary all work from the archive alone ($kind; $(grep '^commit' "$gd/BUILD-INFO")$extra)"
     cd "$ROOT"
 done
 exit $fail

@@ -9,13 +9,19 @@
 // stage's programs, with `-strip` as the shipped build strips. The command
 // line, every check before the compile, and every message are the Rust
 // `build`'s (crates/grasm/src/main.rs); what differs is said where it is.
+//
+// The host it runs on is asked of the system (compiler/host,
+// docs/self-hosting.md §6.32): a native build is for that host, linked as a
+// Mach-O executable on macOS and as an ELF one on Linux.
 import front
 import front.loader
 import front.sema
 import front.emit
 import s3
 import link
+import link.elfmain
 import bundle
+import host
 
 /// A program checked as `grasm check` checks it, with what the commands
 /// after the check ask of it: the runtime package it belongs to ("" for
@@ -34,7 +40,11 @@ type Checked = {
 
 /// What `grasm check` does; or every diagnostic and exit 1.
 pub fn checked(path: str) -> Checked {
-    let (l, p, c, t) = front.checked(path)
+    checked_of(front.checked(path))
+}
+
+fn checked_of(lpct: (Loaded, Prog, Ck, Tys)) -> Checked {
+    let (l, p, c, t) = lpct
     var runtime = ""
     for k in l.runtime.keys() {
         if runtime == "" {
@@ -124,23 +134,39 @@ pub fn value_after(a: [str], flag: str) -> str {
 // The file system, as `std::fs::metadata` and `Path` answer
 // ---------------------------------------------------------------------
 
-/// stat(2): the file's type bits, or -1 when it cannot be asked.
-extern fn stat(path: str, buf: bytes) -> i64
+/// stat64(2): 0, and the file's `struct stat` in `buf`. The one name with a
+/// 64-bit inode on all four hosts: on arm64 macOS it is `stat`, on x86-64
+/// macOS `stat$INODE64` (plain `stat` there is the old call, which fails
+/// for an inode past 2^32), and in glibc `stat64` (docs/self-hosting.md
+/// §6.32, the coordinator's decision (P3)).
+extern fn stat64(path: str, buf: bytes) -> i64
+
+/// The 16 bits of `st_mode` for `p`, following symbolic links; -1 when it
+/// cannot be asked. `struct stat` is at most 144 bytes on the four hosts.
+fn st_mode(p: str) -> i64 {
+    if p.contains("\0") {
+        return -1
+    }
+    let at = host.st_mode_offset(host.host())
+    if at < 0 {
+        return -1
+    }
+    let buf = bytes_filled(256, 0)
+    let rc = unsafe { stat64(p, buf) }
+    if rc != 0 {
+        return -1
+    }
+    buf.at(at) + 256 * buf.at(at + 1)
+}
 
 /// What kind of file `p` is, following symbolic links: 1 a regular file, 2
 /// a directory, 3 anything else, 0 nothing there.
 fn file_kind(p: str) -> i64 {
-    if p.contains("\0") {
+    let mode = st_mode(p)
+    if mode < 0 {
         return 0
     }
-    // `struct stat` on arm64 macOS is 144 bytes; `st_mode` is the 16 bits
-    // at offset 4.
-    let buf = bytes_filled(144, 0)
-    let rc = unsafe { stat(p, buf) }
-    if rc != 0 {
-        return 0
-    }
-    let fmt = (buf.at(4) + 256 * buf.at(5)).bit_and(61440)
+    let fmt = mode.bit_and(61440)
     if fmt == 32768 {
         1
     } else if fmt == 16384 {
@@ -153,15 +179,11 @@ fn file_kind(p: str) -> i64 {
 /// The permission bits of `p` (`st_mode` & 0o7777), following symbolic
 /// links; -1 when it cannot be asked.
 pub fn file_mode(p: str) -> i64 {
-    if p.contains("\0") {
+    let mode = st_mode(p)
+    if mode < 0 {
         return -1
     }
-    let buf = bytes_filled(144, 0)
-    let rc = unsafe { stat(p, buf) }
-    if rc != 0 {
-        return -1
-    }
-    (buf.at(4) + 256 * buf.at(5)).bit_and(4095)
+    mode.bit_and(4095)
 }
 
 /// `Path::file_stem`: the last component's name before its last `.`, unless
@@ -301,7 +323,7 @@ pub fn cmd_build(a: [str]) {
     // stage scripts makes the `rt.o` it links. The Rust command refuses
     // here (no `main`); the Grasm backend is what the refusal names.
     if native and not want_source and f.entry_is_runtime {
-        build_runtime(f, out, target)
+        build_runtime(f, path, out, target)
         return
     }
     if not f.has_main {
@@ -336,8 +358,9 @@ pub fn cmd_build(a: [str]) {
         print("emitted `{obj}` for {target} (link it with a {target} toolchain + libgrasm_rt_abi.a)")
         return
     }
-    let bytes = compile(tir_of(f), path, false, false, false)
-    let size = link_executable(bytes, out, links, f.exports)
+    let h = host.host()
+    let bytes = compile(tir_of(f), path, false, h.x64, h.linux)
+    let size = link_executable(bytes, out, links, f.exports, h)
     if size == 0 {
         eprint("error: linking produced an empty file at `{out}` — it is not an executable")
         exit(1)
@@ -387,17 +410,33 @@ fn compile(tir: str, path: str, lib: bool, x64: bool, linux: bool) -> bytes {
 /// The runtime package's object (`grasm build compiler/rt/src/main.gr
 /// --native -o rt.o`): an object, not an executable, so `-o out.o` names it
 /// and any other `-o` gets `.o` added, as for `--target`.
-fn build_runtime(f: Checked, out: str, target: str) {
-    let (x64, linux) = if target != "\0" { target_of(target) } else { (false, false) }
+fn build_runtime(f: Checked, path: str, out: str, target: str) {
+    let h = host.host()
+    let (x64, linux) = if target != "\0" { target_of(target) } else { (h.x64, h.linux) }
+    var ch = f
     if linux {
-        // The runtime's Linux object is compiled from a copy of it with
-        // `os/linux.gr` in `src/os.gr`'s place (`linux_rt_build` in
-        // scripts/lib/linux.sh), which the loader does not make.
-        eprint("error: unsupported target `{target}` for a runtime package: its Linux object is built from a copy with `os/linux.gr` as `src/os.gr` (docs/self-hosting.md §6.18)")
-        exit(1)
+        // The runtime's Linux object is the package with `os/linux.gr`'s
+        // text as `src/os.gr` (docs/self-hosting.md §6.18), read so by the
+        // loader (§6.32, the coordinator's decision (P7)) where the Linux
+        // gates copy the package (`linux_rt_build`).
+        let named = if target != "\0" { target } else { host.triple(h) }
+        var dir = loader.parent(path)
+        if dir == "\0" {
+            dir = ""
+        }
+        let linux_os = loader.join(dir, "../os/linux.gr")
+        let text = match loader.read_text(linux_os) {
+            Some(t) -> t
+            None -> {
+                eprint("error: unsupported target `{named}` for the runtime package `{f.runtime}`: it has no `os/linux.gr` beside `src` to build its Linux object from (docs/self-hosting.md §6.18)")
+                exit(1)
+                ""
+            }
+        }
+        ch = checked_of(front.checked_swapped(path, loader.join(dir, "os.gr"), text))
     }
     let obj = if out.ends_with(".o") { out } else { out + ".o" }
-    let bytes = compile(tir_of(f), obj, true, x64, false)
+    let bytes = compile(tir_of(ch), obj, true, x64, linux)
     match write_bytes(obj, bytes) {
         Ok(_) -> ()
         Err(e) -> {
@@ -416,10 +455,16 @@ let OBJECT_MARK = "grasm_native/"
 /// Links the program's object with the runtime in Grasm into `out`, as the
 /// Rust command links with `grasm-link`: the libraries `--link` and the
 /// packages name, `-dead_strip`, every `export fn` kept, and stripped unless
-/// `GRASM_KEEP_SYMBOLS` says otherwise. Answers the executable's size.
-fn link_executable(object: bytes, out: str, links: [str], exports: [str]) -> i64 {
+/// `GRASM_KEEP_SYMBOLS` says otherwise. On Linux the ELF linker does it,
+/// against the host's own C library (`-sysroot /`), as the Rust command's
+/// `cc` links there (docs/self-hosting.md §6.32). Answers the executable's
+/// size.
+fn link_executable(object: bytes, out: str, links: [str], exports: [str], h: Host) -> i64 {
     let rt = find_runtime()
     let obj_name = OBJECT_MARK + "out.o"
+    if h.linux {
+        return link_elf(object, out, links, exports, rt, obj_name)
+    }
     var argv = ["-interpose", rt, obj_name]
     for lib in links {
         if lib.starts_with("-") or lib.starts_with("/") {
@@ -463,16 +508,64 @@ fn link_executable(object: bytes, out: str, links: [str], exports: [str]) -> i64
     }
 }
 
-/// A link that failed, said as the Rust command says it: the C functions no
-/// library on the line defines, when that is what failed; else the linker's
-/// own words, less the lines naming the program's object.
-fn link_failed(out: str, text: str) {
-    var missing: [str] = []
-    for raw in text.split("\n") {
-        let line = raw.trim()
-        if not line.starts_with("\"") {
-            continue
+/// `link_executable` on Linux: the ELF linker in this process, its inputs
+/// as GNU ld is given them by the Rust command's `cc` -- the runtime, the
+/// program's object, the libraries, then libm and libc from the host -- and
+/// each `export fn` as `--export-dynamic-symbol` exports it. What the ELF
+/// linker does not do yet it refuses by name: an executable that keeps its
+/// symbols (`GRASM_KEEP_SYMBOLS`), and a library it does not find in
+/// `/lib/<multiarch>` or `/usr/lib/<multiarch>`.
+fn link_elf(object: bytes, out: str, links: [str], exports: [str], rt: str, obj_name: str) -> i64 {
+    var argv = ["-sysroot", "/", "-interpose", rt, obj_name]
+    for lib in links {
+        if lib.starts_with("-") or lib.starts_with("/") {
+            argv.push(lib)
+        } else {
+            argv.push("-l" + lib)
         }
+    }
+    argv.push("-dead_strip")
+    for e in exports {
+        argv.push("-exported_symbol")
+        argv.push(e)
+    }
+    let keep = match env("GRASM_KEEP_SYMBOLS") {
+        Some(v) -> v != "0"
+        None -> false
+    }
+    if not keep {
+        argv.push("-strip")
+    }
+    argv.push("-o")
+    argv.push(out)
+    let (el0, start, problems) = elfmain.parse(argv)
+    if problems.len() > 0 {
+        link_failed(out, problems.join("\n"))
+    }
+    var el = el0
+    el.mem_path.push(obj_name)
+    el.mem_data.push(object)
+    match elfmain.run(el, start, object) {
+        Ok(_) -> ()
+        Err(e) -> link_failed(out, e)
+    }
+    match file_size(out) {
+        Ok(n) -> n
+        Err(e) -> {
+            eprint("error: {loader.io_error_text(e)}")
+            exit(1)
+            0
+        }
+    }
+}
+
+/// The C function a linker's line says is missing, as the Rust command reads
+/// one: `"_sym", referenced from:` (ld on macOS and the Mach-O linker) or
+/// `undefined reference to `sym'` (GNU ld and the ELF linker); "" for any
+/// other line.
+fn missing_name(raw: str) -> str {
+    let line = raw.trim()
+    if line.starts_with("\"") {
         let rest = line.substr(1, line.len() - 1)
         var name = match rest.index_of("\"") {
             Some(q) -> rest.substr(0, q)
@@ -481,6 +574,31 @@ fn link_failed(out: str, text: str) {
         while name.starts_with("_") {
             name = name.substr(1, name.len() - 1)
         }
+        return name
+    }
+    let mark = "undefined reference to"
+    match line.index_of(mark) {
+        Some(i) -> {
+            var name = line.substr(i + mark.len(), line.len() - i - mark.len()).trim()
+            while name.starts_with("`") or name.starts_with("'") {
+                name = name.substr(1, name.len() - 1)
+            }
+            while name.ends_with("`") or name.ends_with("'") {
+                name = name.substr(0, name.len() - 1)
+            }
+            name
+        }
+        None -> ""
+    }
+}
+
+/// A link that failed, said as the Rust command says it: the C functions no
+/// library on the line defines, when that is what failed; else the linker's
+/// own words, less the lines naming the program's object.
+fn link_failed(out: str, text: str) {
+    var missing: [str] = []
+    for raw in text.split("\n") {
+        let name = missing_name(raw)
         if name != "" and not name.starts_with("g_") and not name.starts_with("gc_") and not name.starts_with("gh_") {
             if not missing.contains(name) {
                 missing.push(name)

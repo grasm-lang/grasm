@@ -7,8 +7,10 @@ entry = "src/main.gr"
 # source file and prints what the Rust frontend's dump of it prints. It
 # reads files and writes to stdout and stderr, and asks the file system
 # what a directory's real name is -- `realpath(3)`, called from C as the
-# Rust toolchain's `canonicalize` calls it, which is the `unsafe`.
-capabilities = ["io", "unsafe"]
+# Rust toolchain's `canonicalize` calls it, which is the `unsafe`. On Linux
+# an I/O error's words are read from the address glibc's `strerror_r`
+# answers (compiler/host), which is the `mem`.
+capabilities = ["io", "unsafe", "mem"]
 
 # Manifests and lockfiles are read by packages/toml, the toolchain's one TOML
 # reader: the Rust toolchain's own, line for line, so that what the loader
@@ -17,3 +19,8 @@ capabilities = ["io", "unsafe"]
 [dependencies.toml]
 path = "../../packages/toml"
 version = "^2.0.0"
+
+# The host, asked at run time (docs/self-hosting.md §6.32): an I/O error's
+# number is found from its message in this system's own words.
+[dependencies.host]
+path = "../host"

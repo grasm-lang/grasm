@@ -66,6 +66,14 @@ export fn strerror_r(code: i32, buf: addr, n: i64) -> i32 {
     EINVAL.as_i32()
 }
 
+/// `uname(3)`, which `compiler/host` asks which system it is on
+/// (docs/self-hosting.md §6.32): refused, so the toolchain built for wasm
+/// names no system and goes on as it did before it asked -- `dlsym`'s and
+/// `strerror_r`'s answers read as on macOS, which these stubs give.
+export fn uname(buf: addr) -> i32 {
+    refuse()
+}
+
 /// `std::fs::canonicalize` (`compiler/front`'s loader): no file system.
 export fn realpath(path: addr, resolved: addr) -> addr {
     refuse_null()

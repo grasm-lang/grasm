@@ -92,6 +92,11 @@ type El = {
     nostdlib: bool,
     /// `-exported_symbol`: names exported from the executable.
     exports: [str],
+    /// Inputs given in memory by the program linking (the `grasm` command
+    /// links its program's object without writing it, as the Mach-O
+    /// linker's `mem_path` does): a path named here is read from here.
+    mem_path: [str],
+    mem_data: [bytes],
     map_path: str,
     x64: bool,
     // ----- input files: objects (kind 0) and shared libraries (kind 1)
@@ -234,7 +239,7 @@ type El = {
 pub fn new_el() -> El {
     El{
         out: "a.out", entry: "_start", gc: false, strip: false, sysroot: "/", lib_dirs: [], in_kind: [], in_arg: [], nostdlib: false,
-        exports: [], map_path: "", x64: false,
+        exports: [], mem_path: [], mem_data: [], map_path: "", x64: false,
         f_path: [], f_data: [], f_kind: [], f_sec0: [], f_nsec: [], f_sym0: [], f_nsym: [], f_soname: [], f_interposed: [],
         s_file: [], s_index: [], s_name: [], s_type: [], s_flags: [], s_align: [], s_entsize: [], s_off: [], s_size: [], s_info: [],
         s_rel0: [], s_nrel: [], s_live: [], s_out: [], s_outoff: [], s_ms0: [], s_msn: [],

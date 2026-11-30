@@ -12694,6 +12694,181 @@ for the x86-64 archive under Rosetta.
 (P10) `stage2.yml` with one `cross` job per host, on a push to `main` or
 `master` and by hand.
 
+#### The coordinator's decisions (2026-11-30), and what part one built
+
+The coordinator took each decision below on 2026-11-30, after the note above;
+where a decision changed a proposal, the proposal above is kept as written
+and this is what holds.
+
+- **(P1) and (P2): approved.** The host is asked of `uname` at run time, in
+  a new package `compiler/host`, which `front`, `tirinterp` and `grasm`
+  depend on; `compiler/rtwasm` refuses `uname`, so the playground still
+  links and names no system.
+- **(P3): changed by the coordinator.** No 32-bit-inode `stat` is shipped:
+  x86-64 macOS gets the 64-bit-inode call arm64 makes, and `st_mode` sits
+  at one offset on both macOS hosts. Bound as `stat64`, which this agent
+  proposed and the coordinator approved on this evidence (tried): under
+  Rosetta `dlsym("stat64")` and `dlsym("stat$INODE64")` are the same
+  address (`0x7ff81c1940c4`); on arm64 `dlsym("stat64")` is `dlsym("stat")`
+  (`0x18b4de860`), `st_mode` at 4 on both; the SDK's `libsystem_kernel.tbd`
+  exports `_stat64` for x86-64 and arm64 alike; glibc 2.42 exports
+  `stat64@@GLIBC_2.33`, the version `stat` has. It is a plain C name, so a
+  Cranelift build of the command binds it as the Grasm backend does, where a
+  `$INODE64` rename in `s3`'s `c_name` would not. **Not tried: an inode
+  past 2^32.** APFS hands out inode numbers itself (this volume's are about
+  4.7e7) and none that large could be made in scratch, so that case is
+  untested.
+- **(P4): changed by the coordinator to (b), with conditions.** The text
+  must stay exactly `strerror_r`'s and the call thread-safe, and the
+  `IoFailed` line keeps its " (os error N)" suffix on Linux, as the Rust
+  command's does. **Why `__xpg_strerror_r` is not bound** (the
+  coordinator's first choice): macOS has no such symbol (none of the SDK's
+  `.tbd` files lists one), so an `extern fn` naming it fails macOS's link of
+  the one source; and glibc's `__xpg_strerror_r` takes its text from the
+  GNU `strerror_r` and copies it (`string/xpg-strerror.c`, read), so the
+  words are the same. So `compiler/host`'s `errno_text` calls `strerror_r`
+  as one `extern fn`, and the host (P1) decides which answer it reads: on
+  Linux the returned address, glibc's GNU form, which writes only the
+  caller's buffer or answers an immutable string; on macOS the status and
+  the buffer. `hostcheck`'s `errno-form` control reads the other host's
+  form and must be caught by the `IoFailed` line, on every host.
+- **One rule for every name only one system has (the coordinator's).** No
+  `extern fn` in the command's closure names a function either host's C
+  library lacks. Each such name, and how it is reached:
+
+  | name | only on | reached as |
+  |---|---|---|
+  | `_NSGetExecutablePath` | macOS | `dlsym(-2, ...)` and `call_c` (`bundle.gr` `own_exe`) |
+  | `/proc/self/exe` | Linux | a path, through `readlink`, which both have |
+  | `stat$INODE64` | x86-64 macOS | not named: `stat64` is the same function (above) |
+  | `__xpg_strerror_r` | glibc | not named: `strerror_r`, its answer read by the host's form (above) |
+
+  The `extern fn`s left in the closure are `uname`, `strerror_r`, `stat64`,
+  `readlink`, `dlsym`, `chmod`, `realpath`, `read` and `write`, each in
+  glibc 2.42's `libc.so.6` and in the macOS SDK for both machines (tried:
+  `llvm-readelf --dyn-syms`, the `.tbd` files).
+- **(P5): approved, then (P5') by the coordinator.** The link on Linux is
+  the ELF linker in process, `-sysroot /`, and what it does not do is
+  refused by name. But the command has an `export fn` of its own,
+  `unjournaled_host`, which the runtime finds with `dlsym` to keep the
+  command's own reads and C calls out of `GRASM_RECORD` and `GRASM_REPLAY`
+  (§6.22, decision (2)); refusing exports would have refused the command's
+  own build, and dropping its export would stop a replay at the command's
+  first C call. "A Linux command whose record/replay doesn't work is not
+  acceptable" (the coordinator), so the ELF linker learns
+  `-exported_symbol`, as GNU ld's `--export-dynamic-symbol`: a defined
+  `.dynsym` entry, global, version index 1, hashed in `.gnu.hash`, a root
+  of `-dead_strip`. `GRASM_KEEP_SYMBOLS` and libraries outside the
+  multiarch directories stay refused by name ("an ELF executable is written
+  stripped only", "cannot find -l<name>").
+- **(P6), macOS: approved.** Both macOS archives' binaries are linked with
+  `MACOSX_DEPLOYMENT_TARGET=12.0`; the coordinator tells the owner of the
+  raised minimum.
+- **(P6), Linux: measured, then approved.** The coordinator approved one
+  download, the two v1.1.1 Linux archives from the project's release, read
+  only: both match `SHA256SUMS`, and `llvm-readelf -V` of their `grasm`
+  (Rust 1.99.1, commit `02d9da34`) requires **GLIBC_2.39** on x86-64 and on
+  arm64 alike -- `pidfd_spawnp@GLIBC_2.39` and `pidfd_getpid@GLIBC_2.39`,
+  with `hypot@GLIBC_2.35` and the `pthread` calls and `__libc_start_main` at
+  2.34. So the stage-2 archives' 2.38 is no regression, which approves it
+  under the coordinator's rule.
+- **(P7) to (P10): approved**, with `stage2.yml`'s temporary `ci-s9p1`
+  trigger; the coordinator pushes that branch and reports each run.
+- **`elfrtlayout`**: written rather than the comments corrected (this
+  agent's call, approved).
+
+A twelfth assumption turned up while changing the code, read: `front`'s
+`io_error_text`, which gives the command's own I/O errors Rust's "(os error
+N)", found N in a written-out table of macOS's messages, so on Linux every
+such line would carry macOS's number (`EAGAIN` 35, not 11) or none. On
+Linux it now asks `errno_text` for 1 to 255; on macOS the table is as it was.
+
+**What was built.**
+
+- `compiler/host` (new): `host()` from `uname`, `triple`, `st_mode_offset`,
+  `errno_text`.
+- `compiler/grasm`: `stat64` at the host's offset; `build --native` for the
+  host; on Linux the ELF link in process (`link_elf`), its "undefined
+  reference" lines read as missing C functions; `build_runtime` makes the
+  Linux runtime in memory (`front.checked_swapped`, `loader.load_swapped`);
+  `own_exe` as above; an unknown host refused at the start.
+- `compiler/front`: the `realpath` buffer 4,096 bytes; `io_error_text` as
+  above; the loader's `swap_path`; `mem` among its capabilities (glibc's
+  answer is an address).
+- `tools/tirinterp`: `dlsym`'s handle from the host, kept in `Cx`;
+  `os_words` through `host.errno_text`.
+- `compiler/rtwasm`: `uname`, refused.
+- `compiler/link`: the ELF linker's in-memory inputs and `-exported_symbol`.
+  ld enters no name for an export that the object's own global has not
+  entered already, so `hash_count` is unchanged by it (read, binutils'
+  `--export-dynamic-symbol` marks an existing symbol dynamic).
+- Scripts: `stage2_build.sh`, `stage2_package.sh`, `hostcheck.sh`,
+  `hostgate.sh`, `elfrtlayout.sh`; `verify_release.sh` choosing the runtime
+  by `BUILD-INFO` and checking a Linux binary's loader, libraries and glibc;
+  `linkdiff_elf.sh`'s exporting links; `elfcontrols.sh`'s `link-export`;
+  `allgates.sh`'s `elfrtlayout`, `hostarm64` and `hostx64`.
+- `.github/workflows/stage2.yml`; `elf.yml`'s summary counts 30 controls.
+
+`export_uncalled.gr` was never in `linkdiff_elf`'s refused count (its four
+refusals are the Rust archive, a link without `-strip`, one with no shared
+library and one of nothing but code); it and the new `export_called.gr` are
+now its two exporting links, counted apart ("GNU ld's bytes: N of 2").
+
+**Tried on this Mac** (2026-11-30, 15:40 to 16:45, at a one-minute load of
+2.1 to 6.3 and 12.2 to 12.5 GB of 13 GB swap in use by other work; times are
+under that load):
+
+- Stage 0 by `cargo build --release --workspace` (48.7 s); then
+  `scripts/stage2_build.sh`'s steps: stage 1 24.5 s (136 MB), stage 2 78.2 s
+  (218 MB), the command's stage 1 182.1 s (318 MB) and stage 2 215.8 s (736
+  MB); the stage-2 `rt.o` is stage 1's, as `fixpoint` holds.
+- **Three archives by `scripts/stage2_package.sh`**: arm64 macOS (2,197,116
+  bytes; the command 321 s), x86-64 macOS (2,112,584; its object 326 s) and
+  x86-64 Linux (2,164,437; its object 327 s, its runtime 38 s, linked
+  against `GRASM_X64_ROOT`'s glibc 2.42). The two macOS archives pass
+  `verify_release.sh` here, the x86-64 one under Rosetta: "ok
+  grasm-macos-x86_64: run, build --native and the native binary all work
+  from the archive alone (stage 2; ...)". The Linux command was read, not
+  run: an x86-64 PIE of 5,748,728 bytes, interpreter
+  `/lib64/ld-linux-x86-64.so.2`, needing `libm.so.6` and `libc.so.6`,
+  importing `uname`, `strerror_r`, `stat64@GLIBC_2.33`, `readlink` and
+  `dlsym@GLIBC_2.34` among the rest, exporting `unjournaled_host`, newest
+  version required GLIBC_2.38, and no `/Users/` string in it. The arm64
+  Linux archive was not built here: there is no arm64 glibc on this Mac.
+- **`hostcheck` on the arm64 archive**, with its controls: "IoFailed lines:
+  2 of 2   replay: the same   exports unjournaled_host: yes", the four
+  controls caught (`errno-form`: the run dies, reading `strerror_r`'s error
+  number as an address; `stat-mode` and `own-exe`: "cannot find the Grasm
+  runtime (rt.o)"; `no-export`: "cannot replay r.jrnl: a recorded value ends
+  early"), 30 minutes. Its first run found two faults of its own, both
+  fixed: it wrote the self-build under another name, which the code
+  signature names, so the bytes differed; and it gave the Rust command no
+  `cc` to link with. Run again without the controls: "self-build: the
+  archive's bytes   subset: 72 of 72 programs, run the same: 72", and the
+  six native builds it counted as different were conformance negatives
+  both commands refuse -- now compared as refusals, in the same words (tried
+  on two of them).
+- **The ELF export**, linked here and read, not run and not compared with
+  ld (there is no GNU ld here): `export_called.gr`'s `fixture_called` is
+  `.dynsym` entry 17, `FUNC GLOBAL DEFAULT`, section 9 (`.text`), at the
+  address whose code is the function's, and alone in a `.gnu.hash` of two
+  buckets that `llvm-readelf --hash-symbols` reads back; the same for
+  `export_uncalled.gr`.
+- **(P7)**: the Linux runtime `grasm build compiler/rt/src/main.gr --native
+  --target x86_64-unknown-linux-gnu` writes (989,072 bytes, 38 s) has
+  `linux_rt_build`'s symbols and, by `scripts/elfcmp.py`, differs from its
+  object only in the debug sections, which name the files' paths -- the
+  package's own here, the copy's there.
+- `elfrtlayout` on macOS: "constants: 17   the same: 17   different: 0
+  control (EAGAIN planted wrong) caught: yes".
+- **The playground still links** (`playtest`): "build: built twice the
+  same: 1   V8: valid   wasm_validate.py: 2056 bodies", its imports the
+  seven, a `uname` of its own refused inside the module.
+
+Not tried here: anything run on Linux, the arm64 Linux archive, GNU ld's
+bytes for the exporting links, and `hostcheck` on `macos-15-intel` -- CI's
+(`stage2.yml`, `elf.yml`).
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names

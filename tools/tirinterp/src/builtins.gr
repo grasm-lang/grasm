@@ -11,6 +11,7 @@ import load
 import value
 import journal
 import tasks
+import host
 
 /// The largest string or buffer the reference will build (`MAX_ALLOC`).
 let MAX_ALLOC = 8589934592
@@ -295,22 +296,6 @@ fn io_err(p: TirProg, e: IoError) -> Value {
     }
 }
 
-extern fn strerror_r(code: i64, buf: bytes, len: i64) -> i64
-
-/// The system's message for error number `code` (`strerror_r`, as Rust's
-/// `std` reads it); "" for none.
-fn errno_text(code: i64) -> str {
-    let buf = bytes_filled(256, 0)
-    if unsafe { strerror_r(code, buf, 256) } != 0 {
-        return ""
-    }
-    var n = 0
-    while n < 256 and buf.at(n) != 0 {
-        n += 1
-    }
-    buf.slice(0, n).to_str()
-}
-
 /// A failed operation's text as the reference's `std` words it
 /// (docs/known-issues.md): both runtimes give the system's message alone,
 /// `std` adds " (os error N)". So a text that is the message for an error
@@ -318,8 +303,9 @@ fn errno_text(code: i64) -> str {
 /// name), gains it; the system's messages are distinct, one number each. A
 /// text that is not -- a runtime's own words -- stays as it is.
 fn os_words(msg: str) -> str {
+    let h = host.host()
     for code in 1..256 {
-        let t = errno_text(code)
+        let t = host.errno_text(h, code)
         if t == "" or t.starts_with("Unknown error") {
             continue
         }

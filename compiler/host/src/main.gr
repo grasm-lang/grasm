@@ -1,0 +1,135 @@
+// The host: which system and which machine this process runs on, from one
+// `uname(3)` call (docs/self-hosting.md §6.32).
+//
+// `struct utsname` is five or six fixed-width fields, the system's name
+// first, so it is at offset 0 everywhere; the machine is the fifth, at 1,024
+// on Darwin (fields of 256 bytes) and at 260 on Linux (65). A process run
+// by Rosetta is told `x86_64`, so an x86-64 command under it is an x86-64
+// host, as the Rust command compiled for x86-64 is.
+//
+// Asked where it matters and passed down: a top-level `let` would ask the
+// system again at every read.
+
+/// uname(3): 0, and the fields written into `buf`.
+extern fn uname(buf: bytes) -> i64
+
+/// What `uname` said, and what the toolchain makes of it.
+type Host = {
+    /// `sysname`: `Darwin`, `Linux`; "" when `uname` failed.
+    sys: str,
+    /// `machine`: `arm64`, `aarch64`, `x86_64`, ...
+    machine: str,
+    /// One of the four hosts the toolchain runs on.
+    known: bool,
+    /// Linux with glibc; otherwise macOS (when `known`).
+    linux: bool,
+    /// x86-64; otherwise arm64 (when `known`).
+    x64: bool,
+}
+
+fn field(b: bytes, at: i64, width: i64) -> str {
+    var n = at
+    while n < at + width and n < b.len() and b.at(n) != 0 {
+        n += 1
+    }
+    b.slice(at, n).to_str()
+}
+
+/// This process's host.
+pub fn host() -> Host {
+    let buf = bytes_filled(1536, 0)
+    if unsafe { uname(buf) } != 0 {
+        return Host{ sys: "", machine: "", known: false, linux: false, x64: false }
+    }
+    let sys = field(buf, 0, 256)
+    let linux = sys == "Linux"
+    let machine = if linux { field(buf, 260, 65) } else { field(buf, 1024, 256) }
+    let x64 = machine == "x86_64"
+    let arm = machine == "arm64" or machine == "aarch64"
+    let known = (linux or sys == "Darwin") and (x64 or arm)
+    Host{ sys: sys, machine: machine, known: known, linux: linux, x64: x64 }
+}
+
+/// The target triple of the host, as `--target` names it; "" for a host the
+/// toolchain does not run on.
+pub fn triple(h: Host) -> str {
+    if not h.known {
+        ""
+    } else if h.linux {
+        if h.x64 { "x86_64-unknown-linux-gnu" } else { "aarch64-unknown-linux-gnu" }
+    } else {
+        if h.x64 { "x86_64-apple-darwin" } else { "aarch64-apple-darwin" }
+    }
+}
+
+/// Where `st_mode`, 16 bits, is in what `stat64(2)` fills: the 64-bit-inode
+/// `struct stat` on macOS, the same on both machines (on arm64 `stat64` is
+/// `stat`, on x86-64 `stat$INODE64`); glibc's `struct stat64` on Linux,
+/// which is its `struct stat` on both. -1 for an unknown host.
+pub fn st_mode_offset(h: Host) -> i64 {
+    if not h.known {
+        -1
+    } else if not h.linux {
+        4
+    } else if h.x64 {
+        24
+    } else {
+        16
+    }
+}
+
+/// strerror_r(3), declared as the XSI call: 0 and the message in `buf`, or
+/// an error number. glibc binds this name to the GNU call, which answers
+/// the message's address instead -- in `buf`, or a constant string it
+/// leaves `buf` alone for -- so the host says which answer it is. glibc's
+/// XSI call, `__xpg_strerror_r`, is not named: macOS has no such symbol, so
+/// the macOS link of this one source would fail, and glibc's own
+/// `__xpg_strerror_r` takes its text from this same GNU call and copies it
+/// (`string/xpg-strerror.c`), so the words are the same
+/// (docs/self-hosting.md §6.32, the coordinator's decision (P4)).
+extern fn strerror_r(code: i64, buf: bytes, len: i64) -> i64
+
+/// The C string at address `at`, up to its 0 (at most 4,096 bytes).
+fn c_text(at: i64) -> str {
+    var b = byte_builder()
+    unsafe {
+        let a = mem_addr(at)
+        var n = 0
+        while n < 4096 and a.offset(n).load_u8().as_i64() != 0 {
+            b.push_byte(a.offset(n).load_u8().as_i64())
+            n += 1
+        }
+    }
+    b.to_bytes().to_str()
+}
+
+/// The system's message for error number `code`, as `strerror_r` gives it;
+/// "" for none. On Linux the call's answer is the message's address, on
+/// macOS (and anywhere not Linux) a status with the message in the buffer.
+pub fn errno_text(h: Host, code: i64) -> str {
+    let buf = bytes_filled(256, 0)
+    let r = unsafe { strerror_r(code, buf, 256) }
+    if h.linux {
+        if r == 0 {
+            return ""
+        }
+        return c_text(r)
+    }
+    if r != 0 {
+        return ""
+    }
+    var n = 0
+    while n < 256 and buf.at(n) != 0 {
+        n += 1
+    }
+    buf.slice(0, n).to_str()
+}
+
+/// The error a command gives on a host it does not know, naming it.
+pub fn unknown_text(h: Host) -> str {
+    if h.sys == "" {
+        "cannot tell which system this is: uname(3) failed"
+    } else {
+        "unsupported host `{h.sys}` on `{h.machine}`: the Grasm toolchain runs on arm64 and x86-64 macOS and Linux (glibc)"
+    }
+}

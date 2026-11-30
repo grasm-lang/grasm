@@ -602,7 +602,17 @@ pub fn cmd_check(path: str) {
 /// checked, its dependencies held to their ceilings; or every diagnostic
 /// rendered on stderr and exit 1.
 pub fn checked(path: str) -> (Loaded, Prog, Ck, Tys) {
-    let l = loader.load(path)
+    checked_from(path, loader.load(path))
+}
+
+/// `checked`, with the module file at `swap_path` read as `swap_text`
+/// (`loader.load_swapped`): the runtime package with its Linux `os.gr`
+/// (docs/self-hosting.md §6.32).
+pub fn checked_swapped(path: str, swap_path: str, swap_text: str) -> (Loaded, Prog, Ck, Tys) {
+    checked_from(path, loader.load_swapped(path, swap_path, swap_text))
+}
+
+fn checked_from(path: str, l: Loaded) -> (Loaded, Prog, Ck, Tys) {
     if l.fatal != "" {
         eprint("error: {l.fatal}")
         exit(1)

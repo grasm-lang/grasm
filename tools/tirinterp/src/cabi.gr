@@ -17,18 +17,26 @@ import value
 import ccall
 import rawmem
 import journal
+import host
 
-/// Everything already loaded in this process, to `dlsym` on macOS.
+/// Everything already loaded in this process, to `dlsym`.
 extern fn dlsym(handle: addr, name: str) -> addr
+
+/// `RTLD_DEFAULT`, `dlsym`'s handle for every image the process has
+/// loaded: 0 in glibc, -2 on macOS (docs/self-hosting.md §6.32), asked once
+/// for the run and kept in `Cx`.
+pub fn rtld_default() -> i64 {
+    if host.host().linux { 0 } else { -2 }
+}
 
 /// Where the sandbox's first address goes, and the gap after each.
 let BASE = 65536
 let GAP = 64
 
 /// The C function `name`, found as `grasm run` finds one, or 0.
-fn find(name: str) -> i64 {
+fn find(cx: Cx, name: str) -> i64 {
     unsafe {
-        dlsym(mem_addr(-2), name).as_i64()
+        dlsym(mem_addr(cx.c_handle), name).as_i64()
     }
 }
 
@@ -59,7 +67,7 @@ pub fn call_extern_node(inout cx: Cx, e: i64) -> Value {
 pub fn call_extern(inout cx: Cx, fid: i64, inout args: [Value]) -> Value {
     let name = short(cx.p.fn_name[fid])
     journal.refuse_foreign(cx, name)
-    let at = find(name)
+    let at = find(cx, name)
     if at == 0 {
         return not_found(cx, name)
     }
@@ -142,7 +150,7 @@ pub fn fn_addr(inout cx: Cx, e: i64) -> Value {
     let fid = cx.a[e]
     if cx.p.fn_extern[fid] {
         let name = short(cx.p.fn_name[fid])
-        let at = find(name)
+        let at = find(cx, name)
         if at == 0 {
             return not_found(cx, name)
         }

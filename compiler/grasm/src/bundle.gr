@@ -18,26 +18,59 @@ import front.loader
 import front.emit
 import tirinterp
 import tirinterp.sexp
+import host
 
 let MAGIC = "GRASMBDL"
 
-/// `_NSGetExecutablePath(3)`: this program's own path.
-extern fn _NSGetExecutablePath(buf: bytes, size: bytes) -> i64
+/// readlink(2): on Linux, `/proc/self/exe` names this program.
+extern fn readlink(path: str, buf: bytes, size: i64) -> i64
 
-/// This program's own path, as `_NSGetExecutablePath(3)` gives it (what
-/// Rust's `current_exe` asks); "" when it cannot be found.
+/// dlsym(3), for the one call only macOS has. No `extern fn` here names a
+/// function either host's C library lacks, or that host's link would fail
+/// (docs/self-hosting.md §6.32).
+extern fn dlsym(handle: addr, name: str) -> addr
+
+/// `_NSGetExecutablePath(3)`'s shape: the buffer, and its size in and out.
+type NsGetExecutablePath = fn(addr, addr) -> i32
+
+/// This program's own path, as Rust's `current_exe` asks for it: on Linux
+/// `readlink("/proc/self/exe")`, on macOS `_NSGetExecutablePath(3)`, found
+/// with `dlsym` (`RTLD_DEFAULT`, -2) since glibc has no such name; "" when
+/// it cannot be found.
 pub fn own_exe() -> str {
-    let buf = bytes_filled(4096, 0)
-    let size = bytes_of([0, 16, 0, 0])
-    let rc = unsafe { _NSGetExecutablePath(buf, size) }
-    if rc != 0 {
+    let h = host.host()
+    if not h.known {
         return ""
     }
-    var n = 0
-    while n < buf.len() and buf.at(n) != 0 {
-        n += 1
+    if h.linux {
+        let buf = bytes_filled(4096, 0)
+        let n = unsafe { readlink("/proc/self/exe", buf, 4096) }
+        if n <= 0 or n >= 4096 {
+            return ""
+        }
+        return buf.slice(0, n).to_str()
     }
-    buf.slice(0, n).to_str()
+    var path = ""
+    unsafe {
+        let f = dlsym(mem_addr(-2), "_NSGetExecutablePath")
+        if f.as_i64() != 0 {
+            let buf = mem_alloc(4096, 8)
+            let size = mem_alloc(4, 4)
+            size.store_u32(4096.as_u32())
+            if f.call_c(NsGetExecutablePath, buf, size).as_i64() == 0 {
+                var b = byte_builder()
+                var n = 0
+                while n < 4096 and buf.offset(n).load_u8().as_i64() != 0 {
+                    b.push_byte(buf.offset(n).load_u8().as_i64())
+                    n += 1
+                }
+                path = b.to_bytes().to_str()
+            }
+            mem_free(size)
+            mem_free(buf)
+        }
+    }
+    path
 }
 
 /// chmod(2): the bundle is an executable, mode 0755, as Rust sets it.
