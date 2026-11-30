@@ -12869,6 +12869,134 @@ Not tried here: anything run on Linux, the arm64 Linux archive, GNU ld's
 bytes for the exporting links, and `hostcheck` on `macos-15-intel` -- CI's
 (`stage2.yml`, `elf.yml`).
 
+**On CI, run 1** (`ci-s9p1` at 9a21e4bf, pushed by the coordinator; logs in
+`cilog/s9p1-1/`). "Stage-2 archives" 46422810014: `stage2` (15 min 30 s on
+`macos-latest`), both sysroot jobs -- `elfrtlayout` among them -- and the
+three `cross` jobs (6 min 36 s to 7 min 55 s) passed. **Both Linux archives
+passed on their own runners**, every count asserted, x86-64 in 41 min 30 s
+and arm64 in 48 min 41 s, each with the line
+
+    verify: ok grasm-linux-<arch>: run, build --native and the native binary
+    all work from the archive alone (stage 2; ..., glibc 2.38 or later for
+    grasm, 2.34 for the binary it built)
+    hostcheck linux-<arch> (Linux <machine>): IoFailed lines: 2 of 2
+    replay: the same   exports unjournaled_host: yes   self-build: the
+    archive's bytes   subset: 72 of 72 programs, run the same: 72, native
+    the same: 72 (against grasm 1.1.1)   controls: 4   caught: 4
+
+-- so on glibc `grasm run` says `IoFailed(Is a directory (os error 21))` as
+the Rust command does, a record replays, the command built on Linux is the
+one cross-built on the Mac byte for byte, and `errno-form`'s planted fault
+shows as the suffix lost: "grasm run: IoFailed(Is a directory)". Both macOS
+checks stopped at once: `hostcheck.sh` did not parse under bash 3.2, which
+the macOS runners run it with (a `case` inside `$( )`); fixed in a130d6e2,
+and the arm64 archive's `hostcheck` then passed here under `/bin/bash` 3.2
+too. "Linux ELF gates" 46422836147 (dispatched on the branch): `objtest_elf`,
+`elfsubset` (648, 0 mismatched) and `elfrtswap` (648) passed on both
+targets; `linkdiff_elf` failed on both, its two exporting links not ld's
+bytes -- `.dynstr` in another order, and through it the string offsets in
+`.dynsym`, `.gnu.version_r` and `.dynamic`, 17 bytes apart, the length of
+`fixture_uncalled` and its 0: the export's name was first where ld puts it
+after the libraries' names. Its every other link was ld's (324 of 324, and
+the growth points 4 of 4 on each target, so the hash count held).
+`elfcontrols` missed `link-export` on each target, read from its log: its
+symptom string did not match linkdiff's line, which names the fixture.
+Both fixed in 68894775, with a temporary `diag-export` upload of both
+linkers' exporting links in `elf.yml`, to be removed before the merge.
+
+**On CI, run 2** (`ci-s9p1` at 4aa305f6; logs in `cilog/s9p1-2/`), **green
+on all four hosts and both ELF targets.** "Stage-2 archives" 46436436236:
+`verify` ok on each, the Linux ones with "glibc 2.38 or later for grasm,
+2.34 for the binary it built"; `hostcheck` on each: "IoFailed lines: 2 of 2
+replay: the same   exports unjournaled_host: yes", the subset 72 of 72 for
+`run` and for the native builds, "controls: 4   caught: 4"; the self-build
+the archive's bytes on arm64 macOS and both Linux hosts, and on
+`macos-15-intel` "different, as the SDKs are (26.5 for the archive, 15.5
+here): 18 bytes differ", as designed. Those bytes, shown here and not
+presumed: run 2's x86-64 archive (built on `macos-latest` against SDK 26.5)
+built itself on this Mac under Rosetta against SDK 15.2, and the two
+commands, 5,716,024 bytes each, differ in 19 bytes, all in three fields: 16
+of `LC_UUID`, 2 of `LC_BUILD_VERSION`'s sdk (26.5 against 15.2) and 1 of
+`LC_LOAD_DYLIB`'s current version of libSystem, which each SDK's
+`libSystem.tbd` gives (1356 against 1351); the x86-64 command carries no
+code signature, so nothing else follows from them. CI's 18 is the same
+fields with one byte fewer, 15.5 and 26.5 sharing their minor byte (read
+from the numbers; CI's self-built command was not kept to compare). "Linux
+ELF gates" 46436468041, attempt 2 -- attempt 1's `produce objects` job was
+cancelled by GitHub, "The job was not acquired by Runner of type hosted
+even after multiple attempts" -- green on both targets: `objtest_elf`,
+`elfsubset` 648, `elfrtswap` 648, `linkdiff_elf` with "exported (...):
+linked twice the same: 2   GNU ld's bytes: 2 of 2" and the growth points 4
+of 4, and `elfcontrols` 18 of 18 and 12 of 12, `link-export` caught on each
+by "(exported) (export_uncalled) — not GNU ld's bytes": "controls caught on
+both targets: 30 of 30". So the export's place in `.dynstr` is ld 2.42's.
+
+Run 2's macOS x86-64 archive's BUILD-INFO named its stage 0 "rustc 1.100.0":
+`stage2_package.sh` asked `rustc -V` where it ran, and the `cross` jobs set
+up no toolchain, so that was the runner's own. Fixed in 1b26a0d5:
+`stage2_build.sh` records stage 0's rustc and SHA-256 beside the stage-2
+command (`STAGE0`), and the archive names those; first on CI with the merge.
+The temporary pieces -- `elf.yml`'s `diag-export` upload and `stage2.yml`'s
+`ci-s9p1` trigger -- are gone in 94c0028d.
+
+**The local gates**, run as `allgates.sh` runs them (a subset by name), each
+with the commit it ran on. One run began on 68894775 and the tree moved
+under it only in scripts and workflows (4aa305f6 to f92abf40), never in
+`compiler/` or `tools/`; the gates that read a moved script are named again
+on the commit they were rerun on.
+
+| gate | commit | line |
+|---|---|---|
+| `difftest` | 9a21e4bf | identical: 648   mismatched: 0   unsupported: 0   external: 3   timed out: 0 |
+| `s3subset` | 9a21e4bf | identical: 648   mismatched: 0   timed out: 0   no TIR: 0 |
+| `playtest` | 9a21e4bf | corpus: compared 508 as `grasm run`: 508 as the Rust module: 508; replay: identical on every engine; failed: 0 (104 minutes) |
+| `objtest` | 68894775 | objects: 648   reproducible: 648 ... with problems: 0 |
+| `objtest_x64` | 68894775 | objects: 648   reproducible: 648 ... with problems: 0 |
+| `linkdiff` | 68894775 | sampled: 168, byte-identical to the shipped build without its UUID: 168 ... refused: 11 of 11 |
+| `linkdiff_x64` | 68894775 | sampled: 165 of 648 programs, 330 links ... C fixtures agree: 3 of 3 |
+| `fixpoint` | 68894775 | compared: 54 ... identical: 54   differ: 0 |
+| `fixpointcontrols` | 68894775 | controls: 6   caught: 6   missed: 0 |
+| `reprotest` | 68894775 | built twice: 160   differ: 0 ... executables with an LC_UUID: 560   without: 0 |
+| `elfrtlayout` | 68894775 | constants: 17   the same: 17   different: 0   control (EAGAIN planted wrong) caught: yes |
+| `fmttest` | f92abf40 | formatted: 2078   unformatted: 0   does not parse: 5   exempt: 1 |
+| `linttest` | f92abf40 | linted: 2079   findings: 1177   does not parse: 5   broke: 0 |
+| `gfmttest` | f92abf40 | checked: 1539   disagreeing: 0 |
+| `clippy`, `unittests`, `litter` | cf98c551's sources | ok; 45 test binaries, 778 passed, 0 failed; new untracked files: 0 |
+| `objtest_elf`, `linkdiff_elf` | -- | NOT RUN here (no Linux machine): CI's, above |
+| `gatecheck` | cf98c551 | gate helpers checked: 630   undefined: 0   corpus copied: 0   grep -q under pipefail: 0   gates not executable: 0 |
+| `hostarm64` | cf98c551 | hostcheck macos-arm64: IoFailed lines: 2 of 2   replay: the same   exports unjournaled_host: yes   self-build: the archive's bytes   subset: 72 of 72 programs, run the same: 72, native the same: 72   controls: 4   caught: 4 |
+| `hostx64` | cf98c551 | hostcheck macos-x86_64 (under Rosetta): the same counts, controls: 4   caught: 4 |
+
+`gatecheck` failed once, on 68894775's run, for five pipes into `grep -q`
+under `pipefail` in `hostcheck.sh`, fixed in cf98c551. `hostx64` failed once
+on that run, every check passing but the `no-export` control, whose planted
+command "does not build" with an empty log, at 17 GB of swap and under 6 GB
+of free disk; the same planted copy, built again by run 2's x86-64 command
+under Rosetta, built (520 s, 839 MB) and was caught ("cannot replay r.jrnl:
+a recorded value ends early", exit 7), and `hostcheck.sh` now says a failed
+control build's exit status and output. A signal from memory pressure fits
+what was left and is not shown.
+
+`clidiff` with the stage-2 command built from 68894775 (`CLI=`), `ONLY=lines,
+corpus,run,build,target,bundle`: "lines: 280   the same: 275 ... the
+runtime built: 2   a target refused: 3", "corpus: 1737 programs, 8685
+commands ... the same: 8685, 138 of them refusals", "run: 651 programs with a
+main   the same: 651   timed out: 0", "bundle: 651 ... built twice the same:
+651", "build: 648 programs with a main ... the same output: 648 ... run
+alike: 648   built twice the same: 648", "target: 65 programs ... 195 of
+195", "the Grasm command's package calls proc_run or proc_pipeline: 0
+time(s)" -- and exit 1, on its own floor, which still held the line this
+part moved from `target` to `runtime` at 1 and 4; fixed in f92abf40, and
+`ONLY=lines` again exit 0 (7 minutes). `clicontrols` with
+`CONTROLS=wrong-target,linux-refused,linux-macho`, on f92abf40: "controls: 3
+caught: 3   missed: 0"; `wrong-target`'s planted line is now the native
+build's host-chosen compile, `compile(..., h.x64, h.linux)` with `true` for
+`h.x64`, since the line it planted before (`compile(..., false, false)`) is
+gone. `scripts/site.py --check`: "pages: 24   checked". Two local gates were
+paused twice by the disk rule (below 6 GB free, other applications' swap at
+up to 18.4 GB) and resumed above it; `clidiff`'s `run` section, paused
+mid-way, still reads "timed out: 0".
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
@@ -13302,14 +13430,19 @@ Measured, not estimated; each line is a gate's result on master.
   build's time on `bench.sh`'s eight programs, and its frontend 13 times the
   Rust one's on G3's program, both under load and not to be quoted. Each of
   the 257 gates has its oracle after the cutover proposed there.
-- **S9 part one's design note** (§6.32, 2026-11-30), nothing in the tree
-  changed: eleven places the command assumes arm64 macOS, each tried or
-  read, and the plan to learn the host from `uname` at run time. A copy
-  changed in scratch for two of them gives an x86-64 macOS archive that
-  passes `verify_release.sh`'s checks under Rosetta, and an x86-64 command
-  that builds itself to the cross-built command's bytes. Linux was not run.
-- **Next:** the coordinator's decisions (P1) to (P10) of §6.32, then part
-  one's changes and `stage2.yml`. No Rust has been removed.
+- **S9 part one done** (§6.32, 2026-11-30): the `grasm` command built by
+  stage 2 asks its host of `uname` and builds for it, links ELF in process
+  on Linux (its linker's exports GNU ld 2.42's bytes), and reaches no C name
+  one host's library lacks. On CI, `stage2.yml` builds a stage-2 archive for
+  each of arm64 and x86-64 macOS and Linux and checks each on its own
+  runner: the release checks, the `IoFailed` line with its " (os error N)"
+  on glibc, record and replay, a tenth of the corpus against the Rust
+  command, four controls, and the command building itself -- to the
+  archive's bytes on arm64 macOS and Linux (run 46436436236, all four
+  green); the ELF gates with the exporting links, 30 controls (run
+  46436468041). No Rust has been removed and the release workflow is not
+  switched.
+- **Next:** S9 part two, the release machinery (§6.31 Step 7).
 
 ## References
 
