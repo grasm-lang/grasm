@@ -64,11 +64,11 @@ n=${n#grasm-}
 vout=$(bash scripts/verify_release.sh "$A" 2>&1)
 vcode=$?
 echo "$vout" | sed 's/^/  verify: /'
-if echo "$vout" | grep -q '^skip '; then
+if echo "$vout" | grep -c '^skip ' >/dev/null; then
     echo "hostcheck $n: not this machine, not run"
     exit 77
 fi
-[ "$vcode" = 0 ] && echo "$vout" | grep -q '^ok ' || FAILED+=("verify_release.sh: $(echo "$vout" | grep -m1 FAIL)")
+[ "$vcode" = 0 ] && echo "$vout" | grep -c '^ok ' >/dev/null || FAILED+=("verify_release.sh: $(echo "$vout" | grep -m1 FAIL)")
 
 mkdir -p "$WORK/unpacked"
 tar -xzf "$A" -C "$WORK/unpacked"
@@ -123,9 +123,9 @@ if iofailed_ok "$G"; then io=2; else FAILED+=("IoFailed: $WHY"); fi
 replay="not the same"
 if replay_ok "$G"; then replay="the same"; else FAILED+=("replay: $WHY"); fi
 if [ "$LINUX" = yes ]; then
-    readelf --dyn-syms -W "$G" | grep -qw unjournaled_host && exported=yes || exported=no
+    readelf --dyn-syms -W "$G" | grep -cw unjournaled_host >/dev/null && exported=yes || exported=no
 else
-    nm -gU "$G" 2>/dev/null | grep -qw _unjournaled_host && exported=yes || exported=no
+    nm -gU "$G" 2>/dev/null | grep -cw _unjournaled_host >/dev/null && exported=yes || exported=no
 fi
 [ "$exported" = yes ] || FAILED+=("the command does not export unjournaled_host")
 
@@ -232,8 +232,14 @@ control() { # name file old new check
         FAILED+=("control $name: the mutation does not apply")
         return
     fi
-    if ! MACOSX_DEPLOYMENT_TARGET=12.0 "$G" build "$src/compiler/grasm/src/main.gr" --native --no-incremental -o "$src/bin/grasm" >"$src/build.log" 2>&1; then
-        FAILED+=("control $name: the planted command does not build: $(tail -1 "$src/build.log")")
+    MACOSX_DEPLOYMENT_TARGET=12.0 "$G" build "$src/compiler/grasm/src/main.gr" --native --no-incremental -o "$src/bin/grasm" >"$src/build.log" 2>&1
+    local rc=$?
+    if [ "$rc" != 0 ] || [ ! -x "$src/bin/grasm" ]; then
+        # The exit status and the output, whatever they are: an empty log
+        # with a status past 128 is a signal (on 2026-11-30 the x86-64
+        # command's build of this copy, under Rosetta and at 17 GB of
+        # swap, ended so, and built when run again).
+        FAILED+=("control $name: the planted command does not build (exit $rc$( [ "$rc" -gt 128 ] && echo ", signal $((rc - 128))")): $(tail -3 "$src/build.log" | tr '\n' ' ')")
         return
     fi
     cp "$GD/rt.o" "$src/bin/rt.o"
@@ -259,7 +265,7 @@ if [ "${HOSTCHECK_CONTROLS:-1}" != 0 ]; then
 fi
 
 echo
-echo "hostcheck $n (on $(uname -s) $(uname -m)$( [ "$(uname -s)" = Darwin ] && file "$G" | grep -q x86_64 && [ "$(uname -m)" = arm64 ] && echo ", under Rosetta")): IoFailed lines: $io of 2   replay: $replay   exports unjournaled_host: $exported   self-build: $self   subset: $sub_n of $sub_want programs, run the same: $sub_run, native the same: $sub_nat (against $("$REF" --version 2>/dev/null || echo 'no Rust command'))   controls: $ctl_n   caught: $ctl_caught"
+echo "hostcheck $n (on $(uname -s) $(uname -m)$( [ "$(uname -s)" = Darwin ] && file "$G" | grep -c x86_64 >/dev/null && [ "$(uname -m)" = arm64 ] && echo ", under Rosetta")): IoFailed lines: $io of 2   replay: $replay   exports unjournaled_host: $exported   self-build: $self   subset: $sub_n of $sub_want programs, run the same: $sub_run, native the same: $sub_nat (against $("$REF" --version 2>/dev/null || echo 'no Rust command'))   controls: $ctl_n   caught: $ctl_caught"
 if [ ${#FAILED[@]} -gt 0 ]; then
     echo
     echo "FAILED:"
