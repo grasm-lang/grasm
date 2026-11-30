@@ -189,6 +189,13 @@ jobs:
           done
           .github/elf-diag-hashcount.sh ${{ matrix.target }} "$RUNNER_TEMP/bundles"
       - uses: actions/upload-artifact@v4
+        # Temporary, with the step above: ld's map and cross-reference table.
+        if: always()
+        with:
+          name: diag-${{ matrix.target }}
+          path: ${{ runner.temp }}/diag
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: check-logs-${{ matrix.target }}

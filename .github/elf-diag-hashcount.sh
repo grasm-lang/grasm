@@ -120,4 +120,24 @@ for x in grasm_hashcount_control_new $cands main; do
     rm -f "$W/k$under.$x.ld"
 done
 echo "$t: of the candidates, counted by ld: $counted"
+
+# The names ld put in an unstripped link's symbol table that no input
+# object's symbol table holds: where the uncounted rest of ld's names may
+# show (same link, without -s); and ld's cross-reference table, for the
+# names it saw added (--cref).
+FLAGS=${FLAGS% -s}
+link 0 "" .unstripped >"$W/u.log" 2>&1 || { echo "the unstripped link fails: $(head -2 "$W/u.log" | tr '\n' ' ')"; }
+readelf -sW "$W/k0.unstripped.ld" | awk 'NR > 3 && $8 != "" { print $8 }' | sed 's/@.*//' | sort -u >"$W/out.txt"
+for o in "$B/start-$t.o" "$d/s.o" "$B/rt-$t.o"; do readelf -sW "$o" | awk 'NR > 3 && $8 != "" { print $8 }'; done | sort -u >"$W/in.txt"
+echo "== names in the unstripped link's .symtab that no input object's symbol table holds:"
+comm -23 "$W/out.txt" "$W/in.txt" | grep -v '^\.\|^\$' | sed 's/^/  /'
+mkdir -p "$RUNNER_TEMP/diag"
+if [ "$t" = aarch64-linux ]; then
+    ld $FLAGS --cref -Map "$RUNNER_TEMP/diag/map-$t.txt" -dynamic-linker /lib/ld-linux-aarch64.so.1 "$B/start-$t.o" "$d/s.o" "$B/rt-$t.o" \
+        /lib/aarch64-linux-gnu/libm.so.6 /lib/aarch64-linux-gnu/libc.so.6 @"$B/defsyms-$t.txt" -o "$W/cref.ld"
+else
+    ld $FLAGS --cref -Map "$RUNNER_TEMP/diag/map-$t.txt" -dynamic-linker /lib64/ld-linux-x86-64.so.2 -rpath-link /usr/lib/x86_64-linux-gnu "$B/start-$t.o" "$d/s.o" \
+        "$B/rt-$t.o" /usr/lib/x86_64-linux-gnu/libm.so.6 /usr/lib/x86_64-linux-gnu/libc.so.6 @"$B/defsyms-$t.txt" -o "$W/cref.ld"
+fi
+echo "the map with --cref: $(wc -l <"$RUNNER_TEMP/diag/map-$t.txt") lines, uploaded as diag-$t"
 rm -rf "$W"
