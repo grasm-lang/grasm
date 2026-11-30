@@ -29,6 +29,19 @@
 # (`linux_glibc_floor`); the gate prints the newest over its links and each
 # listed function's count.
 #
+# The hash table's growth points (docs/self-hosting.md §6.30): ld writes
+# `.dynsym` in the order of its symbol hash table, whose size depends on
+# how many names the link enters, and compiler/link counts them by ld's
+# rules to know it. So, for each target, `examples/hello.gr`'s Grasm-backend
+# object is linked with a padding object of names (`scripts/elf_pad.py`),
+# sized by compiler/link's own count (`-print-hash-count`) so that the link
+# holds exactly the last count before ld's table grows and the first after,
+# at the first two of its growth points hello does not already pass (on
+# CI's glibc 2.39 that is 12285 and 12286 names, where the table grows to
+# 32749 entries, and 24561 and 24562, where it grows to 65521), each count
+# asserted, and each link must be ld's bytes. A count wrong by any amount,
+# either way, makes one link of a pair differ.
+#
 # What the linker does not link yet must be refused, never written wrong:
 # the Rust runtime's archive (unwind tables, section groups) is linked once
 # per target and must be refused with the reason; a link without `-strip`
@@ -196,11 +209,78 @@ if elf_produces; then
         fi
     done
 
+    # The growth points: hello and a padding object, counted to each. ld's
+    # table holds 4051, 4093, 8191, 16381, 32749, 65521, 131071 entries in
+    # turn, each until more than three quarters full (bfd/hash.c).
+    SIZES="4051 4093 8191 16381 32749 65521 131071"
+    declare -a GROWN=() GPOINTS=()
+    if ! "${FRONT:-$GRASM}" tir examples/hello.gr >"$WORK/hello.tir" 2>"$WORK/hello.tir.log"; then
+        FAILED+=("examples/hello.gr emits no TIR for the growth points: $(head -1 "$WORK/hello.tir.log")")
+    fi
+    for i in "${!TG[@]}"; do
+        t=${TG[$i]}
+        GROWN[$i]=0
+        d="$WORK/p/$t/growth"
+        mkdir -p "$d"
+        if ! "$S3" "$WORK/hello.tir" -o "$d/base.o" --target "$t" >"$d/s3.log" 2>&1; then
+            FAILED+=("$t the growth points — the Grasm backend does not compile examples/hello.gr: $(head -1 "$d/s3.log")")
+            continue
+        fi
+        c0=$("$LINK" -print-hash-count -sysroot "${ROOT[$i]}" "$d/base.o" -interpose "${GRASM_RT[$i]}" -dead_strip -strip -o "$d/base.x" 2>&1 |
+            sed -n 's/^hash table: \([0-9]*\) names, size [0-9]*$/\1/p')
+        if [ -z "$c0" ]; then
+            FAILED+=("$t the growth points — compiler/link -print-hash-count says no count for hello")
+            continue
+        fi
+        local_points=()
+        prev=""
+        for size in $SIZES; do
+            if [ -n "$prev" ] && [ ${#local_points[@]} -lt 4 ] && [ $((prev * 3 / 4)) -ge "$c0" ]; then
+                local_points+=("$((prev * 3 / 4)):$prev" "$((prev * 3 / 4 + 1)):$size")
+            fi
+            prev=$size
+        done
+        if [ ${#local_points[@]} -ne 4 ]; then
+            FAILED+=("$t the growth points — hello holds $c0 names, past all but $((${#local_points[@]} / 2)) of ld's growth points")
+            continue
+        fi
+        GPOINTS[$i]="${local_points[0]%%:*}, ${local_points[1]%%:*}, ${local_points[2]%%:*} and ${local_points[3]%%:*}"
+        for gp in "${local_points[@]}"; do
+            n=${gp%%:*}
+            want=${gp#*:}
+            w="h$n"
+            k=$((n - c0))
+            if [ "$k" -lt 0 ]; then
+                FAILED+=("$t the growth point $n — hello alone holds $c0 names, past it")
+                continue
+            fi
+            cp "$d/base.o" "$d/$w.o"
+            if ! python3 scripts/elf_pad.py "${t%-linux}" "$k" "$d/$w.pad.o" >"$d/$w.padlog" 2>&1; then
+                FAILED+=("$t the growth point $n — scripts/elf_pad.py: $(head -1 "$d/$w.padlog")")
+                continue
+            fi
+            said=$("$LINK" -print-hash-count -sysroot "${ROOT[$i]}" "$d/$w.o" "$d/$w.pad.o" -interpose "${GRASM_RT[$i]}" -dead_strip -strip \
+                -o "$d/$w.g" 2>&1)
+            if [ "$said" != "hash table: $n names, size $want" ]; then
+                FAILED+=("$t the growth point $n — compiler/link says \"$said\", not $n names in a table of $want")
+                continue
+            fi
+            if "$LINK" -sysroot "${ROOT[$i]}" "$d/$w.o" "$d/$w.pad.o" -interpose "${GRASM_RT[$i]}" -dead_strip -strip -o "$d/$w.g2" >/dev/null 2>&1 &&
+                cmp -s "$d/$w.g" "$d/$w.g2"; then
+                GROWN[$i]=$((GROWN[$i] + 1))
+            else
+                FAILED+=("$t the growth point $n — linked twice, two executables")
+            fi
+            rm -f "$d/$w.g2"
+            printf '%s\t%s\t%s\t%s\n' "$i" "growth" "$d" "$w" >>"$WORK/batch.txt"
+        done
+    done
+
     # The Mac's half ends here: its state into the bundle.
     DIRS=${DIRS:-}
     ELF_PROGRAMS=${ELF_PROGRAMS:-}
     elf_bundle_seal linkdiff_elf llvm TG TRIPLE STOP stopped CHOSEN LINKED SAME DIFFER FLOOR_MAX REFUSED TWICE \
-        FAILED S3_SRC DIRS ELF_PROGRAMS
+        GROWN GPOINTS FAILED S3_SRC DIRS ELF_PROGRAMS
 fi
 elf_checks || exit 0
 
@@ -224,10 +304,12 @@ elf_batch_select
 X64_LD='$X64_LD'; XR='$X64_ROOT'; XL='$X64_LIB'
 FLAGS="-pie -z now -z relro --hash-style=gnu --gc-sections --build-id=none -s"
 while IFS="\$(printf '\t')" read -r i k d w; do
+    pad=""
+    [ -f "\$d/\$w.pad.o" ] && pad="\$d/\$w.pad.o"
     if [ "\${TG[\$i]}" = aarch64-linux ]; then
-        nice -n 10 ld \$FLAGS -dynamic-linker /lib/ld-linux-aarch64.so.1 "\${ST[\$i]}" "\$d/\$w.o" "\${GRT[\$i]}" /lib/aarch64-linux-gnu/libm.so.6 /lib/aarch64-linux-gnu/libc.so.6 @"\${DS[\$i]}" -o "\$d/\$w.ld" >"\$d/\$w.ldlog" 2>&1 || echo "exit \$?" >>"\$d/\$w.ldlog"
+        nice -n 10 ld \$FLAGS -dynamic-linker /lib/ld-linux-aarch64.so.1 "\${ST[\$i]}" "\$d/\$w.o" \$pad "\${GRT[\$i]}" /lib/aarch64-linux-gnu/libm.so.6 /lib/aarch64-linux-gnu/libc.so.6 @"\${DS[\$i]}" -o "\$d/\$w.ld" >"\$d/\$w.ldlog" 2>&1 || echo "exit \$?" >>"\$d/\$w.ldlog"
     else
-        nice -n 10 "\$X64_LD" \$FLAGS -dynamic-linker /lib64/ld-linux-x86-64.so.2 -rpath-link "\$XR\$XL" "\${ST[\$i]}" "\$d/\$w.o" "\${GRT[\$i]}" "\$XR\$XL/libm.so.6" "\$XR\$XL/libc.so.6" @"\${DS[\$i]}" -o "\$d/\$w.ld" >"\$d/\$w.ldlog" 2>&1 || echo "exit \$?" >>"\$d/\$w.ldlog"
+        nice -n 10 "\$X64_LD" \$FLAGS -dynamic-linker /lib64/ld-linux-x86-64.so.2 -rpath-link "\$XR\$XL" "\${ST[\$i]}" "\$d/\$w.o" \$pad "\${GRT[\$i]}" "\$XR\$XL/libm.so.6" "\$XR\$XL/libc.so.6" @"\${DS[\$i]}" -o "\$d/\$w.ld" >"\$d/\$w.ldlog" 2>&1 || echo "exit \$?" >>"\$d/\$w.ldlog"
     fi
 done <"$WORK/batch-check.txt"
 EOF
@@ -238,20 +320,33 @@ if [ "$stopped" = 0 ] && [ -s "$WORK/batch-check.txt" ]; then
 fi
 
 # The bytes.
+declare -a GROWN_SAME=()
+for i in "${!TG[@]}"; do GROWN_SAME[$i]=0; done
 while IFS=$'\t' read -r i k d w; do
     [ "$stopped" = 1 ] && break
     t=${TG[$i]}
-    src=${S3_SRC[$k]}
+    if [ "$k" = growth ]; then
+        src="examples/hello.gr with ${w#h} names"
+    else
+        src=${S3_SRC[$k]}
+    fi
     if [ -s "$d/$w.ldlog" ] || [ ! -f "$d/$w.ld" ]; then
         FAILED+=("$t $src ($w) — GNU ld does not link it: $(head -2 "$d/$w.ldlog" | tr '\n' ' ')")
         continue
     fi
     if cmp -s "$d/$w.g" "$d/$w.ld"; then
-        SAME[$i]=$((SAME[$i] + 1))
+        if [ "$k" = growth ]; then
+            GROWN_SAME[$i]=$((GROWN_SAME[$i] + 1))
+        else
+            SAME[$i]=$((SAME[$i] + 1))
+        fi
     else
-        DIFFER[$i]=$((DIFFER[$i] + 1))
+        [ "$k" = growth ] || DIFFER[$i]=$((DIFFER[$i] + 1))
         FAILED+=("$t $src ($w) — not GNU ld's bytes")
-        echo "DIFFERENT: $t $src ($([ "$w" = s ] && echo "the Grasm backend's object" || echo "the Cranelift object"))"
+        what="the Grasm backend's object"
+        [ "$w" = c ] && what="the Cranelift object"
+        [ "$k" = growth ] && what="the Grasm backend's object and a padding object, at a growth point of ld's hash table"
+        echo "DIFFERENT: $t $src ($what)"
         python3 scripts/elfcmp.py "$d/$w.g" "$d/$w.ld" | head -12 | sed 's/^/  /'
         if [ -n "$STOP" ]; then
             stopped=1
@@ -262,6 +357,7 @@ done <"$WORK/batch-check.txt"
 echo
 for i in $CHK; do
     echo "${TG[$i]}: programs: ${CHOSEN[$i]} ($([ -z "${ELF_PROGRAMS:-}" ] && echo "every fourth of the subset" || echo "those ELF_PROGRAMS names"))   linked by compiler/link: ${LINKED[$i]}   twice the same: ${TWICE[$i]}   GNU ld's bytes: ${SAME[$i]}   different: ${DIFFER[$i]}   newest glibc required: ${FLOOR_MAX[$i]} (floor $LINUX_GLIBC_FLOOR; above it, as listed: $(linux_glibc_listed "$WORK/listed-${TG[$i]}.txt"))   refused as not linked yet: ${REFUSED[$i]} of 2"
+    echo "${TG[$i]}: at the hash table's growth points (hello padded to ${GPOINTS[$i]:-no} names by compiler/link's count): linked twice the same: ${GROWN[$i]:-0}   GNU ld's bytes: ${GROWN_SAME[$i]} of 4"
 done
 # Which ld each target was compared against; a check of one target names
 # its own alone.
@@ -292,6 +388,10 @@ for i in $CHK; do
     fi
     if [ "${REFUSED[$i]}" -ne 2 ]; then
         echo "${TG[$i]}: ${REFUSED[$i]} of 2 refusals checked"
+        exit 1
+    fi
+    if [ "${GROWN[$i]:-0}" -ne 4 ] || [ "${GROWN_SAME[$i]}" -ne 4 ]; then
+        echo "${TG[$i]}: ${GROWN_SAME[$i]} of 4 growth-point links GNU ld's bytes"
         exit 1
     fi
     if [ -z "${ELF_PROGRAMS:-}" ] && [ "${CHOSEN[$i]}" -lt $((S3_SUBSET_FLOOR / 4)) ]; then
