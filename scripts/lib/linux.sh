@@ -198,7 +198,7 @@ linux_sysroot_pack() {
         done
         echo "os $(. /etc/os-release && echo "$PRETTY_NAME")"
         echo "kernel $(uname -r)"
-        echo "glibc $(ldd --version | head -1)"
+        echo "glibc $(ldd --version 2>/dev/null | head -1)"
         echo "ld $(ld --version | head -1)"
         echo "readelf $(readelf --version | head -1)"
         echo "gcc $(gcc --version | head -1)"

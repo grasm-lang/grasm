@@ -319,7 +319,7 @@ if [ -z "${DIRS:-}" ]; then
         fi
     done <"$WORK/glibc-list.txt"
 fi
-echo "the references linked by $(linux_run sh -c 'ld --version | head -1'); run on glibc $(linux_run sh -c 'ldd --version | head -1 | sed "s/.* //"')"
+echo "the references linked by $(linux_run sh -c 'ld --version | head -1'); run on glibc $(linux_run sh -c 'ldd --version 2>/dev/null | head -1 | sed "s/.* //"')"
 if [ "$external" -gt 0 ]; then
     corpus_external_covered "${EXTERNAL[@]}" || exit 1
 fi

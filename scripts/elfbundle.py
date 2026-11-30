@@ -261,8 +261,12 @@ def pack(a):
                     info = tarfile.TarInfo(member)
                     info.type = tarfile.LNKTYPE
                     info.linkname = seen[d]
-                    info.mode = 0o644
-                    info.mtime = int(os.path.getmtime(path))
+                    # The file's own mode: extracting a link sets it on
+                    # the inode both names share, and 0644 there made every
+                    # executable with a twin unrunnable (CI's first run).
+                    st = os.stat(path)
+                    info.mode = st.st_mode & 0o7777
+                    info.mtime = int(st.st_mtime)
                     tar.addfile(info)
                     continue
                 tar.add(path, arcname=member, recursive=False)
