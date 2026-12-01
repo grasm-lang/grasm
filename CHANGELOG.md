@@ -7,6 +7,16 @@ migration note here; anything `experimental` may change in any release. See
 
 ## Unreleased
 
+### Changed
+
+- **The next macOS release needs macOS 12 or later, and the Linux one
+  glibc 2.38 or later** -- when the release is the one Grasm builds itself
+  (docs/self-hosting.md §6.33; not yet released). Its `grasm` and
+  `grasm-link` are linked for macOS 12.0, the oldest that reads the chained
+  fixups Grasm's linker writes; 1.1.0 ran on macOS 11 (arm64) and 10.12
+  (x86-64), and 1.1.1 on Linux needed glibc 2.39. The draft of its notes is
+  `ci/release-notes/stage2-draft.md`.
+
 ### Fixed
 
 - **arm64 macOS 26.7 refused to start a native build.** dyld there stops a

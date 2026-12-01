@@ -56,7 +56,16 @@ for a in "${archives[@]}"; do
     esac
     d="$WORK/$n"
     mkdir -p "$d/unpacked" "$d/project"
-    tar -xzf "$a" -C "$d/unpacked"
+    # Read by this machine's own gzip and tar, as a user reads it: the
+    # stage-2 archives are written by Grasm's `tools/pack`, not by either
+    # (docs/self-hosting.md §6.33, decision (R2)).
+    if ! gzip -t "$a" 2>"$d/gzip.err"; then
+        echo "FAIL $n: gzip -t: $(head -1 "$d/gzip.err")"; fail=1; continue
+    fi
+    if ! tar -xzf "$a" -C "$d/unpacked" 2>"$d/tar.err"; then
+        echo "FAIL $n: tar -xzf: $(head -1 "$d/tar.err")"; fail=1; continue
+    fi
+    readers="read by $(gzip --version 2>&1 | head -1) and $(tar --version 2>&1 | head -1)"
     g=$(ls -d "$d/unpacked"/*/grasm)
     gd=$(dirname "$g")
     [ -f "$gd/BUILD-INFO" ] || { echo "FAIL $n: the archive has no BUILD-INFO"; fail=1; continue; }
@@ -132,7 +141,7 @@ for a in "${archives[@]}"; do
         fi
         ;;
     esac
-    echo "ok $n: run, build --native and the native binary all work from the archive alone ($kind; $(grep '^commit' "$gd/BUILD-INFO")$extra)"
+    echo "ok $n: run, build --native and the native binary all work from the archive alone ($kind; $(grep '^commit' "$gd/BUILD-INFO")$extra; $readers)"
     cd "$ROOT"
 done
 exit $fail

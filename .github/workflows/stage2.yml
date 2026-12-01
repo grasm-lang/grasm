@@ -5,12 +5,16 @@ name: Stage-2 archives
 # archive checked on its own machine. Stage 2 runs on arm64 macOS only, so
 # every archive is built there, the others cross-built (`--target`) and
 # linked by stage 2's own linker, the Linux ones against the glibc files of
-# the runner that checks them; then each archive goes to its runner:
+# the runner that checks them, the macOS ones against one SDK carried
+# between the jobs (§6.33, decision (R9)) and named by GRASM_SDK, which only
+# the Grasm links read -- never SDKROOT, which `cc` reads too and the copy
+# cannot serve; then each archive goes to its
+# runner:
 #
 #   sysroot (each Linux runner: its glibc files, and its OS numbers held
 #            to the runtime's, scripts/elfrtlayout.sh)
-#   stage2  (macos-latest: stage 0 by cargo, stage 2 by scripts/stage2_build.sh,
-#            the arm64 macOS archive)
+#   stage2  (macos-latest: stage 0 by scripts/stage0.sh, stage 2 by
+#            scripts/stage2_build.sh, the SDK packed, the arm64 macOS archive)
 #     -> cross (macos-latest, one job per other host: its archive)
 #       -> check (the archive's own runner: scripts/hostcheck.sh -- the
 #                 release checks, the IoFailed line, record and replay, the
@@ -19,11 +23,33 @@ name: Stage-2 archives
 #                 controls)
 #         -> summary (four hosts, four controls caught on each)
 #
-# Nothing here publishes anything or replaces release.yml (part two).
+# Called by release.yml with `release: true` (its `stage2` builder, S9 part
+# two, §6.33 decisions (R7) and (R8)), the run is a trial release, after
+# `cross`:
+#
+#   dist     the four archives and their SHA256SUMS, one artifact
+#   rebuild  a second macos-latest runner, this checkout at another path:
+#            scripts/package.sh again from stage 0, and the four archives
+#            must be the first build's bytes
+#   ddc      scripts/ddc.sh, T1 and T2 on macos-latest and T3 natively on
+#            macos-15-intel, each over the four archives with the c-byte
+#            control (the other two controls run in the local gate)
+#
+# Nothing here publishes anything.
 on:
   push:
     branches: [main, master]
   workflow_dispatch:
+    inputs:
+      release:
+        description: "A trial release: also dist, rebuild and ddc"
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
 
 jobs:
   sysroot:
@@ -60,14 +86,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
-      - name: Stage 0
-        run: cargo build --release -p grasm -p grasm_rt_abi
-      - name: Stage 2
+      - name: The SDK the macOS archives are linked against
         run: |
           sw_vers
-          scripts/stage2_build.sh "$RUNNER_TEMP/st"
+          scripts/sdkpack.sh "$RUNNER_TEMP/sdk"
+      - name: Stage 0
+        run: scripts/stage0.sh "$RUNNER_TEMP/s0"
+      - name: Stage 2
+        run: GRASM="$RUNNER_TEMP/s0/grasm" scripts/stage2_build.sh "$RUNNER_TEMP/st"
       - name: The arm64 macOS archive
-        run: scripts/stage2_package.sh "$RUNNER_TEMP/st/d2" aarch64-apple-darwin "$RUNNER_TEMP/dist"
+        run: GRASM_SDK="$RUNNER_TEMP/sdk/MacOSX.sdk" scripts/stage2_package.sh "$RUNNER_TEMP/st/d2" aarch64-apple-darwin "$RUNNER_TEMP/dist"
       - uses: actions/upload-artifact@v4
         with:
           name: stage2-command
@@ -76,6 +104,11 @@ jobs:
             ${{ runner.temp }}/st/d2/rt.o
             ${{ runner.temp }}/st/d2/STAGE0
           retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: s2sdk
+          path: ${{ runner.temp }}/sdk/sdk.tar
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: archive-macos-arm64
@@ -106,13 +139,18 @@ jobs:
         with:
           pattern: s2sysroot-*
           path: ${{ runner.temp }}/sysroot
+      - uses: actions/download-artifact@v4
+        with:
+          name: s2sdk
+          path: ${{ runner.temp }}/sdk
       - name: The archive, built by stage 2
         env:
           GRASM_A64_ROOT: ${{ runner.temp }}/sysroot/s2sysroot-aarch64-linux
           GRASM_X64_ROOT: ${{ runner.temp }}/sysroot/s2sysroot-x86_64-linux
         run: |
           chmod +x "$RUNNER_TEMP/s2/grasm"
-          scripts/stage2_package.sh "$RUNNER_TEMP/s2" ${{ matrix.triple }} "$RUNNER_TEMP/dist"
+          tar -xf "$RUNNER_TEMP/sdk/sdk.tar" -C "$RUNNER_TEMP/sdk"
+          GRASM_SDK="$RUNNER_TEMP/sdk/MacOSX.sdk" scripts/stage2_package.sh "$RUNNER_TEMP/s2" ${{ matrix.triple }} "$RUNNER_TEMP/dist"
       - uses: actions/upload-artifact@v4
         with:
           name: archive-${{ matrix.name }}
@@ -149,9 +187,18 @@ jobs:
         with:
           name: archive-${{ matrix.name }}
           path: ${{ runner.temp }}/archive
+      - uses: actions/download-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: s2sdk
+          path: ${{ runner.temp }}/sdk
       - name: The archive on its own host
         run: |
           uname -a
+          if [ -f "$RUNNER_TEMP/sdk/sdk.tar" ]; then
+            tar -xf "$RUNNER_TEMP/sdk/sdk.tar" -C "$RUNNER_TEMP/sdk"
+            export GRASM_SDK="$RUNNER_TEMP/sdk/MacOSX.sdk"
+          fi
           scripts/hostcheck.sh "$RUNNER_TEMP/archive/grasm-${{ matrix.name }}.tar.gz" 2>&1 | tee "$RUNNER_TEMP/hostcheck-${{ matrix.name }}.log"
           exit "${PIPESTATUS[0]}"
       - uses: actions/upload-artifact@v4
@@ -161,8 +208,131 @@ jobs:
           path: ${{ runner.temp }}/hostcheck-${{ matrix.name }}.log
           retention-days: 7
 
+  dist:
+    if: inputs.release
+    needs: cross
+    runs-on: ubuntu-24.04
+    name: the trial release's archives
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: archive-*
+          path: dist
+          merge-multiple: true
+      - name: Four archives and SHA256SUMS
+        run: |
+          cd dist
+          ls -l
+          [ "$(ls grasm-*.tar.gz | wc -l)" = 4 ] || { echo "not four archives"; exit 1; }
+          sha256sum grasm-*.tar.gz | LC_ALL=C sort -k2 > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trial-release
+          path: dist
+          retention-days: 7
+
+  rebuild:
+    if: inputs.release
+    needs: [sysroot, stage2]
+    runs-on: macos-latest
+    name: the release again, from another directory
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: elsewhere/at/a/longer/path/grasm
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: s2sysroot-*
+          path: ${{ runner.temp }}/sysroot
+      - uses: actions/download-artifact@v4
+        with:
+          name: s2sdk
+          path: ${{ runner.temp }}/sdk
+      - name: scripts/package.sh, all four
+        working-directory: elsewhere/at/a/longer/path/grasm
+        env:
+          GRASM_A64_ROOT: ${{ runner.temp }}/sysroot/s2sysroot-aarch64-linux
+          GRASM_X64_ROOT: ${{ runner.temp }}/sysroot/s2sysroot-x86_64-linux
+        run: |
+          sw_vers
+          pwd
+          tar -xf "$RUNNER_TEMP/sdk/sdk.tar" -C "$RUNNER_TEMP/sdk"
+          GRASM_SDK="$RUNNER_TEMP/sdk/MacOSX.sdk" scripts/package.sh "$RUNNER_TEMP/rel" \
+            aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rebuild-sums
+          path: ${{ runner.temp }}/rel/dist/SHA256SUMS
+          retention-days: 7
+
+  ddc:
+    if: inputs.release
+    needs: [sysroot, dist]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - t: t1
+            os: macos-latest
+          - t: t2
+            os: macos-latest
+          - t: t3
+            os: macos-15-intel
+    runs-on: ${{ matrix.os }}
+    name: ddc ${{ matrix.t }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        if: matrix.t == 't2'
+        with:
+          toolchain: "1.98.0"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@v4
+        with:
+          name: trial-release
+          path: ${{ runner.temp }}/c
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: s2sysroot-*
+          path: ${{ runner.temp }}/sysroot
+      - uses: actions/download-artifact@v4
+        with:
+          name: s2sdk
+          path: ${{ runner.temp }}/sdk
+      - name: The release rebuilt by ${{ matrix.t }}
+        env:
+          GRASM_A64_ROOT: ${{ runner.temp }}/sysroot/s2sysroot-aarch64-linux
+          GRASM_X64_ROOT: ${{ runner.temp }}/sysroot/s2sysroot-x86_64-linux
+          DDC_CONTROLS: c-byte
+        run: |
+          sw_vers
+          uname -m
+          rustup toolchain list
+          tar -xf "$RUNNER_TEMP/sdk/sdk.tar" -C "$RUNNER_TEMP/sdk"
+          GRASM_SDK="$RUNNER_TEMP/sdk/MacOSX.sdk" scripts/ddc.sh "$RUNNER_TEMP/c" ${{ matrix.t }} 2>&1 | tee "$RUNNER_TEMP/ddc-${{ matrix.t }}.log"
+          exit "${PIPESTATUS[0]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ddc-${{ matrix.t }}
+          path: ${{ runner.temp }}/ddc-${{ matrix.t }}.log
+          retention-days: 7
+
   summary:
-    needs: check
+    if: always()
+    needs: [check, dist, rebuild, ddc]
     runs-on: ubuntu-24.04
     name: summary
     steps:
@@ -170,7 +340,24 @@ jobs:
         with:
           pattern: hostcheck-*
           path: logs
-      - name: Four hosts, four controls caught on each
+      - uses: actions/download-artifact@v4
+        if: inputs.release
+        with:
+          pattern: ddc-*
+          path: logs
+      - uses: actions/download-artifact@v4
+        if: inputs.release
+        with:
+          name: trial-release
+          path: trial
+      - uses: actions/download-artifact@v4
+        if: inputs.release
+        with:
+          name: rebuild-sums
+          path: rebuild
+      - name: Four hosts, four controls caught on each; for a trial release, the rebuild and ddc
+        env:
+          RELEASE: ${{ inputs.release }}
         run: |
           n=0
           for h in macos-arm64 macos-x86_64 linux-x86_64 linux-arm64; do
@@ -181,4 +368,21 @@ jobs:
             esac
           done
           echo "hosts checked with every control caught: $n of 4"
-          [ "$n" = 4 ]
+          ok=yes
+          [ "$n" = 4 ] || ok=no
+          if [ "$RELEASE" = true ]; then
+            if cmp -s trial/SHA256SUMS rebuild/SHA256SUMS; then
+              echo "rebuild from another directory on another runner: the same: 4 of 4"
+            else
+              echo "rebuild: NOT the first build's bytes"; diff trial/SHA256SUMS rebuild/SHA256SUMS; ok=no
+            fi
+            d=0
+            for t in t1 t2 t3; do
+              grep -E '^ddc (t[123] |: )' "logs/ddc-$t/ddc-$t.log" || true
+              last=$(tail -1 "logs/ddc-$t/ddc-$t.log" 2>/dev/null)
+              [ "$last" = "DDC PASSED" ] && d=$((d + 1))
+            done
+            echo "ddc passed: $d of 3"
+            [ "$d" = 3 ] || ok=no
+          fi
+          [ "$ok" = yes ]

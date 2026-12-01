@@ -1,16 +1,18 @@
 name: Release
 
-# One archive per platform, published with SHA256SUMS, then downloaded again
-# and checked the way a user meets it.
+# Two builders, chosen at dispatch (docs/self-hosting.md §6.33, decision
+# (R7)):
 #
-# `grasm build --native` links libgrasm_rt_abi.a, so the archive ships both and
-# the binary finds the runtime beside itself. v1.0.0 was uploaded by hand as
-# two bare binaries and `--native` failed from the download -- a release that
-# cannot compile is not a release, and nothing had checked. Every step below
-# is a script that also runs on a laptop: scripts/package.sh builds and
-# verifies one archive, scripts/verify_release.sh checks a published tag.
-#
-# Run by hand, for a tag that already exists, with the platforms it is for:
+# `rust` (the default until the cutover, S9 part six): one archive per
+# platform, built by the Rust command on the platform's own runner,
+# published with SHA256SUMS, then downloaded again and checked the way a
+# user meets it. `grasm build --native` links libgrasm_rt_abi.a, so the
+# archive ships both and the binary finds the runtime beside itself.
+# v1.0.0 was uploaded by hand as two bare binaries and `--native` failed
+# from the download -- a release that cannot compile is not a release, and
+# nothing had checked. Every step below is a script that also runs on a
+# laptop: scripts/package_rust.sh builds and verifies one archive,
+# scripts/verify_release.sh checks a published tag.
 #
 #     gh workflow run release.yml -f tag=v1.1.1 -f platforms="linux-x86_64 linux-arm64"
 #
@@ -20,19 +22,43 @@ name: Release
 # archives that succeeded would have shipped a partial release without
 # saying so. Every listed platform must build and pass, or nothing is
 # published.
+#
+# `stage2`: a trial release built by the Grasm compiler built by itself --
+# `stage2.yml` with `release: true`: the four archives, built again from
+# another directory on another runner to the same bytes, and rebuilt by
+# `ddc` from T1, T2 and T3. It has **no publish job**: its archives,
+# SHA256SUMS and logs are the run's artifacts and nothing else, and it needs
+# no tag. Publishing a stage-2 release comes at the cutover, on the owner's
+# word.
+#
+#     gh workflow run release.yml --ref <branch> -f builder=stage2
 on:
   workflow_dispatch:
     inputs:
-      tag:
-        description: "The tag to build and publish (it must exist)"
+      builder:
+        description: "rust (a release, published) or stage2 (a trial, artifacts only)"
         required: true
+        default: rust
+        type: choice
+        options: [rust, stage2]
+      tag:
+        description: "rust: the tag to build and publish (it must exist); stage2: unused"
+        required: false
+        default: ""
       platforms:
         description: "Space-separated: linux-x86_64 linux-arm64 macos-arm64 macos-x86_64"
         required: true
         default: "linux-x86_64 linux-arm64 macos-arm64 macos-x86_64"
 
 jobs:
+  stage2:
+    if: inputs.builder == 'stage2'
+    uses: ./.github/workflows/stage2.yml
+    with:
+      release: true
+
   plan:
+    if: inputs.builder == 'rust'
     runs-on: ubuntu-latest
     outputs:
       archives: ${{ steps.plan.outputs.archives }}
@@ -41,8 +67,10 @@ jobs:
       - id: plan
         env:
           PLATFORMS: ${{ inputs.platforms }}
+          TAG: ${{ inputs.tag }}
         run: |
           set -eu
+          [ -n "$TAG" ] || { echo "the rust builder publishes a tag: give one"; exit 1; }
           archives=""
           runners=""
           for p in $PLATFORMS; do
@@ -76,7 +104,7 @@ jobs:
         with:
           toolchain: "1.99.1"
       - name: Build, pack, and run from the archive alone
-        run: bash scripts/package.sh
+        run: bash scripts/package_rust.sh
       - uses: actions/upload-artifact@v4
         with:
           name: grasm-${{ matrix.name }}

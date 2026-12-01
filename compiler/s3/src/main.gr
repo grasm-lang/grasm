@@ -73,7 +73,11 @@
 // The object carries a DWARF line table (`compiler/macho/src/dwarf.gr`):
 // every instruction maps to the line of the TIR expression it was lowered
 // from, read from the source files TIR names. A file that cannot be read
-// maps to line 0, with a warning. The compile unit's directory is `$PWD`.
+// maps to line 0, with a warning. The compile unit's directory is `.`,
+// whatever directory the object is written from: an object, and the
+// runtime object a release ships, names no directory of its builder's
+// (docs/self-hosting.md §6.33, decision (R1)). The file names stay as TIR
+// gives them, relative to where the build ran.
 //
 // Exit status: 0 written; 2 bad usage or unreadable input; 3 the program is
 // outside the subset this part compiles (every reason is printed); 4 the
@@ -714,7 +718,7 @@ fn compile_tir(src: bytes, out: str, opts: A64Opts, listing: str, check: bool, s
     }
     unit.producer = "grasm compiler/s3"
     unit.name = if p.files.len() > 0 { p.files[0] } else { "" }
-    unit.comp_dir = env("PWD") ?? ""
+    unit.comp_dir = "."
     unit.files = p.files
     obj.debug = true
     obj.dw = unit

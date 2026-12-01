@@ -202,6 +202,13 @@ run_gate reprotest     scripts/reprotest.sh
 run_gate elfrtlayout   scripts/elfrtlayout.sh
 run_gate hostarm64     scripts/hostgate.sh aarch64-apple-darwin
 run_gate hostx64       scripts/hostgate.sh x86_64-apple-darwin
+# S9 part two (docs/self-hosting.md §6.33): the stage-2 release built twice
+# in two directories is the same bytes, stage 0 included; and rebuilt by T1
+# through `ddc`, with its three controls. T2 and T3 run on CI on every run of
+# the stage-2 release path, and here before a release (`scripts/ddcgate.sh
+# t1 t2 t3`).
+run_gate reproarchive  scripts/reproarchive.sh
+run_gate ddc           scripts/ddcgate.sh t1
 run_gate inctest       python3 scripts/inctest.py
 run_gate brokertest    scripts/broker_test.sh
 run_gate audiodiff     scripts/audio_diff.sh

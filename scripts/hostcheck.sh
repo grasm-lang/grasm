@@ -141,13 +141,34 @@ if [ "$LINUX" = yes ]; then
         [ -n "$want" ] && [ "$want" = "$have" ] || FAILED+=("the archive was linked against another $f than this machine's (BUILD-INFO ${want:-none}, here ${have:-none})")
     done
 fi
+# On macOS, the SDK: when the one here (GRASM_SDK, else SDKROOT, else
+# xcrun's) is the one
+# BUILD-INFO names by digest -- CI carries the release's to every macOS job
+# (docs/self-hosting.md §6.33, decision (R9)) -- the self-build must be the
+# archive's bytes; when it is another, the difference is printed.
+SAME_SDK=no
+if [ "$LINUX" = no ]; then
+    . scripts/lib/sdk.sh
+    sdk_here=$(sdk_default)
+    sdk_want=$(sed -n 's/^macos sdk: .*sha256 //p' "$GD/BUILD-INFO")
+    if [ -n "$sdk_want" ] && [ "$(sdk_digest "$sdk_here" 2>/dev/null)" = "$sdk_want" ]; then
+        SAME_SDK=yes
+    fi
+fi
 # Written as `grasm`, as the archive's is: the code signature names the
 # file it was written as.
 mkdir -p "$WORK/self"
 SELF="$WORK/self/grasm"
-if (MACOSX_DEPLOYMENT_TARGET=12.0 "$G" build compiler/grasm/src/main.gr --native --no-incremental -o "$SELF" >"$WORK/self.log" 2>&1); then
+# The SDK reaches the self-build alone: the subset's Rust command links
+# with `cc`, which needs the whole SDK (scripts/lib/sdk.sh).
+if (if [ "$SAME_SDK" = yes ]; then export SDKROOT=$sdk_here; fi
+    MACOSX_DEPLOYMENT_TARGET=12.0 "$G" build compiler/grasm/src/main.gr --native --no-incremental -o "$SELF" >"$WORK/self.log" 2>&1); then
     if cmp -s "$SELF" "$G"; then
         self="the archive's bytes"
+        [ "$SAME_SDK" = yes ] && self="the archive's bytes, against its SDK"
+    elif [ "$SAME_SDK" = yes ]; then
+        self="different"
+        FAILED+=("self: built here against the archive's own SDK, not the archive's bytes ($(cmp "$SELF" "$G" | head -1))")
     elif [ "$LINUX" = no ]; then
         sdk_a=$(otool -l "$G" | awk '/LC_BUILD_VERSION/ { f = 1 } f && $1 == "sdk" { print $2; exit }')
         sdk_s=$(otool -l "$SELF" | awk '/LC_BUILD_VERSION/ { f = 1 } f && $1 == "sdk" { print $2; exit }')

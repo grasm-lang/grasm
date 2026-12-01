@@ -1,0 +1,96 @@
+// A release archive, written the same way on every host
+// (docs/self-hosting.md §6.33, decision (R2)).
+//
+//   pack OUT MTIME TOP NAME:MODE...
+//
+// writes OUT, a gzip'd tar of the directory TOP and the files TOP/NAME (read
+// from the working directory), in the byte order of their names, whatever
+// order they are given in. Every entry has the mode given (octal; the
+// directory 755), owner and group 0 with no names, and MTIME (seconds since
+// 1970, the commit's time) as its time; the gzip header has no name and no
+// time. Nothing of the host -- its tar, its gzip, its users, its clock, its
+// file attributes or the order a directory lists in -- reaches the bytes,
+// so two machines write the same archive from the same files.
+//
+// The compression is `packages/deflate`'s fixed-Huffman blocks, about a
+// fifth larger than `gzip -9` (docs/known-issues.md); any gzip reads it.
+import tar
+import gzip
+
+fn refuse(msg: str) {
+    eprint("pack: {msg}")
+    exit(2)
+}
+
+fn octal(text: str) -> i64 {
+    if text.len() == 0 {
+        return -1
+    }
+    let raw = text.to_bytes()
+    var n = 0
+    for i in 0..raw.len() {
+        let c = raw.at(i)
+        if c < 48 or c > 55 {
+            return -1
+        }
+        n = n * 8 + (c - 48)
+    }
+    n
+}
+
+fn main() {
+    let a = args()
+    if a.len() < 4 {
+        refuse("usage: pack OUT MTIME TOP NAME:MODE...")
+    }
+    let out = a[0]
+    let when = a[1].parse_int() ?? -1
+    if when < 0 {
+        refuse("MTIME `{a[1]}` is not a time in seconds")
+    }
+    let top = a[2]
+    if top.len() == 0 or top.contains("/") {
+        refuse("TOP `{top}` must be one directory name")
+    }
+    var names: [str] = []
+    var modes: [i64] = []
+    for i in 3..a.len() {
+        let parts = a[i].split(":")
+        if parts.len() != 2 or parts[0].len() == 0 or parts[0].contains("/") {
+            refuse("`{a[i]}` is not NAME:MODE with a plain file name")
+        }
+        let mode = octal(parts[1])
+        if mode < 0 {
+            refuse("`{a[i]}`: the mode is not octal")
+        }
+        if names.contains(parts[0]) {
+            refuse("`{parts[0]}` is named twice")
+        }
+        names.push(parts[0])
+        modes.push(mode)
+    }
+    var sorted = names
+    sorted.sort()
+    var es: [TarEntry] = [tar.with_modified(tar.directory(top), when)]
+    for name in sorted {
+        var mode = -1
+        for k in 0..names.len() {
+            if names[k] == name {
+                mode = modes[k]
+            }
+        }
+        let path = "{top}/{name}"
+        let data = match read_bytes(path) {
+            Ok(b) -> b
+            Err(e) -> {
+                refuse("cannot read `{path}`: {e}")
+                bytes_of([])
+            }
+        }
+        es.push(tar.with_mode(tar.with_modified(tar.entry(path, data), when), mode))
+    }
+    match write_bytes(out, gzip.encode(tar.encode(es), "", 0)) {
+        Ok(_) -> ()
+        Err(e) -> refuse("cannot write `{out}`: {e}")
+    }
+}

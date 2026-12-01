@@ -12997,6 +12997,719 @@ paused twice by the disk rule (below 6 GB free, other applications' swap at
 up to 18.4 GB) and resumed above it; `clidiff`'s `run` section, paused
 mid-way, still reads "timed out: 0".
 
+### 6.33 S9 part two: the release machinery, designed and measured
+
+Written 2026-12-01, as a design note and nothing else: **no code, gate or
+workflow is changed by it, and nothing is published.** Part two's exit,
+from §6.31: a trial release of the four stage-2 archives -- arm64 and
+x86-64 macOS linked for macOS 12.0, arm64 and x86-64 Linux at glibc 2.38 --
+not published, each built twice in two directories to the same bytes, and
+each passing `ddc`: the release's `grasm` and `rt.o` rebuilt from source by
+T1 (stage 0, the Rust `grasm` at the commit, rustc 1.99.1), T2 (the same
+source by another rustc) and T3 (Cranelift's x86-64 backend, under Rosetta
+or on CI's Intel runner), byte for byte; `rt.o` carrying no build
+directory. This section lists what in an archive records a path or the
+machine that built it, each **tried** (built or read here and compared) or
+**read** (from the source or documentation, not run); proposes the release
+path, the `ddc` procedure and its controls, the CI that runs them and the
+release notes' line on the minimum macOS; and numbers every proposal (R1)
+to (R12) for the coordinator. Decision (11) of §6.31 holds throughout:
+every gate keeps running on the Rust toolchain as it does today, and
+nothing is switched in the main checkout before its part.
+
+**How it was measured.** In scratch (`ss9p2`), from this worktree at master
+`c1dbd6a2`, on this Mac (M1 Pro, macOS 26.1, Rosetta, the Command Line
+Tools' SDK 15.2, `GRASM_X64_ROOT`'s x86-64 glibc 2.42), at a one-minute
+load of 5.6 to 103.9 from other work (sampled at each step); every time
+below is under that load.
+Stage 0 is the Rust `grasm` built by rustc 1.99.1 (`cargo build --release
+-p grasm -p grasm_rt_abi`); stage 2 is `scripts/stage2_build.sh`'s; **c**,
+the archives under test, are `scripts/stage2_package.sh`'s, as part one
+left it, for arm64 macOS, x86-64 macOS and x86-64 Linux (there is no arm64
+glibc here). Part one's three archives (`ss9p1/dist`, built 2026-11-30) and
+the two v1.1.1 Linux archives it downloaded were read again.
+
+#### What an archive records of where and by whom it was built
+
+Every file of part one's three archives was searched for a path of this
+Mac's (`strings -a`, for `/Users/`, `/private/`, `/var/folders`, `/tmp/`,
+`/home/`, the scratch directory, the worktree's name and the login name),
+and the archives' own headers were listed (`tar -tvzf`, the gzip header's
+fields, the pax records). What was found, and what else an archive takes
+from the machine that built it:
+
+| # | what | where | known by |
+|---|---|---|---|
+| 1 | **the build directory**: `DW_AT_comp_dir` is `$PWD` -- read from the environment, not `getcwd` -- in every object `s3` writes (`compiler/s3/src/main.gr`, `unit.comp_dir = env("PWD")`); in the archive, `rt.o` | `rt.o`, all three: `the builder's worktree (an absolute path under the home directory)`, its one path; the file names beside it are relative (`compiler/rt/src/main.gr`, line-table names with directory index 0) | **tried**: `dwarfdump`; and built in two directories, below. Known since S6 as an S4 (`docs/known-issues.md`) |
+| 2 | **the builder's login and group** | each tar member's `uname`/`gname`: the builder's login and `staff` | **tried** (`tar -tvzf`) |
+| 3 | **macOS's provenance attribute** of each file | pax records `LIBARCHIVE.xattr.com.apple.provenance` and `SCHILY.xattr.com.apple.provenance`, 18 lines in the arm64 archive; `COPYFILE_DISABLE=1` stops `._` files and not these | **tried** |
+| 4 | the build's times | each member's mtime; the gzip header's (`1796039991` and the like: when `tar -czf` ran) | **tried** |
+| 5 | the directory's listing order and the umask | the members' order (`rt.o` first, `BUILD-INFO` last, as APFS listed them) and modes | **tried** (order), **read** (modes, from `cp`'s use of the umask) |
+| 6 | nothing | `grasm` and `grasm-link`, on all three hosts: no string of the kinds above. The command built on CI's Linux runners (`/home/runner/work/grasm/grasm`) was the Mac's cross-built bytes (part one's run 46436436236), so its bytes do not depend on the checkout's path | **tried**, here and on CI |
+| 7 | nothing | `BUILD-INFO`: the commit, "uncommitted changes", the target, the builder line (stage 0's rustc, the stage-2 command's SHA-256), the macOS minimum or the sysroot's three SHA-256s, the version. It does **not** name stage 0's SHA-256, which `STAGE0` has recorded since 1b26a0d5: `stage2_package.sh` copies only its `rustc:` line | **tried** (read the file), **read** (the script) |
+| 8 | nothing | README, LICENSE, NOTICE, the language pack (its one `/home/dev` is an example's text). The pack is copied only `[ -f dist/grasm-language-pack.md ]`; it is tracked, so a checkout always has it, but an archive without it would still be written | **tried**; the guard **read** |
+| 9 | the SDK the link read | the macOS binaries' `LC_BUILD_VERSION` sdk and libSystem's current version, and through them the `LC_UUID` and the signature: 18 to 19 bytes between SDKs 26.5 and 15.2 (§6.32). `BUILD-INFO` does not name the SDK | **tried** in part one |
+| 10 | the C library linked against | the Linux binaries' symbol versions; `BUILD-INFO` names the three files' SHA-256s already | **tried** in part one |
+| 11 | the archive's own runtime, by fixpoint only | on arm64 macOS the archive's `grasm` is linked with the runtime beside the command that built it (stage 2's `rt.o`, `find_runtime`), not with the archive's `rt.o`; the two are the same bytes because stage 2 is a fixed point, not by construction | **read** (`stage2_package.sh`) |
+| 12 | where stage 0 was built | the Rust `grasm` (stage 0, never in a stage-2 archive, but named in its `BUILD-INFO`): here 240 strings of this Mac's paths (`~/.cargo/registry`, the target directory); v1.1.1's published Linux `grasm`, 265 and 257 naming `/home/runner/.cargo/registry/...` and `/home/runner/work/grasm/grasm/target/...` | **tried** (`strings`); below |
+
+So a stage-2 archive carries one path, in one file, and four kinds of
+metadata of the machine and the moment that packed it; the binaries carry
+none.
+
+#### rt.o without its directory
+
+Tried with the part-one stage-2 command: `grasm build
+compiler/rt/src/main.gr --native` from this worktree and from a copy of
+`compiler/` at `ss9p2/e1/other/place`: 555,424 and 555,432 bytes, different
+from byte 65 on (the string, then every offset after it). The same two
+builds with `PWD=.` in the environment: **555,384 bytes each, the same
+bytes**, no `/Users/` string in them, `dwarfdump --verify` "No errors.",
+and the compile unit reads `DW_AT_name ("compiler/rt/src/main.gr")` with
+no directory. So the compile directory is the only thing in `rt.o` that
+depends on where it was built.
+
+**Proposed, (R1):** `s3` writes `DW_AT_comp_dir` as `"."` in every object,
+whatever the directory -- what clang writes under
+`-fdebug-compilation-dir=.`, the reproducible-builds convention -- and
+`docs/known-issues.md`'s S4 is closed by it. Nothing reads the directory
+back: no executable carries the objects' DWARF (the linkers write no debug
+map, §6.14), and `objtest`'s line-table checks read the names, which stay
+relative, through `dwarfdump --verify` and `--debug-line` (read). The
+objects of every gate change by the same string on both sides of each
+comparison. The alternatives: a prefix map (`GRASM_DEBUG_PREFIX_MAP`, as
+clang's `-fdebug-prefix-map`), which keeps a real directory for whoever
+wants one at the price of a variable every builder must set alike; or
+building the release in one fixed directory, which publishes that
+directory and fails "two directories, the same bytes" by design. A file
+handed to the command by an absolute path is still named absolutely (the
+poisoned runtime's copy, §6.14): read, unchanged, and never shipped.
+
+#### The archive, written the same way twice
+
+Part one's arm64 archive's nine files were copied into two directories at
+different times and one file's mode changed, then packed twice. Two
+writers, both **tried**:
+
+- **(a) The host's tools, normalized**: the names given sorted (`LC_ALL=C`)
+  with `-n`, `--format ustar` (no pax records), `--uid 0 --gid 0 --uname
+  root --gname wheel --no-xattrs --no-mac-metadata --no-acls --no-fflags`,
+  each file's mode set (0755 for `grasm` and `grasm-link`, 0644 the rest)
+  and its mtime fixed, then `gzip -n -9`: **the same 2,188,579 bytes from
+  both directories**. One trap on the way, read: `touch -t` takes local
+  time, so the fixed mtime must be given in UTC (`TZ=UTC`), or CI (UTC) and
+  this Mac write different archives. And the bytes are bsdtar 3.5.3's and
+  Apple gzip 475's: another version of either may write others (read; not
+  measured).
+- **(b) A Grasm program**: 40 lines over `packages/tar` and `packages/gzip`
+  (scratch, `ss9p2/pack`), built by stage 2, given the sorted names, the
+  executables' names and the mtime: **the same 2,624,096 bytes from both
+  directories**, read back by bsdtar, `gzip -t` and Python's `tarfile`, and
+  its files the archive's to the byte (`diff -r`). It is 19.9% larger than
+  `gzip -9` -- `packages/deflate` writes fixed-Huffman blocks only, which
+  its header says -- and took 12.2 s and 349 MB at a load near 7. Its bytes
+  depend on nothing of the host: every machine that runs the command writes
+  the same archive.
+
+**Proposed, (R2):** (b), as `tools/pack`, built by the stage-2 command that
+builds the release: nothing in the release is then made by a tool outside
+Grasm, and the archive is the same on any host. The cost is the 20% and a
+writer of our own to trust, held by a control and by `verify_release.sh`'s
+unpacking with the system's `tar`. (a) is the fallback, one line of
+`stage2_package.sh`. Either way: names sorted, modes 0755/0644, uid and gid
+0, no user or group names, no extended attributes, every mtime the commit's
+time (`git log -1 --format=%ct`), the gzip header's time 0 and no name;
+`dist/grasm-language-pack.md` required, not optional. `SHA256SUMS` is
+written sorted, as `package.sh` writes it today.
+
+#### Stage 0, named by its SHA-256
+
+Decision (10) records `rust-final`'s SHA-256 per rustc "so that a rebuild
+that differs is seen", and part two's `BUILD-INFO` names stage 0 by it. That
+only means something if the Rust build gives one answer wherever it is
+built, and it does not. **Tried**: the commit's tree, exported twice by
+`git archive` into `ss9p2/rr/a` and `ss9p2/rr/another/longer/b`, each
+built by rustc 1.99.1 (`cargo build --offline --release -p grasm -p
+grasm_rt_abi`, 49 s each, its target directory inside it):
+
+| build | the two `grasm`s | paths in each |
+|---|---|---|
+| plain | differ in 8,041,338 byte positions (not the same size) | 12 strings of the target directory (Cranelift's generated sources) and 228 of `~/.cargo/registry` |
+| `RUSTFLAGS="--remap-path-prefix=<tree>=/grasm --remap-path-prefix=$HOME/.cargo=/cargo"` | differ in 48 bytes: `LC_UUID`'s 16 at offset 1,769 and 32 of the code signature at the end | none; the Rust runtime archive `libgrasm_rt_abi.a` the same 5,089,576 bytes |
+| the same and `-C link-arg=-Wl,-S` | **the same 11,462,336 bytes**, with an `LC_UUID` | none |
+
+The 48 bytes are §6.28's finding again, on the Rust side: ld's UUID hashes
+the debug map, which names the objects in the target directory, and `-S`
+leaves the map out. **Proposed, (R4):** stage 0 for the first stage-2
+release is the Rust `grasm` at the release's commit, built by the pinned
+rustc with those three flags (`scripts/stage0.sh`, used by `package.sh`,
+the `ddc` gate and CI alike); `rust-final` is built by the same recipe at
+part six, so decision (10)'s per-rustc SHA-256 is one number per rustc and
+SDK -- the binary is linked by the system's `cc` and ld, whose version and
+SDK can still change its bytes across machines (read; this Mac and CI's
+runner were not compared). `BUILD-INFO`'s builder line names stage 0's
+SHA-256 and what it is: `stage 0: grasm (Rust) at <commit>, rustc 1.99.1
+(...), sha256 <...>`; after the cutover, `stage 0: grasm <version>
+(release archive sha256 <...>)`. The gates' own Rust build is untouched
+(decision (11)): the flags are stage 0's for a release, not cargo's for
+everyone. Nothing in a script downloads: a stage 0 that is a published
+archive (from the release after the cutover on) is handed to `package.sh`
+by path with its expected SHA-256, and fetched by the workflow.
+
+#### The release path
+
+Today a release is `scripts/package.sh` on each platform's own runner --
+cargo builds the Rust command and its runtime archive there, the archive is
+packed, `verify_release.sh` runs it, `SHA256SUMS` takes its line -- and
+`release.yml` publishes what the four jobs made and downloads it again.
+Part one added the stage-2 pieces beside it without making them a release:
+`stage2_build.sh` (stage 0 to the command's stage 2), `stage2_package.sh`
+(one archive per triple, all built on arm64 macOS) and `stage2.yml` (the
+four built on `macos-latest`, each checked on its own runner). Proposed:
+
+- **(R5) `scripts/package.sh` becomes the stage-2 release path**:
+  `package.sh OUT [TRIPLE...]` builds stage 0 (R4), runs `stage2_build.sh`
+  and `stage2_package.sh` for each triple (all four by default; a Linux one
+  needs its sysroot, as today), writes `OUT/SHA256SUMS` sorted, and runs
+  `verify_release.sh` on each archive this machine can run. It refuses a
+  dirty tree as it does now (`GRASM_PACKAGE_DIRTY=1` for a trial that says
+  so). Today's Rust path moves unchanged to `scripts/package_rust.sh`, which
+  `release.yml` keeps calling for a Rust-built release until part six
+  deletes both (decision (11): a release the owner orders before the
+  cutover is still the Rust one, since the bar of (4) is part five's).
+- **(R6) `stage2_package.sh` learns three things.** (i) Host-agnostic: the
+  native path when the triple is the command's own host, the cross path
+  (`--target`, linked by `grasm-link` with the command's link line, as part
+  one's P8) otherwise -- so the x86-64 command under Rosetta, or on an Intel
+  runner, can build the arm64 archive, which `ddc`'s T3 needs. That the
+  cross path and the native one give the same arm64 bytes is **tried**:
+  stage 2's `--target aarch64-apple-darwin` object, linked by `grasm-link`
+  with `-exported_symbol _unjournaled_host`, is the archive's natively built
+  `grasm` byte for byte (5,112,632 bytes, `166f0c70a76a1057...`, which is
+  also stage 2's own SHA-256 in `BUILD-INFO`: the fixed point), and its
+  `--target` `rt.o` the archive's (555,424 bytes). (ii) The archive's
+  `grasm` linked with the archive's own `rt.o`: the runtime is built first,
+  then the command with that runtime beside a copy of the building command,
+  so finding 11 holds by construction. (iii) For macOS, the SDK the link
+  reads (R9) is the one named in `BUILD-INFO`.
+- **(R3) `BUILD-INFO`**: stage 0 as (R4) says; for macOS the SDK's version
+  and the SHA-256 of each SDK file the link read, as Linux names its
+  sysroot's; the stage-2 command's SHA-256 as now. Nothing in it may
+  depend on the directory or the time, so that "built twice, the same
+  bytes" covers it too.
+
+**`release.yml` for a stage-2 release, (R7).** Dispatch only, as today,
+with a `builder` input, `rust` (the default until part six) or `stage2`.
+The `rust` path is today's, through `package_rust.sh`. The `stage2` path
+calls `stage2.yml` as a reusable workflow (`workflow_call`, with inputs
+`release: true`) so that one file says how a stage-2 archive is built, and
+adds the release's jobs after it: the rebuild and `ddc` (below) and a
+summary. **In part two the `stage2` path has no publish job at all** -- its
+archives, `SHA256SUMS` and logs are the run's artifacts and nothing else;
+it takes a `ref`, not a tag, and needs none. The publish job, its tag
+check and the download check come back for `stage2` at part six, with the
+owner's word. Locally, `package.sh` is the same path and publishes
+nothing either.
+
+#### `ddc`: the procedure
+
+Decision (5), as part one and (R1) leave it. **(R8)**, the procedure:
+
+1. **c**: the trial's archives, checked against its `SHA256SUMS`; from
+   each, `grasm` and `rt.o`, and on arm64 macOS `grasm-link` -- nine files
+   from four archives on CI, seven from three here (no arm64 glibc).
+2. **What c was linked against, set up first.** Each archive's
+   `BUILD-INFO` names its sysroot's or SDK's files by SHA-256; `ddc` uses
+   exactly those (`GRASM_A64_ROOT`/`GRASM_X64_ROOT`, `SDKROOT`) and stops
+   with "not comparable" -- a failure of the gate, never a pass -- when the
+   files at hand are others.
+3. **For each T**: T is the Rust `grasm` and its runtime archive built from
+   the commit's crates by T's compiler (R4's recipe): **T1** rustc 1.99.1,
+   **T2** rustc 1.98.0, both arm64; **T3** rustc 1.99.1 for
+   `x86_64-apple-darwin` (Cranelift's x86-64 backend, the Rust runtime for
+   x86-64), run under Rosetta here. **X** = T's `grasm build
+   compiler/grasm/src/main.gr --native --no-incremental`, `GRASM_LINKER=cc`:
+   the command's stage 1, for T's host. X then builds its own runtime,
+   `grasm build compiler/rt/src/main.gr --native` into `rt.o` beside itself
+   -- an object needs no runtime to be written, so the stage pipeline that
+   `stage2_build.sh` runs for it is not needed here. **Y** = 
+   `stage2_package.sh X <triple>` for each archive: the script that made c,
+   with X where stage 2's command was.
+4. **Compare** Y's files with c's, byte for byte, then the archives' other
+   members, and `BUILD-INFO` but for its builder line (which names X). A
+   difference is `DDC FAILED <archive> <file>: first difference at offset N,
+   in <segment,section>`. The passing line names T (its rustc and SHA-256),
+   X's SHA-256 and the count, "files the same: 7 of 7"; `ddc` asserts that
+   T1 and T2 are different bytes, that their X are, and that T3's X is an
+   x86-64 Mach-O -- so a T that is not diverse is said, not counted.
+5. **Where and when**: in the release's run on CI, for all four archives
+   and all three T; locally as the `ddc` gate for the three archives built
+   here; at every release `rust-final` can build (decision (5), unchanged).
+
+What changes from decision (5) as written, for the coordinator: step 3's
+"in the directory the release was built in" goes, since with (R1) no object
+names one (and the gate will build in another directory on purpose); X
+makes its own runtime rather than going through the stage pipeline;
+`grasm-link` is compared too; and the x86-64 macOS and Linux archives are
+checked by X's own cross build, the release's way, rather than by a chain
+"ending in the cross build".
+
+What T1 shows for the first release, said plainly: c's stage 0 *is* T1's
+recipe, so T1 re-runs c's own ancestry from source by a shorter road (X
+builds Y directly, where c came through the command's stage 2). The
+diversity is T2's (another rustc, so another Rust runtime under X) and
+T3's (another backend, another processor's code, translated). All three
+share `rust-final`'s source: a fault written into Cranelift or the Rust
+runtime's source would be in all three; that is Wheeler's stated limit and
+§6.31's.
+
+**Tried here** (2026-12-01, the stage 2 and c above; load 5.6 to 13):
+
+| T | T's `grasm` | X | archives rebuilt by X | the same as c |
+|---|---|---|---|---|
+| T2, rustc 1.98.0 | 11,649,976 bytes (T1's: 11,458,256) | 5,576,040 bytes, 4,936,970 of them unlike T1's X (184 s) | arm64 macOS (230 s), x86-64 Linux (235 s) | **5 of 5**: `grasm`, `rt.o`, `grasm-link`; `grasm`, `rt.o` |
+| T3, rustc 1.99.1 for `x86_64-apple-darwin`, under Rosetta | 12,990,392 bytes, x86-64 | an x86-64 Mach-O, 6,639,888 bytes (468 s) | x86-64 macOS natively (`rt.o` 16 s, `grasm` 400 s), arm64 macOS by the cross path (`rt.o` 19 s, `grasm` 404 s, `grasm-link` 13 s, linked by X's own `link`) | **5 of 5** |
+
+Every build above ran from this worktree's root, as c's did, so `rt.o`'s
+compile directory was the same string on both sides: (R1) is not yet in
+these bytes, and `ddc` from another directory needs it.
+
+So another rustc, and Cranelift's x86-64 backend on a translated
+processor, each reach c's bytes from the source -- for the first time for
+the `grasm` command under T3, which §6.31 could not run (its x86-64
+command did not find its runtime). Not run here: T1 as a `ddc` of its own
+(c *is* T1's descent through stage 2, and the cross-path check above is
+d2's); T2 for x86-64 macOS; T3 for Linux; and anything for arm64 Linux.
+None of this is the gate: it is these steps by hand, with
+`stage2_package.sh` used as it is (its arm64-only native branch is why T3's
+arm64 files were linked by hand). A whole `ddc` here -- three T, three
+archives, three controls -- is estimated at about 80 minutes at these
+loads: T1 and T2 about 16 minutes each, T3 about 35, the controls 10.
+
+#### `ddc`'s controls
+
+A `ddc` that passes must be shown able to fail, in each way that matters.
+Three controls, **proposed (R8)**, each run on a copy, never on the
+release's files:
+
+- **`c-byte`**: one byte of c's `rt.o` in `__TEXT,__text`, and one of c's
+  `grasm`, flipped in a copy of the archive; `ddc` must say `DDC FAILED`
+  naming that file, that offset and that section. It holds the comparison
+  and its report, and costs nothing: Y is already built.
+- **`x-output`, a planted difference in T's output**: X built from the
+  commit's sources with one line of `compiler/s3` changed --
+  `INLINE_LIMIT` 32 to 31, a compiler that still works and compiles
+  otherwise -- so Y is what a T that miscompiles quietly would give.
+  **Tried**: X built by T1 from that copy (188 s); its `rt.o`
+  (7 s) is 560,936 bytes against c's 555,424, differing from byte 65; its
+  `grasm-link` (10 s) the same size as c's, 929,384 bytes, and 391,267 of
+  them different. Caught.
+- **`trojan`, Thompson's attack in stage 1**: a copy of the sources whose
+  `cmd_build` holds a trojan of sixteen lines: asked to build
+  `compiler/grasm/src/main.gr` from a source that is not its own (no
+  `TROJAN` file beside it), it writes its own executable's bytes and says it
+  built. T1 builds stage 1 (X\*1) from that copy; X\*1 builds stage 2 (X\*2)
+  from it -- the trojan now in Grasm-backend code; X\*2, asked to build the
+  honest source, writes itself: **c\*, the release a compromised chain would
+  publish**. **Tried**: X\*1 by T1 (186 s), X\*2 by X\*1 (208 s), and c\*
+  written by X\*2 in 1 s: **c\* is X\*2's bytes** (5,112,632, SHA-256
+  `aa07710a96bf8e7d...`) -- the same size as the honest c, and `--version`
+  says `grasm 1.1.1`; **c\*'s build of the honest source is c\*** (a
+  self-build check passes it); and **c\* against Y from T1: 4,399,337 bytes
+  differ**, from byte 209. Caught.
+
+`fixpoint` would not see the third: it starts from the Rust `grasm` and the
+honest tree and never meets c\*. `hostcheck`'s self-build would pass it.
+Only a builder of other descent, rebuilding from the source, does -- which
+is what `ddc` is for. The controls run in the local gate (x-output about 3.5
+minutes and trojan about 7 minutes here); on CI only `c-byte`, since the
+other two test the gate and not the release.
+
+#### Locally and on CI
+
+What this Mac can and cannot do, and so what is CI's alone:
+
+| piece | here | on CI (the `stage2` path of `release.yml`) |
+|---|---|---|
+| stage 0, stage 2 | yes | `stage2` job, `macos-latest` |
+| arm64 macOS archive | built, verified natively | built there; `hostcheck` there |
+| x86-64 macOS archive | built (cross); verified under Rosetta | built by a `cross` job; `hostcheck` natively on `macos-15-intel` |
+| x86-64 Linux archive | built against glibc 2.42 (`GRASM_X64_ROOT`); never run | built against `ubuntu-24.04`'s own 2.39 files; `hostcheck` there |
+| arm64 Linux archive | **not built**: no arm64 glibc here | built against `ubuntu-24.04-arm`'s; `hostcheck` there |
+| built twice, the same bytes | three archives, two directories, one machine | four, two directories **and two machines** (a `rebuild` job: a second `macos-latest`, the checkout at another path, the whole chain from stage 0 again) |
+| `ddc` T1, T2 | three archives (rustc 1.98.0 is installed here) | four; rustc 1.98.0 by the toolchain action |
+| `ddc` T3 | Rosetta | **(R9)**: on `macos-15-intel`, natively -- a real other processor, not a translation -- with the release's SDK carried there as Linux's sysroot is; or on `macos-latest` under Rosetta, if that image has it (read: not known; no run has tried) |
+| `ddc`'s controls | all three | `c-byte` |
+
+A local Linux archive is not CI's: the C libraries differ (2.42 against
+2.39), which `BUILD-INFO` names. Locally reproducing CI's Linux archives
+would need CI's sysroot files, which this Mac does not download.
+
+**The SDK, carried (R9).** The macOS archives' bytes depend on the SDK
+(finding 9), and two jobs of one run are not promised the same runner image
+(read: GitHub rolls images out gradually; not observed). So the `stage2`
+job packs the SDK files the link reads -- `SDKSettings.json`,
+`usr/lib/libSystem.B.tbd` and its `libSystem.tbd` link, and the 45
+`usr/lib/system/*.tbd` it re-exports, 1.4 MB here -- uploads them, names
+their SHA-256s in `BUILD-INFO`, and every later job that links a macOS
+binary (`cross`, `rebuild`, `ddc`) sets `SDKROOT` to them. **Tried**: with
+`SDKROOT` at that copy, the stage-2 command links `examples/hello.gr` and
+`compiler/link` (with `MACOSX_DEPLOYMENT_TARGET=12.0`) to the same bytes as
+against the whole SDK (minos 12.0, sdk 15.2); without `libSystem.tbd` the
+link says "library 'System' not found", by name. `hostcheck`'s self-build
+on `macos-15-intel` could then be compared byte for byte too, rather than
+printed as "different, as the SDKs are": proposed with it.
+
+**The `rebuild` job** is the archive's `reprotest` on CI: the second
+checkout at `$RUNNER_TEMP/elsewhere/a/longer/path`, stage 0 again by (R4),
+stage 2 again, the four archives again (Linux against the same sysroot
+artifacts, macOS against the carried SDK), and their SHA-256s compared with
+the first build's: "the same: 4 of 4".
+
+**Time on CI**, estimated from part one's runs and not yet measured: the
+`stage2`, `cross` and `check` jobs as `stage2.yml` today (about 50 minutes
+end to end); `rebuild` about 30 minutes beside them; each `ddc` job its
+cargo build (2 to 3 minutes), X (3 to 4), and four archives by X (arm64
+natively 6, three cross 6 each, run in sequence): about 30 minutes for T1
+and T2, 45 to 60 for T3 on Intel or translated. About 1.5 hours a run,
+waits for runners aside.
+
+**Locally, two gates (R10)**, both in `allgates.sh`:
+
+- **`reproarchive`**: stage 2 built once (or taken from `HOSTGATE_STAGE2`,
+  as `hostgate.sh` takes it), then the three archives packed twice -- from
+  the checkout, and from a copy of its tracked files at a longer path under
+  `$WORK`, another `TMPDIR`, another umask, a second later -- and compared:
+  "archives: 3   the same: 3", with every member searched for either
+  directory's path, `$HOME` and the login name ("paths found: 0"). Its two
+  controls: `comp-dir` (s3 writing `$PWD` again, in a planted command) and
+  `mtime` (the writer taking each file's own time), each must make the two
+  differ. About 40 minutes here (estimated: three archives twice at part
+  one's costs, under load). Not tried as a whole: its parts are -- `rt.o`
+  and the writer above, the command's bytes by part one's CI.
+- **`ddc`**: T1, T2 and T3 over the three archives, and the three controls.
+  About 80 minutes here (estimated from the steps measured above); the
+  coordinator may prefer T1 and the controls in `allgates.sh` and T2 and T3
+  before a release.
+
+#### `ci.yml` and decision (11)
+
+The brief's part two says "`release.yml` and `ci.yml` without the Rust
+build"; decision (11) says every gate keeps running on the Rust toolchain
+until part six, and nothing is switched before its part. The two meet if
+"without the Rust build" is read of what a *release* ships: in part two the
+release path stops shipping anything Rust built (`release.yml`'s stage-2
+path, below), while stage 0 is still the Rust `grasm` built from source,
+and `ci.yml` -- which is the gates, not the release -- keeps its Rust jobs
+until the parts that move them. **(R11)**: `ci.yml` is not changed in part
+two. What becomes of each of its steps, from §6.31's oracle map, so that
+parts four and six have the list:
+
+| `ci.yml` step | group (§6.31) | its part |
+|---|---|---|
+| Build (`cargo build --release --workspace`) | -- | six: removed with the crates; stage 2 comes from `stage2.yml` |
+| The SDK grasm-link reads (arm64 macOS) | -- | kept, printed by `stage2.yml`'s jobs instead of this one |
+| Grasm's own linker (arm64 macOS) | -- | six: `stage2.yml` already builds `grasm-link` by stage 2 and checks its `LC_UUID` |
+| Unit + integration tests, Lints | B3 (`unittests`, `clippy`) | six: retired with the crates |
+| Differential test, Three engines agree, Native gap list, ProjectGold, North-star scorecard | B1 | four: `GRASM=` the stage-2 command |
+| Specification conformance, The kernel split holds | -- | four: the Python runner of decision (3), the budget restated for `tools/tirinterp` |
+| The site is what its generator would write | E | unchanged |
+| Soundness of effect rows, Every spelling ... same row; the `soundness` job's eight | B1, B2 | four |
+| Lockfile is current, Supply-chain benchmark | D | four: `GRASM=` the stage-2 command |
+| `cross-emit` (objects for riscv64, s390x and three more by Cranelift) | B3 | six: **a capability the stage-2 command does not have** -- it writes objects for the four release targets only (read: `--target` in `build.gr`); its retirement is the owner's to note in the cutover's release notes |
+
+
+#### The minimum macOS, in the release notes' draft
+
+Part one's decision (P6) links both macOS archives' binaries with
+`MACOSX_DEPLOYMENT_TARGET=12.0`, the oldest macOS that reads the chained
+fixups `compiler/link` writes (read, §6.32). The Rust-built archives ran
+on older systems: arm64's `grasm` says minos 11.0 (tried by §6.32, `otool
+-l`), x86-64's 10.12, rustc's default for `x86_64-apple-darwin` (read; no
+1.1.0 x86-64 archive is at hand to read). So the first stage-2 release
+raises the floor, and its notes must say so before anything else.
+**(R12)**: a release notes draft, `ci/release-notes/stage2-draft.md`,
+named by no version until the owner names the release, renamed at part six
+to `<tag>.md` -- the file `release.yml`'s publish step reads -- and a line
+under "Unreleased" in `CHANGELOG.md`. The draft's first paragraph, as
+proposed:
+
+> **macOS 12 or later.** `grasm` and `grasm-link` in this release are
+> built by Grasm itself and linked for macOS 12.0 (Monterey), on arm64 and
+> on x86-64; 1.1.0's ran on macOS 11 (arm64) and 10.12 (x86-64). 12.0 is
+> the oldest macOS that reads the chained fixups Grasm's linker writes. On
+> an older macOS, `grasm` will not start: stay on 1.1.0 there. A program
+> `grasm build --native` writes is linked for the SDK's macOS version, or
+> for `MACOSX_DEPLOYMENT_TARGET` when that is set; set it no lower than
+> 12.0. On Linux the archives need glibc 2.38 or later (1.1.1's needed
+> 2.39).
+
+What is tried and what is not: the archives' minos 12.0 and a program's
+minos 12.0 with the variable set (`otool -l`, this Mac, this run's arm64
+archive: `grasm` and `grasm-link` minos 12.0, sdk 15.2; `examples/hello.gr`
+built with the variable set, minos 12.0); that macOS 11 or older refuses to
+start them is read, not tried -- there is no such Mac here or on CI.
+
+#### The proposals
+
+Each the coordinator's to decide; none is acted on before.
+
+(R1) `s3` writes `DW_AT_comp_dir` as `"."` in every object; `rt.o` then
+names no directory, and the S4 in `docs/known-issues.md` closes.
+
+(R2) The archive written by a Grasm program, `tools/pack` over
+`packages/tar` and `packages/gzip`, built by the release's stage 2 (20%
+larger than `gzip -9`, the same bytes on any host); or, the other way, the
+host's `tar` and `gzip` with every field normalized. Sorted names, modes
+0755/0644, owner 0/0 and no names, no extended attributes, the commit's
+time, the language pack required.
+
+(R3) `BUILD-INFO` names stage 0's SHA-256 and what it is, and for macOS the
+SDK's version and the SHA-256 of each SDK file the link read.
+
+(R4) Stage 0 for a release built by `scripts/stage0.sh`: the Rust `grasm`
+at the commit, the pinned rustc, `--remap-path-prefix` for the tree and
+`$HOME/.cargo`, and `-C link-arg=-Wl,-S`, so its SHA-256 does not depend on
+the directory; the same recipe for `rust-final` at part six. A stage 0 that
+is an archive is handed in by path with its SHA-256; no script downloads.
+
+(R5) `scripts/package.sh` is the stage-2 release path (stage 0, stage 2,
+the archives, `SHA256SUMS`, verification); today's Rust path moves
+unchanged to `scripts/package_rust.sh` until part six.
+
+(R6) `stage2_package.sh` host-agnostic (native for its own host, cross
+otherwise), the archive's `grasm` linked with the archive's own `rt.o`, the
+SDK as `BUILD-INFO` names it.
+
+(R7) `release.yml` gains `builder: rust | stage2`, `rust` the default until
+part six; `stage2` calls `stage2.yml` (`workflow_call`) and adds `rebuild`,
+`ddc` and a summary, and has **no publish job in part two**: artifacts only,
+from a `ref`, no tag.
+
+(R8) `ddc` as above -- c's sysroot and SDK set up first, X building its own
+runtime, Y by `stage2_package.sh` with X, nine files compared on CI and
+seven here, T1, T2 and T3 asserted different, "not comparable" a failure --
+with the controls `c-byte`, `x-output` and `trojan`; decision (5)'s
+"in the directory the release was built in" dropped.
+
+(R9) The release's macOS SDK files carried between jobs and set by
+`SDKROOT`, as the Linux sysroot is; T3 on CI on `macos-15-intel` natively
+with that SDK, or under Rosetta on `macos-latest` if the image has it.
+
+(R10) Two local gates, `reproarchive` and `ddc`, in `allgates.sh`, with
+their costs above; or `ddc` reduced to T1 and its controls there, with T2
+and T3 run before a release and on CI.
+
+(R11) `ci.yml` unchanged in part two; the table above is parts four and
+six's list, and `cross-emit`'s retirement a line for the owner.
+
+(R12) `ci/release-notes/stage2-draft.md` and a `CHANGELOG.md` line, saying
+first that the release needs macOS 12 and glibc 2.38.
+
+#### The coordinator's decisions (2026-12-01), and what part two built
+
+The coordinator took each decision below on 2026-12-01, after the note
+above; where a decision changed or narrowed a proposal, the proposal is kept
+as written and this is what holds.
+
+- **(R1): approved.** `DW_AT_comp_dir` is `"."` in every object `s3`
+  writes; the S4 in `docs/known-issues.md` is closed with the evidence, and
+  `objtest` and `reprotest` must show nothing else moved.
+- **(R2): the Grasm writer**, because it depends on nothing of the host.
+  The 19.9% is accepted for now and recorded, and a better deflate is a
+  separate item, an S4 in `docs/known-issues.md`, not this part's. The
+  archive must still be read by the stock `tar` and `gzip` of all four
+  runners, which `verify_release.sh` shows on CI.
+- **(R3): approved**: stage 0's SHA-256 and what it is, the SDK's version
+  and its files' digest, and for Linux the sysroot's hashes.
+- **(R4): approved**, with a gate holding it: stage 0 built from two
+  directories is the same bytes.
+- **(R5) to (R7): approved as proposed.** `release.yml`'s `builder` input
+  defaults to `rust`; the stage-2 path has no publish job and makes
+  artifacts only; nothing is tagged.
+- **(R8): approved**, the procedure and all three controls, `c-byte`
+  included, tried. Dropping "in the directory the release was built in"
+  from decision (5) is **the coordinator's refinement**, to be told to the
+  owner, for this reason: (R1) takes the directory out of every object, so
+  where a release was built no longer reaches its bytes, and `reproarchive`
+  proves it by building in two directories.
+- **(R9): approved**: the SDK carried between jobs and checked by its
+  digest; T3 natively on `macos-15-intel`.
+- **(R10): changed by the coordinator.** `allgates.sh` runs `reproarchive`
+  and `ddc` with T1 and the three controls; T2 and T3 run on CI on every run
+  of the stage-2 release path, and locally before any release.
+- **(R11): approved**: `ci.yml` unchanged.
+- **`cross-emit`**: recorded here and in `docs/known-issues.md` as a
+  capability lost at part six unless it is ported; the coordinator puts it
+  to the owner, and nothing here decides it.
+- **(R12): approved as a draft only**: `ci/release-notes/stage2-draft.md`
+  and a line under "Unreleased" in `CHANGELOG.md`, saying macOS 12 or later
+  and glibc 2.38 or later. Nothing is published.
+
+**What was built.**
+
+- `compiler/s3`: the compile directory is `.` (R1).
+- `tools/pack` (new): the archive writer of (R2), 96 lines over
+  `packages/tar` and `packages/gzip`; `scripts/lib/pack.sh` calls it, with
+  the commit's time (`SOURCE_DATE_EPOCH`, else `git log -1 --format=%ct`).
+- `scripts/stage0.sh` (new): stage 0 by (R4)'s recipe, its `STAGE0` line.
+- `scripts/lib/sdk.sh` and `scripts/sdkpack.sh` (new): the 47 SDK files the
+  link reads, their digest, and their copy for CI (R9).
+- `scripts/stage2_package.sh`: host-agnostic, the archive's `grasm` linked
+  with the archive's `rt.o`, the SDK set and named, BUILD-INFO by (R3),
+  the archive by `tools/pack`, the language pack required (R6).
+- `scripts/package.sh`: the stage-2 release path (R5); today's Rust one is
+  `scripts/package_rust.sh`, unchanged but for its name and header.
+- `scripts/ddc.sh` and `scripts/ddc_cmp.py` (new): the procedure and the
+  three controls of (R8); `scripts/ddcgate.sh` runs it in `allgates.sh`.
+- `scripts/reproarchive.sh` (new): the release twice from two directories,
+  stage 0 included (R4's gate), with two controls, `comp-dir` and `mtime`.
+- `scripts/verify_release.sh`: `gzip -t` and `tar -xzf` by the machine's
+  own, named in its "ok" line; `scripts/hostcheck.sh`: the self-build held
+  to the archive's bytes when the SDK here is the one BUILD-INFO names.
+- `.github/workflows/stage2.yml`: stage 0 by `stage0.sh`, the SDK packed
+  and carried to every macOS job as `GRASM_SDK` (not `SDKROOT`: below); with `release: true` (`workflow_call` and
+  dispatch) the `dist`, `rebuild` and `ddc` jobs and their summary.
+  `release.yml`: the `builder` input; `stage2` calls `stage2.yml` and has
+  no publish job.
+- `ci/release-notes/stage2-draft.md`, a line in `CHANGELOG.md`, and
+  `docs/known-issues.md`: the S4 of S6 closed, the archive's size an S4,
+  `cross-emit`'s capability recorded.
+
+**On CI, run 1** (`ci-s9p2` at 4263758b, pushed by the coordinator; logs in
+`cilog/s9p2-1/`). Two faults of this part's, both fixed in the commit after:
+
+- CI 46549720373: `python3 scripts/site.py --check` failed on three hosts,
+  "site/ is not what scripts/site.py would write: index.html
+  architecture.html achieved.html about.html" -- the two new gates make 264,
+  and the site still said 262. Regenerated; `site.py --check` is now on the
+  local list before every push.
+- Release 46549759140, "the release again, from another directory": stage 0
+  did not build -- "cc: error: Failed to open property list
+  '.../sdk/MacOSX.sdk/SDKSettings.plist'", linking `cranelift-isle`'s build
+  script. The carried SDK had been given as `SDKROOT`, which `cc` reads too,
+  and the copy holds only what Grasm's linker reads. The fix keeps the copy
+  out of `SDKROOT` altogether: it is named by `GRASM_SDK`, which only the
+  Grasm links read (`stage2_package.sh` hands it to them as `SDKROOT`, and
+  `hostcheck.sh` to the self-build alone); stage 0 and every `cc` link use the
+  runner's own SDK, as the first build's stage 0 did. That keeps stage 0's
+  bytes the recipe's, so the rebuild's stage 0 can be the first build's, and
+  the BUILD-INFO digest names exactly the files the Grasm links read --
+  carrying `SDKSettings.plist` instead would have let `cc` start and then
+  meet a copy with no headers or C runtime objects. The same fault was
+  waiting in `ddc` (stage 0 and X are built with `cc`) and in `hostcheck`'s
+  subset (the Rust command links with `cc`): both now see `GRASM_SDK`, not
+  `SDKROOT`. `stage0.sh` and `stage2_build.sh` refuse an `SDKROOT` with no
+  `SDKSettings.plist` by name.
+
+**On CI, run 2** (`ci-s9p2` at the commit after those fixes, pushed by the
+coordinator; logs in `cilog/s9p2-2/`), **green throughout**:
+
+- CI 46559201350: all four hosts, and the `soundness` and `cross-emit` jobs.
+- "Stage-2 archives" 46559201450: four `check` jobs, "hosts checked with
+  every control caught: 4 of 4".
+- "Linux ELF gates" 46559233403: on each target `objtest_elf`, `elfsubset`
+  ("identical: 648   mismatched: 0"), `elfrtswap` (648 of 648) and
+  `linkdiff_elf` ("GNU ld's bytes: 2 of 2" for the exporting links);
+  "controls caught on both targets: 30 of 30".
+- **The trial release**, "Release" 46559238413, dispatched with
+  `builder=stage2`: `plan`, `archive` and `publish` skipped, as the path is
+  built to; nothing published, nothing tagged. Its summary:
+
+      hosts checked with every control caught: 4 of 4
+      rebuild from another directory on another runner: the same: 4 of 4
+      ddc passed: 3 of 3
+
+  Each archive on its own runner, read by that machine's own `gzip` and
+  `tar` (`verify_release.sh`): "read by gzip 1.12 and tar (GNU tar) 1.35" on
+  both Ubuntu runners, "Apple gzip 479.0.0.700.1 and bsdtar 3.5.3" on
+  `macos-latest`, "Apple gzip 457.140.3 and bsdtar 3.5.3" on
+  `macos-15-intel`. `hostcheck` on each: "IoFailed lines: 2 of 2   replay:
+  the same   exports unjournaled_host: yes", the subset "72 of 72 programs,
+  run the same: 72, native the same: 72", "controls: 4   caught: 4", and the
+  self-build "the archive's bytes" on both Linux runners and "the archive's
+  bytes, against its SDK" on both macOS ones -- **on `macos-15-intel` too**,
+  where part one's run read "different, as the SDKs are (26.5 for the
+  archive, 15.5 here): 18 bytes differ": the carried SDK (26.5, 48 files,
+  digest `9915ec94...`) makes the Intel runner's self-build the archive's
+  bytes. The stage 0 of the release (`stage2` job), of the rebuild on
+  another runner from another directory, and `ddc`'s T1 were one binary,
+  SHA-256 `ed049132eb31f991...`. The four archives' SHA256SUMS:
+
+      c6cb58e7923cd409...  grasm-linux-arm64.tar.gz
+      56f0dda8ad7ef39e...  grasm-linux-x86_64.tar.gz
+      909312b2bf00e590...  grasm-macos-arm64.tar.gz
+      8bcbc99716229d46...  grasm-macos-x86_64.tar.gz
+
+  `ddc`, each T over the four archives, nine files, with `c-byte` caught
+  ("DDC FAILED at the flipped byte, in the code section") and "DDC PASSED":
+
+      ddc t1 (rustc 1.99.1 (58cf8f9c3 2026-10-13); T sha256 ed049132eb31f991; X arm64, sha256 2db1304fed00c998): the same: 9 of 9 (grasm-linux-arm64 2, grasm-linux-x86_64 2, grasm-macos-arm64 3, grasm-macos-x86_64 2,) in 1558 s
+      ddc t2 (rustc 1.98.0 (88d9e12ae 2026-08-18); T sha256 b27c13cb5de71e02; X arm64, sha256 d07c2f0f0eea375a): the same: 9 of 9 (grasm-linux-arm64 2, grasm-linux-x86_64 2, grasm-macos-arm64 3, grasm-macos-x86_64 2,) in 1681 s
+      ddc t3 ( for x86_64-apple-darwin, rustc 1.99.1 (58cf8f9c3 2026-10-13); T sha256 771ac9c8b0c3f0b4; X x86_64, sha256 4fa8466708ff0921): the same: 9 of 9 (grasm-linux-arm64 2, grasm-linux-x86_64 2, grasm-macos-arm64 3, grasm-macos-x86_64 2,) in 4126 s
+      ddc: T: 1   archives: 4   comparable: 4   files compared: 9   the same: 9   controls: 1   caught: 1   (each of the three)
+
+  T3 ran natively on `macos-15-intel`: an x86-64 processor, not a
+  translation, rebuilding the arm64 archives by the cross path and the
+  x86-64 macOS one natively.
+
+So part two's exit holds: four stage-2 archives, not published, built twice
+in two directories on two runners to the same bytes, and passing `ddc` on
+T1, T2 and T3 with every control caught -- on CI, and here for the three
+archives this Mac can build.
+
+**Here, by hand, before the gates** (2026-12-01, on the tree of 0e58331b
+before it was committed): `scripts/package.sh` built the three archives in
+30 minutes at a load of 5 to 13 (stage 0 45 s, stage 2 555 s, each archive
+about 6 minutes, of which `tools/pack` 11 to 13 s); and `scripts/ddc.sh
+rel1/dist t1 t2 t3` with all three controls:
+
+    ddc t1 (rustc 1.99.1 (58cf8f9c3 2026-10-13); T sha256 32a5240849a67eb7; X arm64, sha256 416f12ca25dfbd71): the same: 7 of 7 (grasm-linux-x86_64 2, grasm-macos-arm64 3, grasm-macos-x86_64 2,) in 968 s
+    ddc t2 (rustc 1.98.0 (88d9e12ae 2026-08-18); T sha256 a308d4fcf6c64207; X arm64, sha256 84f1296c885b3b47): the same: 7 of 7 (...) in 972 s
+    ddc t3 ( for x86_64-apple-darwin, rustc 1.99.1 (58cf8f9c3 2026-10-13); T sha256 2404010d54f928c2; X x86_64, sha256 2d5fe11700ea2392): the same: 7 of 7 (...) in 1844 s
+      control c-byte: caught (grasm-macos-arm64 rt.o and grasm: DDC FAILED at the flipped byte, in the code section)
+      control x-output: caught (grasm-macos-arm64 rt.o: first difference at offset 64 (0x40), in the load commands; 461900 bytes differ (555384 and 560896 bytes))
+      control trojan: caught (c* reproduces itself, its self-build is c*; against Y: first difference at offset 208 (0xd0), in the load commands; 4399201 bytes differ)
+    ddc: T: 3   archives: 3   comparable: 3   files compared: 21   the same: 21   controls: 3   caught: 3
+    DDC PASSED
+
+T1's T was the release's stage 0 to the byte (`32a52408...`), built in
+another directory. The whole local `ddc` with three T took 75 minutes
+(the three T 63, the controls about 10), T3 under Rosetta half of it: measured, as (R10) asked, and the
+reason `allgates.sh` runs T1 alone.
+
+**The local gates**, run as `allgates.sh` runs them (a subset by name), each
+with the commit it ran on. The first run began on 4263758b and was stopped
+when CI's first run asked for a change to the scripts the rest would read;
+the gates it had passed read nothing that changed after (the compiler and
+the linkers are 4263758b's to the end), and the rest ran again on 81c1eefd:
+13 passed, 251 skipped as a subset, 5 h 55 min at a load of 2 to 5.
+
+| gate | commit | line |
+|---|---|---|
+| `objtest_x64` | 4263758b | objects: 648   reproducible: 648   literal loads on their lines: 68970 ...   with problems: 0 |
+| `linkdiff_x64` | 4263758b | sampled: 165 of 648 programs, 330 links   byte-identical to ld and strip -no_uuid: 330 ... distinct UUIDs: 330 of 330 ... C fixtures agree: 3 of 3 |
+| `objtest` | 4263758b | objects: 648   reproducible: 648   literal loads on their lines: 137940 ...   with problems: 0 |
+| `linkdiff` | 4263758b | sampled: 168   byte-identical to the shipped build without its UUID: 168 ... refused: 11 of 11 |
+| `fixpoint` | 4263758b | compared: 54 (stage 2 twice, stage 3 twice, stage 3 against stage 2)   identical: 54   differ: 0 |
+| `objtest_elf`, `linkdiff_elf` | 4263758b | NOT RUN (no Linux machine): CI's, above |
+| `fixpointcontrols` | 81c1eefd | controls: 6   caught: 6   missed: 0 (125 minutes) |
+| `reprotest` | 81c1eefd | built twice: 160   differ: 0   not buildable natively: 18   also with ld and keeping symbols: 40   executables with an LC_UUID: 560   without: 0 |
+| `hostarm64` | 81c1eefd | hostcheck macos-arm64: IoFailed lines: 2 of 2   replay: the same   exports unjournaled_host: yes   self-build: the archive's bytes, against its SDK   subset: 72 of 72 programs, run the same: 72, native the same: 72   controls: 4   caught: 4 (46 minutes) |
+| `hostx64` | 81c1eefd | hostcheck macos-x86_64 (under Rosetta): the same counts, self-build "the archive's bytes, against its SDK", controls: 4   caught: 4 (61 minutes) |
+| **`reproarchive`** | 81c1eefd | stage 0: the same   stage 2: the same   archives: 3   the same: 3   SHA256SUMS: the same   paths found: 0   controls: 2   caught: 2 -- the two builds 1,720 s and 1,682 s; `comp-dir` caught ("the runtime from the two directories: ... 195501 bytes differ (555424 and 555488 bytes); the first names its directory 1 time(s)"), `mtime` caught (63 minutes) |
+| **`ddc`** | 81c1eefd | ddc: T: 1   archives: 3   comparable: 3   files compared: 7   the same: 7   controls: 3   caught: 3 -- c-byte, x-output and trojan as above; the release 1,642 s, the gate 53 minutes |
+| `gatecheck` | 81c1eefd | gate helpers checked: 651   undefined: 0   corpus copied: 0   grep -q under pipefail: 0   gates not executable: 0 |
+| `fmttest` | 81c1eefd | formatted: 2079   unformatted: 0   does not parse: 5   exempt: 1 |
+| `linttest` | 81c1eefd | linted: 2080   findings: 1177   does not parse: 5   broke: 0 |
+| `gfmttest` | 81c1eefd | checked: 1540   disagreeing: 0 |
+| `clippy`, `unittests`, `litter` | 81c1eefd | ok; 45 test binaries, 778 passed, 0 failed; new untracked files: 0 |
+| `scripts/site.py --check` | 81c1eefd | pages: 24   checked |
+
+Not run here: `objtest_elf` and `linkdiff_elf` (no Linux machine: "NOT
+RUN"), CI's above; `ddc`'s T2 and T3 in `allgates.sh`, which run on CI and
+here before a release (above, by hand).
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
@@ -13442,7 +14155,18 @@ Measured, not estimated; each line is a gate's result on master.
   green); the ELF gates with the exporting links, 30 controls (run
   46436468041). No Rust has been removed and the release workflow is not
   switched.
-- **Next:** S9 part two, the release machinery (§6.31 Step 7).
+- **S9 part two done** (§6.33, 2026-12-01): a stage-2 release is
+  `scripts/package.sh`: stage 0 by a recipe that gives one SHA-256 from any
+  directory, `rt.o` naming no directory, the archives written by Grasm's
+  own `tools/pack`, BUILD-INFO naming stage 0, the SDK and the sysroot. The
+  trial release on CI (run 46559238413, published nowhere): four archives,
+  built again on another runner from another directory to the same bytes,
+  and rebuilt by `ddc` from rustc 1.99.1, rustc 1.98.0 and Cranelift's
+  x86-64 backend on an Intel runner, nine files the same each, a flipped
+  byte caught; here, a planted miscompilation and a self-reproducing trojan
+  in stage 1 caught too. `release.yml` still publishes only Rust-built
+  releases; nothing of Rust has been removed.
+- **Next:** S9 part three, the open S1s (§6.31 Step 7).
 
 ## References
 

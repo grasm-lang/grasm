@@ -1,84 +1,66 @@
 #!/usr/bin/env bash
-# Builds one release archive and proves it works from nothing but itself.
+# A stage-2 release: the archives built by the Grasm compiler built by
+# itself, from this commit (docs/self-hosting.md §6.33, decision (R5)).
+# Nothing here publishes anything; publishing is the owner's word alone.
 #
-#   scripts/package.sh [TARGET-TRIPLE]      default: this machine's
+#   scripts/package.sh OUT [TRIPLE...]
 #
-# Leaves dist/grasm-<platform>.tar.gz and a line for it in dist/SHA256SUMS.
-# The archive holds `grasm`, `libgrasm_rt_abi.a` (what `--native` links),
-# on arm64 macOS `grasm-link` (what links it, docs/self-hosting.md S4), the
-# README, licence and language pack, and BUILD-INFO naming the commit it
-# was built from. v1.0.0 shipped two bare binaries: `grasm run` worked from
-# the download and `grasm build --native` failed with "cannot find the Grasm
-# runtime", because the runtime was not in it. Nothing had tried.
+# OUT/stage0     stage 0, `scripts/stage0.sh`: the Rust `grasm` at this
+#                commit (the first stage-2 release's; `rust-final` at the
+#                cutover). STAGE0=<path to a grasm> takes a stage 0 built
+#                elsewhere instead, with STAGE0_SHA256 its expected SHA-256
+#                (the previous release's, after the cutover); nothing here
+#                downloads.
+# OUT/st         `scripts/stage2_build.sh`: stages 1 and 2, the command's
+#                stages 1 and 2
+# OUT/dist       one archive per TRIPLE by `scripts/stage2_package.sh` (by
+#                default the four, a Linux one only when its sysroot is
+#                given: GRASM_A64_ROOT, GRASM_X64_ROOT), and SHA256SUMS
 #
-# So the last step is scripts/verify_release.sh on the archive just made: it
-# unpacks into an empty directory and runs a program, builds it natively, and
-# runs the result. A release that fails that is not written to SHA256SUMS.
-#
-# A dirty tree is refused, because BUILD-INFO would name a commit the archive
-# was not built from; GRASM_PACKAGE_DIRTY=1 overrides for a trial run, and
-# BUILD-INFO then says so.
-set -euo pipefail
+# A dirty tree is refused, because BUILD-INFO would name a commit the
+# archives were not built from; GRASM_PACKAGE_DIRTY=1 overrides for a trial,
+# and BUILD-INFO then says so. The Rust-built release of today is
+# `scripts/package_rust.sh`.
+set -uo pipefail
 cd "$(dirname "$0")/.."
-TARGET=${1:-$(rustc -vV | sed -n 's/^host: //p')}
-case "$TARGET" in
-    aarch64-apple-darwin) NAME=macos-arm64 ;;
-    x86_64-apple-darwin) NAME=macos-x86_64 ;;
-    x86_64-unknown-linux-gnu) NAME=linux-x86_64 ;;
-    aarch64-unknown-linux-gnu) NAME=linux-arm64 ;;
-    *) echo "no archive name for $TARGET"; exit 1 ;;
-esac
-COMMIT=$(git rev-parse HEAD)
-DIRTY=no
-if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
-    if [ "${GRASM_PACKAGE_DIRTY:-}" != 1 ]; then
-        echo "the working tree has uncommitted changes; an archive built now would"
-        echo "not be the commit BUILD-INFO names. Commit first, or set"
-        echo "GRASM_PACKAGE_DIRTY=1 for a trial archive that says it is one."
+. scripts/lib/pack.sh
+[ $# -ge 1 ] || { echo "usage: $0 OUT [TRIPLE...]"; exit 2; }
+mkdir -p "$1" || exit 1
+OUT=$(cd "$1" && pwd -P)
+shift
+if [ "$(pack_dirty)" = yes ] && [ "${GRASM_PACKAGE_DIRTY:-}" != 1 ]; then
+    echo "the working tree has uncommitted changes; archives built now would"
+    echo "not be the commit BUILD-INFO names. Commit first, or set"
+    echo "GRASM_PACKAGE_DIRTY=1 for a trial that says it is one."
+    exit 1
+fi
+triples=("$@")
+if [ ${#triples[@]} = 0 ]; then
+    triples=(aarch64-apple-darwin x86_64-apple-darwin)
+    [ -n "${GRASM_X64_ROOT:-}" ] && triples+=(x86_64-unknown-linux-gnu)
+    [ -n "${GRASM_A64_ROOT:-}" ] && triples+=(aarch64-unknown-linux-gnu)
+fi
+t=$SECONDS
+if [ -n "${STAGE0:-}" ]; then
+    [ -x "$STAGE0" ] || { echo "error: STAGE0=$STAGE0 is not an executable"; exit 1; }
+    have=$(shasum -a 256 "$STAGE0" | cut -d' ' -f1)
+    if [ "$have" != "${STAGE0_SHA256:-}" ]; then
+        echo "error: STAGE0's SHA-256 is $have, not STAGE0_SHA256 (${STAGE0_SHA256:-unset})"
         exit 1
     fi
-    DIRTY=yes
-fi
-
-HOST=$(rustc -vV | sed -n 's/^host: //p')
-if [ "$TARGET" = "$HOST" ]; then
-    cargo build --release -p grasm -p grasm_rt_abi
-    OUT=target/release
+    S0=$STAGE0
 else
-    cargo build --release -p grasm -p grasm_rt_abi --target "$TARGET"
-    OUT=target/$TARGET/release
+    scripts/stage0.sh "$OUT/stage0" || exit 1
+    S0="$OUT/stage0/grasm"
 fi
-
-# The linker `--native` links with on arm64 macOS (compiler/link), built by
-# the compiler just built, linked by cc and then by itself; elsewhere `cc`
-# links, and the archive has no linker of its own.
-LINKER=()
-if [ "$TARGET" = aarch64-apple-darwin ] && [ "$TARGET" = "$HOST" ]; then
-    GRASM_LINKER=cc "$OUT/grasm" build compiler/link/src/main.gr --native -o "$OUT/grasm-link.stage"
-    GRASM_LINKER="$PWD/$OUT/grasm-link.stage" "$OUT/grasm" build compiler/link/src/main.gr --native -o "$OUT/grasm-link"
-    rm -f "$OUT/grasm-link.stage"
-    LINKER=("$OUT/grasm-link")
-fi
-
-DIR=dist/grasm-$NAME
-rm -rf "$DIR" "dist/grasm-$NAME.tar.gz"
-mkdir -p "$DIR"
-cp "$OUT/grasm" "$OUT/libgrasm_rt_abi.a" ${LINKER[@]+"${LINKER[@]}"} README.md LICENSE NOTICE "$DIR/"
-[ -f dist/grasm-language-pack.md ] && cp dist/grasm-language-pack.md "$DIR/"
-{
-    echo "commit: $COMMIT"
-    echo "uncommitted changes: $DIRTY"
-    echo "target: $TARGET"
-    echo "rustc: $(rustc -V)"
-    echo "version: $("$OUT/grasm" --version 2>/dev/null || echo unknown)"
-} > "$DIR/BUILD-INFO"
-tar -czf "dist/grasm-$NAME.tar.gz" -C dist "grasm-$NAME"
-
-bash scripts/verify_release.sh "dist/grasm-$NAME.tar.gz"
-
-touch dist/SHA256SUMS
-grep -v " grasm-$NAME.tar.gz\$" dist/SHA256SUMS > dist/SHA256SUMS.new || true
-(cd dist && shasum -a 256 "grasm-$NAME.tar.gz") >> dist/SHA256SUMS.new
-sort -k2 dist/SHA256SUMS.new > dist/SHA256SUMS
-rm dist/SHA256SUMS.new
-echo "packaged dist/grasm-$NAME.tar.gz from $COMMIT (uncommitted changes: $DIRTY)"
+GRASM=$S0 scripts/stage2_build.sh "$OUT/st" || exit 1
+echo "stage 0 and stage 2: $((SECONDS - t)) s"
+mkdir -p "$OUT/dist"
+for tr in "${triples[@]}"; do
+    t=$SECONDS
+    scripts/stage2_package.sh "$OUT/st/d2" "$tr" "$OUT/dist" || { echo "error: the $tr archive"; exit 1; }
+    echo "$tr: $((SECONDS - t)) s"
+done
+(cd "$OUT/dist" && shasum -a 256 grasm-*.tar.gz | LC_ALL=C sort -k2 >SHA256SUMS) || exit 1
+cat "$OUT/dist/SHA256SUMS"
+echo "packaged ${#triples[@]} archive(s) in $OUT/dist from $(pack_commit) (uncommitted changes: $(pack_dirty))"

@@ -144,7 +144,7 @@ is not being added blind.
 A release archive holds `grasm`, `libgrasm_rt_abi.a` (what `--native` links;
 `grasm` finds it beside itself) and `BUILD-INFO`, naming the commit it was built
 from; from the next macOS release, the arm64 macOS archive also holds
-`grasm-link`, Grasm's own linker. `scripts/package.sh` makes one, and before it
+`grasm-link`, Grasm's own linker. `scripts/package_rust.sh` makes one, and before it
 writes the checksum it unpacks it into an empty directory, runs a program,
 builds it natively and runs the result. Unpack it and put the files somewhere
 on your `PATH`, together.

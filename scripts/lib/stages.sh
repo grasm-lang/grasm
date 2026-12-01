@@ -30,10 +30,10 @@
 # A stage is a directory: `<name>` each executable, with the `<name>.tir`
 # and `<name>.o` it was made from; `rt.tir`, `rt.o`, `rt.poison.tir` and
 # `rt.poison.o`; a log per step (`<name>.<step>.log`); and `cost.tsv`, each
-# step's wall time and peak memory. An object carries `$PWD`, DWARF's
-# compile directory, and TIR the paths it was handed, so stages compare only
-# when built from one directory, as every gate builds them: the checkout's
-# root. The poisoned runtime is built from one copy of `compiler/rt`
+# step's wall time and peak memory. TIR carries the paths it was handed, so
+# stages compare only when built from one directory, as every gate builds
+# them: the checkout's root. (An object no longer names its directory: its
+# DWARF compile directory is `.`, docs/self-hosting.md §6.33.) The poisoned runtime is built from one copy of `compiler/rt`
 # (`stage_poison_src`) that every stage of a run shares, for the same reason.
 #
 # Sourced from the checkout's root, with `GRASM` set.

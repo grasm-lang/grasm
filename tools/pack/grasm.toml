@@ -1,0 +1,15 @@
+[package]
+name = "pack"
+version = "1.0.0"
+
+# A release archive's writer (docs/self-hosting.md §6.33, decision (R2)):
+# reads the files it is given and writes one file, nothing else.
+capabilities = ["io"]
+
+[dependencies.tar]
+path = "../../packages/tar"
+version = "^1.0.0"
+
+[dependencies.gzip]
+path = "../../packages/gzip"
+version = "^1.0.0"

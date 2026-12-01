@@ -42,8 +42,8 @@ whitespace, six in `grasm
 check`'s diagnostics: carets placed by bytes, "did you mean" in hash order,
 a type shown as `_`, a contract's row breach reported twice, a ceiling
 refusal without its reason, and a `match`'s names unbound after an error;
-and one in `compiler/s3`, which no release ships yet, an object naming the
-directory it was compiled in. Two differences [E-RECURSION-DEPTH] allows
+and one in `tools/pack`, the stage-2 release's archive writer, which no
+release ships yet, its archives a fifth larger than `gzip -9`'s. Two differences [E-RECURSION-DEPTH] allows
 between the Grasm command and the Rust one (§6.23): a recursion between the
 Rust interpreter's stack and 100,000 calls runs under the Grasm command, and
 one inside a task past 10,999 calls is refused by it.
@@ -58,6 +58,39 @@ Ruby 2.6's `Date` giving one day two dates in the reform's gap. And
 one more open S3, found by S8 part ten: a closure bound by `let` in one
 function taken for another function's parameter of the same name, in both
 checkers, to be fixed in both at or after S9.**
+
+**A capability the stage-2 command does not have: one, objects for targets
+other than the four release triples (CI's `cross-emit` writes riscv64 and
+s390x Linux objects with the Rust command), lost at the cutover unless it is
+ported -- the owner's to decide.**
+
+## Found on 2026-12-01 by S9 part two (the release machinery)
+
+S9 part two made the stage-2 release (docs/self-hosting.md §6.33): built
+twice in two directories to the same bytes, and rebuilt by `ddc`. It found
+the one below, and one capability to decide.
+
+**A stage-2 archive is a fifth larger than `gzip -9` makes it -- *open, S4,
+in `packages/deflate`*.** The archives are written by `tools/pack`, a Grasm
+program over `packages/tar` and `packages/gzip` (decision (R2)), so that
+nothing of the host reaches their bytes. `packages/deflate` writes stored
+and fixed-Huffman blocks only, as its header says, so the archive is
+larger than the host's `gzip -9` would make it from the same files:
+measured on the arm64 macOS archive's nine files, 2,624,096 bytes against
+2,188,579 (19.9% more). Every `gzip` and `tar` reads it (`verify_release.sh`
+unpacks it with the system's own, on all four hosts). The fix is dynamic
+Huffman blocks in `packages/deflate`, a separate item, not S9's.
+
+**The stage-2 command writes objects for four targets only -- *a capability,
+not a defect; the owner's to decide*.** `grasm build --native --target T`
+with the Rust command emits an object for every target Cranelift knows; CI's
+`cross-emit` job writes `examples/hello.gr` for `riscv64gc-unknown-linux-gnu`
+and `s390x-unknown-linux-gnu` among them. The stage-2 command's `target_of`
+(`compiler/grasm/src/build.gr`) takes x86-64 and arm64 macOS and Linux
+(glibc) and refuses the rest by name: "unsupported target". `ci.yml` is not
+changed before the cutover (decision (11) of §6.31), so the job runs on the
+Rust command until part six; then it goes, and the capability with it,
+unless a backend for those targets is written first.
 
 ## Found on 2026-11-29 by the text-stub part (docs/self-hosting.md §6.29)
 
@@ -876,8 +909,15 @@ or run, and no artifact differed between stages or between two builds of one.
 What it found is one thing an artifact carries that §3's "no paths" says it
 should not.
 
-**An object names the directory it was compiled in -- *open, S4, in
-compiler/s3*.** `s3` writes `$PWD` into every object as DWARF's compile
+**An object names the directory it was compiled in -- *closed, 2026-12-01,
+in compiler/s3*.** Closed by S9 part two (docs/self-hosting.md §6.33,
+decision (R1)): `s3` writes the compile directory as `.`, whatever the
+directory. The runtime object built from two directories was 555,424 and
+555,432 bytes before, different from byte 65 on; with the directory written
+as `.`, 555,384 bytes from each and the same bytes, no path in them, and
+`dwarfdump --verify` "No errors." (§6.33). `reproarchive` holds it: the
+release built from two directories is the same bytes, `rt.o` included, and
+its `comp-dir` control, `s3` writing `$PWD` again, is caught. As it was found: `s3` writes `$PWD` into every object as DWARF's compile
 directory (`DW_AT_comp_dir`), so one TIR compiled in two directories makes two
 objects that differ in that string and in every offset after it:
 
