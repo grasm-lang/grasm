@@ -14075,6 +14075,42 @@ its reopening condition.
 frame-slot S3 added, and each closed entry keeping its evidence, as the
 part closes.
 
+#### The decisions (2026-12-01), and what part three built
+
+(F4) is **the owner's decision**; every other is **the coordinator's**,
+taken on 2026-12-01 after the note above. Where a decision narrowed a
+proposal, the proposal is kept as written and this is what holds.
+
+- **(F1): approved as worded.** Rust-only defects are counted apart in
+  `docs/known-issues.md`'s header. They are fixed in Rust only where the
+  fix is shared with the Grasm toolchain's, as (F2) and (F5) are; otherwise
+  they go with the crates at part six.
+- **(F2): approved.** `^` is charged a level per `^` in both parsers; the
+  deep `^` cases of `diagdiff` and `fuzz_front` expect "code is nested too
+  deeply"; `deepshape`, a new gate, runs the deep shapes through the
+  stage-2 command's `check`, `lint`, `fmt`, `run` and `build --native`,
+  each answering or giving the cap's diagnostic, never a panic or an abort,
+  with a control.
+- **(F3): approved.** `lint`'s walks iterative; the native build compiles
+  `emit_flat`'s TIR only if every object is the same bytes (`objtest`,
+  `s3subset`, `fixpoint`), else `emit`'s growth bounded; the frame-slot
+  refusal recorded as an S3 with its reproducer, fixed only if small.
+- **(F4): the owner's decision -- (F4a), the system's message alone**,
+  `IoFailed(Is a directory)`, on every engine and every host: the change in
+  `tools/tirinterp`, and in the Rust `grasm run`, whose text `clidiff` and
+  `hostcheck` hold the Grasm command to; `hostcheck`'s check asserting one
+  text, not the split; the text written into [L-LIB-IO], and the
+  clarification of a stable clause recorded in `docs/spec-history.md`.
+- **(F5): approved**, the cap in `compiler/rt` and in `grasm_sys` (the
+  shared fix); `bigio`, a new gate, with a control, and a memory check
+  first that says NOT RUN (exit 77) with its reason rather than passing;
+  and shown on Linux on CI.
+- **(F6), (F7): approved.** The ASP entry closed with its evidence, its
+  reopening condition, and the wording gap said openly.
+- **(F8): left to part six**, Rust-only, with the crates.
+- **(F9): approved**, the header split into the Grasm toolchain and the
+  Rust command only.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names

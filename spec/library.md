@@ -49,11 +49,11 @@ Nothing observable outside the process changes, so charging `io` for it would
 buy no guarantee while making every program that reports a status ask for the
 filesystem.
 
-**[L-LIB-IO]** The three ways a library call reports "no": `read_file` is
-**fallible** (`str ! IoError`) because a failure has a reason worth reading —
-`NotFound(path)`, and so on. `env` returns `Option[str]`, because an unset
-variable has no reason to give. `file_exists` returns `bool`, because the
-question was already yes-or-no.
+**[L-LIB-IO]** How a library call says "no": `read_file` is **fallible**
+(`str ! IoError`), as a failure has a reason worth reading: `NotFound(path)`,
+or `IoFailed(msg)`, `msg` the system's description alone (`Is a directory`),
+the same from every engine. `env` returns `Option[str]`: an unset variable has
+no reason to give. `file_exists` returns `bool`: the question was yes-or-no.
 
 ## 1a. How values are written
 

@@ -1572,7 +1572,7 @@ export fn grt_tcp_read_bytes(handle: addr) -> addr {
 fn send_all(fd: i64, p: addr, n: i64) -> i64 {
     var done = 0
     while done < n {
-        let w = unsafe { send(fd.as_i32(), p.offset(done), n - done, 0.as_i32()) }
+        let w = unsafe { send(fd.as_i32(), p.offset(done), sys.rw_chunk(n - done), 0.as_i32()) }
         if w > 0 {
             done += w
         } else {

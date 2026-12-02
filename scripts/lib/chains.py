@@ -2,18 +2,20 @@
 
     python3 scripts/lib/chains.py OUTDIR
 
-The nesting cap ([G-NEST-LIMIT]) counts neither a `^` chain nor an `else
-if` chain -- both parsers read them in a loop -- so a program can nest
-either as deep as it is long, and every pass after the parser has to walk
-them without recursing per term, and every pass has to survive what the cap
-does count down to the cap. This writes, for `diagdiff`, a `^` chain and an
-`else if` chain of 6,000, 20,000 and 50,000 terms each, the `else if` chain
-once as a value and once as statements; and every shape `fuzz_front.py`'s
-deep generator makes -- brackets, blocks, unary, binary, `^` and `??`
-chains, pipelines, postfix chains, `else if` chains, types, patterns,
-nested interpolations, closures, `if`s, maps, calls -- at every depth it
-makes them, around the cap and past it; and prints their paths, one a line. (`grasm check` takes all of them; a `^` chain of 100,000 aborts
-it, docs/known-issues.md.)
+The nesting cap ([G-NEST-LIMIT]) does not count an `else if` chain --
+both parsers read it in a loop -- so a program can nest one as deep as it
+is long, and every pass after the parser has to walk it without recursing
+per term. A `^` chain is charged a level per `^`, as a folded operator is
+(since 2026-12-01, docs/self-hosting.md §6.34: uncharged, 100,000 terms
+aborted `grasm check`), so past the cap it is "code is nested too deeply"
+from both parsers. This writes, for `diagdiff`, an `else if` chain of
+6,000, 20,000 and 50,000 terms, once as a value and once as statements; a
+`^` chain of 2,000 terms, under the cap, and of 6,000, 20,000, 50,000 and
+100,000, past it; and every shape `fuzz_front.py`'s deep generator makes --
+brackets, blocks, unary, binary, `^` and `??` chains, pipelines, postfix
+chains, `else if` chains, types, patterns, nested interpolations, closures,
+`if`s, maps, calls -- at every depth it makes them, around the cap and past
+it; and prints their paths, one a line.
 """
 
 import importlib.util
@@ -21,6 +23,8 @@ import os
 import sys
 
 LENGTHS = (6000, 20000, 50000)
+# A `^` chain under the cap, then past it.
+POW_LENGTHS = (2000, 6000, 20000, 50000, 100000)
 
 
 def program(shape, n):
@@ -68,7 +72,7 @@ def main():
     os.makedirs(out, exist_ok=True)
     paths = []
     for shape in ("pow", "elseif", "elseifstmt"):
-        for n in LENGTHS:
+        for n in POW_LENGTHS if shape == "pow" else LENGTHS:
             path = os.path.abspath(os.path.join(out, f"{shape}{n}.gr"))
             with open(path, "w") as f:
                 f.write(program(shape, n))

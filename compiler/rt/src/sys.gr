@@ -10,6 +10,19 @@ extern fn realloc(p: addr, n: i64) -> addr
 extern fn free(p: addr)
 extern fn memcpy(dst: addr, src: addr, n: i64) -> addr
 
+/// How many of `n` bytes one `read`, `write` or `send` is asked to move: at
+/// most 1 GiB, the loop around the call doing the rest. macOS refuses a
+/// count above `INT_MAX` with `EINVAL`, so a `print` of 2 GiB or more was
+/// lost and a `write_file` or `read_bytes_at` of that much failed
+/// (docs/self-hosting.md §6.34); Linux moves at most 0x7ffff000 bytes a call
+/// and says so, which the loops already take.
+pub fn rw_chunk(n: i64) -> i64 {
+    if n > 1073741824 {
+        return 1073741824
+    }
+    n
+}
+
 /// `n` bytes, uninitialised.
 pub fn alloc(n: i64) -> addr {
     unsafe { malloc(n) }

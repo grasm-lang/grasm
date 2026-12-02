@@ -65,7 +65,7 @@ pub fn errno() -> i64 {
 pub fn write_fully(fd: i64, p: addr, n: i64) -> bool {
     var done = 0
     while done < n {
-        let w = unsafe { write(fd.as_i32(), p.offset(done), n - done) }
+        let w = unsafe { write(fd.as_i32(), p.offset(done), sys.rw_chunk(n - done)) }
         if w > 0 {
             done += w
         } else if w < 0 and errno() == EINTR {

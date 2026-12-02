@@ -4449,41 +4449,87 @@ fn joined_value(inout v: Vir, r: i64) -> i64 {
     r
 }
 
-fn lower_if(info: TirInfo, inout v: Vir, e: i64) -> i64 {
+/// An `if`, and an `else if` chain as a loop: each `else` whose expression
+/// is another `if` is the next turn, not a call, and the levels' joins are
+/// closed innermost first after the last `else` -- the same blocks,
+/// variables and instructions, in the same order, as lowering each `if`
+/// by recursion, and so the same object. Recursing, an `else if` chain of
+/// 20,000 arms overflowed the stack (docs/self-hosting.md §6.34).
+fn lower_if(info: TirInfo, inout v: Vir, e0: i64) -> i64 {
     let t = info.t
-    let ty = kind_at(t, e, 1)
-    if not held(ty) {
-        bad(v, "outside the subset: an `if` of type {ty_text(t, e, 1)} {span_of(t, e)}")
-    }
-    let ks = sexp.kids(t, e)
-    let c = value_of(info, v, ks[0])
-    var r = -1
-    if valued(ty) {
-        r = new_var(v, ty)
-    }
-    let then_b = new_block(v)
-    let join = new_block(v)
-    var else_b = join
-    if ks.len() > 2 {
-        else_b = new_block(v)
-    }
-    term_brif(v, c, then_b, else_b)
-    switch_to(v, then_b)
-    let x = lower_expr(info, v, ks[1])
-    branch_value(v, r, x)
-    if v.open {
-        term_jump(v, join)
-    }
-    if ks.len() > 2 {
-        switch_to(v, else_b)
-        let y = lower_expr(info, v, sexp.at(t, ks[2], 1))
-        branch_value(v, r, y)
+    // The open levels, outermost first: each one's result variable, join
+    // block, and the span `lower_expr` would restore on leaving its `else`.
+    var rs: [i64] = []
+    var joins: [i64] = []
+    var spans: [i64] = []
+    var e = e0
+    var y = -1
+    var more = true
+    while more {
+        more = false
+        let ty = kind_at(t, e, 1)
+        if not held(ty) {
+            bad(v, "outside the subset: an `if` of type {ty_text(t, e, 1)} {span_of(t, e)}")
+        }
+        let ks = sexp.kids(t, e)
+        let c = value_of(info, v, ks[0])
+        var r = -1
+        if valued(ty) {
+            r = new_var(v, ty)
+        }
+        let then_b = new_block(v)
+        let join = new_block(v)
+        var else_b = join
+        if ks.len() > 2 {
+            else_b = new_block(v)
+        }
+        term_brif(v, c, then_b, else_b)
+        switch_to(v, then_b)
+        let x = lower_expr(info, v, ks[1])
+        branch_value(v, r, x)
         if v.open {
             term_jump(v, join)
         }
+        var inner = -1
+        if ks.len() > 2 {
+            switch_to(v, else_b)
+            inner = sexp.at(t, ks[2], 1)
+        }
+        if inner >= 0 and t.kind[inner] == 2 and sexp.kw(t, inner) == "if" {
+            // `lower_expr` of the inner `if`, its span set and kept to restore.
+            rs.push(r)
+            joins.push(join)
+            spans.push(v.cur_span)
+            let at = span_start(t, inner)
+            if at >= 0 {
+                v.cur_span = at
+            }
+            e = inner
+            more = true
+        } else {
+            if inner >= 0 {
+                let z = lower_expr(info, v, inner)
+                branch_value(v, r, z)
+                if v.open {
+                    term_jump(v, join)
+                }
+            }
+            switch_to(v, join)
+            y = joined_value(v, r)
+        }
     }
-    switch_to(v, join)
-    joined_value(v, r)
+    var k = rs.len() - 1
+    while k >= 0 {
+        v.cur_span = spans[k]
+        branch_value(v, rs[k], y)
+        if v.open {
+            term_jump(v, joins[k])
+        }
+        switch_to(v, joins[k])
+        y = joined_value(v, rs[k])
+        k -= 1
+    }
+    y
 }
 
 /// Where a failing pattern test goes: block `blk`, after releasing what was

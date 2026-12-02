@@ -63,7 +63,11 @@ fn checked_of(lpct: (Loaded, Prog, Ck, Tys)) -> Checked {
 /// and exit 1, as `grasm tir` says it.
 pub fn tir_of(ch: Checked) -> str {
     var t = ch.t
-    let (text, holes) = emit.emit(ch.c, t, ch.p)
+    // Flat, as `grasm run` reads it: the backend's reader sees the same tree
+    // (only whether an element begins a line matters to it), and indented
+    // text grows with the square of the depth -- 20 GB for a 100,000-term
+    // chain, past a builder's 8 GB (docs/self-hosting.md §6.34).
+    let (text, holes) = emit.emit_flat(ch.c, t, ch.p)
     if holes.len() > 0 {
         for h in holes {
             eprint("hole {h}")

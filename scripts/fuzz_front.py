@@ -160,6 +160,8 @@ def deep(rng):
     elif kind == 4:
         body = "let x = 1" + (" " + rng.choice(["+", "*", "-", "==", "and", "or", "<"]) + " 1") * d
     elif kind == 5:
+        # Charged a level per `^` since 2026-12-01 (docs/self-hosting.md
+        # §6.34): past the cap, both parsers must say so (`pow_past_cap`).
         body = "let x = 2" + " ^ 2" * d
     elif kind == 6:
         body = "let x = a" + " ?? a" * d
@@ -187,6 +189,18 @@ def deep(rng):
     else:
         body = "let x = " + "f(" * d + "1" + ")" * d
     return "fn main() {\n    " + body + "\n}\n"
+
+
+POW_CHAIN = re.compile(r"let x = 2((?: \^ 2)+)\n")
+
+
+def pow_past_cap(text):
+    """Whether `text` is the deep generator's `^` chain at a depth past the
+    nesting cap -- 2,049 terms or more, which no position in `main` keeps
+    under 2,048 levels -- so both parsers must refuse it as nested too
+    deeply ([G-NEST-LIMIT])."""
+    m = POW_CHAIN.search(text)
+    return m is not None and m.group(1).count("^") >= 2049
 
 
 def rand_int_lit(rng):
@@ -374,6 +388,9 @@ def main():
         # one program in ten without counting it.
         skip_fault = os.environ.get("FUZZ_FRONT_FAULT") == "skip"
         counts = {"agreed": 0, "declined": 0, "disagreed": 0, "rust_known": 0, "rust_unknown": 0}
+        # `^` chains past the cap, and those both parsers refused as nested
+        # too deeply.
+        pow_past = pow_capped = 0
         with_diags = 0
         compared_bytes = 0
         by_kind = {}
@@ -403,6 +420,13 @@ def main():
                     with_diags += 1
             else:
                 verdict = "disagreed"
+            if pow_past_cap(text):
+                pow_past += 1
+                if verdict == "agreed" and ra[0] == 1 and b"code is nested too deeply" in ra[1]:
+                    pow_capped += 1
+                else:
+                    print(f"NOT CAPPED: program {i}, a ^ chain past the nesting cap, seed {args.seed}: "
+                          f"{verdict}, ast exit {ra[0]}")
             counts[verdict] += 1
             by_kind.setdefault(kind, {}).setdefault(verdict, 0)
             by_kind[kind][verdict] += 1
@@ -429,12 +453,13 @@ def main():
         print(f"programs: {args.programs}   agreed: {counts['agreed']}   declined: {counts['declined']}   "
               f"disagreed: {counts['disagreed']}   rust panics: {counts['rust_known'] + counts['rust_unknown']} "
               f"(known: {counts['rust_known']})")
-        print(f"agreed with diagnostics: {with_diags}   bytes compared: {compared_bytes}")
+        print(f"agreed with diagnostics: {with_diags}   bytes compared: {compared_bytes}   "
+              f"^ chains past the cap refused as nested too deeply: {pow_capped} of {pow_past}")
         fail = False
         if total != args.programs:
             print(f"the counts do not add up: {total} programs judged of {args.programs} made")
             fail = True
-        if counts["disagreed"] or counts["rust_unknown"]:
+        if counts["disagreed"] or counts["rust_unknown"] or pow_capped != pow_past:
             fail = True
         floor = args.programs // 2
         if counts["agreed"] < floor or with_diags < args.programs // 10 or compared_bytes == 0:

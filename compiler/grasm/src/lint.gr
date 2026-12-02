@@ -290,7 +290,42 @@ fn stmt(inout l: Linter, s: i64) {
     }
 }
 
-fn expr(inout l: Linter, e: i64) {
+/// An expression, walked as the Rust linter walks it, but for its two
+/// spines: a binary operator's right operand and an `if`'s `else if` are
+/// the next turn of this loop, not a call, so a `^` chain up to the cap
+/// and an `else if` chain of any length cost one frame
+/// (docs/self-hosting.md §6.34: recursing, 60,000 terms overflowed the
+/// stack). The order of reads is the recursion's.
+fn expr(inout l: Linter, e0: i64) {
+    var e = e0
+    var more = true
+    while more {
+        more = false
+        let k = l.a.k[e]
+        if k == ast.E_BINARY {
+            expr(l, sl(l.a, e, 1))
+            e = sl(l.a, e, 2)
+            more = true
+        } else if k == ast.E_IF {
+            expr(l, sl(l.a, e, 0))
+            block(l, sl(l.a, e, 1))
+            let eb = sl(l.a, e, 2)
+            if eb >= 0 {
+                if l.a.k[eb] == ast.EB_ELSE {
+                    block(l, sl(l.a, eb, 0))
+                } else {
+                    e = sl(l.a, eb, 0)
+                    more = true
+                }
+            }
+        } else {
+            expr_one(l, e)
+        }
+    }
+}
+
+/// Every other expression, one level.
+fn expr_one(inout l: Linter, e: i64) {
     let k = l.a.k[e]
     if k == ast.E_IDENT {
         read(l, l.a.t[sl(l.a, e, 0)])
@@ -342,23 +377,9 @@ fn expr(inout l: Linter, e: i64) {
         expr(l, sl(l.a, e, 1))
     } else if k == ast.E_TRY {
         expr(l, sl(l.a, e, 0))
-    } else if k == ast.E_BINARY {
-        expr(l, sl(l.a, e, 1))
-        expr(l, sl(l.a, e, 2))
     } else if k == ast.E_RANGE {
         expr(l, sl(l.a, e, 0))
         expr(l, sl(l.a, e, 1))
-    } else if k == ast.E_IF {
-        expr(l, sl(l.a, e, 0))
-        block(l, sl(l.a, e, 1))
-        let eb = sl(l.a, e, 2)
-        if eb >= 0 {
-            if l.a.k[eb] == ast.EB_ELSE {
-                block(l, sl(l.a, eb, 0))
-            } else {
-                expr(l, sl(l.a, eb, 0))
-            }
-        }
     } else if k == ast.E_MATCH {
         expr(l, sl(l.a, e, 0))
         for arm in items(l.a, sl(l.a, e, 1)) {
@@ -471,20 +492,28 @@ fn count_stmt(a: Ast, s: i64) -> i64 {
     1
 }
 
-/// Statements hiding inside an expression: a block, a match arm, an `if`.
+/// Statements hiding inside an expression: a block, a match arm, an `if`
+/// -- an `else if` chain counted in a loop, as `expr` walks it.
 fn count_expr(a: Ast, e: i64) -> i64 {
     let k = a.k[e]
     if k == ast.E_BLOCK or k == ast.E_REGION or k == ast.E_UNSAFE {
         return count_stmts(a, sl(a, e, 0))
     }
     if k == ast.E_IF {
-        var n = count_stmts(a, sl(a, e, 1))
-        let eb = sl(a, e, 2)
-        if eb >= 0 {
-            if a.k[eb] == ast.EB_ELSE {
-                n += count_stmts(a, sl(a, eb, 0))
-            } else {
-                n += count_expr(a, sl(a, eb, 0))
+        var n = 0
+        var at = e
+        while at >= 0 {
+            n += count_stmts(a, sl(a, at, 1))
+            let eb = sl(a, at, 2)
+            at = -1
+            if eb >= 0 {
+                if a.k[eb] == ast.EB_ELSE {
+                    n += count_stmts(a, sl(a, eb, 0))
+                } else if a.k[sl(a, eb, 0)] == ast.E_IF {
+                    at = sl(a, eb, 0)
+                } else {
+                    n += count_expr(a, sl(a, eb, 0))
+                }
             }
         }
         return n

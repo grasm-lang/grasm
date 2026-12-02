@@ -17,12 +17,15 @@
 #     dependencies, imports or effects are wrong in one way each -- nothing
 #     in the repository reaches the manifest's or the resolver's words -- and
 #     a few right in an unusual way (a dependency through a symbolic link);
-#   * a `^` chain and an `else if` chain of 6,000, 20,000 and 50,000 terms,
+#   * an `else if` chain of 6,000, 20,000 and 50,000 terms, which the
+#     nesting cap does not count, so every pass has to walk it without
+#     recursing per term; a `^` chain of 2,000 terms and of 6,000 to 100,000,
+#     which the cap counts a level per `^` (docs/self-hosting.md §6.34), so
+#     each past it must be refused by both with "code is nested too deeply";
 #     and every shape fuzz_front's deep generator makes at every depth it
-#     makes it (scripts/lib/chains.py): the nesting cap counts neither chain,
-#     so every pass has to walk them without recursing per term -- and, for
-#     the 6,000-term chains, `front tir` against `grasm tir` too, compared by
-#     digest, since their TIR is 72 and 361 MB;
+#     makes it (scripts/lib/chains.py) -- and, for the 2,000-term `^` chain
+#     and the 6,000-term `else if` chain, `front tir` against `grasm tir`
+#     too, compared by digest, since their TIR is about 8 and 361 MB;
 #   * every corpus program and every other `.gr` file git tracks, as tirdiff
 #     takes them;
 #   * 700 programs `scripts/fuzz_tir.py` makes from a fixed seed, near-misses
@@ -95,6 +98,10 @@ refused=0
 conf_same=0
 cases_same=0
 chains_same=0
+# The `^` chains past the cap, and how many of them both refused with the
+# cap's diagnostic.
+pow_capped=0
+pow_past=0
 plain=0
 diags=0
 helps=0
@@ -110,6 +117,18 @@ while IFS= read -r f; do
     rc=$?
     "$FRONT" check "$f" >"$WORK/got.out" 2>"$WORK/got.err"
     gc=$?
+    case "$f" in
+        "$WORK/chains/pow2000.gr") ;;
+        "$WORK/chains/pow"*)
+            pow_past=$((pow_past + 1))
+            if [ "$rc" = 1 ] && [ "$gc" = 1 ] && grep -c 'code is nested too deeply' "$WORK/ref.err" >/dev/null &&
+                grep -c 'code is nested too deeply' "$WORK/got.err" >/dev/null; then
+                pow_capped=$((pow_capped + 1))
+            else
+                FAILED+=("$f — a ^ chain past the cap, not refused as nested too deeply by both (exit $rc and $gc)")
+            fi
+            ;;
+    esac
     if [ "$rc" -gt 1 ] || grep -c 'panicked at' "$WORK/ref.err" >/dev/null; then
         panics=$((panics + 1))
         PANICS+=("$f — exit $rc: $(grep -m1 -o 'panicked at [^ ]*' "$WORK/ref.err")")
@@ -155,7 +174,7 @@ done <"$WORK/files"
 # The long chains' TIR, by digest: each is too large to keep twice.
 tir_same=0
 tir_chains=0
-for n in pow6000 elseif6000; do
+for n in pow2000 elseif6000; do
     [ -f "$WORK/chains/$n.gr" ] || continue
     tir_chains=$((tir_chains + 1))
     want=$("$GRASM" tir "$WORK/chains/$n.gr" 2>&1 | shasum -a 256)
@@ -169,7 +188,7 @@ done
 
 echo "programs: $listed ($conf conformance negatives, $inline from the Rust test suites, $cases package cases, $chains long chains, $fuzz from fuzz_tir, the rest the corpus)"
 echo "refused with the same output: $refused (conformance: $conf_same)   accepted by both: $ok   differ: $differ   Rust panics: $panics"
-echo "diagnostics compared: $diags   help lines: $helps   unrendered errors: $plain   ceiling breaches: $ceilings   package cases the same: $cases_same   long chains the same: $chains_same (TIR: $tir_same of $tir_chains)"
+echo "diagnostics compared: $diags   help lines: $helps   unrendered errors: $plain   ceiling breaches: $ceilings   package cases the same: $cases_same   long chains the same: $chains_same (TIR: $tir_same of $tir_chains; ^ past the cap refused as nested too deeply: $pow_capped of $pow_past)"
 if [ ${#PANICS[@]} -gt 0 ]; then
     echo
     echo "THE RUST FRONTEND PANICKED (a Rust bug, never agreement):"
@@ -184,7 +203,7 @@ if [ $((ok + refused + differ + panics)) -ne "$listed" ]; then
     echo "the counts do not add up to the $listed programs listed"
     exit 1
 fi
-if [ "$differ" -ne 0 ] || [ "$panics" -ne 0 ] || [ "$tir_same" -ne "$tir_chains" ]; then
+if [ "$differ" -ne 0 ] || [ "$panics" -ne 0 ] || [ "$tir_same" -ne "$tir_chains" ] || [ "$pow_capped" -ne "$pow_past" ]; then
     exit 1
 fi
 if [ "$refused" -lt 1 ] || [ "$diags" -lt 1 ]; then
@@ -195,9 +214,9 @@ fi
 # whose programs stopped being read, or a frontend that stopped refusing.
 if [ -z "${FILES:-}" ] && { [ "$conf_same" -ne "$conf" ] || [ "$conf" -lt 60 ] || [ "$cases_same" -ne "$cases" ] ||
     [ "$cases" -lt 60 ] || [ "$chains_same" -ne "$chains" ] || [ "$chains" -lt 600 ] ||
-    [ "$tir_same" -ne 2 ] || [ "$refused" -lt 850 ] || [ "$diags" -lt 1000 ] || [ "$helps" -lt 400 ] ||
+    [ "$tir_same" -ne 2 ] || [ "$pow_past" -ne 4 ] || [ "$refused" -lt 850 ] || [ "$diags" -lt 1000 ] || [ "$helps" -lt 400 ] ||
     [ "$plain" -lt 60 ] || [ "$ceilings" -lt 20 ] || [ "$ok" -lt 2000 ]; }; then
-    echo "too few compared: $conf_same of $conf conformance negatives, $cases_same of $cases package cases, $chains_same of $chains long chains ($tir_same TIR), $refused refused, $diags diagnostics, $helps help lines, $plain unrendered errors, $ceilings ceiling breaches, $ok accepted"
+    echo "too few compared: $conf_same of $conf conformance negatives, $cases_same of $cases package cases, $chains_same of $chains long chains ($tir_same TIR, $pow_past ^ chains past the cap), $refused refused, $diags diagnostics, $helps help lines, $plain unrendered errors, $ceilings ceiling breaches, $ok accepted"
     exit 1
 fi
 exit 0

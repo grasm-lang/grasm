@@ -8,10 +8,12 @@
 #   verify     `scripts/verify_release.sh` on it: `run`, `build --native`
 #              and the binary built, from an empty directory, and the
 #              platform's own checks
-#   IoFailed   a program reading `/`: `grasm run` prints
-#              `IoFailed(Is a directory (os error 21))`, as the Rust command
-#              does, and its native build `IoFailed(Is a directory)` -- the
-#              S1 between the two engines, unchanged and on every host
+#   IoFailed   a program reading `/`: `grasm run`, its bundle and its
+#              native build each print `IoFailed(Is a directory)`
+#              ([L-LIB-IO], docs/self-hosting.md §6.34); and `grasm check`
+#              of a missing file words it as the Rust command does, the
+#              system's message and " (os error 2)", through the host's
+#              `strerror_r`
 #   replay     a program recorded (`GRASM_RECORD`) and replayed
 #              (`GRASM_REPLAY`) by the command, the file it read changed in
 #              between: the replay prints what was recorded. The command's
@@ -34,7 +36,7 @@
 #   controls   the command built here from a copy of the checkout with one
 #              fault planted, each of which one check above must catch:
 #                errno-form  `strerror_r`'s answer read in the other host's
-#                            form -> IoFailed
+#                            form -> IoFailed (the missing file's words)
 #                stat-mode   `st_mode` read at the wrong offset -> IoFailed
 #                            (`build --native` finds no runtime)
 #                own-exe     the command's own path not found -> IoFailed
@@ -85,9 +87,20 @@ iofailed_ok() { # grasm
     local g=$1 d="$WORK/io.$RANDOM" out
     mkdir -p "$d"
     printf 'fn main() {\n    match read_file("/") {\n        Ok(_) -> print("read a directory")\n        Err(e) -> print("{e}")\n    }\n}\n' >"$d/io.gr"
+    # One text from every engine ([L-LIB-IO]: the system's description and
+    # nothing else, the owner's decision of 2026-12-01).
     out=$(cd "$d" && "$g" run io.gr 2>&1)
-    if [ "$out" != "IoFailed(Is a directory (os error 21))" ]; then
+    if [ "$out" != "IoFailed(Is a directory)" ]; then
         WHY="grasm run: $out"
+        return 1
+    fi
+    if ! out=$(cd "$d" && "$g" build io.gr -o iob 2>&1); then
+        WHY="grasm build: $out"
+        return 1
+    fi
+    out=$(cd "$d" && ./iob 2>&1)
+    if [ "$out" != "IoFailed(Is a directory)" ]; then
+        WHY="the bundle: $out"
         return 1
     fi
     if ! out=$(cd "$d" && "$g" build io.gr --native -o io 2>&1); then
@@ -97,6 +110,14 @@ iofailed_ok() { # grasm
     out=$(cd "$d" && ./io 2>&1)
     if [ "$out" != "IoFailed(Is a directory)" ]; then
         WHY="the native binary: $out"
+        return 1
+    fi
+    # The command's own words for a source it cannot read are the Rust
+    # command's, the system's message and its number, read through the
+    # host's `strerror_r` (`host.errno_text`).
+    out=$(cd "$d" && "$g" check missing.gr 2>&1)
+    if [ "$out" != 'error: cannot read `missing.gr`: No such file or directory (os error 2)' ]; then
+        WHY="grasm check of a missing file: $out"
         return 1
     fi
 }
@@ -119,7 +140,7 @@ replay_ok() { # grasm
 }
 
 io=0
-if iofailed_ok "$G"; then io=2; else FAILED+=("IoFailed: $WHY"); fi
+if iofailed_ok "$G"; then io=4; else FAILED+=("IoFailed: $WHY"); fi
 replay="not the same"
 if replay_ok "$G"; then replay="the same"; else FAILED+=("replay: $WHY"); fi
 if [ "$LINUX" = yes ]; then
@@ -286,7 +307,7 @@ if [ "${HOSTCHECK_CONTROLS:-1}" != 0 ]; then
 fi
 
 echo
-echo "hostcheck $n (on $(uname -s) $(uname -m)$( [ "$(uname -s)" = Darwin ] && file "$G" | grep -c x86_64 >/dev/null && [ "$(uname -m)" = arm64 ] && echo ", under Rosetta")): IoFailed lines: $io of 2   replay: $replay   exports unjournaled_host: $exported   self-build: $self   subset: $sub_n of $sub_want programs, run the same: $sub_run, native the same: $sub_nat (against $("$REF" --version 2>/dev/null || echo 'no Rust command'))   controls: $ctl_n   caught: $ctl_caught"
+echo "hostcheck $n (on $(uname -s) $(uname -m)$( [ "$(uname -s)" = Darwin ] && file "$G" | grep -c x86_64 >/dev/null && [ "$(uname -m)" = arm64 ] && echo ", under Rosetta")): IoFailed lines: $io of 4   replay: $replay   exports unjournaled_host: $exported   self-build: $self   subset: $sub_n of $sub_want programs, run the same: $sub_run, native the same: $sub_nat (against $("$REF" --version 2>/dev/null || echo 'no Rust command'))   controls: $ctl_n   caught: $ctl_caught"
 if [ ${#FAILED[@]} -gt 0 ]; then
     echo
     echo "FAILED:"

@@ -1,7 +1,7 @@
-// A failed operation's `IoFailed` text, printed: the Rust interpreter words
-// it as `std` does, the system's message and " (os error N)", and so does
-// the Grasm command's (docs/known-issues.md; docs/self-hosting.md §6.23).
-// A native build prints the system's message alone.
+// A failed operation's `IoFailed` text, printed: the system's description
+// of the failure and nothing else, from every engine ([L-LIB-IO], clarified
+// 2026-12-01, docs/self-hosting.md §6.34). Until then the interpreters added
+// `std`'s " (os error N)" and a native build did not.
 
 fn show(what: str, e: IoError) {
     print("{what}: {e}")

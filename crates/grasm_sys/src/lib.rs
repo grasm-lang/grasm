@@ -66,6 +66,15 @@ pub mod absent {
     }
 }
 
+/// How many bytes one `read`, `write` or `send` is asked to move: at most
+/// 1 GiB, the loop around the call doing the rest. macOS refuses a count
+/// above `INT_MAX` with `EINVAL`, so a `print` of 2 GiB or more was lost and
+/// a `write_file` or `read_bytes_at` of that much failed (docs/self-hosting.md
+/// §6.34); `std` caps its own calls the same way, which is why `grasm run`
+/// was right. Linux moves at most 0x7ffff000 bytes a call and says so.
+#[allow(dead_code)]
+pub(crate) const RW_CHUNK: usize = 1 << 30;
+
 /// The bytes of a NUL-terminated C string, not counting the NUL.
 ///
 /// Declaring `strlen` is flagged as shadowing the one `std` itself links, and
@@ -453,7 +462,7 @@ pub mod io {
                 sys_write(
                     fd,
                     bytes[done..].as_ptr() as *const core::ffi::c_void,
-                    bytes.len() - done,
+                    (bytes.len() - done).min(crate::RW_CHUNK),
                 )
             };
             if n > 0 {
@@ -861,7 +870,7 @@ pub mod process {
                 sys_write(
                     fd,
                     bytes[done..].as_ptr() as *const core::ffi::c_void,
-                    bytes.len() - done,
+                    (bytes.len() - done).min(crate::RW_CHUNK),
                 )
             };
             if n > 0 {
@@ -1671,7 +1680,14 @@ pub mod net {
         pub fn write_all(&self, bytes: &[u8]) -> Result<()> {
             let mut done = 0;
             while done < bytes.len() {
-                let n = unsafe { send(self.fd, bytes[done..].as_ptr(), bytes.len() - done, 0) };
+                let n = unsafe {
+                    send(
+                        self.fd,
+                        bytes[done..].as_ptr(),
+                        (bytes.len() - done).min(crate::RW_CHUNK),
+                        0,
+                    )
+                };
                 if n > 0 {
                     done += n as usize;
                 } else if n < 0 && errno() == EINTR {
@@ -2004,7 +2020,7 @@ pub mod fs {
                     sys_read(
                         self.fd,
                         into.as_mut_ptr() as *mut core::ffi::c_void,
-                        into.len(),
+                        into.len().min(crate::RW_CHUNK),
                     )
                 };
                 if n >= 0 {
@@ -2054,7 +2070,7 @@ pub mod fs {
                     sys_write(
                         self.fd,
                         bytes[done..].as_ptr() as *const core::ffi::c_void,
-                        bytes.len() - done,
+                        (bytes.len() - done).min(crate::RW_CHUNK),
                     )
                 };
                 if n > 0 {

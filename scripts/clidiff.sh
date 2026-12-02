@@ -73,8 +73,7 @@
 #           the Rust command's executable in the Rust bundle, both bundles
 #           run from the checkout with no argument and from empty
 #           directories with arguments (the Rust trace stripped, the files
-#           they leave compared; the `IoFailed` wording of
-#           docs/known-issues.md counted), the Grasm one made twice the same
+#           they leave compared), the Grasm one made twice the same
 #   source  every corpus program, `build P --source -o F`: the output and
 #           the file; every tenth with a `main` also run from that file by
 #           both commands
@@ -726,8 +725,8 @@ fi
 # both commands under `run` and as a test (`test "main"` in the file):
 # `scripts/fixtures/stack` -- recursions inside a task and out, through a
 # function value and an interface's method, the count, a value walked a
-# million deep -- `scripts/fixtures/io` (an `IoFailed` printed, worded as
-# the reference words it), and operator and `else if` chains of 10,000 and
+# million deep -- `scripts/fixtures/io` (an `IoFailed` printed, the system's words
+# alone, [L-LIB-IO]), and operator and `else if` chains of 10,000 and
 # 50,000 written here. Two kinds of fixture differ as §6.23 allows, each in
 # one shape only and counted: `window-*` runs under the Grasm command and is
 # refused by the Rust one, past its stack and within the count; `task-past`
@@ -1002,7 +1001,6 @@ bundle_same=0
 bundle_refused=0
 bundle_payload=0
 bundle_ran=0
-bundle_iofailed=0
 bundle_repro=0
 if want bundle; then
     mkdir -p "$WORK/u/r" "$WORK/u/g" "$WORK/u/g2"
@@ -1064,13 +1062,6 @@ if want bundle; then
                 [ "$(cat "$WORK/r.strip")" == "$(cat "$WORK/g.err")" ] &&
                 [ "$(listing "$WORK/u/rd")" = "$(listing "$WORK/u/gd")" ]; then
                 :
-            elif cmp -s "$WORK/r.out" "$WORK/g.out" && [ "$r_rc" = "$g_rc" ] &&
-                [ "$(listing "$WORK/u/rd")" = "$(listing "$WORK/u/gd")" ] &&
-                [ "$(sed -E 's/(IoFailed\(.*) \(os error [0-9]+\)\)/\1)/' "$WORK/r.strip")" == "$(cat "$WORK/g.err")" ]; then
-                # The `IoFailed` text the engines word differently, an open
-                # S1 in docs/known-issues.md (§6.17): counted, not hidden.
-                bundle_iofailed=$((bundle_iofailed + 1))
-                echo "  the IoFailed wording, docs/known-issues.md: $src ($how)"
             else
                 ran_ok=0
                 fail "$src bundled by each runs otherwise ($how) -- exit $r_rc (Rust's bundle) and $g_rc (Grasm's)"
@@ -1088,7 +1079,7 @@ if want bundle; then
         fi
     done <"$WORK/mains"
     rm -rf "$WORK/u"
-    echo "bundle: $bundles programs with a main   the same output: $bundle_same, $bundle_refused of them refusals   the command and Rust's payload: $bundle_payload   run alike, plain and with arguments: $bundle_ran ($bundle_iofailed run(s) differing only in the IoFailed wording)   built twice the same: $bundle_repro"
+    echo "bundle: $bundles programs with a main   the same output: $bundle_same, $bundle_refused of them refusals   the command and Rust's payload: $bundle_payload   run alike, plain and with arguments: $bundle_ran   built twice the same: $bundle_repro"
 fi
 
 # source: every corpus program, `--source`; every tenth with a `main` run
@@ -2167,14 +2158,14 @@ if [ -n "$whole" ]; then
     # whole corpus (2026-11-13 and 14, the stage-1 command): `doc` 1,426
     # documents written and 66,515 items, 71 refusals; `api` 1,132 programs
     # with a surface, each an item added, removed and changed, 66 refusals;
-    # `bundle` 651 run alike, none differing in the `IoFailed` wording;
+    # `bundle` 651 run alike;
     # `source` 1,086 refusals (no `main`) and 66 run from the file.
     if [ "$doc_written" -lt 1300 ] || [ "$doc_items" -lt 60000 ] || [ "$doc_refused" -lt 60 ] ||
         [ "$api_surfaces" -lt 1050 ] || [ "$api_added" -lt 1050 ] || [ "$api_removed" -lt 1050 ] ||
         [ "$api_changed" -lt 1050 ] || [ "$api_refused" -lt 55 ] ||
-        [ "$bundle_ran" -lt 640 ] || [ "$bundle_iofailed" -gt 0 ] ||
+        [ "$bundle_ran" -lt 640 ] ||
         [ "$source_refused" -lt 1000 ] || [ "$source_ran" -lt 60 ]; then
-        echo "too little compared in doc, api, bundle or source: $doc_written documents, $doc_items items, $doc_refused refused; $api_surfaces surfaces, $api_added added, $api_removed removed, $api_changed changed, $api_refused refused; $bundle_ran bundles run alike, $bundle_iofailed in the IoFailed wording; $source_refused refused, $source_ran run"
+        echo "too little compared in doc, api, bundle or source: $doc_written documents, $doc_items items, $doc_refused refused; $api_surfaces surfaces, $api_added added, $api_removed removed, $api_changed changed, $api_refused refused; $bundle_ran bundles run alike; $source_refused refused, $source_ran run"
         exit 1
     fi
     # The floors of §6.21's sections, a margin below the first whole run

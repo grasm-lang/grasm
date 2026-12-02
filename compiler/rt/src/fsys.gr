@@ -62,11 +62,11 @@ pub fn close_fd(fd: i64) {
     }
 }
 
-/// One `read` of up to `n` bytes into `p`, retried past a signal: how many
-/// came, or the error number negated.
+/// One `read` of up to `n` bytes (at most `sys.rw_chunk`'s 1 GiB) into `p`,
+/// retried past a signal: how many came, or the error number negated.
 pub fn read_once(fd: i64, p: addr, n: i64) -> i64 {
     while true {
-        let got = unsafe { read(fd.as_i32(), p, n) }
+        let got = unsafe { read(fd.as_i32(), p, sys.rw_chunk(n)) }
         if got >= 0 {
             return got
         }
@@ -127,7 +127,7 @@ pub fn read_to_end(fd: i64, inout n: i64, inout cap: i64) -> addr {
 pub fn write_all(fd: i64, p: addr, n: i64, inout e: i64) -> bool {
     var done = 0
     while done < n {
-        let w = unsafe { write(fd.as_i32(), p.offset(done), n - done) }
+        let w = unsafe { write(fd.as_i32(), p.offset(done), sys.rw_chunk(n - done)) }
         if w > 0 {
             done += w
         } else {

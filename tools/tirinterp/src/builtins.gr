@@ -11,7 +11,6 @@ import load
 import value
 import journal
 import tasks
-import host
 
 /// The largest string or buffer the reference will build (`MAX_ALLOC`).
 let MAX_ALLOC = 8589934592
@@ -287,33 +286,16 @@ fn int_list(xs: [i64]) -> Value {
     VList(out)
 }
 
-/// The host's `IoError`, as the program's own, worded as the reference
-/// words it.
+/// The host's `IoError`, as the program's own. An `IoFailed` carries the
+/// system's description of the failure and nothing else ([L-LIB-IO]), as
+/// the runtime words it, so `grasm run`, a bundle and a native build print
+/// one text (docs/self-hosting.md §6.34, the owner's decision of
+/// 2026-12-01; until then this added `std`'s " (os error N)").
 fn io_err(p: TirProg, e: IoError) -> Value {
     match e {
         NotFound(path) -> VErr(VVariant(p.ioerror_ty, variant_named(p, p.ioerror_ty, "NotFound"), [VStr(path)]))
-        IoFailed(msg) -> VErr(VVariant(p.ioerror_ty, variant_named(p, p.ioerror_ty, "IoFailed"), [VStr(os_words(msg))]))
+        IoFailed(msg) -> VErr(VVariant(p.ioerror_ty, variant_named(p, p.ioerror_ty, "IoFailed"), [VStr(msg)]))
     }
-}
-
-/// A failed operation's text as the reference's `std` words it
-/// (docs/known-issues.md): both runtimes give the system's message alone,
-/// `std` adds " (os error N)". So a text that is the message for an error
-/// number, or ends with ": " and one (a process's, after the program's
-/// name), gains it; the system's messages are distinct, one number each. A
-/// text that is not -- a runtime's own words -- stays as it is.
-fn os_words(msg: str) -> str {
-    let h = host.host()
-    for code in 1..256 {
-        let t = host.errno_text(h, code)
-        if t == "" or t.starts_with("Unknown error") {
-            continue
-        }
-        if msg == t or msg.ends_with(": " + t) {
-            return "{msg} (os error {code})"
-        }
-    }
-    msg
 }
 
 /// The index of variant `name` of sum type `ty`, as the program declares it.

@@ -5,7 +5,9 @@ name: CI
 # disagrees with scripts/allgates.sh about the same commit.
 on:
   push:
-    branches: [main, master]
+    # ci-s9p3: temporary, while S9 part three is iterated on CI; removed
+    # before the merge, as ci-s9p2's was (docs/self-hosting.md §6.34).
+    branches: [main, master, ci-s9p3]
   pull_request:
 
 jobs:

@@ -248,6 +248,22 @@ parameter reaching a map only inside the body is named in no part of the
 signature at all: `fn tally[T](xs: [T]) -> i64` holding a `Map[T, i64]` let
 `tally([1.5, 2.5])` through.
 
+## spec/library.md ([L-LIB-IO]), clarified 2026-12-01
+
+A clarification of a stable clause, the owner's decision of 2026-12-01
+(docs/self-hosting.md §6.34): the clause named `NotFound(path)` and left an
+`IoFailed`'s text unsaid, and the engines filled it two ways. The
+interpreter, and so `grasm run` and a bundle, wrote Rust's `io::Error` as it
+displays, the message and the error number -- `IoFailed(Is a directory (os
+error 21))` -- and the Grasm interpreter copied it on purpose; a native
+build wrote the C library's message alone, `IoFailed(Is a directory)`. A
+program printing an error printed two lines depending on how it was run, on
+every host, and no corpus program printed one, so `difftest` never saw it.
+The owner chose the message alone: the native build's text, which carries
+no number that differs between systems (`ECONNREFUSED` is 61 on macOS and
+111 on Linux). The interpreters changed; no runtime and no native program
+did.
+
 ## spec/library.md ([L-LIB-SUM]), moved 2026-10-27
 
 This held only in the compiled backend for a long time. The interpreter decides

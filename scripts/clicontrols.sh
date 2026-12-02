@@ -51,7 +51,7 @@
 #   task-stack     no spare host stacks for a task                 a recursion differs
 #   recursion-seen the analysis does not see a call through an
 #                  interface's method, and finds no recursion      a recursion differs
-#   iofailed-old   an `IoFailed` worded as the runtime words it    an IoFailed differs
+#   iofailed-old   an `IoFailed` worded as `std` words it          an IoFailed differs
 #   query-dep      a module's check reused whatever the program's
 #                  signatures are                                  an edit session differs
 #   query-cutoff   a function's signature without its parameters
@@ -421,8 +421,8 @@ control recursion-seen '^DIFF: grasm (run|test) scripts/fixtures/stack/iface\.gr
     ''
 
 control iofailed-old '^DIFF: grasm (run|test) scripts/fixtures/io/iofailed\.gr \(stack\)' ONLY=stack "$BUILTINS" \
-    '[VStr(os_words(msg))]' \
-    '[VStr(msg)]'
+    '[VStr(msg)]' \
+    '[VStr(msg + " (os error 21)")]'
 
 # S8 part ten (§6.27): the query engine. Each runs the `lspedit` section on
 # the fixture package (whose other modules change on disk), or on eight small

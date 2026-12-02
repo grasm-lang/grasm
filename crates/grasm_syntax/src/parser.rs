@@ -2523,9 +2523,16 @@ impl Parser {
     }
 
     /// Right-associative: `2^3^2` = `2^(3^2)`.
+    ///
+    /// Each `^` deepens the tree a level, and is charged one, at the `^`,
+    /// before the right side is read ([G-NEST-LIMIT]: a folded operator
+    /// counts as one level). Uncharged, a chain of 100,000 passed the cap and
+    /// aborted the checker with a stack overflow; it is released with the
+    /// rest of the expression's folds, in `parse_expr`.
     fn parse_power(&mut self) -> PResult<Expr> {
         let lhs = self.parse_unary()?;
         if self.at(&TokenKind::Caret) {
+            self.enter_nested()?;
             self.bump();
             self.skip_newlines_if_continuation();
             let rhs = self.parse_power()?;

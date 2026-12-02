@@ -20,8 +20,8 @@
 // as it charges them; past that it reports "code is nested too deeply" and
 // stops. This parser charges the same levels at the same tokens. Within
 // the cap it recurses, as the Rust one does, a few calls per level; the
-// shapes the cap does not bound -- a chain of `^` or `??`, `else if` after
-// `else if` -- are loops here, so no input reaches the language's
+// shapes the cap bounds only as it unwinds or not at all -- a chain of `??`,
+// `else if` after `else if` -- are loops here, and so is a chain of `^`, so no input reaches the language's
 // 10,000-call guarantee.
 import lex
 import syn
@@ -2635,12 +2635,17 @@ fn postfix_field(inout p: Parser, inout ev: [i64], expr: Res) -> Res {
 }
 
 /// Right-associative: `2^3^2` is `2^(3^2)`. The Rust parser recurses per
-/// `^` and charges no level for it; this loops.
+/// `^`; this loops. Each `^` is charged a level at the `^`, before its right
+/// side, as the Rust parser charges it ([G-NEST-LIMIT]), and released with
+/// the expression's folds in `parse_expr`.
 fn power_chain(inout p: Parser, inout ev: [i64], first: Res) -> Res {
     var opens: [i64] = []
     var lefts: [Res] = [first]
     var last = first
     while at(p, ev, lex.T_CARET) {
+        if not fold(p, ev) {
+            return bad()
+        }
         opens.push(ev_precede(p, ev, last.m))
         bump(p, ev)
         skip_newlines(p, ev)

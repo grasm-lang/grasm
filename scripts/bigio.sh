@@ -1,0 +1,174 @@
+#!/usr/bin/env bash
+# Reads and writes of 2 GiB or more (docs/self-hosting.md §6.34). macOS
+# refuses a `read`, `write` or `send` whose count is above INT_MAX with
+# EINVAL, and both runtimes handed the whole length to one call: a `print`
+# of 2^31 bytes wrote nothing and exited 0, a `write_file` or `read_bytes_at`
+# of that much failed with `IoFailed(Invalid argument)` -- under the native
+# build of both commands and under the Grasm `grasm run` -- while the Rust
+# `grasm run`, on `std`, which caps each call, was right. Each runtime now
+# asks for at most 1 GiB a call (`sys.rw_chunk`, `grasm_sys::RW_CHUNK`).
+#
+#   scripts/bigio.sh
+#
+# Six operations, each at 2^31 - 1, 2^31 and 2^31 + 1 bytes: `print` and
+# `eprint` of a string, counted by `wc -c`; `write_file`, `write_bytes` and
+# `append_bytes` to /dev/null; and `read_bytes_at` asking for that many bytes
+# of a small file, which must answer the file. Each under three engines: the
+# Grasm command's `run` and its native build, and the Rust command's native
+# build. Nothing touches the disk but the small file.
+#
+# The strings are held in memory, more than once by `grasm run`: the gate
+# needs about 5 GB free, says so and exits 77 (NOT RUN) when there is less,
+# never passing in silence. CLI=<dir> names the Grasm command to check, a
+# `grasm` with `rt.o` beside it (an archive's, on CI); without it stage 2 is
+# built from this checkout (`scripts/stage2_build.sh`). GRASM= is the Rust
+# command.
+#
+# The control, `nocap`: the runtime's write loop handed the whole length
+# again, `rt.o` built from that copy by the command and put beside a copy of
+# it, so the programs it builds natively link the planted runtime; a `print`
+# of 2^31 bytes must then come out short.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+ROOT=$(pwd)
+GRASM=${GRASM:-./target/release/grasm}
+case "$GRASM" in /*) ;; *) GRASM="$ROOT/$GRASM" ;; esac
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/bigio.XXXXXX")
+trap 'rm -rf "$WORK"' EXIT
+
+# Memory first: what the system says it can give without swapping.
+NEED_MB=5120
+if [ "$(uname -s)" = Darwin ]; then
+    page=$(sysctl -n hw.pagesize)
+    avail_mb=$(vm_stat | awk -v p="$page" '/^Pages (free|inactive|speculative|purgeable):/ { gsub(/\./, "", $NF); n += $NF } END { printf "%d", n * p / 1048576 }')
+else
+    avail_mb=$(awk '/^MemAvailable:/ { printf "%d", $2 / 1024 }' /proc/meminfo)
+fi
+if [ -z "$avail_mb" ] || [ "$avail_mb" -lt "$NEED_MB" ]; then
+    echo "bigio: NOT RUN: ${avail_mb:-unknown} MB of memory available, and the gate needs $NEED_MB MB"
+    exit 77
+fi
+
+if [ -n "${CLI:-}" ]; then
+    CLI=$(cd "$CLI" && pwd) || exit 1
+else
+    scripts/stage2_build.sh "$WORK/st" >"$WORK/st.log" 2>&1 || { echo "error: stage 2 does not build:"; tail -5 "$WORK/st.log"; exit 1; }
+    CLI="$WORK/st/d2"
+fi
+G="$CLI/grasm"
+[ -x "$G" ] && [ -f "$CLI/rt.o" ] || { echo "error: $CLI holds no grasm with rt.o beside it"; exit 1; }
+
+cat >"$WORK/bigio.gr" <<'GR'
+// One operation of `n` bytes, named by the first argument (scripts/bigio.sh).
+fn main() / {io} {
+    let a = args()
+    let op = a[0]
+    let n = a[1].parse_int() ?? 0
+    if op == "print" {
+        print("x".repeat(n))
+    } else if op == "eprint" {
+        eprint("x".repeat(n))
+    } else if op == "write_file" {
+        match write_file("/dev/null", "x".repeat(n)) {
+            Ok(_) -> print("wrote")
+            Err(e) -> print("{e}")
+        }
+    } else if op == "write_bytes" {
+        match write_bytes("/dev/null", bytes_filled(n, 120)) {
+            Ok(_) -> print("wrote")
+            Err(e) -> print("{e}")
+        }
+    } else if op == "append_bytes" {
+        match append_bytes("/dev/null", bytes_filled(n, 120)) {
+            Ok(_) -> print("appended")
+            Err(e) -> print("{e}")
+        }
+    } else if op == "read_bytes_at" {
+        match read_bytes_at(a[2], 0, n) {
+            Ok(b) -> print("read {b.len()}")
+            Err(e) -> print("{e}")
+        }
+    }
+}
+GR
+printf 'ninety-two bytes or so, the file read_bytes_at is asked for far more of than it holds.\n' >"$WORK/small"
+SMALL=$(wc -c <"$WORK/small" | tr -d ' ')
+"$G" build "$WORK/bigio.gr" --native -o "$WORK/g.bin" >"$WORK/g.log" 2>&1 || { echo "error: the Grasm command does not build the program:"; cat "$WORK/g.log"; exit 1; }
+ENGINES="grasm-run grasm-native"
+if [ -x "$GRASM" ] && GRASM_LINKER=cc "$GRASM" build "$WORK/bigio.gr" --native --no-incremental -o "$WORK/r.bin" >"$WORK/r.log" 2>&1; then
+    ENGINES="$ENGINES rust-native"
+else
+    echo "error: no Rust command at $GRASM builds the program (GRASM=):"
+    cat "$WORK/r.log" 2>/dev/null
+    exit 1
+fi
+
+# What one run printed, by the operation: a count of bytes for the two
+# streams, the program's line for the rest.
+one() { # engine op n
+    local cmd
+    case "$1" in
+        grasm-run) cmd=("$G" run "$WORK/bigio.gr" --) ;;
+        grasm-native) cmd=("$WORK/g.bin") ;;
+        rust-native) cmd=("$WORK/r.bin") ;;
+    esac
+    case "$2" in
+        print) "${cmd[@]}" print "$3" 2>/dev/null | wc -c | tr -d ' ' ;;
+        eprint) "${cmd[@]}" eprint "$3" 2>&1 >/dev/null | wc -c | tr -d ' ' ;;
+        read_bytes_at) "${cmd[@]}" read_bytes_at "$3" "$WORK/small" 2>&1 ;;
+        *) "${cmd[@]}" "$2" "$3" 2>&1 ;;
+    esac
+}
+
+runs=0
+right=0
+declare -a FAILED=()
+for n in 2147483647 2147483648 2147483649; do
+    for op in print eprint write_file write_bytes append_bytes read_bytes_at; do
+        case "$op" in
+            print | eprint) want=$((n + 1)) ;;
+            write_file | write_bytes) want=wrote ;;
+            append_bytes) want=appended ;;
+            read_bytes_at) want="read $SMALL" ;;
+        esac
+        for e in $ENGINES; do
+            runs=$((runs + 1))
+            got=$(one "$e" "$op" "$n")
+            if [ "$got" = "$want" ]; then
+                right=$((right + 1))
+            else
+                FAILED+=("$e $op $n: $(printf '%s' "$got" | head -c 200) (wanted $want)")
+            fi
+        done
+    done
+done
+
+# ----- the control
+ctl=0
+caught=0
+mkdir -p "$WORK/planted/rt" "$WORK/planted/bin"
+cp -R compiler/rt/. "$WORK/planted/rt/"
+if python3 scripts/s3_mutate.py "$WORK/planted/rt/src/io.gr" \
+    'write(fd.as_i32(), p.offset(done), sys.rw_chunk(n - done))' 'write(fd.as_i32(), p.offset(done), n - done)' >/dev/null &&
+    "$G" build "$WORK/planted/rt/src/main.gr" --native -o "$WORK/planted/bin/rt.o" >"$WORK/planted.log" 2>&1 &&
+    cp "$G" "$WORK/planted/bin/grasm" &&
+    "$WORK/planted/bin/grasm" build "$WORK/bigio.gr" --native -o "$WORK/p.bin" >>"$WORK/planted.log" 2>&1; then
+    ctl=1
+    got=$("$WORK/p.bin" print 2147483648 2>/dev/null | wc -c | tr -d ' ')
+    if [ "$got" != 2147483649 ]; then
+        caught=1
+        echo "  control nocap: caught (a print of 2147483648 bytes gave $got)"
+    else
+        FAILED+=("control nocap: not caught (the planted runtime printed all $got bytes)")
+    fi
+else
+    FAILED+=("control nocap: the planted runtime does not build or apply: $(tail -2 "$WORK/planted.log" 2>/dev/null | tr '\n' ' ')")
+fi
+
+echo "bigio ($(uname -s) $(uname -m), ${avail_mb} MB available): engines: $(echo $ENGINES | wc -w | tr -d ' ') ($ENGINES)   runs: $runs   right: $right   controls: $ctl   caught: $caught"
+if [ ${#FAILED[@]} -gt 0 ]; then
+    echo "FAILED:"
+    printf '  %s\n' "${FAILED[@]}" | head -60
+    exit 1
+fi
+[ "$runs" -eq 54 ] && [ "$right" -eq 54 ] && [ "$caught" -eq 1 ] || { echo "expected 54 runs right and the control caught"; exit 1; }

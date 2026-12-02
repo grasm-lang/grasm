@@ -363,6 +363,8 @@ run_gate asminterop    scripts/asm_interop.sh
 run_gate gitinterop    scripts/git_interop.sh
 run_gate northstar     scripts/northstar.sh
 run_gate depth         scripts/depthtest.sh
+run_gate deepshape     scripts/deepshape.sh
+run_gate bigio         scripts/bigio.sh
 run_gate panics        scripts/panictest.sh
 run_gate gold          ProjectGold/run.sh
 run_gate findings      scripts/findings_index.sh --check
@@ -451,6 +453,14 @@ if [ "$failed" -eq 0 ]; then
 fi
 
 echo
+# The gates' in-place reruns: a native program written over an old file's
+# inode and killed by the system's code signing, run again from a fresh
+# inode by `scripts/lib/inplace.py` (docs/self-hosting.md §6.34). Counted
+# across every log, for information: a rerun killed again is the gate's own
+# failure, and a kill of a file nothing wrote over in place reopens the
+# investigation.
+reruns=$(cat "$LOGS"/*.log 2>/dev/null | grep -c '^inplace: ')
+echo "in-place reruns across the gates' logs: $reruns"
 if [ "$failed" -gt 0 ]; then
     echo "$failed gate(s) failed: ${FAILED[*]}"
     echo "logs under $LOGS"

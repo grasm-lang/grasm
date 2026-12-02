@@ -1141,7 +1141,7 @@ or nothing:
 
 ```grasm
 extern fn strlen(s: str) -> i64
-extern fn memcmp(a: bytes, b: bytes, n: i64) -> i64
+extern fn memcmp(a: bytes, b: bytes, n: i64) -> i32
 ```
 
 A `str` crosses as a **NUL-terminated copy**: C finds a string's end by its
@@ -2131,11 +2131,11 @@ Nothing observable outside the process changes, so charging `io` for it would
 buy no guarantee while making every program that reports a status ask for the
 filesystem.
 
-**[L-LIB-IO]** The three ways a library call reports "no": `read_file` is
-**fallible** (`str ! IoError`) because a failure has a reason worth reading —
-`NotFound(path)`, and so on. `env` returns `Option[str]`, because an unset
-variable has no reason to give. `file_exists` returns `bool`, because the
-question was already yes-or-no.
+**[L-LIB-IO]** How a library call says "no": `read_file` is **fallible**
+(`str ! IoError`), as a failure has a reason worth reading: `NotFound(path)`,
+or `IoFailed(msg)`, `msg` the system's description alone (`Is a directory`),
+the same from every engine. `env` returns `Option[str]`: an unset variable has
+no reason to give. `file_exists` returns `bool`: the question was yes-or-no.
 
 ## 1a. How values are written
 
@@ -3924,7 +3924,7 @@ j — 5 record(s), 264 bytes
   1  now_millis  1787564958324
   2  env         Some("/home/dev")
   3  read_file   Ok("port = 8080\n")
-  4  tcp_listen  Err(IoFailed("Permission denied (os error 13)"))
+  4  tcp_listen  Err(IoFailed("Permission denied"))
   5  now_millis  1787564958324
 
   5 call(s) across 4 builtin(s): env 1, now_millis 2, read_file 1, tcp_listen 1

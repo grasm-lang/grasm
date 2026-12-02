@@ -5,64 +5,121 @@ Every defect that is known and not fixed, with its severity from
 to paste. S1 and S2 block a release; S3 and S4 do not, and this file is what
 makes shipping them honest rather than quiet.
 
-**Open S1: two, a `^` chain of 100,000 terms aborting `grasm check` and an
-`IoFailed` that `grasm run` and a native binary word differently; one
-under investigation; and one in `compiler/front`, which no release ships
-yet, `front tir` printing nothing for a TIR of 4 GB. Open S2: one, `grasm dap` running a program without the checker's facts,
-so that it computes other values than `grasm run` with no error. Open S3:
-seventeen, one in `compiler/wasm32`, which no release ships yet -- run by
-an engine without JS promise integration, a module refusing a recursion at
+Counted two ways since S9 part three (docs/self-hosting.md §6.34, the
+coordinator's decision (F1)): **the Grasm toolchain** is what a stage-2
+release ships -- the stage-2 `grasm`, its `rt.o` and `grasm-link`, and the
+programs they build -- and a defect that is in both commands counts here;
+**the Rust command only** are the defects that reproduce with the Rust
+toolchain alone, which go with the crates at part six unless their fix is
+shared.
+
+**The Grasm toolchain.** **Open S1: none. Open S2: none.** Open S3:
+fourteen -- one in `compiler/wasm32`, which no release ships yet, run by an
+engine without JS promise integration, a module refusing a recursion at
 3,117 to 9,359 calls, by shape, below the 10,000 [E-RECURSION-DEPTH]
-guarantees -- one in the Grasm playground, which no
-release ships yet -- with no stack switched (an engine without JS promise
-integration) a recursion refused at 334 to 1,774 calls -- two in the
-Rust-built playground module -- a recursion of 174 calls trapping and an
-`eprint`'s text lost -- the Rust interpreter aborting on an `==` of a value nested
-3,000,000 deep, both runtimes reporting a failed name lookup as `ENOENT`,
-four in `grasm lsp`, `grasm dap` and the journal -- a replay leaving
-records unread in silence, a breakpoint by another path's
-spelling never stopping, positions as bytes, a diagnostic at the end of
-the buffer dropped -- `grasm run` numbering sockets otherwise than a native
-build after a `net_close`, a block whose value is a map literal and a statement `if` whose
-branches' values differ, refused natively, and four in the manifest reader
-(`grasm_pkg::toml`, and the Grasm toolchain's `packages/toml` with it): a
-string cut at an escaped quote, escapes not undone, a multi-line string
-read with its quotes, and text after a string taken into it. Open S4: twenty-one, the Rust-built playground module reading a line's
-`\r` where `grasm run` drops it, five in
+guarantees; one in the Grasm playground, which no release ships yet -- with
+no stack switched (an engine without JS promise integration) a recursion
+refused at 334 to 1,774 calls; one in `compiler/vcode`, a frame of more
+than 4,095 slots refused by the Grasm backend; both runtimes reporting a
+failed name lookup as `ENOENT`; four in `grasm lsp`, `grasm dap` and the
+journal -- a replay leaving records unread in silence, a breakpoint by
+another path's spelling never stopping, positions as bytes, a diagnostic at
+the end of the buffer dropped; a block whose value is a map literal refused
+by both parsers; a closure bound by `let` in one function taken for another
+function's parameter of the same name, in both checkers, to be fixed in
+both at or after S9; and four in the manifest reader (`grasm_pkg::toml`,
+and the Grasm toolchain's `packages/toml` with it): a string cut at an
+escaped quote, escapes not undone, a multi-line string read with its
+quotes, and text after a string taken into it. Open S4: eighteen -- four in
 `grasm lsp` and `grasm dap` -- a surrogate pair read as two U+FFFD, an
 unparsable `Content-Length` after a good one, `terminate` not stopping the
-program, the adapter's own stack overflowing, registry packages not
-resolved by the adapter -- three in
-the manifest readers -- non-TOML accepted, quoted and spaced names taken
-literally, and the Rust loader reading a dependency's path a second way --
-a nested interpolation's spans, a backslash at the end of a file, a space `grasm fmt`
-drops before a brace, `grasm bench`'s name column padded by bytes, `grasm
-doc` and the doc-example runner taking a fence or a hidden line behind any
-whitespace, six in `grasm
-check`'s diagnostics: carets placed by bytes, "did you mean" in hash order,
-a type shown as `_`, a contract's row breach reported twice, a ceiling
-refusal without its reason, and a `match`'s names unbound after an error;
-and one in `tools/pack`, the stage-2 release's archive writer, which no
-release ships yet, its archives a fifth larger than `gzip -9`'s. Two differences [E-RECURSION-DEPTH] allows
-between the Grasm command and the Rust one (§6.23): a recursion between the
-Rust interpreter's stack and 100,000 calls runs under the Grasm command, and
-one inside a task past 10,999 calls is refused by it.
-Latent: four, the Rust runtime's region sweep,
-which no compiled program reaches, both runtimes reporting a fiber's
-stack that cannot be mapped as "(message needs formatting)", which no
-program here could be made to reach natively, and two in `compiler/link`
-that no program here links: a universal dylib's arm64e slice taken where
-ld takes arm64, and a weak definition from a dylib bound to its library
-where ld binds it by weak lookup. Excluded from an oracle, not copied: one,
-Ruby 2.6's `Date` giving one day two dates in the reform's gap. And
-one more open S3, found by S8 part ten: a closure bound by `let` in one
-function taken for another function's parameter of the same name, in both
-checkers, to be fixed in both at or after S9.**
+program, registry packages not resolved by the adapter -- two in the
+manifest readers, non-TOML accepted and quoted and spaced names taken
+literally; a nested interpolation's spans, a backslash at the end of a
+file, a space `grasm fmt` drops before a brace, `grasm bench`'s name column
+padded by bytes, `grasm doc` and the doc-example runner taking a fence or a
+hidden line behind any whitespace; six in `grasm check`'s diagnostics:
+carets placed by bytes, "did you mean" in hash order, a type shown as `_`,
+a contract's row breach reported twice, a ceiling refusal without its
+reason, and a `match`'s names unbound after an error; and one in
+`tools/pack`, the stage-2 release's archive writer, its archives a fifth
+larger than `gzip -9`'s. Two differences [E-RECURSION-DEPTH] allows between
+the Grasm command and the Rust one (§6.23): a recursion between the Rust
+interpreter's stack and 100,000 calls runs under the Grasm command, and one
+inside a task past 10,999 calls is refused by it. Latent: three, both
+runtimes reporting a fiber's stack that cannot be mapped as "(message needs
+formatting)", which no program here could be made to reach natively, and
+two in `compiler/link` that no program here links: a universal dylib's
+arm64e slice taken where ld takes arm64, and a weak definition from a dylib
+bound to its library where ld binds it by weak lookup.
+
+**The Rust command only.** **Open S1: none. Open S2: one, `grasm dap`
+running a program without the checker's facts**, so that it computes other
+values than `grasm run` with no error; the Grasm adapter runs it as `grasm
+run` does. Open S3: five -- two in the Rust-built playground module, a
+recursion of 174 calls trapping and an `eprint`'s text lost; the Rust
+interpreter aborting on an `==` of a value nested 3,000,000 deep; `grasm
+run` numbering sockets otherwise than a native build after a `net_close`;
+and a statement `if` whose branches' values differ, refused by the
+Cranelift build. Open S4: three -- the Rust-built playground module reading
+a line's `\r` where `grasm run` drops it, the Rust adapter's own stack
+overflowing, and the Rust loader reading a dependency's path a second way.
+Latent: one, the Rust runtime's region sweep, which no compiled program
+reaches. Excluded from an oracle, not copied: one, Ruby 2.6's `Date` giving
+one day two dates in the reform's gap.
+
+**Closed by S9 part three** (2026-12-01): the `^` chain aborting `grasm
+check`, and with it the stage-2 `lint` and `build --native` failing on it;
+the `IoFailed` wording; every read and write of 2 GiB or more on macOS, in
+both runtimes, of which `front tir`'s 4 GB was one; and the refusals under
+load, investigated since 2026-10-26, closed as not the toolchain's.
 
 **A capability the stage-2 command does not have: one, objects for targets
 other than the four release triples (CI's `cross-emit` writes riscv64 and
 s390x Linux objects with the Rust command), lost at the cutover unless it is
 ported -- the owner's to decide.**
+
+## Found on 2026-12-01 by S9 part three (the open S1s and S2)
+
+S9 part three reproduced every open S1 and S2 with both commands
+(docs/self-hosting.md §6.34). It found that the `^` chain still broke the
+Grasm toolchain's `lint` and `build --native`, and that the 4 GB TIR was a
+defect of both runtimes in every read and write of 2 GiB or more (both
+below, with the entries they came from); and the one below, which is not
+fixed by it.
+
+**A function whose frame needs more than 4,095 slots is refused by the Grasm
+backend -- *open, S3, in `compiler/vcode`*.** A spill slot, an `inout` slot
+or a local's slot is reached by one load or store whose offset is a 12-bit
+immediate scaled by 8, so `regalloc.gr`'s `rewrite` refuses a frame of more
+than 4,095 eight-byte slots on arm64 ("more than one load can reach"); the Rust
+command's Cranelift build reaches any frame. Five thousand values alive at
+once are enough:
+
+```
+fn main() {
+    let k = args().len()
+    let a0 = k + 0
+    let a1 = k + 1
+    ...
+    let a4999 = k + 4999
+    var t = 0
+    t += a4999
+    ...
+    t += a0
+    print(t)
+}
+```
+
+`grasm run` of either command and the Rust command's native build print
+`12497500`; the stage-2 command's `build --native` says "s3:
+_g_main_main (main::main): _g_main_main: the frame needs 4976 slots, more
+than one load can reach" and exits 1 (3,000 values: built, the same
+answer). A well-typed program refused with a message: S3. Before the `^`
+chain was charged to the nesting cap, a chain of 5,000 terms reached it
+too. The limit is each target's `max_frame`, measured here on arm64. The fix
+-- a frame address built in a scratch register past one load's reach -- is
+a change to how every frame access is rewritten, not made in part three.
 
 ## Found on 2026-12-01 by S9 part two (the release machinery)
 
@@ -469,7 +526,7 @@ diagnostic, rated S3 here for the reason the coordinator gave the first
 two: it quietly gives the wrong answer.
 
 **The debug adapter runs a program without the checker's facts -- *open,
-S2*.** `grasm_dap::serve` makes its interpreter with `Interp::new_program`
+S2, in the Rust command only*.** `grasm_dap::serve` makes its interpreter with `Interp::new_program`
 and never hands it what `grasm run` hands it from the checker
 (`set_float_literals`, `set_narrow_ints`, `set_mem_ops`, `set_c_facts`,
 `set_ok_wrapped`, `set_field_calls`, `set_interfaces`,
@@ -503,6 +560,9 @@ the Rust adapter prints or ends otherwise than `grasm run` to `grasm run`
 instead, and counts it; a session that differs only in the variables pane (a
 `u64` shown as an `i64`) is a counted and printed exception, the Grasm
 adapter showing the right type and value (docs/self-hosting.md §6.22).
+Confirmed 2026-12-01 (§6.34): the Rust adapter reports `[3]`, `260`, `0`
+and the stage-2 adapter `[3.0]`, `4`, `9223372036854775807`, as `grasm run`.
+It goes with the crates at part six (the coordinator's decision (F8)).
 
 **A replay that ends with records unread says nothing -- *open, S3*.**
 docs/replay.md: "A replay that ends with records unread says so". It does
@@ -844,7 +904,7 @@ decision (3)).
 ## Found on 2026-11-03 by S8 part one (the `grasm` command in Grasm)
 
 **An `IoFailed` reads differently under `grasm run` and in a native binary
--- *open, S1*.** The interpreter fills `IoFailed` with Rust's `io::Error` as
+-- *closed 2026-12-01, S1*.** The interpreter fills `IoFailed` with Rust's `io::Error` as
 it displays, the system's message and its number; the runtime, Rust's and
 the one in Grasm alike, with the system's message alone. A program that
 prints the error prints two different lines:
@@ -873,6 +933,22 @@ does, the system's message and " (os error N)" (`scripts/fixtures/io`), but
 for a failed name lookup (below, in the part-six section). Not fixed: which
 text is right is the specification's to say first ([L-LIB-IO] names the
 variants, not their text).
+
+Closed on 2026-12-01 by S9 part three (docs/self-hosting.md §6.34). The
+owner chose the system's message alone: [L-LIB-IO] now says an
+`IoFailed`'s text is the operating system's description of the failure and
+nothing else, the same under `grasm run`, a bundle and a native build (a
+clarification of a stable clause, `docs/spec-history.md`). The interpreters
+changed, no runtime did: `tools/tirinterp` no longer appends " (os error
+N)" (`os_words` deleted), and the Rust interpreter drops `std`'s suffix
+(`os_words` in `crates/grasm_interp`), since `clidiff` holds the Grasm
+command to the Rust one. The program above prints `IoFailed(Is a
+directory)` under `grasm run`, its bundle and its native build, with both
+commands; `hostcheck` asserts that one line from all three on each of the
+four hosts, and `clicontrols`' `iofailed-old` plants the suffix back and is
+caught. The command's own words for a source it cannot read keep the Rust
+command's form ("cannot read `x.gr`: No such file or directory (os error
+2)"): they are not an `IoFailed`.
 
 ## Found on 2026-11-02 by S7 part one (the x86-64 encoder)
 
@@ -949,7 +1025,7 @@ together, and the one that is not deterministic it cannot reproduce. The
 other is in `compiler/front` itself.
 
 **A `^` chain is not charged to the nesting cap, and a long one aborts
-`grasm check` -- *open, S1*.** [G-NEST-LIMIT] counts a folded operator as one
+`grasm check` -- *closed 2026-12-01, S1*.** [G-NEST-LIMIT] counts a folded operator as one
 level and promises a diagnostic past the cap, never a crash. The Rust parser
 charges a `??` chain ("code is nested too deeply" past 2048) and does not
 charge a `^` chain or an `else if` chain, which it parses in a loop: `let x =
@@ -961,6 +1037,31 @@ accepted) and 100,000. An `else if` chain of 100,000 is checked. The Grasm
 parser makes the same decisions, so it accepts both chains too, and
 `compiler/front` checks the 100,000-term chain: `front check` says `ok`, or
 the program's own diagnostics, where `grasm check` aborts (next entry).
+
+S9 part three (docs/self-hosting.md §6.34) found it was not gone from the
+Grasm toolchain, as §6.31 had read it from `check` alone: at 100,000 terms
+the stage-2 `lint` panicked with "stack overflow: recursion too deep" (from
+60,000 terms; and on an `else if` chain of 100,000 arms, where the Rust
+`lint` answers), and `build --native` panicked with "a builder would need
+more memory than one can hold" -- it compiled the indented TIR, which grows
+with the square of the depth, about 20 GB here. Closed 2026-12-01 by three
+changes. Both parsers charge a `^` a level, at the `^`, as [G-NEST-LIMIT]
+says a folded operator is charged, so a chain past the cap (about 2,040
+terms in `main`) is "code is nested too deeply" from both commands before
+any pass reads it; `lint`'s walks take a binary operator's right operand and
+an `else if` in a loop; and the native build compiles the flat TIR `grasm
+run` reads, the same tree to the backend (the 650 corpus objects the same
+bytes either way). `deepshape`'s first run then found an `else if` chain of
+20,000 arms -- which the cap does not charge -- panicking the backend with
+"stack overflow: recursion too deep" (10,000 built; the Rust command builds
+100,000): `compiler/mir`'s `lower_if` lowered each `else if` by recursion,
+and now loops, closing the joins innermost first, to the same instructions
+in the same order. `deepshape` holds it: seven deep
+shapes at 1,000 to 100,000 terms through `check`, `lint`, `fmt`, `run` and
+`build --native` of the stage-2 command and the Rust `check`, each answered
+or capped, with a control that removes the charge and is caught;
+`diagdiff` and `fuzz_front` expect the diagnostic for every `^` chain past
+the cap.
 
 **`compiler/front` exhausted its recursion budget on a long `^` or `else if`
 chain -- *closed, S1, in compiler/front*.** The checker recursed down a
@@ -994,14 +1095,33 @@ a constant, a `match` arm, a float chain, an annotated binding, a type error
 20,000 (`^`). `diagdiff` holds both chains at 6,000, 20,000 and 50,000, and
 their TIR at 6,000.
 
-**`front tir` printed nothing for a TIR of 4.0 GB -- *open, in
-compiler/front*.** An `else if` chain of 20,000 terms has a TIR of 4,003,372,658
+**`front tir` printed nothing for a TIR of 4.0 GB -- *closed 2026-12-01,
+S1, in both runtimes*.** An `else if` chain of 20,000 terms has a TIR of 4,003,372,658
 bytes -- each level is indented one step further, so the text grows with the
 square of the chain -- which `grasm tir` prints, and `front tir` printed one
 empty line and exited 0. The `^` chain of 20,000 (about 800 MB) is printed
 alike by both. Not investigated: the likely place is a string past 2^31 bytes
 in `cmd_tir`'s copies or in the runtime's output. The gates compare TIR up to
 361 MB.
+
+S9 part three found the cause (docs/self-hosting.md §6.34), and it was
+wider than `front tir`: macOS refuses a `read`, `write` or `send` whose
+count is above `INT_MAX` with `EINVAL`, and both runtimes handed the whole
+length to one call. So a `print` or `eprint` of 2^31 bytes or more wrote
+nothing at all and exited 0, and a `write_file`, `write_bytes`,
+`append_bytes` of that much, or a `read_bytes_at` asking for it, failed
+with `IoFailed(Invalid argument)` -- in the native build of either command
+and under the stage-2 `grasm run`, while the Rust `grasm run`, on `std`,
+which caps each call, was right (measured: a `print` of 2,147,483,647
+bytes came out whole, of 2,147,483,648 one byte, the newline). `cmd_tir`
+prints the TIR in one `print`, in `compiler/front` and in the stage-2 `grasm
+tir` alike. Linux moves at most 0x7ffff000 bytes a call and says so, and
+the loops continue. Closed 2026-12-01: each call in `compiler/rt` asks for
+at most 1 GiB (`sys.rw_chunk`), and in `grasm_sys` the same
+(`RW_CHUNK`). `bigio` holds it: the six operations at 2^31 - 1, 2^31 and
+2^31 + 1 bytes under the stage-2 `run`, its native build and the Rust
+native build, with a control that removes the cap and is caught; on the
+Mac, and on CI's Linux runners.
 
 
 
@@ -1571,10 +1691,10 @@ runtime prints what the Rust one does, as it must, and
 exactly this tie (19 of the 20,000 doubles its last run held to Python). If
 the clause is ever made to say which, all three engines change together.
 
-## Under investigation since 2026-10-26: refusals by the system's security policy
+## Investigated from 2026-10-26 to 2026-12-01: refusals by the system's security policy
 
 **Freshly linked binaries are sometimes refused at launch under heavy load --
-*open, cause not shown*.** During S4's gate run with `grasm-link` linking
+*closed 2026-12-01, not the toolchain's*.** During S4's gate run with `grasm-link` linking
 every native build, the kernel log recorded `ASP: Security policy would not
 allow process` 21 times at 15:33 for `fuzz_mapkeys`' `p.bin`, and twice
 earlier for `fuzz_operators`' `s3.bin`. The program is killed (`-9`, empty
@@ -1603,6 +1723,39 @@ Until it is shown either way, `GRASM_LINKER=cc` links with the system's
 linker in alternation, recording every refusal from `log stream --predicate
 'eventMessage CONTAINS "Security policy would not allow"'` against which
 linker wrote the binary.
+
+Closed on 2026-12-01 (docs/self-hosting.md §6.34, the coordinator's
+decision (F6)), with what is shown and what is not:
+
+- **The refused files were the gates' own, written over in place.** On
+  2026-10-26 `p.bin` was written by `scripts/lib/inplace.py`'s `build` and
+  `s3.bin` by `s3engine`'s `_link`, and both wrote each new program over
+  the old file's inode (`truncate(0)` and `write`) to skip macOS's
+  first-launch charge (read from the scripts as they were that day). That
+  rewrite was measured on 2026-11-02 to get programs killed, and since then
+  `inplace.py` runs a killed in-place file again from a fresh inode. The
+  linker had written its output beside the target and renamed it over it
+  since its first commit, so "of a binary `grasm-link` wrote" was true of
+  the linker and not of the file the kernel refused.
+- **That kill reproduces; fresh files are not refused.** Two programs
+  written alternately over one inode and run after each write: 38 of 40
+  killed at a load of 3 (a code-signing kill: the kernel's "load code
+  signature error 2 for file", the crash report's "SIGKILL (Code Signature
+  Invalid)", namespace `CODESIGNING`). Written to a new file and renamed,
+  the linker's way: 0 of 2,520 launches killed, at loads up to 46 --
+  twelve and twenty-four at once beside eight and twelve CPU burners, and
+  320 of them `grasm build --native`'s own output, eight builders at once.
+- **Not explained: the wording.** None of the 38 kills was logged "ASP:
+  Security policy would not allow process", and no launch of the trials
+  was; the log held `AppleSystemPolicy`'s lines for about nine hours, and
+  that message in none of them. So either macOS 26.1 words the refusal
+  otherwise than the system of 2026-10-26 did, or the in-place kill and
+  the ASP refusal were two things that fell on the same files.
+
+Reopened by a refusal or a -9 of a file no gate wrote over in place.
+`allgates.sh` prints the total of `inplace:` reruns across the gates' logs
+at the end of each run (decision (F7)), and a gate's own -9 of a fresh file
+is a failure, as before.
 
 ## Found on 2026-10-25 by the generators' third engine (S3, part five)
 

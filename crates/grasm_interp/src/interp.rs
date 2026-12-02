@@ -6145,11 +6145,34 @@ fn read_range(path: &str, offset: i64, count: i64) -> Value {
 }
 
 fn io_error(variant: &str, payload: impl Into<String>) -> Value {
+    let mut text: String = payload.into();
+    if variant == "IoFailed" {
+        text = os_words(text);
+    }
     Value::Variant {
         type_name: Rc::new("IoError".into()),
         variant: Rc::new(variant.into()),
-        fields: Rc::new(vec![Value::str(payload.into())]),
+        fields: Rc::new(vec![Value::str(text)]),
     }
+}
+
+/// An `IoFailed`'s text is the system's description of the failure and
+/// nothing else ([L-LIB-IO]), as the runtime words it, so `grasm run`, a
+/// bundle and a native build print one text (docs/self-hosting.md §6.34,
+/// the owner's decision of 2026-12-01). `std`'s `io::Error` shows an error
+/// number as " (os error N)" after the message; that suffix is dropped,
+/// wherever in the text the message ends -- after a program's name too.
+fn os_words(text: String) -> String {
+    if let Some(at) = text.rfind(" (os error ") {
+        let tail = &text[at + " (os error ".len()..];
+        if let Some(num) = tail.strip_suffix(')') {
+            let digits = num.strip_prefix('-').unwrap_or(num);
+            if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+                return text[..at].to_string();
+            }
+        }
+    }
+    text
 }
 
 fn compare_values(a: &Value, b: &Value) -> std::cmp::Ordering {
