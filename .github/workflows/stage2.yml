@@ -207,16 +207,22 @@ jobs:
       # the archive's command and the Rust command built above, on every
       # host: macOS, where the system refused the count, and Linux. It
       # needs 6,800 MiB of memory (scripts/bigio.sh says how that was
-      # measured) and says NOT RUN (77) with less, which
-      # here is a failure, as every other status but 0 is (the
-      # coordinator's decision): the gate has to have run before a merge.
+      # measured) and says NOT RUN (77) with less, which is a failure but
+      # on macos-arm64, whose runner has about 3.4 GiB free: there alone a
+      # NOT RUN for memory is allowed and stated, its coverage named
+      # (scripts/bigio_ci.sh; the coordinator's decision of 2026-12-02).
       - name: Reads and writes of 2 GiB or more
         run: |
           mkdir -p "$RUNNER_TEMP/bigio"
           tar -xzf "$RUNNER_TEMP/archive/grasm-${{ matrix.name }}.tar.gz" -C "$RUNNER_TEMP/bigio"
           d=$(dirname "$(ls "$RUNNER_TEMP"/bigio/*/grasm)")
-          CLI="$d" GRASM_LINKER=cc scripts/bigio.sh 2>&1 | tee "$RUNNER_TEMP/bigio-${{ matrix.name }}.log"
-          exit "${PIPESTATUS[0]}"
+          log="$RUNNER_TEMP/bigio-${{ matrix.name }}.log"
+          CLI="$d" GRASM_LINKER=cc scripts/bigio.sh 2>&1 | tee "$log"
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" = 77 ] && scripts/bigio_ci.sh exempt "${{ matrix.name }}" "$log"; then
+            exit 0
+          fi
+          exit "$rc"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -354,6 +360,7 @@ jobs:
     runs-on: ubuntu-24.04
     name: summary
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           pattern: hostcheck-*
@@ -391,20 +398,12 @@ jobs:
           echo "hosts checked with every control caught: $n of 4"
           ok=yes
           [ "$n" = 4 ] || ok=no
-          # bigio: required on all four hosts; NOT RUN is a failure. Two
-          # controls on macOS (nocap there alone), one on Linux.
-          b=0
-          for h in macos-arm64 macos-x86_64 linux-x86_64 linux-arm64; do
-            line=$(grep "^bigio" "logs/hostcheck-$h/bigio-$h.log" 2>/dev/null | tail -1)
-            echo "${line:-bigio $h: no log}"
-            want=2
-            case "$h" in linux-*) want=1 ;; esac
-            case "$line" in
-              *"runs: 54   right: 54   controls: $want   caught: $want") b=$((b + 1)) ;;
-            esac
-          done
-          echo "hosts with every 2 GiB read and write right and the control caught: $b of 4"
-          [ "$b" = 4 ] || ok=no
+          # bigio: passed with its controls on every host (two on macOS,
+          # nocap there alone; one on Linux), but for macos-arm64, which may
+          # instead be NOT RUN for memory, stated; the exemption's own
+          # control first (scripts/bigio_ci.sh selftest).
+          scripts/bigio_ci.sh selftest || ok=no
+          scripts/bigio_ci.sh summary logs || ok=no
           if [ "$RELEASE" = true ]; then
             if cmp -s trial/SHA256SUMS rebuild/SHA256SUMS; then
               echo "rebuild from another directory on another runner: the same: 4 of 4"

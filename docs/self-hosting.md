@@ -14312,6 +14312,26 @@ RUN, a failure on CI; the guard is not lowered below the measurement, and
 whether arm64 runs it on a larger runner, one case a job, or here alone is
 the coordinator's to choose.
 
+**The coordinator's decision, 2026-12-02.** The measured guard stays,
+6,800 MiB. On `macos-arm64` alone a NOT RUN for memory -- the guard's own
+message, with the guard `scripts/bigio.sh` holds -- is allowed and stated:
+the check step and the summary print "bigio NOT RUN on macos-arm64 (N MiB
+available, 6800 needed): covered by Darwin x86_64 (same system calls) and
+Linux aarch64 (same code generator)"; any other NOT RUN there, and any NOT
+RUN or failure on another host, fails; the summary still requires a pass
+with the expected controls on the other three; a runner with the memory
+runs it and must pass, and there is no flag that skips it. Built as
+`scripts/bigio_ci.sh` (`exempt`, `summary`, and `selftest`, the summary job
+running the self-test first): six planted sets of logs, the two that must be
+accepted -- a pass everywhere, and arm64 exempt for memory -- and four that
+must be refused -- arm64 NOT RUN for another reason, a memory NOT RUN on
+Darwin x86-64, a memory NOT RUN quoting a guard other than the script's,
+and a Linux aarch64 failure beside an exempt arm64. Run here under
+`/bin/bash` 3.2: "cases: 6   right: 6   wrong: 0". `docs/known-issues.md`
+gains the S4 (no arm64 macOS `bigio` run; a larger runner is the owner's,
+it costs money) and an S3 in the Grasm toolchain (a printed string of 2^31 +
+1 bytes peaking at three times its size), queued with part five.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names

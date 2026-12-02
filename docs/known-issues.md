@@ -14,13 +14,14 @@ toolchain alone, which go with the crates at part six unless their fix is
 shared.
 
 **The Grasm toolchain.** **Open S1: none. Open S2: none.** Open S3:
-fourteen -- one in `compiler/wasm32`, which no release ships yet, run by an
+fifteen -- one in `compiler/wasm32`, which no release ships yet, run by an
 engine without JS promise integration, a module refusing a recursion at
 3,117 to 9,359 calls, by shape, below the 10,000 [E-RECURSION-DEPTH]
 guarantees; one in the Grasm playground, which no release ships yet -- with
 no stack switched (an engine without JS promise integration) a recursion
 refused at 334 to 1,774 calls; one in `compiler/vcode`, a frame of more
-than 4,095 slots refused by the Grasm backend; the Grasm engines wording a
+than 4,095 slots refused by the Grasm backend; a printed string of 2^31 + 1
+bytes holding three times its size in the Grasm runtime; the Grasm engines wording a
 failed name lookup as `ENOENT`, not as the system describes it; four in `grasm lsp`, `grasm dap` and the
 journal -- a replay leaving records unread in silence, a breakpoint by
 another path's spelling never stopping, positions as bytes, a diagnostic at
@@ -30,7 +31,8 @@ function's parameter of the same name, in both checkers, to be fixed in
 both at or after S9; and four in the manifest reader (`grasm_pkg::toml`,
 and the Grasm toolchain's `packages/toml` with it): a string cut at an
 escaped quote, escapes not undone, a multi-line string read with its
-quotes, and text after a string taken into it. Open S4: eighteen -- four in
+quotes, and text after a string taken into it. Open S4: nineteen -- `bigio`
+with no run on arm64 macOS, for memory; four in
 `grasm lsp` and `grasm dap` -- a surrogate pair read as two U+FFFD, an
 unparsable `Content-Length` after a good one, `terminate` not stopping the
 program, registry packages not resolved by the adapter -- two in the
@@ -147,6 +149,27 @@ fn main() / {io, net} {
 The fix -- the runtime carrying `gai_strerror`'s text -- is queued after
 part three (the coordinator's decision); it does not block part three's
 exit.
+
+**A string of 2^31 + 1 bytes printed holds three times its size --
+*open, S3 (the coordinator's, 2026-12-02), in `compiler/rt`*.** `bigio`'s
+`print` and `eprint` of `"x".repeat(2147483649)` peak at 6,149 MiB of
+memory footprint under the Grasm `grasm run` and 6,148 natively, against
+4,099 MiB for the Rust native build; at 2^31 - 1 and 2^31 bytes all three
+hold about 4 GiB (docs/self-hosting.md §6.34, measured on arm64 macOS). Two
+of the copies are `grt_str_repeat`'s (`strings.gr`): the buffer it fills and
+the string it copies that into, each the payload's size, in every engine;
+the third, which appears only past 2^31 bytes in the Grasm runtime, was not
+traced. Queued with part five's performance work, not fixed here.
+
+**`bigio` has no run on arm64 macOS -- *open, S4 (the coordinator's,
+2026-12-02), CI and local*.** The gate needs 6,800 MiB free (its worst run
+measured at 6,149 MiB, and a tenth); CI's `macos-latest` runner (7 GB) had
+3,432 MiB, and the owner's Mac about 4 GB. On that host alone CI accepts its
+NOT RUN for memory and says so -- "covered by Darwin x86_64 (same system
+calls) and Linux aarch64 (same code generator)" -- and requires a pass on
+the other three hosts (`scripts/bigio_ci.sh`, with a control); a runner with
+the memory runs it and must pass. A larger runner costs money and is the
+owner's to choose.
 
 ## Found on 2026-12-01 by S9 part two (the release machinery)
 
