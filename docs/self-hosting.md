@@ -13710,6 +13710,371 @@ Not run here: `objtest_elf` and `linkdiff_elf` (no Linux machine: "NOT
 RUN"), CI's above; `ddc`'s T2 and T3 in `allgates.sh`, which run on CI and
 here before a release (above, by hand).
 
+### 6.34 S9 part three: the open S1s and S2, reproduced
+
+Written 2026-12-01, as a design note and nothing else: **no code, gate or
+workflow is changed by it.** Part three's exit, from §6.31:
+`docs/known-issues.md` with S1 and S2 at zero for the Grasm toolchain. This
+section takes each open S1 and S2 in turn -- reproduced with the stage-2
+command and with the Rust command, each result labelled with the command
+that gave it -- and gives its cause and a proposed fix with the gate or
+control that would have caught it. Reproducing them found more than the
+header lists: the `^` chain is not gone from the Grasm toolchain but moved
+to `lint` and `build --native`, and the 4 GB TIR is one case of a defect in
+both runtimes that loses any write of 2 GiB or more. Every proposal is
+numbered, (F1) to (F9), and is the coordinator's to decide; `IoFailed`'s
+wording is the owner's (its clause is `stable`), and options are given for
+it, not a choice.
+
+**How it was measured.** In scratch (`ss9p3`), from this worktree at master
+`0138e3be`, on this Mac (M1 Pro, macOS 26.1), at a one-minute load of 3 to 4
+except where a load is named. *The Rust command* is the Rust `grasm` built by
+rustc 1.99.1 (`cargo build --release -p grasm -p grasm_rt_abi`, 44 s), its
+native builds linked with `GRASM_LINKER=cc`, since a scratch build has no
+`grasm-link` beside it; *the stage-2 command* is `scripts/stage2_build.sh`'s
+`d2/grasm` (5,112,632 bytes) and `rt.o` (555,384), built by it in 8 min
+29 s. Linux was not run here: what is said of it is read, or CI's logs of
+part two's run 46559238413 (`cilog/s9p2-2/`), and says which.
+
+**What "zero for the Grasm toolchain" is taken to mean** -- proposed, (F1):
+no open S1 or S2 reproduces with what a stage-2 release ships (its `grasm`,
+`rt.o` and `grasm-link`, and the programs they build) on any of the four
+hosts. A defect that reproduces only with the Rust command is counted apart
+in the header, "in the Rust command only", and closes with the crates at
+part six; `docs/release-scope.md` still holds it against any release the
+Rust command would build, and none is planned: the next release is the
+one stage 2 builds (§6.31, part six). One of the five below is of that kind,
+`dap`; the `^` chain, which §6.31 took for another, is not (section 1).
+Each can also be fixed in Rust in less than a day; whether to is (F1)'s
+second half.
+
+| defect | the Rust command | the stage-2 command | cause | proposed |
+|---|---|---|---|---|
+| a `^` chain of 100,000 terms | `check`, `tir`, `run` and `build --native` abort (134); `fmt`, `lint` answer | `check`, `run`, `fmt` answer; **`lint` panics** past 50,000 terms, **`build --native` panics** at 100,000 and **refuses** past 4,000 | recursion down the right-nested tree (Rust checker, Grasm `lint`); a TIR that grows with the square of the depth (Grasm native build); 4,096 frame slots (Grasm backend) | (F2), (F3) |
+| `IoFailed`'s text | `run` and the bundle `Is a directory (os error 21)`, native `Is a directory` | the same, on all four hosts | the interpreters word `std`'s `io::Error`, the runtimes `strerror` | the owner's: (F4) |
+| a write or read of 2 GiB or more (`front tir` of 4 GB) | `run` right; **native** prints nothing, `write_file` and `read_bytes_at` fail | `run`, bundle and native all wrong | macOS refuses a `read`/`write` count above `INT_MAX`; both runtimes pass the whole length | (F5) |
+| fresh binaries refused under load (ASP) | -- | none refused: 0 of 2,520 fresh launches at loads to 46 | every refused file was one the gates wrote over in place; that kill reproduced, 38 of 40 | (F6), (F7) |
+| `grasm dap` without the checker's facts | reproduced: `[3]`, `260`, `0` | not there: `[3.0]`, `4`, `9223372036854775807`, as `run` | `grasm_dap::serve` skips the nine setters `run` applies | (F8) |
+
+#### 1. A long `^` chain ([G-NEST-LIMIT], provisional)
+
+[G-NEST-LIMIT]: "Exceeding the cap is a diagnostic, never a crash", and "a
+folded operator ... count[s] as one level, exactly as a bracket does"; the
+cap's number is not specified. The programs: `let x = 2 ^ 2 ^ ... ^ 2` (the
+entry's), and `1 ^ 1 ^ ... ^ 1`, whose value is 1, for the commands that
+run it.
+
+*The Rust command* (measured): `check` of 50,000 terms says `ok` (188 MB);
+of 100,000, "thread '<unknown>' has overflowed its stack / fatal runtime
+error: stack overflow, aborting", exit 134 (328 MB) -- the entry as it
+stands. `tir`, `run` and `build --native` of the 100,000-term chain abort
+the same way, through the same check; `fmt --check` says it is formatted and
+`lint` "findings: 0" (neither checks).
+
+*The stage-2 command* (measured): `check` says `ok` at 50,000 (0.7 s, 80 MB),
+100,000 (1.4 s, 163 MB) and 1,000,000 terms (14.7 s, 1.27 GB); `run` of the
+100,000-term chain prints `1`; `fmt --check` says it is formatted. But:
+
+- **`lint` panics**: "panic: stack overflow: recursion too deep", exit 101,
+  at 60,000, 70,000, 80,000, 90,000 and 100,000 terms (50,000: "findings:
+  0"), and on an `else if` chain of 100,000 arms, where the Rust `lint`
+  answers "findings: 1" (`long-function`). Cause, read:
+  `compiler/grasm/src/lint.gr`'s `expr` recurses into both operands of a
+  binary operator and down an `if`'s `else`, and `count_expr` down an
+  `else if` chain -- the walks `compiler/front` made iterative on
+  2026-11-01 (the closed entry beside this one), written after it, the
+  Rust linter's shape ported rule for rule.
+- **`build --native` panics** at 100,000 terms: "panic: a builder would
+  need more memory than one can hold (8589934594 bytes)". Cause, read and
+  measured: the native build compiles `emit.emit`'s TIR (`tir_of`,
+  `compiler/grasm/src/build.gr`), which indents each level one step
+  further, so it grows with the square of the depth -- the Rust `grasm tir`
+  of the `1 ^` chain is 8,129,704 bytes at 2,000 terms, 32,268,225 at 4,000
+  and 128,544,225 at 8,000, so about 20 GB at 100,000 -- while `grasm run`
+  reads `emit.emit_flat`'s, "the same tree to `sexp.read`" with no
+  indentation, which is why `run` of the same chain answers.
+- **`build --native` refuses** from between 4,000 terms (built, prints `1`)
+  and 5,000: "s3: _g_main_main (main::main): _g_main_main: the frame needs
+  4988 slots, more than one load can reach" (`compiler/vcode`'s
+  `regalloc.gr`), exit 1; 6,000 terms, 5,988 slots. The Rust command builds
+  the 6,000-term chain natively and it prints `1`. A well-typed program
+  refused with a message is S3 by `docs/release-scope.md`, and it was not
+  recorded; it is added to `docs/known-issues.md` with this part, not fixed
+  by it unless the coordinator asks ((F3)).
+
+So §6.31 Step 6's "gone" was `check` alone: for the Grasm toolchain the S1
+moved to `lint` and `build --native`.
+
+**Proposed, (F2): charge `^` to the cap in both parsers**, as [G-NEST-LIMIT]
+already says a folded operator is charged: the Rust parser's `parse_power`
+takes a level per `^` (it recurses per `^` and charges none), and
+`compiler/front`'s `power_chain` the same per `^` (it loops and charges
+none), so both stay node for node alike for `asttest` and `diagdiff`. A `^`
+chain past the cap (2,048 levels in both) is then "code is nested too
+deeply" from both commands, before any pass that could fail on it: the Rust
+abort, the Grasm `lint` panic and both native-build failures go for `^`
+together. What changes for a program: a `^` chain of more than about 2,000
+terms, accepted by both today, is refused by both; `diagdiff`'s and
+`fuzz_front`'s 6,000-, 20,000- and 50,000-term `^` cases become that
+diagnostic in both (their expectations move with them, counted).
+
+**And for `else if`, which [G-NEST-LIMIT] does not name and a generator does
+write: (F3)** -- `lint`'s three walks iterate an `else if` chain and an
+operator's right operand, as `compiler/front`'s do; the native build
+compiles `emit_flat`'s TIR, as `run` does (to be tried, not assumed: the
+same object bytes for every corpus program, which `objtest`, `fixpoint` and
+`reprotest` show), which also takes the square out of every build's
+memory; and the 4,096-slot frame recorded as an S3, its fix (a frame
+address built in a scratch register past the reach of one load) a separate
+item unless the coordinator wants it here.
+
+The gate that would have caught it: none runs every subcommand on a deep
+shape. **`deepshape`** (new, both commands): a `^` chain, an `else if`
+chain, a left fold and a method chain at 6,000, 60,000 and 100,000 terms,
+through `check`, `tir` (up to 361 MB, the gates' existing ceiling), `run`,
+`build --native` and the binary, `fmt --check`, `lint`, `test` and `doc`;
+each answers, or says "nested too deeply", and no exit 101 or 134 without a
+diagnostic; with a control that restores the uncharged `^` and is caught.
+
+#### 2. `IoFailed`'s text ([L-LIB-IO], stable)
+
+*What the specification says today* (read): [L-LIB-IO] says `read_file` is
+fallible "because a failure has a reason worth reading -- `NotFound(path)`,
+and so on"; [L-DISPLAY] renders a variant with a field `Name(v)` and a
+string unquoted; the prelude's `IoError` is `NotFound(path: str) |
+IoFailed(msg: str)`. **No clause says what `msg` holds.** [E-PANIC-TRACE]
+says a stack trace is "the one place the three ways of running a program
+differ in what reaches stderr", and names no difference on stdout. `L-LIB-IO`,
+`L-DISPLAY` and `E-PANIC-TRACE` are all listed `stable` in
+`spec/stability.md`; wording `msg` adds normative text to a stable clause,
+so the choice is the owner's.
+
+*What each engine prints* for `read_bytes("/")`, a missing file, a write
+into a missing directory, `list_dir` of a file and a refused connection:
+
+| engine | macOS arm64, here (measured) | x86-64 macOS, both Linux |
+|---|---|---|
+| Rust `grasm run`, and its bundle | `IoFailed(Is a directory (os error 21))`, `NotFound(/no/such/file)`, `IoFailed(No such file or directory (os error 2))`, `IoFailed(Not a directory (os error 20))`, `IoFailed(Connection refused (os error 61))` | read: `std`'s `Display`, the same form; the numbers are the host's (`ECONNREFUSED` is 111 on Linux) |
+| Rust native build | `IoFailed(Is a directory)`, `NotFound(/no/such/file)`, `IoFailed(No such file or directory)`, `IoFailed(Not a directory)`, `IoFailed(Connection refused)` | read: `strerror`'s words |
+| stage-2 `grasm run`, and its bundle | the Rust `run`'s five lines, byte for byte | CI, run 46559238413: `hostcheck` on all four hosts asserts `IoFailed(Is a directory (os error 21))` and passed ("IoFailed lines: 2 of 2") |
+| stage-2 native build | the Rust native build's five lines | CI, the same run: `IoFailed(Is a directory)` on all four |
+
+Where the two texts come from (read): the interpreters word `std`'s
+`io::Error` -- the Rust one through `to_string()`, `tools/tirinterp`
+through `os_words`, which searches error numbers 1 to 255 for the message
+(`host.errno_text`) and appends " (os error N)" when one matches; the
+runtimes, Rust's `grasm_sys` and `compiler/rt`'s `sysv.put_os`, write
+`strerror`'s message alone. The stage-2 command matches the Rust one on
+purpose (§6.23), so that `clidiff` can hold them to each other.
+
+The options -- for the owner; none is chosen here:
+
+- **(F4a) The system's message alone.** [L-LIB-IO] gains: "`IoFailed`'s
+  text is the operating system's description of the failure, as its C
+  library words the error, and nothing else." The two interpreters change
+  and the runtimes do not: `os_words` is deleted from `tools/tirinterp`
+  (one function, and with it up to 255 `strerror_r` calls per `IoFailed`),
+  and, if the Rust command is fixed too, its `io_error` drops `std`'s
+  suffix (one function). Seen by a program: what `grasm run` and a bundle
+  print for an `IoFailed`. Also: `docs/tutorial.md`'s
+  `Err(IoFailed("Permission denied (os error 13)"))` and the language
+  pack's copy, `hostcheck.sh`'s expected `run` line, `clidiff`'s
+  normalization of the suffix, `scripts/lib/jnorm.py`'s, and the fixture's
+  comment. **The smallest change**: `rt.o`, every native program and every
+  journal a native program wrote are unchanged; and the text no longer
+  carries a number that differs between hosts.
+- **(F4b) `std`'s form, the message and " (os error N)".** [L-LIB-IO] gains
+  that wording, and both runtimes change (`compiler/rt`'s `failed_os`, and
+  `grasm_sys` if the Rust command is fixed), `os_words` goes all the same
+  (or the suffix would be written twice); every native program's
+  `IoFailed` text changes, and with it `rt.o`'s bytes (`fixpoint`, `ddc`
+  rebuilt, as for any runtime change) and what a native program journals.
+  The documentation already shows this form. The text names the host's
+  number, so one failure reads differently on macOS and Linux.
+- **(F4c) The text unspecified.** [L-LIB-IO] says the text is the
+  implementation's and may differ between engines, and [E-PANIC-TRACE]'s
+  "the one place" gains a second; no code changes; `difftest` and
+  `agreetest` would have to mask an `IoFailed`'s text to compare a program
+  that prints one. It closes the S1 by definition and leaves a program's
+  output depending on how it was run, which [L-DISPLAY]'s "a program's
+  output is what its correctness is judged on" argues against.
+
+Whichever is chosen, the gate that would have caught it: no corpus program
+prints an `IoFailed` (the entry says `difftest` never reported it), so a
+program that prints one for each failing call above goes where `difftest`
+and `agreetest` compare engines (with (F4c), masked), and `hostcheck`'s
+`IoFailed` check asserts one line from `run`, the bundle and the native
+build on every host, with its `errno-form` control kept.
+
+#### 3. A write or read of 2 GiB or more (`front tir` of 4 GB, the S1 in `compiler/front`)
+
+The entry says `front tir` printed one empty line for a TIR of 4.0 GB, and
+guessed "a string past 2^31 bytes". Not rerun at 4 GB (the stage-2 `tir`
+holds several copies of its text at once); the mechanism, reproduced at its boundary
+with a program that prints `"x".repeat(n)`, writes it with `write_file` to
+`/dev/null`, and reads `n + 1` bytes of a small file with `read_bytes_at`
+(measured, macOS arm64):
+
+| n | Rust `run` | Rust native | stage-2 `run` | stage-2 native |
+|---|---|---|---|---|
+| 2,147,483,647 (`print`) | -- | 2,147,483,648 bytes out | -- | 2,147,483,648 bytes out |
+| 2,147,483,648 (`print`) | -- | **1 byte out** (the newline), exit 0 | **1 byte out**, exit 0 | **1 byte out**, exit 0 |
+| 2,200,000,000 (`print`) | 2,200,000,001 bytes out | **1 byte out** | -- | -- |
+| 2,147,483,648 (`write_file`) | -- | `IoFailed(Invalid argument)` | `IoFailed(Invalid argument (os error 22))` | `IoFailed(Invalid argument)` |
+| 2,200,000,000 (`write_file`) | `wrote` | `IoFailed(Invalid argument)` | -- | -- |
+| `read_bytes_at(f, 0, 2^31)` of a 92-byte file | `read 92` (at 2,200,000,001) | `IoFailed(Invalid argument)` | `IoFailed(Invalid argument (os error 22))` | `IoFailed(Invalid argument)` |
+
+Cause (read, and matching every row): macOS's `write(2)` and `read(2)`
+refuse a count above `INT_MAX` with `EINVAL`, and both runtimes hand the
+whole remaining length to one call -- `compiler/rt`'s `io.write_fully`
+(`print`, `eprint`), `fsys.write_all` (`write_file`, `write_bytes`,
+`append_bytes`, the journal), the read loop of `read_bytes_at` in
+`files.gr`, a process's standard input in `proc.gr` and `net.gr`'s
+`send_all`; and `grasm_sys`'s counterparts in the Rust runtime. A failed
+`print` is dropped by design and nothing reports it (`io.gr`'s header), so
+the output is lost with exit 0. Rust's `std` caps each call below
+`INT_MAX` on macOS, so the Rust interpreter is right and the Rust native
+build disagrees with it; the stage-2 `run` is a native program on the Grasm
+runtime and is wrong with it. `cmd_tir` (`compiler/front` and the stage-2
+command's `grasm tir` alike) prints the TIR in one `print`: the 4 GB entry is
+this defect, and it ships in the stage-2 `grasm tir`. On Linux one call
+moves at most 0x7ffff000 bytes and says how many, and every loop above
+continues, so Linux is not affected (read: `write(2)`; not run).
+
+So the entry becomes: **S1 in both runtimes, on macOS -- a `print`,
+`eprint`, `write_file`, `write_bytes`, `append_bytes` of 2 GiB or more, or
+a `read_bytes_at` asking for that much, lost or failed.**
+
+**Proposed, (F5):** every `read`, `write` and `send` call in `compiler/rt`
+asks for at most 1 GiB (Go's limit on Darwin) and the loop around it does
+the rest; the same in `grasm_sys` if the Rust command is fixed too. The
+gate that would have caught it: **`bigio`** (new): each of the six
+operations at 2^31 - 1, 2^31 and 2^31 + 1 bytes, under `grasm run` and the
+native build, output to `wc -c` and files to `/dev/null`, so no disk is
+used (about 2.2 to 4 GB of memory, seconds each); a control that removes
+the cap from `write_fully` and is caught. It is slow on memory, not time,
+so it runs alone.
+
+#### 4. Fresh binaries refused under load (the "ASP" investigation)
+
+*What was known* (§6.31, the entry): on 2026-10-26, during S4's gate run,
+the kernel logged "ASP: Security policy would not allow process" 21 times
+for `fuzz_mapkeys`' `p.bin` and twice for `fuzz_operators`' `s3.bin`, each
+killed (-9) at a load of 20 to 100, and the same seeds passed on rerun; it
+was never reproduced on demand.
+
+*What the history says* (read, `git show` of the scripts as they were that
+day): `p.bin` was written by `scripts/lib/inplace.py`'s `build` and `s3.bin`
+by `s3engine`'s `_link`, and **both wrote each new program over the old
+file's inode** (`truncate(0)` and `write`), to skip macOS's first-launch
+charge. On 2026-11-02 that technique was measured to get programs killed
+(0 to 39 of 40 runs depending on the file), and `inplace.py` has since run
+a killed in-place file again from a fresh inode, with an `inplace:` note
+(`2cd20bf1`). The 2026-10-26 entry's "every refusal ... was of a binary
+`grasm-link` wrote" was true of the linker, not of the file: the harness
+then rewrote the linker's output in place. The Grasm linker itself has
+written `out.link-tmp` and renamed it over the output since its first
+commit (`aa944938`, 2026-10-26), so a user's binary is always a new inode.
+
+*Tried today* (measured, by two small Python drivers in scratch; the two
+programs `A` and `B` built by the stage-2 command, 50,912 and 50,928 bytes;
+load is the one-minute average, sampled):
+
+| trial | load | launches | killed |
+|---|---|---|---|
+| `A` and `B` written alternately over one file's inode, run after each write | 3 | 40 | **38** |
+| the same, four files at once | about 20 | 160 | 0 |
+| `A` and `B` written to a new file and renamed over the target (the linker's way), run after each | 3 | 40 | 0 |
+| the same, twelve files at once, eight CPU burners | 4 to 20 | 720 | 0 |
+| the same, twenty-four files at once, twelve CPU burners, beside the next row | 14 to 46 | 1,440 | 0 |
+| `grasm build --native -o p` then `p`, eight builders at once, every program its own | 14 to 46 | 320 | 0 |
+
+The 38 kills are the code-signing kind: one kernel line "load code
+signature error 2 for file" and one `syspolicyd` "dispatch_mig_server
+returned 268435459" for each, and the crash report's "SIGKILL (Code
+Signature Invalid)", namespace `CODESIGNING`, "Taskgated Invalid
+Signature". **None is logged "Security policy would not allow process"**,
+and neither is any launch of the other trials (2,520 fresh launches, 0
+killed, no "load code signature error"); the log holds
+`AppleSystemPolicy`'s lines from 03:05 today, about nine hours at this
+volume, and "would not allow" in none of them. So the files of 2026-10-26
+are explained and that day's wording is not: either macOS words the same
+refusal otherwise now than it did then, or the in-place kill and the ASP
+refusal were two things that fell on the same files. Of the 590 logs
+dated 2026-11-02 or later kept in scratch, 65 of them fuzzers' gate logs,
+none holds an `inplace:` note.
+
+**A bounded explanation, proposed, (F6):** every refusal on record was of a
+file the gates had written over in place; the user's path -- the linker's
+new inode, run once -- was refused 0 times in 2,520 launches here at loads
+to 46, 320 of them `grasm build --native`'s own output;
+and the gates already rerun an in-place file that is killed, from a fresh
+inode, so a real kill still fails. The entry closes as *not the
+toolchain's*, with the trials above as its evidence and its reopening
+condition written down: a refusal or a -9 of a file no gate wrote over in
+place. **(F7):** the control that keeps it closed: `allgates.sh` counts the
+`inplace:` notes across its logs and prints the total, and a gate's own -9
+of a fresh file stays a failure, as today. The alternative, (F7'), is to
+drop the in-place technique, so the gates launch only what a user launches;
+it costs the first-launch charge on every generated program (`inplace.py`
+measured it at 72% of a fuzzer's run), and is not proposed.
+
+#### 5. `grasm dap` without the checker's facts (S2)
+
+*The Rust command* (measured): `run` of the entry's program prints `[3.0]`,
+`4`, `9223372036854775807`; `dap`, launched with no stop
+(`scripts/lib/dapscript.py fixed launch`), reports `[3]`, `260`, `0` in its
+`output` events and exit 0 -- the entry as it stands. *The stage-2 command*
+(measured): `run` and `dap` both `[3.0]`, `4`, `9223372036854775807`, exit
+0: the Grasm adapter runs the program's TIR, which carries the facts.
+Cause (read): `grasm_dap::serve` makes its interpreter with
+`Interp::new_program` and never calls the nine setters that
+`run_program_traced_here` (`crates/grasm_interp/src/lib.rs`) applies from
+`check_program`. So it is in the Rust command only, by (F1).
+
+**Proposed, (F8):** either leave it to part six, counted "in the Rust
+command only"; or fix it in Rust: one function in `grasm_interp` applying
+the checker's facts, called by `run`'s paths and by `serve` (about 20
+lines), and `clidiff`'s `dap` exception "run otherwise by Rust" (25 of
+1,002 sessions at §6.22's count) asserted 0, so it becomes the gate, with a
+control that drops one setter and is caught. The pane-only exception (a
+`u64` the Rust adapter shows as an `i64`) is a separate fact and is
+measured, not assumed, after the fix.
+
+#### The proposals
+
+(F1) "Zero for the Grasm toolchain" as above, Rust-only defects counted
+apart; and whether the two Rust-only ones are also fixed in Rust ((F2)
+fixes the `^` abort in both by construction; (F8)'s Rust half is the
+other).
+
+(F2) `^` charged to the nesting cap in both parsers; the deep `^` cases of
+`diagdiff` and `fuzz_front` expect the diagnostic; `deepshape` with its
+control.
+
+(F3) `lint`'s walks iterative; the native build from `emit_flat`'s TIR if
+it gives the same objects; the 4,096-slot frame recorded as an S3, fixed
+separately unless asked.
+
+(F4) `IoFailed`'s text: (F4a), (F4b) or (F4c) -- **the owner's**, since
+[L-LIB-IO] is stable; then the engine change it implies and the corpus
+program and `hostcheck` line that hold it.
+
+(F5) Every `read`, `write` and `send` at most 1 GiB a call in `compiler/rt`
+(and `grasm_sys` with (F1)'s second half); the `front tir` entry rewritten
+as the runtimes' S1; `bigio` with its control.
+
+(F6) The ASP entry closed as not the toolchain's, with this evidence and
+its reopening condition.
+
+(F7) `allgates.sh` totals the `inplace:` reruns.
+
+(F8) `dap`: left to part six, or fixed in Rust with `clidiff` holding it.
+
+(F9) `docs/known-issues.md`'s header rewritten with the new counts, the
+frame-slot S3 added, and each closed entry keeping its evidence, as the
+part closes.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
