@@ -14184,6 +14184,23 @@ beside it as the command needs; `rtcontrols`, `xrtswap` and the stage
 pipeline copy `compiler/rt`, which depends on nothing; `lspedits.py` copies
 a fixture package. `frontcontrols` on the fixed tree: 8 controls, 8 caught.
 
+Running the dead controls again showed two more that had stopped planting,
+each for its own reason: `tircontrols`' `effect-dropped`, whose text has
+occurred twice in `effrows.gr` since S8 part ten (832c731a, 2026-11-26),
+and `diagcontrols`' `unordered`, whose text moved into `finish_program` in
+the same part (0c0adcde). A mutation that does not apply was reported with
+no reason -- the reason went to the terminal, not to the log the MISSED line
+quotes -- so the three frontend controls now log it, and both controls are
+anchored again: `tircontrols` 8 of 8 caught, `effect-dropped` by `tirdiff`
+("the TIR differs" in `examples/ledger`), and `diagcontrols` 9 of 9. Two
+more of the same kind, outside the frontend: `stagediff`, last run on
+2026-11-05, has failed since the wasm fixtures came in (0a6d66c4 and
+f806e96b, 2026-11-23 and 25) on two programs whose externs only a wasm host
+gives -- neither stage's link takes them, alike -- and now counts them apart
+by name; and the playground's Rust module in `ProjectGold/web` was stale
+before this part (built from master 0138e3be it is not the committed
+bytes), which `wasmtest` reports, and is rebuilt from this tree.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names

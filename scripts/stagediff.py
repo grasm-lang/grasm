@@ -124,7 +124,8 @@ class Job:
 def unplace(text, d, x, o):
     """A link's output with its stage's directory, object and output paths
     taken out, so the two stages' refusals compare."""
-    return text.replace(x, "<out>").replace(o, "<object>").replace(d, "<stage>")
+    b = os.fsencode
+    return text.replace(b(x), b"<out>").replace(b(o), b"<object>").replace(b(d), b"<stage>")
 
 
 def main():
