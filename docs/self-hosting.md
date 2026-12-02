@@ -14259,7 +14259,7 @@ the gates were run again on the commit that changed what they read.
 | `reproarchive` | 8d970648 | stage 0: the same   stage 2: the same   archives: 3   the same: 3 ... paths found: 0   controls: 2   caught: 2 |
 | `ddc` | 8d970648 | T: 1   archives: 3   comparable: 3   files compared: 7   the same: 7   controls: 3   caught: 3 |
 | `gatecheck`, `litter`, `site.py --check` | 06a6a07e | gate helpers checked: 660 ... gates not executable: 0; ok; pages: 24   checked |
-| **`bigio`** | 06a6a07e | **NOT RUN here**: 3,988 and 4,408 MB of memory available, the gate needs 5,120. By hand before the gate, with the stage 2 of the fix: a `print` of 2,147,483,648 bytes came out whole, 2,147,483,649 with the newline, natively and under `grasm run`; CI runs the gate on all four hosts, NOT RUN a failure there |
+| **`bigio`** | 06a6a07e | **NOT RUN here**: 3,988 and 4,408 MB of memory available, the gate needs 5,120. By hand before the gate, with a stage 2 of the fix: a `print` of 2,147,483,648 bytes came out whole natively (2,147,483,649 with the newline), one of 2,147,483,649 under `grasm run` (2,147,483,650), and the Rust native build's `write_file` and `read_bytes_at` of 2^31 bytes answered `wrote` and `read 92`; CI runs the gate on all four hosts, NOT RUN a failure there |
 
 Not run here: `objtest_elf` and the other ELF gates (no Linux machine),
 `bigio` (memory), both CI's.
