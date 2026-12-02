@@ -116,9 +116,13 @@ control help-dropped 'rust: +help: check the spelling, or declare it with `let` 
     'err_help(c, prog.s(p, id), prog.e(p, id), "unknown name `{name}`", "check the spelling, or declare it with `let` first")' \
     'err(c, prog.s(p, id), prog.e(p, id), "unknown name `{name}`")'
 control unordered 'rust: .*order\.gr:1:4: error: function `f` performs effect\(s\) `io` not in its declared row' sema.gr \
-    '    sort_diags(c)
-    (c, t)' \
-    '    (c, t)'
+    '        push_diag(c, es[i], ee[i], em[i], eh[i])
+    }
+    sort_diags(c)
+}' \
+    '        push_diag(c, es[i], ee[i], em[i], eh[i])
+    }
+}'
 control added 'front: .*error: `(nope|also_nope)` is not declared' sema.gr \
     'err_help(c, prog.s(p, id), prog.e(p, id), "unknown name `{name}`", "check the spelling, or declare it with `let` first")' \
     'push_diag(c, prog.s(p, id), prog.e(p, id), "`{name}` is not declared", "")
