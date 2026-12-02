@@ -390,13 +390,16 @@ jobs:
           echo "hosts checked with every control caught: $n of 4"
           ok=yes
           [ "$n" = 4 ] || ok=no
-          # bigio: required on all four hosts; NOT RUN is a failure.
+          # bigio: required on all four hosts; NOT RUN is a failure. Two
+          # controls on macOS (nocap there alone), one on Linux.
           b=0
           for h in macos-arm64 macos-x86_64 linux-x86_64 linux-arm64; do
             line=$(grep "^bigio" "logs/hostcheck-$h/bigio-$h.log" 2>/dev/null | tail -1)
             echo "${line:-bigio $h: no log}"
+            want=2
+            case "$h" in linux-*) want=1 ;; esac
             case "$line" in
-              *"runs: 54   right: 54   controls: 1   caught: 1") b=$((b + 1)) ;;
+              *"runs: 54   right: 54   controls: $want   caught: $want") b=$((b + 1)) ;;
             esac
           done
           echo "hosts with every 2 GiB read and write right and the control caught: $b of 4"

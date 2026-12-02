@@ -24,10 +24,22 @@
 # built from this checkout (`scripts/stage2_build.sh`). GRASM= is the Rust
 # command.
 #
-# The control, `nocap`: the runtime's write loop handed the whole length
-# again, `rt.o` built from that copy by the command and put beside a copy of
-# it, so the programs it builds natively link the planted runtime; a `print`
-# of 2^31 bytes must then come out short.
+# The controls, each a fault planted in the runtime's write loop, `rt.o`
+# built from that copy by the command and put beside a copy of it, so the
+# programs it builds natively link the planted runtime; a `print` of 2^31
+# bytes must then come out short:
+#
+#   nocap     the whole length handed to one `write` again. On macOS alone,
+#             the one system that refuses a count above INT_MAX: Linux moves
+#             at most 0x7ffff000 bytes a call and says so, so there the loop
+#             finishes the write and this plants nothing (CI found it, the
+#             control not caught on both Linux runners).
+#   one-call  the loop taking a short write for the whole: it stops after
+#             the first call that wrote anything. A fault on every host:
+#             on Linux the first call moves 0x7ffff000 bytes, on macOS the
+#             1 GiB the cap asks for.
+#
+# Two controls on macOS, one on Linux, every one caught.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
@@ -143,27 +155,40 @@ for n in 2147483647 2147483648 2147483649; do
     done
 done
 
-# ----- the control
+# ----- the controls
 ctl=0
 caught=0
-mkdir -p "$WORK/planted/rt" "$WORK/planted/bin"
-cp -R compiler/rt/. "$WORK/planted/rt/"
-if python3 scripts/s3_mutate.py "$WORK/planted/rt/src/io.gr" \
-    'write(fd.as_i32(), p.offset(done), sys.rw_chunk(n - done))' 'write(fd.as_i32(), p.offset(done), n - done)' >/dev/null &&
-    "$G" build "$WORK/planted/rt/src/main.gr" --native -o "$WORK/planted/bin/rt.o" >"$WORK/planted.log" 2>&1 &&
-    cp "$G" "$WORK/planted/bin/grasm" &&
-    "$WORK/planted/bin/grasm" build "$WORK/bigio.gr" --native -o "$WORK/p.bin" >>"$WORK/planted.log" 2>&1; then
-    ctl=1
-    got=$("$WORK/p.bin" print 2147483648 2>/dev/null | wc -c | tr -d ' ')
-    if [ "$got" != 2147483649 ]; then
-        caught=1
-        echo "  control nocap: caught (a print of 2147483648 bytes gave $got)"
+control() { # name old new
+    local name=$1 d="$WORK/planted-$1"
+    ctl=$((ctl + 1))
+    mkdir -p "$d/rt" "$d/bin"
+    cp -R compiler/rt/. "$d/rt/"
+    if python3 scripts/s3_mutate.py "$d/rt/src/io.gr" "$2" "$3" >"$d/log" 2>&1 &&
+        "$G" build "$d/rt/src/main.gr" --native -o "$d/bin/rt.o" >>"$d/log" 2>&1 &&
+        cp "$G" "$d/bin/grasm" &&
+        "$d/bin/grasm" build "$WORK/bigio.gr" --native -o "$d/p.bin" >>"$d/log" 2>&1; then
+        local got
+        got=$("$d/p.bin" print 2147483648 2>/dev/null | wc -c | tr -d ' ')
+        if [ "$got" != 2147483649 ]; then
+            caught=$((caught + 1))
+            echo "  control $name: caught (a print of 2147483648 bytes gave $got)"
+        else
+            FAILED+=("control $name: not caught (the planted runtime printed all $got bytes)")
+        fi
     else
-        FAILED+=("control nocap: not caught (the planted runtime printed all $got bytes)")
+        FAILED+=("control $name: the planted runtime does not build or apply: $(tail -2 "$d/log" 2>/dev/null | tr '\n' ' ')")
     fi
-else
-    FAILED+=("control nocap: the planted runtime does not build or apply: $(tail -2 "$WORK/planted.log" 2>/dev/null | tr '\n' ' ')")
+    rm -rf "$d"
+}
+CTL_WANT=1
+if [ "$(uname -s)" = Darwin ]; then
+    CTL_WANT=2
+    control nocap \
+        'write(fd.as_i32(), p.offset(done), sys.rw_chunk(n - done))' 'write(fd.as_i32(), p.offset(done), n - done)'
 fi
+control one-call \
+    $'            done += w\n        } else if w < 0 and errno() == EINTR {' \
+    $'            done = n\n        } else if w < 0 and errno() == EINTR {'
 
 echo "bigio ($(uname -s) $(uname -m), ${avail_mb} MB available): engines: $(echo $ENGINES | wc -w | tr -d ' ') ($ENGINES)   runs: $runs   right: $right   controls: $ctl   caught: $caught"
 if [ ${#FAILED[@]} -gt 0 ]; then
@@ -171,4 +196,5 @@ if [ ${#FAILED[@]} -gt 0 ]; then
     printf '  %s\n' "${FAILED[@]}" | head -60
     exit 1
 fi
-[ "$runs" -eq 54 ] && [ "$right" -eq 54 ] && [ "$caught" -eq 1 ] || { echo "expected 54 runs right and the control caught"; exit 1; }
+[ "$runs" -eq 54 ] && [ "$right" -eq 54 ] && [ "$ctl" -eq "$CTL_WANT" ] && [ "$caught" -eq "$CTL_WANT" ] ||
+    { echo "expected 54 runs right and $CTL_WANT controls caught"; exit 1; }

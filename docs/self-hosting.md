@@ -14264,6 +14264,22 @@ the gates were run again on the commit that changed what they read.
 Not run here: `objtest_elf` and the other ELF gates (no Linux machine),
 `bigio` (memory), both CI's.
 
+**CI's first run of `ci-s9p3`** (26a05b37, the tree of 08f3bc1e, pushed by
+the coordinator): on both Linux runners `bigio` ran -- x86-64 with 15,045
+MB available: 3 engines, 54 runs, 54 right -- and failed on its control,
+"control nocap: not caught (the planted runtime printed all 2147483649
+bytes)". Linux moves at most 0x7ffff000 bytes a call and says how many, so
+the loop finishes a write the runtime hands whole: the uncapped runtime is
+right there, and `nocap` plants no fault, as `errno-form` plants none on
+macOS. By the coordinator's decision, `nocap` runs on macOS alone, and a
+second control, `one-call`, which is a fault on every host -- the loop
+taking the first short write for the whole -- runs everywhere: two
+controls on macOS, one on Linux, and `stage2.yml`'s summary expects each.
+Tried here, each planted runtime's `print` of 2,147,483,648 bytes: `nocap`
+1 byte out, `one-call` 1,073,741,825 (the cap's 1 GiB and the newline), the
+runtime as built 2,147,483,649. On Linux `one-call` is read, not run: the
+first call moves 0x7ffff000 bytes and the planted loop stops there.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
