@@ -14332,6 +14332,24 @@ gains the S4 (no arm64 macOS `bigio` run; a larger runner is the owner's,
 it costs money) and an S3 in the Grasm toolchain (a printed string of 2^31 +
 1 bytes peaking at three times its size), queued with part five.
 
+**CI, and the merge (the coordinator, 2026-12-03).** On the branch's last
+commit: `ci.yml` (run 46940090525) green on all four hosts; `stage2.yml`
+(run 46940090639) green, its summary running `bigio_ci.sh selftest` (6 of
+6) and then requiring `bigio` on each host -- Linux x86-64 and aarch64 54
+of 54 right with 1 control of 1 caught, Darwin x86-64 54 of 54 with 2 of 2,
+and on `macos-arm64` the stated memory NOT RUN (3,437 MiB available, 6,800
+needed); the trial release (`release.yml`, builder stage2, run 46940107652,
+published nowhere) green: four archives, the release again from another
+directory, the four checks, and `ddc` with T1, T2 and T3. `elf.yml` ran
+green on the branch before the `bigio` changes (run 46887052387); the
+changes after it touch no ELF gate. Along the way CI found two faults of
+this part's own, both mended above: `nocap` planting nothing on Linux, and
+the guard's 5,120 MB set by estimate. The `grasm_sys` test
+`a_child_reports_its_status_and_its_stderr` failed once on the Intel runner
+(status -1 for 3) and passed on the rerun; it is the second time, and its
+fix is the next work queued. Runner capacity cancelled several macOS jobs,
+each run again. The temporary `ci-s9p3` triggers are removed in the merge.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
@@ -14788,7 +14806,17 @@ Measured, not estimated; each line is a gate's result on master.
   byte caught; here, a planted miscompilation and a self-reproducing trojan
   in stage 1 caught too. `release.yml` still publishes only Rust-built
   releases; nothing of Rust has been removed.
-- **Next:** S9 part three, the open S1s (§6.31 Step 7).
+- **S9 part three done** (§6.34, 2026-12-03): S1 and S2 at zero for the
+  Grasm toolchain (`docs/known-issues.md`; the Rust command's S2, `dap`,
+  goes with the crates at part six). A `^` chain is charged to the nesting
+  cap in both parsers (`deepshape`); an `else if` chain of 100,000 arms
+  builds natively; `IoFailed` carries the system's message alone on every
+  engine, [L-LIB-IO] saying so (the owner's decision); a read or write of
+  2 GiB or more works, each call capped at 1 GiB (`bigio`, run on CI on
+  three hosts, arm64 macOS allowed NOT RUN for memory and covered by the
+  other two macOS and arm64 hosts). Five controls that had stopped planting
+  were found and mended. CI green on every workflow (§6.34).
+- **Next:** S9 part four, the gates off the Rust tree (§6.31).
 
 ## References
 
