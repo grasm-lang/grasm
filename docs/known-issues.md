@@ -515,9 +515,9 @@ there is no " (os error N)" to drop); the Rust native build, the Grasm `grasm
 run`, its bundle and its native build all print `IoFailed(No such file or
 directory)`. In the Grasm toolchain every engine agrees, on words that are
 not the system's description of this failure (this entry). In the Rust
-command `run` and the native build disagree here; it was rated S3 here and
-the coordinator holds that rating (§6.23); it goes with the crates unless
-re-rated.
+command `run` and the native build disagree here; it was rated S3 when it
+was found (the agent's), and whether that holds now that [L-LIB-IO] names
+the text is the coordinator's to say.
 
 ```
 fn main() / {io, net} {
