@@ -500,11 +500,24 @@ turn any `getaddrinfo` failure into `ENOENT` and drop the code
 `getaddrinfo` returned, so a program cannot tell an unknown host from a
 missing file. The Rust interpreter, on `std`, says "failed to lookup
 address information: nodename nor servname provided, or not known". The
-Grasm command's `run`, on the runtime, says "No such file or directory (os
-error 2)": the one `IoFailed` text the two commands still word otherwise,
+Grasm command's `run`, on the runtime, says "No such file or directory" (with
+" (os error 2)" until [L-LIB-IO]'s clarification of 2026-12-01): the one
+`IoFailed` text the two commands still word otherwise,
 counted by `clidiff`'s `journal` section and held to one
 (`spec/conformance/L-LIB-NET.gr`). The fix belongs to the Grasm runtime,
 at or after S9 (the coordinator's decision, §6.23).
+
+Measured again 2026-12-01, after [L-LIB-IO]'s clarification (docs/self-hosting.md
+§6.34): the Rust `grasm run` and its bundle print `IoFailed(failed to lookup
+address information: nodename nor servname provided, or not known)`, `std`'s
+words for `getaddrinfo`'s code (from `gai_strerror`, not `strerror`, so
+there is no " (os error N)" to drop); the Rust native build, the Grasm `grasm
+run`, its bundle and its native build all print `IoFailed(No such file or
+directory)`. In the Grasm toolchain every engine agrees, on words that are
+not the system's description of this failure (this entry). In the Rust
+command `run` and the native build disagree here; it was rated S3 here and
+the coordinator holds that rating (§6.23); it goes with the crates unless
+re-rated.
 
 ```
 fn main() / {io, net} {

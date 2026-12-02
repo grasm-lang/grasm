@@ -14201,6 +14201,23 @@ by name; and the playground's Rust module in `ProjectGold/web` was stale
 before this part (built from master 0138e3be it is not the committed
 bytes), which `wasmtest` reports, and is rebuilt from this tree.
 
+**The failed name lookup, after (F4).** `clidiff`'s `journal` section still
+holds one record apart, `L-LIB-NET`'s `tcp_connect` to a name that does not
+resolve, and it should: that text is not `strerror`'s, so (F4) did not reach
+it. Measured: the Rust `grasm run` and its bundle print `IoFailed(failed to
+lookup address information: nodename nor servname provided, or not known)`
+-- `std`'s words for `getaddrinfo`'s code, from `gai_strerror`, with no
+error number to drop -- and the Rust native build, the Grasm `run`, bundle
+and native build all print `IoFailed(No such file or directory)`, since
+both runtimes turn any `getaddrinfo` failure into `ENOENT`. So in the Grasm
+toolchain every engine agrees, on words that are not the system's
+description of the failure, which is the S3 `docs/known-issues.md` already
+records (both runtimes, to be fixed in the Grasm runtime at or after S9,
+§6.23); and the exemption, at most one record, stays, not widened. In the
+Rust command alone `run` and the native build disagree on it, rated S3 when
+it was found; whether that rating holds now that [L-LIB-IO] names the text
+is the coordinator's to say, and nothing here changes it.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
