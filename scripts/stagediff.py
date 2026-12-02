@@ -14,7 +14,10 @@ artifact byte for byte (`scripts/stagediff.sh`, docs/self-hosting.md §6.14).
     it compiled, the same object; and then each object linked by its own
     compiler's `link` with its own runtime alone (`-interpose`), the same
     executable. A program that links a system library (`grasm links`; the
-    Grasm frontend has no such command until S8) is set aside, counted.
+    Grasm frontend has no such command until S8) is set aside, counted; one
+    that neither stage's link takes, with the same refusal from both -- its
+    externs given only by a wasm host -- is counted and named apart, its
+    objects having been compared.
 
 Prints the counts and what differed, and each compiler's time per tool
 (the processes' wall time added up, run `STAGEDIFF_JOBS` at a time, 4 by
@@ -99,6 +102,13 @@ class Job:
             xb = os.path.join(self.work, "b", str(k))
             la, ta = run([os.path.join(self.a, "link"), "-interpose", os.path.join(self.a, "rt.o"), oa, "-dead_strip", "-o", xa])
             lb, tb = run([os.path.join(self.b, "link"), "-interpose", os.path.join(self.b, "rt.o"), ob, "-dead_strip", "-o", xb])
+            if la[0] != 0 and lb[0] != 0 and la[0] == lb[0] and \
+                    unplace(la[1] + la[2], self.a, xa, oa) == unplace(lb[1] + lb[2], self.b, xb, ob):
+                # Linked by neither, alike: a program whose externs only a
+                # wasm host gives (the playground, `wasmdeep`'s traps), whose
+                # objects were compared above. Counted and named, never taken
+                # for agreement on an executable.
+                return (src, "unlinked alike", first_line(la[1] + la[2]), (sa, sb, ta, tb))
             if la[0] != 0 or lb[0] != 0:
                 return (src, "executable differs", f"a link fails: {first_line(la[1] + la[2] + lb[1] + lb[2])}", (sa, sb, ta, tb))
             with open(xa, "rb") as fa, open(xb, "rb") as fb:
@@ -109,6 +119,12 @@ class Job:
             for p in (oa, ob, os.path.join(self.work, "a", str(k)), os.path.join(self.work, "b", str(k))):
                 if os.path.exists(p):
                     os.remove(p)
+
+
+def unplace(text, d, x, o):
+    """A link's output with its stage's directory, object and output paths
+    taken out, so the two stages' refusals compare."""
+    return text.replace(x, "<out>").replace(o, "<object>").replace(d, "<stage>")
 
 
 def main():
@@ -134,7 +150,8 @@ def main():
                 failed.append(f"{src} — front tir: {why}")
             if tir:
                 progs.append((k, src, tir))
-    pc = {"same": 0, "refused": 0, "external": 0, "object differs": 0, "executable differs": 0}
+    pc = {"same": 0, "refused": 0, "external": 0, "object differs": 0, "executable differs": 0, "unlinked alike": 0}
+    unlinked = []
     t_s3 = [0.0, 0.0]
     t_link = [0.0, 0.0]
     with ThreadPoolExecutor(jobs) as ex:
@@ -146,10 +163,14 @@ def main():
             t_link[1] += times[3]
             if verdict in ("object differs", "executable differs"):
                 failed.append(f"{src} — {verdict}: {why}")
+            if verdict == "unlinked alike":
+                unlinked.append(f"{src} ({why})")
 
     print(f"files: {len(srcs)}   TIR the same: {count['same']}   refused alike: {count['refused']}   differ: {count['differ']}")
-    print(f"programs with a main: {len(progs)}   objects the same: {pc['same'] + pc['executable differs']}   refused alike (outside s3's subset): {pc['refused']}   external set aside: {pc['external']}   objects differ: {pc['object differs']}")
-    print(f"executables the same: {pc['same']}   differ: {pc['executable differs']}")
+    print(f"programs with a main: {len(progs)}   objects the same: {pc['same'] + pc['executable differs'] + pc['unlinked alike']}   refused alike (outside s3's subset): {pc['refused']}   external set aside: {pc['external']}   objects differ: {pc['object differs']}")
+    print(f"executables the same: {pc['same']}   differ: {pc['executable differs']}   linked by neither, alike: {pc['unlinked alike']}")
+    for u in unlinked:
+        print(f"  linked by neither: {u}")
 
     def ratio(t):
         return f"{t[1] / t[0]:.2f}x" if t[0] > 0 else "-"
