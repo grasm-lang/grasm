@@ -14228,6 +14228,42 @@ runtime turning a `getaddrinfo` failure into `ENOENT` rather than carrying
 `gai_strerror`'s text, its fix queued after part three and not blocking
 part three's exit.
 
+**The local gates**, run as `allgates.sh` runs them (subsets by name, some
+in parallel batches), each with the commit it ran on, at loads of 3 to 69
+from this and other work. A later commit touched only what its line says;
+the gates were run again on the commit that changed what they read.
+
+| gate | commit | line |
+|---|---|---|
+| `tokentest`, `asttest`, `parsediag` | 87a8f213 | tokens: 4364212 ...; rejected by the parser: 5 ...; accepted by both: 780   rust panics: 0 |
+| `diagdiff` | 87a8f213 | refused with the same output: 1449 (conformance: 66)   accepted by both: 2908   differ: 0 ... long chains the same: 676 (TIR: 2 of 2; ^ past the cap refused as nested too deeply: 4 of 4) |
+| `fuzz_front` | 87a8f213 | agreed with diagnostics: 1284 ... ^ chains past the cap refused as nested too deeply: 1 of 1 |
+| **`deepshape`** | 87a8f213 | programs: 28 (7 shapes at 4 lengths, 6 subcommands each)   answered by all: 13   capped by all: 15   controls: 1   caught: 1 |
+| `fmttest`, `linttest`, `gfmttest` | 87a8f213 | formatted: 2079 ... unformatted: 0; linted: 2080   findings: 1175 ... broke: 0 (the old and new `lint` give the same 1,175 on this tree); checked: 1540   disagreeing: 0 |
+| `clippy`, `unittests` | 87a8f213 | ok; 45 test binaries, 778 passed, 0 failed |
+| `difftest`, `agreetest`, `nativegaps`, `tirinterp` | 87a8f213 | identical: 648 ... mismatched: 0; agreeing: 29; ok; identical: 651 |
+| `s3subset`, `xs3subset` | 87a8f213 | identical: 648   mismatched: 0 (each) |
+| `objtest`, `objtest_x64` | 87a8f213 | objects: 648   reproducible: 648   literal loads ...: 137940 / 68970   with problems: 0 |
+| `objtest_elf` | 87a8f213 | NOT RUN (no Linux machine here); CI's |
+| `tirdiff`, `replaytest`, `s3controls` | 87a8f213 | modules compared: 8069 ... unstable: 0; journaled: 44 ...; controls: 42   caught: 42 |
+| `fixpoint`, `fixpointcontrols` | 87a8f213 | compared: 54 ... identical: 54   differ: 0; controls: 6   caught: 6 |
+| `clidiff`, `clicontrols` | 87a8f213 | every section the same (journal: 1 differing only in a failed lookup's IoFailed text, the exemption above; dap: 28 run otherwise by the Rust adapter, the Rust-only S2); controls: 42   caught: 42 |
+| `reprotest` | 87a8f213 | built twice: 160   differ: 0 ... executables with an LC_UUID: 560   without: 0 |
+| `frontcontrols`, `tircontrols` | e7c982c2 | controls: 8   caught: 8 (each; on 87a8f213 both failed, 1 caught, the copy without `compiler/host`) |
+| `linkcontrols` | e7c982c2 | baseline: 3 of 3   controls: 21   caught: 21 |
+| `diagcontrols` | 8933865c | controls: 9   caught: 9 |
+| `wasmtest`, `wasmsubset`, `playtest`, `wasmcontrols` | 8933865c | identical: 508   mismatched: 0   skipped: 143; passed; failed: 0; controls: 25   caught: 25 |
+| `stagediff` | 8d970648 | executables the same: 799   differ: 0   linked by neither, alike: 2 |
+| `hostarm64` | 8d970648 | IoFailed lines: 4 of 4 ... self-build: the archive's bytes, against its SDK   subset: 72 of 72 ... controls: 4   caught: 4 |
+| `hostx64` | 8d970648 | the same counts, under Rosetta, controls: 4   caught: 4 |
+| `reproarchive` | 8d970648 | stage 0: the same   stage 2: the same   archives: 3   the same: 3 ... paths found: 0   controls: 2   caught: 2 |
+| `ddc` | 8d970648 | T: 1   archives: 3   comparable: 3   files compared: 7   the same: 7   controls: 3   caught: 3 |
+| `gatecheck`, `litter`, `site.py --check` | 06a6a07e | gate helpers checked: 660 ... gates not executable: 0; ok; pages: 24   checked |
+| **`bigio`** | 06a6a07e | **NOT RUN here**: 3,988 and 4,408 MB of memory available, the gate needs 5,120. By hand before the gate, with the stage 2 of the fix: a `print` of 2,147,483,648 bytes came out whole, 2,147,483,649 with the newline, natively and under `grasm run`; CI runs the gate on all four hosts, NOT RUN a failure there |
+
+Not run here: `objtest_elf` and the other ELF gates (no Linux machine),
+`bigio` (memory), both CI's.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
