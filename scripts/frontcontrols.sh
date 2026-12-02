@@ -46,6 +46,10 @@ plant() {
     # a path relative to it, so the copy keeps the two where they are.
     mkdir -p "$WORK/$name.src/compiler" "$WORK/$name.src/packages"
     cp -R compiler/front "$WORK/$name.src/compiler/front"
+    # The frontend asks the host at run time (`compiler/host`, §6.32);
+    # without it every planted copy failed to build, "import host", and
+    # the control read as missed (found 2026-12-02, §6.34).
+    cp -R compiler/host "$WORK/$name.src/compiler/host"
     cp -R packages/toml "$WORK/$name.src/packages/toml"
     if ! python3 - "$WORK/$name.src/compiler/front/src/$file" "$@" <<'EOF'; then
 import sys
