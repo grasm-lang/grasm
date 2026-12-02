@@ -47,7 +47,10 @@ plant() {
     # manifests (scripts/lib/pkgcopy.sh): listed by hand, the copy missed
     # `compiler/host` from S9 part one on, and no control was planted.
     pkg_copy "$WORK/$name.src" compiler/front || return 1
-    if ! python3 - "$WORK/$name.src/compiler/front/src/$file" "$@" <<'EOF'; then
+    # Why a mutation does not apply goes in the log the MISSED line quotes:
+    # a reason printed to the terminal alone was lost, and a control read
+    # as missed "with no reason given" (docs/self-hosting.md §6.34).
+    if ! python3 - "$WORK/$name.src/compiler/front/src/$file" "$@" >"$WORK/$name.log" 2>&1 <<'EOF'; then
 import sys
 path = sys.argv[1]
 pairs = sys.argv[2:]

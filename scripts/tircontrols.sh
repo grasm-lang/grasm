@@ -58,7 +58,10 @@ plant() {
         */*) file="$WORK/$name.src/$file" ;;
         *) file="$WORK/$name.src/compiler/front/src/$file" ;;
     esac
-    if ! python3 - "$file" "$@" <<'EOF'; then
+    # Why a mutation does not apply goes in the log the MISSED line quotes:
+    # a reason printed to the terminal alone was lost, and a control read
+    # as missed "with no reason given" (docs/self-hosting.md §6.34).
+    if ! python3 - "$file" "$@" >"$WORK/$name.log" 2>&1 <<'EOF'; then
 import sys
 path = sys.argv[1]
 pairs = sys.argv[2:]
@@ -135,8 +138,8 @@ control generic-twice 'TIR differs' scripts/tirdiff.sh semcall.gr \
     }
     sema.tir_call(c, prog.key(s, e), sema.CR_FN, owner + "::" + name, fresh2)'
 control effect-dropped 'TIR differs' scripts/tirdiff.sh effrows.gr \
-    '    for e in x.rows[f] {' \
-    '    for e in x.rows[f].slice(0, if x.rows[f].len() > 0 { x.rows[f].len() - 1 } else { 0 }) {'
+    $'        return\n    }\n    for e in x.rows[f] {' \
+    $'        return\n    }\n    for e in x.rows[f].slice(0, if x.rows[f].len() > 0 { x.rows[f].len() - 1 } else { 0 }) {'
 control refusal-accepted 'refuses it .* and the Grasm one accepts it' scripts/tirrefuse.sh sema.gr \
     'pub fn unify_or_report(inout c: Ck, inout t: Tys, s: i64, e: i64, got: i64, want: i64) {
     if tys.unify(t, got, want) {

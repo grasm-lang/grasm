@@ -60,7 +60,10 @@ plant() {
         */*) file="$WORK/$name.src/$file" ;;
         *) file="$WORK/$name.src/compiler/front/src/$file" ;;
     esac
-    if ! python3 - "$file" "$@" <<'EOF'; then
+    # Why a mutation does not apply goes in the log the MISSED line quotes:
+    # a reason printed to the terminal alone was lost, and a control read
+    # as missed "with no reason given" (docs/self-hosting.md §6.34).
+    if ! python3 - "$file" "$@" >"$WORK/$name.log" 2>&1 <<'EOF'; then
 import sys
 path = sys.argv[1]
 pairs = sys.argv[2:]

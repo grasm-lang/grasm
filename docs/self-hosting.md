@@ -14161,6 +14161,29 @@ proposal, the proposal is kept as written and this is what holds.
 - `deepshape`, `bigio` in `allgates.sh` (266 gates); `ci.yml` and
   `stage2.yml` run on a push to `ci-s9p3` until the merge (temporary).
 
+**Found while running the gates: three controls dead since part one.**
+`frontcontrols` failed in this part's run, 8 controls, 1 caught: its seven
+source controls "could not be planted", each planted copy of the frontend
+refusing to build at `import host`. The controls copied `compiler/front`
+and `packages/toml` by name, and the frontend has imported `compiler/host`
+since S9 part one (9a21e4bf, 2026-11-30); `diagcontrols` and `tircontrols`
+copied the same two. Not this part's change: on master 0138e3be,
+`frontcontrols` gave the same line, 8 controls, 1 caught. Part one's gate
+list (§6.32) ran neither these three nor the frontend gates beside them
+(`tokentest`, `asttest`, `parsediag`, `diagdiff`) though it changed
+`compiler/front`'s loader, and part two's (§6.33) did not either; any of
+the three controls, run once after 9a21e4bf, would have failed as it did
+here. Fixed by the coordinator's decision: `scripts/lib/pkgcopy.sh`'s
+`pkg_copy` copies a package and every package it reaches by a `path`
+dependency, read from the manifests, and the three controls,
+`linkcontrols` and `wasmcontrols` -- the two others that listed packages by
+hand -- copy with it. Every other script that copies part of the tree was
+read: `clicontrols` takes its directories from the command's TIR; the
+controls that copy all of `compiler` link or copy `packages` and `tools`
+beside it as the command needs; `rtcontrols`, `xrtswap` and the stage
+pipeline copy `compiler/rt`, which depends on nothing; `lspedits.py` copies
+a fixture package. `frontcontrols` on the fixed tree: 8 controls, 8 caught.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
