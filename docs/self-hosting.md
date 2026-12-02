@@ -14280,6 +14280,38 @@ Tried here, each planted runtime's `print` of 2,147,483,648 bytes: `nocap`
 runtime as built 2,147,483,649. On Linux `one-call` is read, not run: the
 first call moves 0x7ffff000 bytes and the planted loop stops there.
 
+**CI's second run** (f5f52aee, the tree of 617477f9): `bigio` passed on
+three hosts, 3 engines, 54 runs, 54 right each -- Linux x86-64 (15,019 MB
+available) and aarch64 (15,041 MB) with 1 control caught, Darwin x86-64
+(9,664 MB) with 2 -- and said NOT RUN on `macos-latest`, arm64, "3432 MB of
+memory available, and the gate needs 5120 MB", a failure there. The 5,120
+was an estimate. **Measured** on this Mac, by the coordinator's decision,
+each of the 54 runs alone under `/usr/bin/time -l`, the Grasm runs by a
+stage 2 of this tree: the peak memory footprint (what the process holds,
+compressed or swapped out included; the resident size is bounded by this
+machine's memory and so understates it -- at most 3,996,631,040 bytes),
+the worst of the three sizes per engine and operation, in MiB:
+
+| operation | Grasm `run` | Grasm native | Rust native |
+|---|---:|---:|---:|
+| `print` | **6,149** | 6,148 | 4,099 |
+| `eprint` | 6,149 | 6,148 | 4,099 |
+| `write_file` | 4,100 | 4,099 | 4,099 |
+| `write_bytes` | 2,051 | 2,050 | 2,050 |
+| `append_bytes` | 2,051 | 2,050 | 2,050 |
+| `read_bytes_at` | 2 | 1 | 1 |
+
+The worst single run is `print` of 2^31 + 1 bytes under the Grasm `run`,
+6,447,592,384 bytes (6,149 MiB); the string operations of 2^31 + 1 bytes
+hold about 6 GiB in the Grasm engines against 4 in the Rust one, where
+2^31 - 1 and 2^31 hold about 4 in all three. The runs go one at a time, so
+the guard is that run's peak and a tenth over it, rounded up: **6,800 MiB**
+(`scripts/bigio.sh`, its comment giving this derivation). It does not fit
+the 3,432 MiB the arm64 runner had, so `bigio` on `macos-latest` stays NOT
+RUN, a failure on CI; the guard is not lowered below the measurement, and
+whether arm64 runs it on a larger runner, one case a job, or here alone is
+the coordinator's to choose.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names

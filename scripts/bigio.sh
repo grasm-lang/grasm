@@ -17,9 +17,9 @@
 # Grasm command's `run` and its native build, and the Rust command's native
 # build. Nothing touches the disk but the small file.
 #
-# The strings are held in memory, more than once by `grasm run`: the gate
-# needs about 5 GB free, says so and exits 77 (NOT RUN) when there is less,
-# never passing in silence. CLI=<dir> names the Grasm command to check, a
+# The strings are held in memory, more than once: the gate needs 6,800 MiB
+# free (below), says so and exits 77 (NOT RUN) when there is less, never
+# passing in silence. CLI=<dir> names the Grasm command to check, a
 # `grasm` with `rt.o` beside it (an archive's, on CI); without it stage 2 is
 # built from this checkout (`scripts/stage2_build.sh`). GRASM= is the Rust
 # command.
@@ -48,8 +48,18 @@ case "$GRASM" in /*) ;; *) GRASM="$ROOT/$GRASM" ;; esac
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/bigio.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 
-# Memory first: what the system says it can give without swapping.
-NEED_MB=5120
+# Memory first: what the system says it can give without swapping, against
+# the worst single run's peak -- the runs go one at a time. Measured
+# 2026-12-02 on arm64 macOS, each of the 54 runs under `/usr/bin/time -l`
+# (docs/self-hosting.md §6.34): the peak memory footprint, which counts
+# what the system compressed or swapped out where the resident size does
+# not, was at most 6,447,592,384 bytes (6,149 MiB), `print` of 2^31 + 1
+# bytes under the Grasm `grasm run` -- its native build 6,446,674,816,
+# `eprint` the same; the Rust native build's worst 4,298,122,176; the
+# byte operations about 2,150 MB; `read_bytes_at` 2 MB. The largest
+# resident size was 3,996,631,040, bounded by this machine's memory, not
+# by the run. 6,149 MiB and a tenth over it, rounded up: 6,800 MiB.
+NEED_MB=6800
 if [ "$(uname -s)" = Darwin ]; then
     page=$(sysctl -n hw.pagesize)
     avail_mb=$(vm_stat | awk -v p="$page" '/^Pages (free|inactive|speculative|purgeable):/ { gsub(/\./, "", $NF); n += $NF } END { printf "%d", n * p / 1048576 }')
@@ -57,7 +67,7 @@ else
     avail_mb=$(awk '/^MemAvailable:/ { printf "%d", $2 / 1024 }' /proc/meminfo)
 fi
 if [ -z "$avail_mb" ] || [ "$avail_mb" -lt "$NEED_MB" ]; then
-    echo "bigio: NOT RUN: ${avail_mb:-unknown} MB of memory available, and the gate needs $NEED_MB MB"
+    echo "bigio: NOT RUN: ${avail_mb:-unknown} MiB of memory available, and the gate needs $NEED_MB MiB"
     exit 77
 fi
 

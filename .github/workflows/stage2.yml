@@ -206,7 +206,8 @@ jobs:
       # Reads and writes of 2 GiB or more (docs/self-hosting.md §6.34), by
       # the archive's command and the Rust command built above, on every
       # host: macOS, where the system refused the count, and Linux. It
-      # needs about 5 GB of memory and says NOT RUN (77) with less, which
+      # needs 6,800 MiB of memory (scripts/bigio.sh says how that was
+      # measured) and says NOT RUN (77) with less, which
       # here is a failure, as every other status but 0 is (the
       # coordinator's decision): the gate has to have run before a merge.
       - name: Reads and writes of 2 GiB or more
