@@ -74,6 +74,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}
 . "$(dirname "$0")/lib/fresh.sh"
+. "$(dirname "$0")/lib/pkgcopy.sh"
 fresh_or_stop "./target/release/grasm"
 
 WORK=$(mktemp -d)
@@ -97,10 +98,9 @@ control() {
     rm -rf "$WORK/src"
     mkdir -p "$WORK/src"
     cp -R compiler "$WORK/src/"
-    # The playground's sources and what they import, for `playtest`.
-    mkdir -p "$WORK/src/tools" "$WORK/src/packages"
-    cp -R tools/playground tools/tirinterp tools/gfmt "$WORK/src/tools/"
-    cp -R packages/toml "$WORK/src/packages/"
+    # The playground's sources and what they import, for `playtest`, read
+    # from the manifests (scripts/lib/pkgcopy.sh), not listed by hand.
+    pkg_copy "$WORK/src" tools/playground
     if ! python3 -B scripts/s3_mutate.py "$WORK/src/$file" "$old" "$new"; then
         MISSED+=("$name: the mutation does not apply")
         return

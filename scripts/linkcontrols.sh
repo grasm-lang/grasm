@@ -67,6 +67,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}
 . "$(dirname "$0")/lib/fresh.sh"
+. "$(dirname "$0")/lib/pkgcopy.sh"
 fresh_or_stop "./target/release/grasm"
 
 WORK=$(mktemp -d)
@@ -95,12 +96,8 @@ declare -a MISSED=()
 # relative paths still hold.
 copy_source() {
     rm -rf "$WORK/src"
-    mkdir -p "$WORK/src/compiler" "$WORK/src/packages"
-    cp -R compiler/link compiler/elf compiler/macho "$WORK/src/compiler/"
-    local p
-    for p in codesig exporttrie crypto_hash machoread sha1 sha512; do
-        cp -R "packages/$p" "$WORK/src/packages/"
-    done
+    # Read from the manifests (scripts/lib/pkgcopy.sh), not listed by hand.
+    pkg_copy "$WORK/src" compiler/link
 }
 
 # run_gate NAME LINKER GATE: the gate's exit status; its log at $WORK/NAME-GATE.log.

@@ -19,6 +19,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}
 . "$(dirname "$0")/lib/fresh.sh"
+. "$(dirname "$0")/lib/pkgcopy.sh"
 fresh_or_stop "./target/release/grasm"
 export GRASM
 WORK=$(mktemp -d)
@@ -42,15 +43,10 @@ plant() {
     local name=$1 file=$2
     shift 2
     rm -rf "${WORK:?}/$name.src"
-    # The frontend reads manifests with packages/toml, a dependency named by
-    # a path relative to it, so the copy keeps the two where they are.
-    mkdir -p "$WORK/$name.src/compiler" "$WORK/$name.src/packages"
-    cp -R compiler/front "$WORK/$name.src/compiler/front"
-    # The frontend asks the host at run time (`compiler/host`, §6.32);
-    # without it every planted copy failed to build, "import host", and
-    # the control read as missed (found 2026-12-02, §6.34).
-    cp -R compiler/host "$WORK/$name.src/compiler/host"
-    cp -R packages/toml "$WORK/$name.src/packages/toml"
+    # The frontend and every package it depends on, read from the
+    # manifests (scripts/lib/pkgcopy.sh): listed by hand, the copy missed
+    # `compiler/host` from S9 part one on, and no control was planted.
+    pkg_copy "$WORK/$name.src" compiler/front || return 1
     if ! python3 - "$WORK/$name.src/compiler/front/src/$file" "$@" <<'EOF'; then
 import sys
 path = sys.argv[1]
