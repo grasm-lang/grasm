@@ -14111,6 +14111,56 @@ proposal, the proposal is kept as written and this is what holds.
 - **(F9): approved**, the header split into the Grasm toolchain and the
   Rust command only.
 
+**What was built** (87a8f213).
+
+- (F2): `crates/grasm_syntax`'s `parse_power` and `compiler/front`'s
+  `power_chain` charge a level at each `^`, released with the expression's
+  folds; past the cap (about 2,040 terms in `main`) both commands say "code
+  is nested too deeply" at the `^`. `scripts/lib/chains.py` writes `^`
+  chains of 2,000 terms (under the cap, its TIR compared) and 6,000 to
+  100,000 (past it), and `diagdiff` requires each past the cap to be
+  refused so by both; `fuzz_front` requires it of every deep-generator `^`
+  chain of 2,049 terms or more.
+- (F3): `lint.gr`'s `expr` and `count_expr` take a binary operator's right
+  operand and an `else if` as the next turn of a loop; `build.gr`'s
+  `tir_of` compiles `emit_flat`'s TIR. Tried before it was kept: every one
+  of the 715 corpus programs with a `main`, built to an object by the
+  stage 2 before and after, 650 the same bytes and 65 refused by both, 0
+  different.
+- **Found by `deepshape`'s first run, and fixed in this part:** an `else
+  if` chain of 20,000 arms -- which the cap does not charge -- made the
+  stage-2 `build --native` panic, "stack overflow: recursion too deep"
+  (10,000 built; the Rust command builds 100,000 in 84 s): `compiler/mir`'s
+  `lower_if` lowered each `else` that is an `if` by recursion. It now loops,
+  and closes the levels' joins innermost first: the same blocks, variables
+  and instructions in the same order (the 650 objects again the same, with
+  this change and the last). An `else if` chain of 100,000 arms now builds,
+  its `s3` 105 s and 981 MB.
+- (F3), the frame: recorded in `docs/known-issues.md` as an S3 with a
+  reproducer that the cap no longer hides -- 5,000 values alive at once in
+  `main` -- and not fixed: the fix is in how every frame access is
+  rewritten, not small.
+- (F4): `tools/tirinterp`'s `os_words` deleted; `crates/grasm_interp`'s
+  `io_error` drops `std`'s " (os error N)"; [L-LIB-IO] states the text (in
+  the same five lines, the specification at 3,549 lines, its budget's
+  edge); `docs/spec-history.md` records the clarification;
+  `docs/tutorial.md`'s journal example and the language pack follow.
+  `hostcheck`'s `IoFailed` check asserts `IoFailed(Is a directory)` from
+  `run`, the bundle and the native build, and the command's own "cannot
+  read" line, which keeps the Rust command's form and is what the
+  `errno-form` control now catches; `clidiff`'s bundle exception for the
+  wording is gone; `clicontrols`' `iofailed-old` plants the suffix back;
+  `jnorm.py`'s failed-lookup text follows.
+- (F5): `sys.rw_chunk` in `compiler/rt` and `RW_CHUNK` in `grasm_sys`, at
+  every `read`, `write` and `send` whose count is a remainder; `bigio`,
+  with its memory check and its `nocap` control (the planted runtime's
+  `rt.o` beside a copy of the command, so the programs it builds link it);
+  `stage2.yml`'s `check` jobs run it on each archive, and the summary
+  requires it of both Linux hosts.
+- (F7): `allgates.sh` prints "in-place reruns across the gates' logs: N".
+- `deepshape`, `bigio` in `allgates.sh` (266 gates); `ci.yml` and
+  `stage2.yml` run on a push to `ci-s9p3` until the merge (temporary).
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names

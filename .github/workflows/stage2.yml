@@ -204,20 +204,18 @@ jobs:
           scripts/hostcheck.sh "$RUNNER_TEMP/archive/grasm-${{ matrix.name }}.tar.gz" 2>&1 | tee "$RUNNER_TEMP/hostcheck-${{ matrix.name }}.log"
           exit "${PIPESTATUS[0]}"
       # Reads and writes of 2 GiB or more (docs/self-hosting.md §6.34), by
-      # the archive's command and the Rust command built above. It needs
-      # about 5 GB of memory and says NOT RUN (77) with less: allowed on a
-      # macOS runner, never on Linux, where the fix has to be shown.
+      # the archive's command and the Rust command built above, on every
+      # host: macOS, where the system refused the count, and Linux. It
+      # needs about 5 GB of memory and says NOT RUN (77) with less, which
+      # here is a failure, as every other status but 0 is (the
+      # coordinator's decision): the gate has to have run before a merge.
       - name: Reads and writes of 2 GiB or more
         run: |
           mkdir -p "$RUNNER_TEMP/bigio"
           tar -xzf "$RUNNER_TEMP/archive/grasm-${{ matrix.name }}.tar.gz" -C "$RUNNER_TEMP/bigio"
           d=$(dirname "$(ls "$RUNNER_TEMP"/bigio/*/grasm)")
           CLI="$d" GRASM_LINKER=cc scripts/bigio.sh 2>&1 | tee "$RUNNER_TEMP/bigio-${{ matrix.name }}.log"
-          rc=${PIPESTATUS[0]}
-          if [ "$rc" = 77 ] && [ "$RUNNER_OS" = macOS ]; then
-            exit 0
-          fi
-          exit "$rc"
+          exit "${PIPESTATUS[0]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -389,17 +387,17 @@ jobs:
           echo "hosts checked with every control caught: $n of 4"
           ok=yes
           [ "$n" = 4 ] || ok=no
-          # bigio: required on both Linux hosts; on macOS it may say NOT RUN.
+          # bigio: required on all four hosts; NOT RUN is a failure.
           b=0
           for h in macos-arm64 macos-x86_64 linux-x86_64 linux-arm64; do
             line=$(grep "^bigio" "logs/hostcheck-$h/bigio-$h.log" 2>/dev/null | tail -1)
             echo "${line:-bigio $h: no log}"
-            case "$h:$line" in
-              linux-*:*"runs: 54   right: 54   controls: 1   caught: 1") b=$((b + 1)) ;;
+            case "$line" in
+              *"runs: 54   right: 54   controls: 1   caught: 1") b=$((b + 1)) ;;
             esac
           done
-          echo "Linux hosts with every 2 GiB read and write right and the control caught: $b of 2"
-          [ "$b" = 2 ] || ok=no
+          echo "hosts with every 2 GiB read and write right and the control caught: $b of 4"
+          [ "$b" = 4 ] || ok=no
           if [ "$RELEASE" = true ]; then
             if cmp -s trial/SHA256SUMS rebuild/SHA256SUMS; then
               echo "rebuild from another directory on another runner: the same: 4 of 4"
