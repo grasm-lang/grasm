@@ -21,7 +21,7 @@ name: Stage-2 archives
 #                 command building itself to the archive's bytes, a tenth of
 #                 the corpus against the Rust command built there, and four
 #                 controls)
-#         -> summary (four hosts, four controls caught on each)
+#         -> summary (four hosts, every control caught on each)
 #
 # Called by release.yml with `release: true` (its `stage2` builder, S9 part
 # two, §6.33 decisions (R7) and (R8)), the run is a trial release, after
@@ -372,7 +372,7 @@ jobs:
         with:
           name: rebuild-sums
           path: rebuild
-      - name: Four hosts, four controls caught on each; for a trial release, the rebuild and ddc
+      - name: Four hosts, every control caught on each; for a trial release, the rebuild and ddc
         env:
           RELEASE: ${{ inputs.release }}
         run: |
@@ -380,8 +380,11 @@ jobs:
           for h in macos-arm64 macos-x86_64 linux-x86_64 linux-arm64; do
             line=$(grep "^hostcheck " "logs/hostcheck-$h/hostcheck-$h.log" | tail -1)
             echo "$line"
+            # Four controls on macOS, five on Linux (errno-form there alone).
+            want=4
+            case "$h" in linux-*) want=5 ;; esac
             case "$line" in
-              *"controls: 4   caught: 4") n=$((n + 1)) ;;
+              *"controls: $want   caught: $want") n=$((n + 1)) ;;
             esac
           done
           echo "hosts checked with every control caught: $n of 4"

@@ -35,8 +35,11 @@
 #              `build --native`'s binary, stdout, stderr and exit status
 #   controls   the command built here from a copy of the checkout with one
 #              fault planted, each of which one check above must catch:
+#                iofailed-suffix  `std`'s " (os error N)" added to an
+#                            IoFailed under `run` -> IoFailed
 #                errno-form  `strerror_r`'s answer read in the other host's
-#                            form -> IoFailed (the missing file's words)
+#                            form -> IoFailed (the missing file's words);
+#                            on Linux only, the one host whose loader reads it
 #                stat-mode   `st_mode` read at the wrong offset -> IoFailed
 #                            (`build --native` finds no runtime)
 #                own-exe     the command's own path not found -> IoFailed
@@ -295,8 +298,17 @@ control() { # name file old new check
     rm -rf "$src"
 }
 if [ "${HOSTCHECK_CONTROLS:-1}" != 0 ]; then
-    control errno-form compiler/host/src/main.gr \
-        $'    if h.linux {\n        if r == 0 {' $'    if not h.linux {\n        if r == 0 {' iofailed_ok
+    # `std`'s suffix back on an IoFailed under `grasm run` and the bundle.
+    control iofailed-suffix tools/tirinterp/src/builtins.gr \
+        '[VStr(msg)]' '[VStr(msg + " (os error 21)")]' iofailed_ok
+    # On Linux alone: since the interpreter stopped asking for error numbers
+    # (§6.34), `strerror_r` is read only by the loader's words on Linux --
+    # on macOS they come from a table -- so on macOS the planted form is in
+    # code nothing runs.
+    if [ "$LINUX" = yes ]; then
+        control errno-form compiler/host/src/main.gr \
+            $'    if h.linux {\n        if r == 0 {' $'    if not h.linux {\n        if r == 0 {' iofailed_ok
+    fi
     control stat-mode compiler/grasm/src/build.gr \
         '    let at = host.st_mode_offset(host.host())' '    let at = host.st_mode_offset(host.host()) + 2' iofailed_ok
     control own-exe compiler/grasm/src/bundle.gr \
@@ -314,8 +326,10 @@ if [ ${#FAILED[@]} -gt 0 ]; then
     printf '  %s\n' "${FAILED[@]}" | head -60
     exit 1
 fi
-if [ "${HOSTCHECK_CONTROLS:-1}" != 0 ] && { [ "$ctl_n" -ne 4 ] || [ "$ctl_caught" -ne 4 ]; }; then
-    echo "expected 4 controls caught, ran $ctl_n and caught $ctl_caught"
+CTL_WANT=4
+[ "$LINUX" = yes ] && CTL_WANT=5
+if [ "${HOSTCHECK_CONTROLS:-1}" != 0 ] && { [ "$ctl_n" -ne "$CTL_WANT" ] || [ "$ctl_caught" -ne "$CTL_WANT" ]; }; then
+    echo "expected $CTL_WANT controls caught, ran $ctl_n and caught $ctl_caught"
     exit 1
 fi
 [ "$sub_n" = "$sub_want" ] && [ "$sub_run" = "$sub_n" ] && [ "$sub_nat" = "$sub_n" ] || exit 1
