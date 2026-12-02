@@ -20,8 +20,8 @@ engine without JS promise integration, a module refusing a recursion at
 guarantees; one in the Grasm playground, which no release ships yet -- with
 no stack switched (an engine without JS promise integration) a recursion
 refused at 334 to 1,774 calls; one in `compiler/vcode`, a frame of more
-than 4,095 slots refused by the Grasm backend; both runtimes reporting a
-failed name lookup as `ENOENT`; four in `grasm lsp`, `grasm dap` and the
+than 4,095 slots refused by the Grasm backend; the Grasm engines wording a
+failed name lookup as `ENOENT`, not as the system describes it; four in `grasm lsp`, `grasm dap` and the
 journal -- a replay leaving records unread in silence, a breakpoint by
 another path's spelling never stopping, positions as bytes, a diagnostic at
 the end of the buffer dropped; a block whose value is a map literal refused
@@ -56,10 +56,12 @@ bound to its library where ld binds it by weak lookup.
 **The Rust command only.** **Open S1: none. Open S2: one, `grasm dap`
 running a program without the checker's facts**, so that it computes other
 values than `grasm run` with no error; the Grasm adapter runs it as `grasm
-run` does. Open S3: five -- two in the Rust-built playground module, a
+run` does. Open S3: six -- two in the Rust-built playground module, a
 recursion of 174 calls trapping and an `eprint`'s text lost; the Rust
 interpreter aborting on an `==` of a value nested 3,000,000 deep; `grasm
 run` numbering sockets otherwise than a native build after a `net_close`;
+`grasm run` wording a failed name lookup as `getaddrinfo` does where the
+native build says `ENOENT`;
 and a statement `if` whose branches' values differ, refused by the
 Cranelift build. Open S4: three -- the Rust-built playground module reading
 a line's `\r` where `grasm run` drops it, the Rust adapter's own stack
@@ -120,6 +122,31 @@ chain was charged to the nesting cap, a chain of 5,000 terms reached it
 too. The limit is each target's `max_frame`, measured here on arm64. The fix
 -- a frame address built in a scratch register past one load's reach -- is
 a change to how every frame access is rewritten, not made in part three.
+
+**The Grasm engines word a failed name lookup as `ENOENT` -- *open, S3
+(the coordinator's, 2026-12-02), in `compiler/rt`*.** [L-LIB-IO] says an
+`IoFailed`'s text is the system's description of the failure. For a name
+that does not resolve, that is `getaddrinfo`'s code in `gai_strerror`'s
+words; `compiler/rt`'s `net.gr` turns any `getaddrinfo` failure into
+`ENOENT`, so the Grasm `grasm run`, its bundle and its native build all
+print `IoFailed(No such file or directory)`. They agree, so `difftest`
+cannot see it; the Rust `grasm run` prints `IoFailed(failed to lookup
+address information: nodename nor servname provided, or not known)`, which
+`clidiff`'s journal section holds apart (one record, `L-LIB-NET`'s
+`tcp_connect`).
+
+```
+fn main() / {io, net} {
+    match tcp_connect("no.such.host.invalid", 80) {
+        Ok(_) -> print("connected")
+        Err(e) -> print("{e}")
+    }
+}
+```
+
+The fix -- the runtime carrying `gai_strerror`'s text -- is queued after
+part three (the coordinator's decision); it does not block part three's
+exit.
 
 ## Found on 2026-12-01 by S9 part two (the release machinery)
 
@@ -492,8 +519,9 @@ refused here.
 `scripts/fixtures/stack/task-past.gr`, counted by `clidiff`'s `stack`
 section.
 
-**Both runtimes report a failed name lookup as `ENOENT` -- *open, S3 (the
-agent's); the runtime ABI*.** `tcp_connect` to a name that does not
+**Both runtimes report a failed name lookup as `ENOENT` -- *open, S3, in
+the Rust command only since 2026-12-02 (the coordinator's); the Grasm
+toolchain's part is its own entry (S9 part three, above)*.** `tcp_connect` to a name that does not
 resolve answers `IoFailed("No such file or directory")` from a native
 program, built by either toolchain: `grasm_sys` and `compiler/rt/src/net.gr`
 turn any `getaddrinfo` failure into `ENOENT` and drop the code
@@ -513,11 +541,13 @@ address information: nodename nor servname provided, or not known)`, `std`'s
 words for `getaddrinfo`'s code (from `gai_strerror`, not `strerror`, so
 there is no " (os error N)" to drop); the Rust native build, the Grasm `grasm
 run`, its bundle and its native build all print `IoFailed(No such file or
-directory)`. In the Grasm toolchain every engine agrees, on words that are
-not the system's description of this failure (this entry). In the Rust
-command `run` and the native build disagree here; it was rated S3 when it
-was found (the agent's), and whether that holds now that [L-LIB-IO] names
-the text is the coordinator's to say.
+directory)`. The coordinator's decision, 2026-12-02: in the Rust command,
+`run` and the bundle printing `getaddrinfo`'s words where the native build
+prints `ENOENT`'s stays S3 and goes with the crates at part six (decision
+(11) of §6.31), and `clidiff`'s one-record exemption stays as it is, its cap
+included; the Grasm toolchain's engines, which agree on words that are not
+the system's description of the failure, are an S3 of their own (the entry
+in the S9 part three section).
 
 ```
 fn main() / {io, net} {

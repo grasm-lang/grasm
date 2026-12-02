@@ -14215,8 +14215,18 @@ description of the failure, which is the S3 `docs/known-issues.md` already
 records (both runtimes, to be fixed in the Grasm runtime at or after S9,
 §6.23); and the exemption, at most one record, stays, not widened. In the
 Rust command alone `run` and the native build disagree on it, rated S3 when
-it was found; whether that rating holds now that [L-LIB-IO] names the text
-is the coordinator's to say, and nothing here changes it.
+it was found.
+
+**The coordinator's decision on it, 2026-12-02.** In the Rust command, `run`
+and the bundle printing `getaddrinfo`'s words where the native build prints
+`ENOENT`'s stays S3 and goes with the crates at part six (decision (11) of
+§6.31); `clidiff`'s one-record exemption stays as it is, its cap included.
+In the Grasm toolchain, every engine agreeing on "No such file or
+directory" is not the system's description of a failed lookup, which
+[L-LIB-IO] now requires: an S3 of its own in `docs/known-issues.md`, the
+runtime turning a `getaddrinfo` failure into `ENOENT` rather than carrying
+`gai_strerror`'s text, its fix queued after part three and not blocking
+part three's exit.
 
 ## 7. Bootstrap and trust
 
