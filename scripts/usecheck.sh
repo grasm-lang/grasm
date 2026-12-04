@@ -23,9 +23,31 @@ corpus_require
 # program is linked with the Grasm runtime's poisoned build alone
 # (docs/self-hosting.md §6.12), so the Rust runtime's is neither built nor
 # linked, and `GRASM` names the compiler.
+# A Grasm command (one with its rt.o beside it, the stage-2 command:
+# docs/self-hosting.md §6.36) links every program with that rt.o and reads no
+# GRASM_LINKER, so its poisoned build is a copy of the command beside the
+# runtime built with POISON = true -- no cargo, and nothing of Rust.
+POISON_COPY=
 if [ "${RT_GRASM_ALONE:-}" = 1 ]; then
     echo "the Grasm runtime's poisoned build, linked alone"
     GRASM=${GRASM:-./target/release/grasm}
+elif [ -n "${GRASM:-}" ] && [ -f "$(dirname "$GRASM")/rt.o" ]; then
+    echo "the Grasm command's own runtime, poisoned: a copy of $GRASM beside rt.o built with POISON = true"
+    POISON_COPY=$(mktemp -d "${TMPDIR:-/tmp}/usecheck.XXXXXX")
+    cp -R compiler/rt "$POISON_COPY/rt"
+    if [ "$(grep -c '^pub let POISON = false$' "$POISON_COPY/rt/src/build.gr")" != 1 ]; then
+        echo "error: compiler/rt/src/build.gr does not say \`pub let POISON = false\` once"
+        exit 1
+    fi
+    sed -i '' 's/^pub let POISON = false$/pub let POISON = true/' "$POISON_COPY/rt/src/build.gr"
+    mkdir -p "$POISON_COPY/cmd"
+    if ! "$GRASM" build "$POISON_COPY/rt/src/main.gr" --native -o "$POISON_COPY/cmd/rt.o" >"$POISON_COPY/rt.log" 2>&1; then
+        echo "error: the poisoned runtime does not build:"
+        sed 's/^/  /' "$POISON_COPY/rt.log" | head -20
+        exit 1
+    fi
+    cp "$GRASM" "$POISON_COPY/cmd/grasm" || exit 1
+    GRASM="$POISON_COPY/cmd/grasm"
 else
     echo "building the runtime with poisoning on"
     if ! cargo build --release --workspace --features grasm_rt/poison >/dev/null 2>&1; then
@@ -51,6 +73,8 @@ PREFIX="gu$$"
 # `target` would make every later build leak by design.
 if [ "${RT_GRASM_ALONE:-}" = 1 ]; then
     trap 'rm -f "$WORK/$PREFIX"_*' EXIT
+elif [ -n "$POISON_COPY" ]; then
+    trap 'rm -f "$WORK/$PREFIX"_*; rm -rf "$POISON_COPY"' EXIT
 else
     trap 'rm -f "$WORK/$PREFIX"_*; cargo build --release --workspace >/dev/null 2>&1' EXIT
 fi

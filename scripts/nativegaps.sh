@@ -28,11 +28,21 @@ expect_refused() {
     local name="$1" src="$2"
     printf '%s\n' "$src" >"$WORK/p.gr"
     rm -f "$WORK/out"
-    local err
-    err=$("$GRASM" build "$WORK/p.gr" --native -o "$WORK/out" 2>&1 | grep -o "does not yet support[^—]*")
-    if [ -z "$err" ]; then
+    # A refusal is judged by what happened -- a failing exit and no output
+    # file -- and its wording apart: the Rust command says "does not yet
+    # support", the Grasm command "outside the subset", and reading the
+    # first's absence as success called a refused program compiled
+    # (docs/self-hosting.md §6.36, decision (Q12)).
+    local rc
+    "$GRASM" build "$WORK/p.gr" --native -o "$WORK/out" >"$WORK/refused.log" 2>&1
+    rc=$?
+    if [ "$rc" -eq 0 ] || [ -e "$WORK/out" ]; then
         echo "  NOW COMPILES: $name"
         echo "    remove it from the table in docs/tutorial.md §11"
+        fail=1
+    elif ! grep -qE "does not yet support|outside the subset" "$WORK/refused.log"; then
+        echo "  REFUSED WITHOUT SAYING WHY: $name (exit $rc)"
+        sed 's/^/    /' "$WORK/refused.log" | head -5
         fail=1
     else
         echo "  refused: $name"

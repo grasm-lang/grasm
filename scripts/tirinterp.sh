@@ -40,6 +40,10 @@ GRASM=${GRASM:-./target/release/grasm}
 . "$(dirname "$0")/lib/fresh.sh"
 . "$(dirname "$0")/lib/trace.sh"
 fresh_or_stop "./target/release/grasm"
+# The reference interpreter is the Rust command's, named and checked, never
+# the command under test (docs/self-hosting.md §6.36, decision (Q2)).
+. "$(dirname "$0")/lib/rustfinal.sh"
+rustfinal_ref
 . "$(dirname "$0")/lib/corpus.sh"
 CORPUS_DIRS=${DIRS:-$CORPUS_DIRS}
 corpus_require
@@ -94,7 +98,7 @@ for src in $(corpus_programs); do
     ref_err="$WORK/ref.err"
     tir_out="$WORK/tir.out"
     tir_err="$WORK/tir.err"
-    $RUN_LIMIT "$GRASM" run "$src" >"$ref_out" 2>"$ref_err" </dev/null
+    $RUN_LIMIT "$REF" run "$src" >"$ref_out" 2>"$ref_err" </dev/null
     ref_code=$?
     $RUN_LIMIT "$TIRINTERP" "$tir" >"$tir_out" 2>"$tir_err" </dev/null
     tir_code=$?
@@ -144,7 +148,7 @@ for src in tools/tirinterp/panics/*.gr; do
         FAILED+=("$src — emits no TIR: $(head -1 "$WORK/emit.err")")
         continue
     fi
-    $RUN_LIMIT "$GRASM" run "$src" >"$WORK/ref.out" 2>"$WORK/ref.err" </dev/null
+    $RUN_LIMIT "$REF" run "$src" >"$WORK/ref.out" 2>"$WORK/ref.err" </dev/null
     ref_code=$?
     $RUN_LIMIT "$TIRINTERP" "$tir" >"$WORK/tir.out" 2>"$WORK/tir.err" </dev/null
     tir_code=$?

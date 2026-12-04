@@ -127,6 +127,16 @@ GRASM=${GRASM:-./target/release/grasm}
 . "$(dirname "$0")/lib/fresh.sh"
 fresh_or_stop "./target/release/grasm"
 GRASM=$(cd "$(dirname "$GRASM")" && pwd)/$(basename "$GRASM")
+# The reference is the Rust command, named and checked (docs/self-hosting.md
+# §6.36, decision (Q2)). With RUST_FINAL given, the command under test is
+# GRASM itself, with the rt.o beside it -- not a command GRASM builds -- and
+# the two must be two programs; from here on GRASM names the reference.
+. "$(dirname "$0")/lib/rustfinal.sh"
+rustfinal_ref
+if [ "$(rustfinal_mode)" = kit ] && [ -z "${CLI:-}" ]; then
+    CLI=$(dirname "$GRASM")
+fi
+GRASM=$(cd "$(dirname "$REF")" && pwd)/$(basename "$REF")
 . "$(dirname "$0")/lib/corpus.sh"
 . "$(dirname "$0")/lib/trace.sh"
 corpus_require
@@ -157,6 +167,7 @@ else
     fi
 fi
 G="$CLI/grasm"
+rustfinal_roles "$G"
 if [ ! -x "$G" ] || [ ! -f "$CLI/rt.o" ]; then
     echo "error: $CLI holds no grasm with rt.o beside it"
     exit 1

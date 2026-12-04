@@ -45,6 +45,16 @@ cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 GRASM=${GRASM:-./target/release/grasm}
 case "$GRASM" in /*) ;; *) GRASM="$ROOT/$GRASM" ;; esac
+# The Rust command is the Rust reference, named and checked (docs/self-hosting.md
+# §6.36, decision (Q2)). With RUST_FINAL given, the Grasm command under test
+# is GRASM itself, with the rt.o beside it, and not rebuilt; from here on
+# GRASM names the Rust command.
+. scripts/lib/rustfinal.sh
+if [ "$(rustfinal_mode)" = kit ] && [ -z "${CLI:-}" ]; then
+    CLI=$(dirname "$GRASM")
+fi
+rustfinal_ref
+GRASM=$REF
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/bigio.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 

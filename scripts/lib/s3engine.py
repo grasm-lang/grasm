@@ -90,12 +90,22 @@ def target():
     return t
 
 
+def _rustfinal():
+    """`scripts/lib/rustfinal.py`: the Rust reference, named and checked
+    (docs/self-hosting.md §6.36, decision (Q2))."""
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import rustfinal
+    return rustfinal
+
+
 def runtime(root=ROOT):
-    """The Rust runtime archive for the target."""
+    """The Rust runtime archive for the target: `S3_RT`/`S3_RT_X64`, else
+    the Rust reference's (the checkout's own build when no RUST_FINAL is
+    named and GRASM is the checkout's)."""
     if target() == "x86_64":
-        return os.environ.get("S3_RT_X64") or os.path.join(
-            root, "target", X64_TRIPLE, "release", "libgrasm_rt_abi.a")
-    return os.environ.get("S3_RT") or os.path.join(root, "target", "release", "libgrasm_rt_abi.a")
+        return os.environ.get("S3_RT_X64") or _rustfinal().path(X64_TRIPLE + "/libgrasm_rt_abi.a")
+    return os.environ.get("S3_RT") or _rustfinal().path("libgrasm_rt_abi.a")
 
 
 def driver_args():
@@ -151,6 +161,8 @@ class Engine:
         self.grasm = grasm
         self.work = work
         self.error = None
+        self.rf = None
+        self.rf_agreed = 0
         self.target = target()
         self.rt = runtime(root)
         self.extra = driver_args() + (os.environ.get("S3_EXTRA") or "").split()
@@ -192,6 +204,16 @@ class Engine:
             return
         if not os.path.isfile(self.rt):
             self.error = f"the runtime {self.rt} is missing"
+        # With RUST_FINAL named, GRASM is the Grasm command and its `run` and
+        # `build --native` are the generator's first two engines; the Rust
+        # reference's interpreter and Cranelift build are the third and
+        # fourth (docs/self-hosting.md §6.36, B2), held to them program by
+        # program while the language is frozen.
+        if _rustfinal().mode() == "kit":
+            rf = _rustfinal()
+            self.rf = rf.path("grasm")
+            rf.roles(self.rf, grasm)
+            self.rf_bin = os.path.join(work, "rf.bin")
         self.driver = os.environ.get("S3")
         self.own_driver = not self.driver
         if self.driver:
@@ -331,16 +353,46 @@ class Engine:
                                              f"(exit {lk[0]}): {_short(lk[2], 200)}")
             else:
                 self.leak_checked += 1
+        if self.rf and self.target != "x86_64":
+            why = self._rust_final(src, ref, cmd_tail, timeout, env, stdin, cwd, interp)
+            if why is not None:
+                return self._fail(label, why)
+            self.rf_agreed += 1
         self.agreed += 1
         return "agreed"
+
+    def _rust_final(self, src, ref, tail, timeout, env, stdin, cwd, interp):
+        """The Rust reference's two engines against the Grasm command's: its
+        Cranelift build against GRASM's native binary, its interpreter
+        against GRASM's `grasm run` (when the generator gave that)."""
+        if os.path.exists(self.rf_bin):
+            os.remove(self.rf_bin)
+        b = _run([self.rf, "build", src, "--native", "-o", self.rf_bin], 300, cwd=cwd)
+        if b[0] != 0 or not os.path.exists(self.rf_bin):
+            return f"rust-final's Cranelift build failed ({b[0]}): {_short(b[2] + b[1])}"
+        want = _run([self.rf_bin] + list(tail), timeout, env, stdin, cwd)
+        got = _run([ref] + list(tail), timeout, env, stdin, cwd)
+        if want != got:
+            return (f"rust-final's Cranelift build exit {want[0]}, the Grasm command's native build "
+                    f"exit {got[0]}\n  Cranelift stdout: {_short(want[1])!r}\n  Grasm     stdout: {_short(got[1])!r}")
+        if interp is not None:
+            irc, iout = interp
+            if isinstance(iout, str):
+                iout = iout.encode()
+            r = _run([self.rf, "run", src] + list(tail), timeout, env, stdin, cwd)
+            if (r[0], r[1]) != (irc, iout):
+                return (f"rust-final's interpreter exit {r[0]}, the Grasm command's `grasm run` exit {irc}"
+                        f"\n  Rust  stdout: {_short(r[1])!r}\n  Grasm stdout: {_short(iout)!r}")
+        return None
 
     # ----- the verdict --------------------------------------------------------
 
     def summary(self):
         name = "s3 engine (x86_64, under Rosetta)" if self.target == "x86_64" else "s3 engine"
+        rf = f"   rust-final agreed: {self.rf_agreed}" if self.rf else ""
         return (f"{name}: offered: {self.offered}   agreed: {self.agreed}   "
                 f"declined: {self.declined}   failed: {self.failed}   "
-                f"leak-checked: {self.leak_checked}")
+                f"leak-checked: {self.leak_checked}{rf}")
 
     def report(self, show=5):
         """Prints the failures, the reasons for refusals, and the summary.
@@ -363,6 +415,10 @@ class Engine:
         if self.agreed == 0:
             print("the Grasm backend compared nothing: an engine that skipped every "
                   "program would read the same")
+            return False
+        if self.rf and self.target != "x86_64" and self.rf_agreed != self.agreed:
+            print(f"rust-final's engines held {self.rf_agreed} of the {self.agreed} programs agreed: "
+                  "every one must be")
             return False
         return True
 
