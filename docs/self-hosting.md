@@ -14517,7 +14517,10 @@ master's stage-2 command, three of four wrong (3 bytes heard, `race` 13 of
 648 each; `fuzz_rtsys` 200 of 200 journals, 44 names taken from the Grasm
 runtime; `fixpoint` 54 of 54; `fixpointcontrols` 6 of 6; `reprotest` 160
 built twice, none differ; `elfrtlayout` 19 of 19. `grasm_sys`'s tests, 33
-of 33 on arm64 and on x86-64 under Rosetta. With the prototype (no
+of 33 on arm64 and on x86-64 under Rosetta. `wasmtest` found the
+playground's committed Rust module stale -- `grasm_sys` is linked into it
+-- and it is rebuilt from this tree, as part three rebuilt it (8933865c).
+With the prototype (no
 `POSIX_SPAWN_CLOEXEC_DEFAULT`, no script search), the loops above: the
 process tests and `resolve_tests` under Rosetta 0 of 500, every test under
 Rosetta 0 of 500, every test on arm64 0 of 2,000.
