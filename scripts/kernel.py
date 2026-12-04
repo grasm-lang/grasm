@@ -14,7 +14,12 @@ reference interpreter, a <= 50-page specification. So, as core.rs had it:
 * every Full form has a rewrite, and the Core count is its table's;
 * the budgets are measured and may not regress past what `spec/core.md`
   records (10% slack on the interpreter);
-* the route to 30 is as long as the gap, in the document and in README.md.
+* the route to 30 is as long as the gap, in the document and in the guide a
+  reader meets first -- README.md here, docs/overview.md in the public tree,
+  whose README is its landing page: whichever of the two states the Core
+  count (`N constructs against a budget of 30`), every one that does must
+  say spec/core.md's, and one of them must, or the check would pass on
+  nothing. Three controls plant a wrong count, or none, and must be caught.
 
 The reference interpreter is `tools/tirinterp` (the owner's decision of
 2026-12-05, §6.36 (Q4)): its `src/` is measured on every run against the
@@ -66,6 +71,28 @@ SURFACE = {
     "Union": "error-union member set", "Wildcard": "ignore", "Bind": "bind", "Variant": "V(a, b)",
     "Or": "an or-pattern",
 }
+
+
+# The guide a reader meets first: README.md in this tree, docs/overview.md in
+# the public one (where README.md is the landing page).
+GUIDES = ("README.md", "docs/overview.md")
+
+
+def guide_count(texts, core):
+    """Failures for the Core count as the guides state it: every guide that
+    states it states `core`, and at least one states it."""
+    out = []
+    stating = {}
+    for rel, text in texts.items():
+        found = set(re.findall(r"(\d+) constructs against a budget of 30", text))
+        if found:
+            stating[rel] = found
+    if not stating:
+        out.append(f"neither {' nor '.join(GUIDES)} states the Core count: the check would pass on nothing")
+    for rel, found in sorted(stating.items()):
+        if found != {str(core)}:
+            out.append(f"{rel} disagrees with spec/core.md about the Core count ({core}): it says {sorted(found)}")
+    return out
 
 
 def read(rel):
@@ -181,12 +208,28 @@ def main():
         FAILURES.append(f"spec/core.md claims {core} Core forms and a route removing {removed}: it lands on {core - removed}")
     if f"The count is {core}" not in doc:
         FAILURES.append(f"spec/core.md's prose does not say the count is {core}")
-    if f"{core} constructs against a budget of 30" not in read("README.md"):
-        FAILURES.append(f"README.md disagrees with spec/core.md about the Core count ({core})")
+    texts = {}
+    for rel in GUIDES:
+        if os.path.exists(os.path.join(ROOT, rel)):
+            texts[rel] = read(rel)
+    FAILURES.extend(guide_count(texts, core))
+    # The controls: each planted fault must be caught by the same function.
+    base = next(iter(texts.values()), "")
+    planted = {
+        "README.md wrong": {"README.md": f"{core - 1} constructs against a budget of 30",
+                            "docs/overview.md": f"{core} constructs against a budget of 30"},
+        "docs/overview.md wrong": {"README.md": f"{core} constructs against a budget of 30",
+                                   "docs/overview.md": f"{core + 1} constructs against a budget of 30"},
+        "neither states it": {r: re.sub(r"\d+ constructs against a budget of 30", "", base) for r in GUIDES},
+    }
+    caught = sum(1 for case in planted.values() if guide_count(case, core))
+    if caught != len(planted):
+        FAILURES.append(f"the guide-count controls: {caught} of {len(planted)} caught")
+    controls = (caught, len(planted))
     for f in FAILURES:
         print(f)
     print(f"forms: {total}   core: {core}   full rows: {len(rows)}   interpreter (tools/tirinterp): {lines} lines "
-          f"(recorded {recorded})   spec pages: {pages}   "
+          f"(recorded {recorded})   spec pages: {pages}   guide-count controls: {controls[1]}   caught: {controls[0]}   "
           f"failures: {len(FAILURES)}")
     sys.exit(1 if FAILURES else 0)
 
