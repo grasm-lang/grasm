@@ -14350,6 +14350,196 @@ the guard's 5,120 MB set by estimate. The `grasm_sys` test
 fix is the next work queued. Runner capacity cancelled several macOS jobs,
 each run again. The temporary `ci-s9p3` triggers are removed in the merge.
 
+### 6.35 A child killed inside `fork`: both runtimes start children by `posix_spawnp`
+
+Written 2026-12-03. Twice on CI's `macos-x86_64` job (run 46886958831 and an
+earlier S9 part-one run) the `grasm_sys` unit test
+`a_child_reports_its_status_and_its_stderr` failed -- status -1 where `sh -c
+"echo mine; echo theirs >&2; exit 3"` exits 3 -- and passed on the rerun.
+This section is its cause, the same defect in the Grasm runtime, and the fix
+in both.
+
+**How it was measured.** In scratch, on this Mac (M1 Pro, macOS 26.1), at
+one-minute loads of 5 to 11 (the machine was shared; no figure here is a
+timing). The test binaries are `cargo test -p grasm_sys`'s debug builds for
+`aarch64-apple-darwin` and `x86_64-apple-darwin`, the latter run under
+Rosetta; "a run" is one execution of the whole binary, or of the filter
+named, its tests on parallel threads as `cargo test` runs them.
+
+**The cause.** -1 is what `wait_for` answers for a child a signal ended. A
+probe of the raw status gave 0x4 (SIGILL) on x86-64 every time, and 0x9
+(SIGKILL) on arm64. Every one of the 36 crash reports macOS wrote for the
+test binary, and the 21 for the Grasm program below, is a forked child
+killed inside `fork` itself, before any of the runtime's code ran in it:
+
+```
+libsystem_platform  _os_once_gate_corruption_abort
+libsystem_platform  _os_once_gate_wait
+libsystem_platform  _os_alloc_once
+libsystem_notify    _notify_fork_child
+libSystem.B         libSystem_atfork_child
+libsystem_c         fork
+grasm_sys           process::start
+```
+
+with "BUG IN CLIENT OF LIBPLATFORM: os_once_t is corrupt" and "crashed on
+child side of fork pre-exec" (EXC_BAD_INSTRUCTION on x86-64, EXC_BREAKPOINT
+on arm64). `fork` runs libSystem's fork handlers in the child, and
+`_notify_fork_child` waits on libnotify's one-time initialisation. When
+another thread was part way through it at the moment of the fork -- the
+first `getaddrinfo` of the process is such a thread, through the resolver's
+use of libnotify -- the child holds a gate whose owner does not exist in it,
+and libplatform kills it. The other thread was the crate's own
+`resolve_tests`, run beside the process tests:
+
+| run of the test binary, code before the fix | runs | status -1 |
+|---|---|---|
+| x86-64 under Rosetta, every test | 90 | 19 |
+| x86-64, the process tests alone | 500 | 0 |
+| x86-64, every test but the network ones | 500 | 0 |
+| x86-64, the process tests and `resolve_tests` | 500 | 143 |
+| arm64, every test | 1,000 | 2 |
+| arm64, the process tests and `resolve_tests` | 1,000 | 1 |
+
+Ruled out, with the reason: `waitpid` interrupted -- it is retried on EINTR,
+and a failed `waitpid` is an error, not -1; another reaper -- nothing in the
+crate or in `compiler/rt` calls `waitpid(-1, ..)` or touches SIGCHLD; a
+status decoded wrongly -- 0x4 and 0x9 are signals, read as such; the read of
+the close-on-exec error pipe racing the `exec` -- the child dies in `fork`,
+before the pipe is touched. The test's comment had put its two failures
+down to load ("load 146, where a child can be killed outright"); it was
+this.
+
+**The Grasm runtime's twin.** `compiler/rt/src/proc.gr`'s `start` called
+`fork` the same way, for `proc_run` and `proc_pipeline`. A program that
+starts a thread calling `getaddrinfo` (`extern fn pthread_create`) and then
+runs `proc_run("sh", ["-c", "exit 3"])`, built by master's stage-2 command,
+printed -1 in 22 of 2,000 runs on arm64, the 21 crash reports the stack
+above. By reading, not measured: safe Grasm alone does not reach it --
+`par_map` is pure, `net_workers` may only use the network and is joined
+before it answers, and tasks are fibers on one thread -- so a program
+reaches it through `extern` code or a C library with threads of its own
+(SDL, a system framework). The Rust command's own children go through
+`std::process::Command`, which uses `posix_spawn` on macOS.
+
+**The fix** (the coordinator's decisions, 2026-12-03, below). Both runtimes
+start a child by `posix_spawnp`: on macOS a system call, and glibc's and
+musl's make the child by `clone` -- none runs a fork handler in it, and each
+answers itself when the program cannot be started, which keeps [L-LIB-PROC]'s
+`IoFailed` for that apart from a program that ran and failed, without the
+close-on-exec pipe `fork` needed to say so. The descriptors are file
+actions (`adddup2` for each of 0, 1 and 2 given). The environment is the
+process's: `_NSGetEnviron` on macOS; on Linux the Rust runtime reads
+`environ`, an immutable `extern static` read volatile, and the Grasm runtime
+finds it by `dlsym`, since an `extern fn` cannot name a variable.
+
+1. *`posix_spawnp` in both runtimes.* `grasm_sys::process::start`, and
+   `proc.gr`'s `start`, `spawn_one` and `place`; `os.gr` and `os/linux.gr`
+   gain what differs (`new_pipe`, `spawn_attr`, `spawn_keep`, `environment`)
+   and two numbers held to the C headers by `elfrtlayout`, `O_CLOEXEC` and
+   `SPAWN_ACTIONS`, the size of a `posix_spawn_file_actions_t` (8 on macOS,
+   80 in glibc): 19 constants where there were 17, `O_CLOEXEC` read by
+   Linux's `pipe2`. `rtwasm` drops its
+   `fork`, `execvp` and `dup2` stubs and answers each spawn call with
+   `ENOTSUP_W` -- returned, as those calls report errors, not set in errno --
+   though none is reached: a run makes a pipe first, and `pipe` refuses.
+2. *A file without `#!`.* glibc's and musl's `posix_spawnp` answer
+   `ENOEXEC` for an executable file the system cannot load, which `execvp`
+   ran by `/bin/sh`; macOS's runs the shell itself (tried here: both ran
+   it). So on `ENOEXEC` each runtime searches as `execvp` searches -- the
+   name when it holds a `/`, else each entry of `PATH` (`/bin:/usr/bin` when
+   unset, an empty entry the current directory), past entries missing
+   (ENOENT, ENOTDIR) or not executable (EACCES), each tried by
+   `posix_spawn` -- and starts `/bin/sh` with the path found and the
+   arguments. The behaviour before the fix is kept on every host. The path is
+   exercised on macOS only by forcing it (every start sent through the
+   search, in a scratch build of each runtime: the gate's script fixture and
+   the Rust test right, a directory of the program's name in `PATH` skipped,
+   an empty entry searched); CI's Linux runners exercise it as it ships.
+   [L-LIB-PROC] says nothing of scripts and still holds: arguments go to the
+   program as a list, never through a shell's parsing, and a script's are
+   its positional parameters.
+3. *The pipe close-on-exec race.* `pipe` then `fcntl(FD_CLOEXEC)` left a
+   moment in which a child started on another thread inherited the pipe,
+   holding its writer open: a reader then waits for that child to end -- a
+   delay, or a hang if it is long-lived. On Linux both runtimes make every
+   pipe with `pipe2(O_CLOEXEC)`, so there is no moment. On macOS, which has
+   no `pipe2`, every spawn carries `POSIX_SPAWN_CLOEXEC_DEFAULT`: the child
+   keeps only what the file actions name, 0, 1 and 2 not replaced kept by
+   name when open (naming a closed one fails the spawn, where `exec` left it
+   closed). **What remains:** on macOS a child that a C library forks or
+   spawns on another thread, without that flag, in the moment between
+   `pipe` and `fcntl`, still inherits the pipe (`docs/known-issues.md`,
+   latent). And a host difference the flag makes: a descriptor a program
+   opens itself without close-on-exec (through `extern` code) is inherited
+   by its children on Linux and not on macOS.
+4. *The gate, `spawntest`.* Four fixtures in `scripts/fixtures/spawn`, each
+   built natively and run: `atfork`, a fork handler of the program's own
+   (`pthread_atfork` through `extern`/`export fn`) that writes a byte
+   whenever it runs in a child, then a run and a two-stage pipeline -- no
+   byte may come; `race`, the twin above, 1,000 runs, each must print 3;
+   `script`, a script without `#!` by `PATH`, by its path and as a pipeline's
+   stage, and a missing program an error; `inherit`, a plain pipe's writer
+   at descriptor 200 and the child's own list -- on macOS not inherited, on
+   Linux inherited. With the Rust command (`allgates.sh`, 267 gates now),
+   each program links with the Rust runtime and, by `rtswap`, with the Grasm
+   runtime alone; then the control: the Grasm runtime built from a copy of
+   `compiler/rt` with `start` replaced by the `fork` and `exec` one
+   (`scripts/fixtures/spawn/forkstart.gr`), which `atfork` must catch --
+   deterministically, `fork` runs the handler every time -- and under which
+   `race`'s count is printed as the evidence, not required. With
+   `SPAWN_GRASM=<grasm>` the programs are built by that command with its
+   own runtime and there is no control; `hostcheck.sh` runs it so with the
+   archive's command on each host, and `stage2.yml`'s summary requires
+   "spawn: right" on four of four. 1,000 runs: from 22 in 2,000, the chance
+   that `fork` gets through them all is about e^-11, 1 in 60,000; on Linux
+   `fork` never failed and the loop shows only that nothing new does.
+5. *Tests in `grasm_sys`:* `starting_a_child_runs_no_fork_handler` (the
+   same handler), `a_script_without_a_shebang_runs_under_sh`,
+   `a_pipe_is_made_close_on_exec`, and on macOS
+   `a_child_inherits_no_descriptor_it_was_not_handed` (a plain pipe's writer
+   copied to 200 or above, the child's `/dev/fd` listed). The first and the
+   last fail on the code before the fix (a byte heard; descriptor 200
+   inherited), run here against a copy of master's crate; the script test
+   passes on both, macOS's `posix_spawnp` running the shell. The wrong
+   comment now names the cause.
+
+**Measured with the fix**, on commit `6fd5506b`, at loads of about 3 to
+4. `spawntest`: with the Rust command, both runtimes, `atfork`, `race`
+(1,000 runs each, none wrong), `script` and `inherit` right, two of two;
+the control caught (3 bytes heard -- the run and the pipeline's two
+stages) with `race` wrong in 4 of 1,000 runs under the planted `fork` (11
+of 1,000 in an earlier run at a load of about 8); with `SPAWN_GRASM` set to
+master's stage-2 command, three of four wrong (3 bytes heard, `race` 13 of
+1,000, descriptor 200 inherited). `hostarm64` and `hostx64` (Rosetta) with
+`spawn: right` -- `race` none wrong in 1,000 on each archive -- and 72 of
+72, controls 4 of 4. `difftest` 648 identical; `s3subset` and `xs3subset`
+648 each; `fuzz_rtsys` 200 of 200 journals, 44 names taken from the Grasm
+runtime; `fixpoint` 54 of 54; `fixpointcontrols` 6 of 6; `reprotest` 160
+built twice, none differ; `elfrtlayout` 19 of 19. `grasm_sys`'s tests, 33
+of 33 on arm64 and on x86-64 under Rosetta. With the prototype (no
+`POSIX_SPAWN_CLOEXEC_DEFAULT`, no script search), the loops above: the
+process tests and `resolve_tests` under Rosetta 0 of 500, every test under
+Rosetta 0 of 500, every test on arm64 0 of 2,000.
+Linux is CI's: `elfrtlayout`'s 80 and 524,288 against glibc, `pipe2`,
+`environ` by `dlsym` in an executable `grasm-link` made, and the search for
+a script as it ships.
+
+**Decisions** (the coordinator's, 2026-12-03): (1) `posix_spawnp` in both
+runtimes, with `SPAWN_ACTIONS` held by `elfrtlayout` and the `rtwasm` stubs
+answering `ENOTSUP_W`; (2) no behaviour change for a file without `#!` on
+any host: on `ENOEXEC`, `/bin/sh` with the path found and the arguments, a
+test on CI's Linux runners, and no clause added to [L-LIB-PROC], which says
+nothing of it; (3) the close-on-exec race fixed now in both runtimes,
+`pipe2(O_CLOEXEC)` on Linux and `POSIX_SPAWN_CLOEXEC_DEFAULT` on macOS, the
+window left written down and rated in `docs/known-issues.md`, and a control
+that is not faked where the race cannot be planted -- it cannot, so
+`inherit` plants what the moment leaves, a descriptor without the flag; (4)
+the Grasm control a gate of its own, `spawntest`, in `allgates.sh` and in
+`hostcheck.sh` with its count in `stage2.yml`'s summary; (5) the test's
+comment mended; and (6) the 19 constants, `O_CLOEXEC` with them, accepted.
+The diagnosis, the gate's shape and the rating proposed were this stage's.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
@@ -14816,6 +15006,11 @@ Measured, not estimated; each line is a gate's result on master.
   three hosts, arm64 macOS allowed NOT RUN for memory and covered by the
   other two macOS and arm64 hosts). Five controls that had stopped planting
   were found and mended. CI green on every workflow (§6.34).
+- **A child killed inside `fork`** (§6.35, 2026-12-03): both runtimes
+  start children by `posix_spawnp`, a script without `#!` still run by
+  `/bin/sh`, pipes close-on-exec atomically on Linux and every child given
+  only its own descriptors on macOS; `spawntest` holds both runtimes to it
+  on every host, its control planting `fork` back.
 - **Next:** S9 part four, the gates off the Rust tree (§6.31).
 
 ## References

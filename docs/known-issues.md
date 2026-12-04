@@ -48,12 +48,14 @@ reason, and a `match`'s names unbound after an error; and one in
 larger than `gzip -9`'s. Two differences [E-RECURSION-DEPTH] allows between
 the Grasm command and the Rust one (§6.23): a recursion between the Rust
 interpreter's stack and 100,000 calls runs under the Grasm command, and one
-inside a task past 10,999 calls is refused by it. Latent: three, both
+inside a task past 10,999 calls is refused by it. Latent: four, both
 runtimes reporting a fiber's stack that cannot be mapped as "(message needs
-formatting)", which no program here could be made to reach natively, and
-two in `compiler/link` that no program here links: a universal dylib's
+formatting)", which no program here could be made to reach natively; two in
+`compiler/link` that no program here links: a universal dylib's
 arm64e slice taken where ld takes arm64, and a weak definition from a dylib
-bound to its library where ld binds it by weak lookup.
+bound to its library where ld binds it by weak lookup; and on macOS a child
+some other code starts between a runtime's `pipe` and its `fcntl`
+inheriting that pipe, S1 were a program to reach it.
 
 **The Rust command only.** **Open S1: none. Open S2: one, `grasm dap`
 running a program without the checker's facts**, so that it computes other
@@ -72,6 +74,9 @@ Latent: one, the Rust runtime's region sweep, which no compiled program
 reaches. Excluded from an oracle, not copied: one, Ruby 2.6's `Date` giving
 one day two dates in the reform's gap.
 
+**Closed on 2026-12-03** (docs/self-hosting.md §6.35): a child killed
+inside `fork`, its status -1, in both runtimes.
+
 **Closed by S9 part three** (2026-12-01): the `^` chain aborting `grasm
 check`, and with it the stage-2 `lint` and `build --native` failing on it;
 the `IoFailed` wording; every read and write of 2 GiB or more on macOS, in
@@ -82,6 +87,72 @@ load, investigated since 2026-10-26, closed as not the toolchain's.
 other than the four release triples (CI's `cross-emit` writes riscv64 and
 s390x Linux objects with the Rust command), lost at the cutover unless it is
 ported -- the owner's to decide.**
+
+## Found on 2026-12-03 by the flaky child status on the Intel runner
+
+`grasm_sys`'s test `a_child_reports_its_status_and_its_stderr` failed twice
+on CI's Intel macOS runner with a status of -1 and passed on the rerun.
+The cause, and the same defect in the Grasm runtime, are in
+docs/self-hosting.md §6.35; one is closed and one is left, latent.
+
+**A child killed inside `fork`, its status -1, in both runtimes -- *closed,
+was S1*.** `proc_run` and `proc_pipeline` started a child by `fork` and
+`exec`. In a process with another thread, `fork` runs libSystem's fork
+handlers in the child; `_notify_fork_child` waits on libnotify's one-time
+initialisation, and when another thread was part way through it -- its
+first `getaddrinfo` -- libplatform killed the child ("os_once_t is
+corrupt"): SIGILL on x86-64, SIGKILL on arm64, and a status of -1 for a
+program that never ran. Reproduced with the test binary (143 of 500 runs of
+the process and resolver tests under Rosetta) and with a Grasm program
+whose thread resolves `localhost` while it runs `sh -c "exit 3"` (22 of
+2,000 runs on arm64, built by master's stage-2 command):
+
+```
+extern fn pthread_create(out: addr, attr: addr, entry: addr, arg: addr) -> i32
+extern fn getaddrinfo(host: addr, service: addr, hint: addr, out: addr) -> i32
+
+export fn resolve(host: addr) -> addr {
+    unsafe {
+        let _ = getaddrinfo(host, mem_addr(0), mem_addr(0), mem_alloc(8, 8))
+        mem_addr(0)
+    }
+}
+
+fn main() / {io, proc, unsafe, mem} {
+    unsafe {
+        let name = [108, 111, 99, 97, 108, 104, 111, 115, 116]
+        let host = mem_alloc(16, 1)
+        var i = 0
+        while i < name.len() {
+            host.offset(i).store_u8(name[i].as_u8())
+            i += 1
+        }
+        let _ = pthread_create(mem_alloc(8, 8), mem_addr(0), mem_fn_addr(resolve), host)
+    }
+    match proc_run("sh", ["-c", "exit 3"]) {
+        Ok(r) -> print("{r.0}")
+        Err(e) -> print("{e}")
+    }
+}
+```
+
+Fixed by starting every child with `posix_spawnp`, which runs no handler in
+it; `spawntest` holds both runtimes to it on every host, its control
+planting `fork` back.
+
+**On macOS a child some other code starts in the moment between `pipe` and
+`fcntl` inherits the runtime's pipe -- *latent; S1 were a program to reach
+it (the coordinator's rating, 2026-12-03)*.**
+A pipe's ends are made close-on-exec after `pipe` on macOS, which has no
+`pipe2`. Every child the runtimes start keeps only what it is handed
+(`POSIX_SPAWN_CLOEXEC_DEFAULT`), and on Linux the pipe is close-on-exec from
+the start (`pipe2`), but a C library that forks or spawns a child without
+that flag on another thread in that moment gives it the pipe; while that
+child lives, the reader sees no end of file and `proc_run` waits for it.
+Both runtimes, macOS only. No program here starts a child but through the
+runtime, so none reaches it; it cannot be planted on purpose (`spawntest`'s
+`inherit` plants what the moment leaves, a descriptor without the flag, and
+shows the runtime's own children do not inherit it).
 
 ## Found on 2026-12-01 by S9 part three (the open S1s and S2)
 
