@@ -43,13 +43,19 @@ if [ -z "$FRONT" ]; then
     fi
 fi
 
+# The programs once read out of the Rust test suites are tracked in
+# scripts/lib/rust-literals.jsonl (docs/self-hosting.md §6.36, decision
+# (Q5)); while those suites are here they must still give it byte for byte.
+if [ -d crates/grasm_sema/tests ]; then
+    python3 scripts/lib/rust_sources.py --check scripts/lib/rust-literals.jsonl crates/grasm_sema/tests/check_tests.rs \
+        crates/grasm_syntax/tests/parser_tests.rs crates/grasm_sema/tests/module_tests.rs \
+        crates/grasm_sema/tests/stress_tests.rs crates/grasm/tests/cli_tests.rs || exit 1
+fi
 : >"$WORK/files"
 git grep -l '^//! expect: error$' -- 'spec/conformance/*.gr' >>"$WORK/files"
 conf=$(wc -l <"$WORK/files" | tr -d ' ')
 mkdir -p "$WORK/rust" "$WORK/fuzz"
-inline=$(python3 scripts/lib/rust_sources.py "$WORK/rust" crates/grasm_sema/tests/check_tests.rs \
-    crates/grasm_syntax/tests/parser_tests.rs crates/grasm_sema/tests/module_tests.rs \
-    crates/grasm_sema/tests/stress_tests.rs crates/grasm/tests/cli_tests.rs)
+inline=$(python3 scripts/lib/rust_sources.py --from scripts/lib/rust-literals.jsonl "$WORK/rust") || exit 1
 find "$WORK/rust" -name '*.gr' | sort >>"$WORK/files"
 if ! GRASM="$GRASM" GRASM_NO_BUILD=1 python3 scripts/fuzz_front.py --emit "$WORK/fuzz" --programs 600 --seed 7 >/dev/null; then
     echo "error: scripts/fuzz_front.py --emit failed"

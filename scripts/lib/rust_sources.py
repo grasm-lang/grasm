@@ -1,6 +1,9 @@
 """The Grasm programs written as string literals in the Rust test suites.
 
     python3 scripts/lib/rust_sources.py OUTDIR file.rs...
+    python3 scripts/lib/rust_sources.py --jsonl OUT.jsonl file.rs...
+    python3 scripts/lib/rust_sources.py --from IN.jsonl OUTDIR
+    python3 scripts/lib/rust_sources.py --check IN.jsonl file.rs...
 
 `check_tests.rs`, `parser_tests.rs` and the rest hold their programs inline,
 as Rust string literals. This reads each file's literals the way rustc does
@@ -8,6 +11,14 @@ as Rust string literals. This reads each file's literals the way rustc does
 keeps the ones that are Grasm programs (a newline and a declaration
 keyword), and writes each distinct one to OUTDIR as `NNNNN.gr`. It prints
 how many it wrote.
+
+The Rust test files go in part six, so the programs are kept in the tree as
+`scripts/lib/rust-literals.jsonl` -- one JSON object a line, the file it came
+from and its text, in this order -- written by `--jsonl`
+(docs/self-hosting.md §6.36, decision (Q5)). `--from` writes the same
+`NNNNN.gr` files from it, and refuses a file whose count of programs is not
+its count of lines; `--check` fails when the Rust files no longer give that
+file byte for byte, so the two cannot drift while both are here.
 """
 
 import os
@@ -103,21 +114,52 @@ def literals(text):
         i += 1
 
 
-def main():
-    outdir = sys.argv[1]
-    os.makedirs(outdir, exist_ok=True)
+def extract(paths):
     seen = set()
-    count = 0
-    for path in sys.argv[2:]:
+    for path in paths:
         text = open(path, encoding="utf-8").read()
         for lit in literals(text):
             if "\n" not in lit or not DECL.search(lit) or lit in seen:
                 continue
             seen.add(lit)
-            with open(os.path.join(outdir, "%05d.gr" % count), "w", encoding="utf-8") as f:
-                f.write(lit)
-            count += 1
-    print(count)
+            yield path, lit
+
+
+def jsonl(paths):
+    import json
+    return "".join(json.dumps({"file": p, "source": s}, ensure_ascii=True) + "\n" for p, s in extract(paths))
+
+
+def write(outdir, sources):
+    os.makedirs(outdir, exist_ok=True)
+    count = 0
+    for lit in sources:
+        with open(os.path.join(outdir, "%05d.gr" % count), "w", encoding="utf-8") as f:
+            f.write(lit)
+        count += 1
+    return count
+
+
+def main():
+    import json
+    a = sys.argv[1:]
+    if a and a[0] == "--jsonl":
+        open(a[1], "w").write(jsonl(a[2:]))
+        print(sum(1 for _ in open(a[1])))
+    elif a and a[0] == "--from":
+        lines = open(a[1], encoding="utf-8").read().splitlines()
+        n = write(a[2], (json.loads(line)["source"] for line in lines))
+        if n != len(lines) or n == 0:
+            sys.exit(f"rust_sources.py: {n} programs from {len(lines)} lines of {a[1]}")
+        print(n)
+    elif a and a[0] == "--check":
+        want = open(a[1], encoding="utf-8").read()
+        if jsonl(a[2:]) != want:
+            sys.exit(f"rust_sources.py: the Rust test files no longer give {a[1]}; "
+                     "regenerate it with --jsonl and say why in the commit")
+        print(f"{a[1]}: the Rust test files give it byte for byte ({want.count(chr(10))} programs)")
+    else:
+        print(write(a[0], (s for _, s in extract(a[1:]))))
 
 
 if __name__ == "__main__":

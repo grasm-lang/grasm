@@ -1,0 +1,829 @@
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    print(\"hello\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    let x = 1 + 2 * 3\n    let y = 2.5 * 4.0\n    let z: f64 = 2\n    let s = \"a\" + \"b\"\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    let x = 1 + \"a\"\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    let x = true + false\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    let x: f64 = 3\n    let y = 2.0 * x\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    let x = nope\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    let x: Nope = 1\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    let x = 1\n    x = 2\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    var x = 1\n    x = 2\n    x += 3\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    let xs = [1]\n    xs.push(2)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    var xs = [1]\n    xs.push(2)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn add(inout xs: [i64], v: i64) {\n    xs.push(v)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn add(xs: [i64], v: i64) {\n    xs.push(v)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn add(a: i64, b: i64) -> i64 {\n    a + b\n}\n\nfn main() {\n    let x = add(1, 2)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn add(a: i64, b: i64) -> i64 {\n    a + b\n}\n\nfn main() {\n    let x = add(1)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn add(a: i64, b: i64) -> i64 {\n    a + b\n}\n\nfn main() {\n    let x = add(1, \"two\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn bad() -> i64 {\n    \"nope\"\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(x: i64) -> i64 {\n    if x > 0 {\n        return x\n    }\n    return 0 - x\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() -> i64 {\n    return \"s\"\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type User = { id: i64, name: str }\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{prefix}fn f() {{\n    let u = User{{ id: 1, name: \"ada\" }}\n    let n = u.name\n    print(\"{{n}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{prefix}fn f() {{\n    let u = User{{ id: 1 }}\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{prefix}fn f() {{\n    let u = User{{ id: 1, name: \"x\", extra: 2 }}\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{prefix}fn f(u: User) {{\n    let x = u.email\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Shape =\n    | Circle(r: f64)\n    | Rect(w: f64, h: f64)\n    | Dot\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{prefix}fn f() {{\n    let s = Circle(1.0)\n    let d = Shape.Dot\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{prefix}fn f() {{\n    let s = Circle(1.0, 2.0)\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(x: i64) -> str {\n    match x {\n        0 -> \"zero\"\n        _ -> \"other\"\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(x: i64) -> str {\n    match x {\n        0 -> \"zero\"\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(b: bool) -> i64 {\n    match b {\n        true -> 1\n        false -> 0\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(b: bool) -> i64 {\n    match b {\n        true -> 1\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(b: bool) -> i64 {\n    match b {\n        true -> 1\n        false if b -> 0\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    let x = Some(3)\n    let y = x ?? 0\n    let n: Option[str] = None\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(o: Option[i64]) -> i64 {\n    match o {\n        Some(v) -> v\n        None -> 0\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(o: Option[i64]) -> i64 {\n    match o {\n        Some(v) -> v\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    let y = 3 ?? 0\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type LoadError = | Missing | Denied\n\nfn load(p: str) -> str ! LoadError {\n    if p == \"\" {\n        return \"x\"\n    }\n    \"data\"\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{prefix}fn use_it() -> str ! LoadError {{\n    let d = try load(\"a\")\n    d\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{prefix}fn use_it() -> str {{\n    let d = try load(\"a\")\n    d\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{prefix}fn use_it() {{\n    let d = load(\"a\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type AError = | A\ntype BError = | B\n\nfn fa() -> i64 ! AError {\n    1\n}\nfn fboth() -> i64 ! (AError | BError) {\n    1\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{prefix}fn wide() -> i64 ! (AError | BError) {{\n    let x = try fa()\n    let y = try fboth()\n    x + y\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{prefix}fn narrow() -> i64 ! AError {{\n    let y = try fboth()\n    y\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn first[T](xs: [T]) -> Option[T] {\n    xs.get(0)\n}\n\nfn main() {\n    let x = first([1, 2, 3]) ?? 0\n    let s = first([\"a\"]) ?? \"none\"\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn first[T](xs: [T]) -> Option[T] {\n    xs.get(0)\n}\n\nfn main() {\n    let x: i64 = first([\"a\"]) ?? 0\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    let xs = [1, 2, 3]\n    let n = xs.len()\n    let d = xs.map(|x| x * 2)\n    let e = xs.filter(|x| x > 1)\n    let s = xs.sum()\n    let names = [\"a\", \"b\"].join(\", \")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    let s = [true].sum()\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    let xs = [1]\n    let y = xs.frobnicate()\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    let s = \"Hello World\"\n    let parts = s.split(\" \")\n    let up = s.to_upper()\n    let n = s.len()\n    print(\"{n} chars: {up}\")\n    let num = \"42\".parse_int() ?? 0\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn double(x: i64) -> i64 {\n    x * 2\n}\n\nfn main() {\n    let y = 21.double()\n    assert_eq(y, 42)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let add = |a, b| a + b\n    let r = add(1, 2)\n    let total = [1, 2, 3] |> sumup\n}\n\nfn sumup(xs: [i64]) -> i64 {\n    xs.sum()\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    var total = 0\n    for i in 0..10 {\n        total += i\n    }\n    for x in [1.5, 2.5] {\n        print(\"{x}\")\n    }\n    while total > 0 {\n        total -= 1\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    for i in 3.5 {\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    break\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(x: i64) -> str {\n    if x > 0 { \"pos\" } else { \"neg\" }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(x: i64) -> i64 {\n    let y = if x > 0 { 1 } else { 0 - 1 }\n    y\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(x: i64) {\n    if x { print(\"hm\") }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = | Bad\n\nfn risky() -> i64 ! E {\n    1\n}\n\ntest \"works\" {\n    let v = try risky()\n    assert_eq(v, 1)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n}\n\nfn f() {\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type A = { x: i64 }\ntype A = { y: i64 }\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "\ntype Grade = | Pass(score: i64) | Fail(reason: str)\n\nfn grade(score: i64) -> Grade {\n    if score >= 50 {\n        Pass(score)\n    } else {\n        Fail(\"below passing threshold\")\n    }\n}\n\nfn describe(g: Grade) -> str {\n    match g {\n        Pass(s) if s >= 90 -> \"excellent\"\n        Pass(s) -> \"passed with {s}\"\n        Fail(r) -> \"failed: {r}\"\n    }\n}\n\nfn main() {\n    let scores = [95, 72, 33]\n    for s in scores {\n        print(describe(grade(s)))\n    }\n    let avg = scores.sum() / scores.len()\n    print(\"average: {avg}\")\n}\n\ntest \"grading\" {\n    assert_eq(describe(grade(95)), \"excellent\")\n    assert_eq(describe(grade(10)), \"failed: below passing threshold\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = | Boom\n\nfn f(x: i64) -> i64 ! E {\n    if x < 0 {\n        fail(Boom)\n    }\n    x\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = | Boom\n\nfn f(x: i64) -> i64 {\n    fail(Boom)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = | Boom\ntype F = | Bang\n\nfn f(x: i64) -> i64 ! E {\n    fail(Bang)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "effect Clock {\n    fn now() -> i64\n}\n\nfn is_late(t: i64) -> bool {\n    Clock.now() > t\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{CLOCK}\nfn main() {{\n    with Clock handled_by ClockHandler{{ now: || 100 }} {{\n        print(\"{{is_late(50)}}\")\n    }}\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{CLOCK}\nfn main() {{\n    print(\"{{is_late(50)}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{CLOCK}\nfn f() / {{io}} {{\n    let x = is_late(1)\n    print(\"{{x}}\")\n}}\n\nfn main() {{\n    with Clock handled_by ClockHandler{{ now: || 1 }} {{\n        f()\n    }}\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{CLOCK}\nfn f() / {{io, Clock}} {{\n    let x = is_late(1)\n    print(\"{{x}}\")\n}}\n\nfn main() {{\n    with Clock handled_by ClockHandler{{ now: || 1 }} {{\n        f()\n    }}\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    with Nope handled_by x {\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() / {Bogus} {\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{CLOCK}\nfn main() {{\n    with Clock handled_by ClockHandler{{ now: || \"soon\" }} {{\n        print(\"{{is_late(1)}}\")\n    }}\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "effect Logger {\n    fn log(msg: str)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{logger}\nfn f() {{\n    Logger.log()\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{logger}\nfn f() {{\n    Logger.log(42)\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{logger}\nfn f() {{\n    Logger.warn(\"x\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn consume(own s: str) -> i64 {\n    s.len()\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{SINK}\nfn main() {{\n    let name = \"ada\"\n    let n = consume(name)\n    print(name)\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{SINK}\nfn main() {{\n    let name = \"ada\"\n    let a = consume(name)\n    let b = consume(name)\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn consume_int(own x: i64) -> i64 {\n    x + 1\n}\n\nfn main() {\n    let n = 5\n    let a = consume_int(n)\n    let b = consume_int(n)\n    print(\"{a} {b}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{SINK}\nfn main() {{\n    let name = \"ada\"\n    for i in 0..3 {{\n        let n = consume(name)\n    }}\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{SINK}\nfn main() {{\n    for i in 0..3 {{\n        let name = \"a\".repeat(i)\n        let n = consume(name)\n    }}\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{SINK}\nfn main() {{\n    let name = \"ada\"\n    if name.len() > 2 {{\n        let n = consume(name)\n    }}\n    print(name)\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{SINK}\nfn main() {{\n    var name = \"ada\"\n    let n = consume(name)\n    name = \"lovelace\"\n    print(name)\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn bump(inout x: i64) {\n    x += 1\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{bump}\nfn main() {{\n    var n = 0\n    bump(n)\n    print(\"{{n}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{bump}\nfn main() {{\n    let n = 0\n    bump(n)\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{bump}\nfn main() {{\n    bump(41)\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{bump}\nfn main() {{\n    var n = 1\n    bump(n + 1)\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn combine(inout a: [i64], inout b: [i64]) {\n    a.push(1)\n    b.push(2)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{swapish}\nfn main() {{\n    var xs = [1]\n    var ys = [2]\n    combine(xs, ys)\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{swapish}\nfn main() {{\n    var xs = [1]\n    combine(xs, xs)\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn weird(own a: [i64], inout b: [i64]) {\n    b.push(1)\n}\n\nfn main() {\n    var xs = [1]\n    weird(xs, xs)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(m: str, p: str) -> i64 {\n    match (m, p) {\n        (\"GET\", x) -> 1\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(m: str, p: str) -> str {\n    match (m, p) {\n        (a, b) -> a + b\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(m: str, p: str) -> i64 {\n    match (m, p) {\n        (\"GET\", \"x\") -> 1\n        _ -> 0\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    var m: Map[str, i64] = map()\n    m.set(\"a\", 1)\n    let v = m.get(\"a\") ?? 0\n    let n: i64 = m.len()\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    var m: Map[str, i64] = map()\n    m.set(1, 1)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    var m: Map[str, i64] = map()\n    let v: str = m.get(\"a\") ?? 0\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    let m = map()\n    m.set(\"a\", 1)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    var m: Map[[i64], str] = map()\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    var m = map()\n    m.set([1], \"x\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    var a: Map[i64, str] = map()\n    var b: Map[bool, i64] = map()\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    spawn {\n        print(\"nope\")\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    parallel {\n        spawn {\n            print(\"ok\")\n        }\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    parallel {\n        spawn {\n            let x: i64 = \"wrong\"\n        }\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    for i in 0..3 {\n        parallel {\n            spawn {\n                break\n            }\n        }\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn worker() / {io} {\n    parallel {\n        spawn {\n            print(\"x\")\n        }\n    }\n}\n\nfn main() {\n    worker()\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn worker() / {io, async} {\n    parallel {\n        spawn {\n            print(\"x\")\n        }\n    }\n}\n\nfn main() {\n    worker()\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    parallel {\n        spawn {\n            parallel {\n                spawn {\n                    print(\"deep\")\n                }\n            }\n        }\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    print(\"{[1].any(|x| x > 0)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    print(\"{[1].all(|x| x + 1)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let x: i64 = [1, 2].find(|v| v > 1) ?? 0\n    let y: i64 = [1, 2].min() ?? 0\n    let z: i64 = [1, 2].max() ?? 0\n    print(\"{x}{y}{z}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let x: i64 = [1, 2].min()\n    print(\"{x}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let home: str = env(\"HOME\") ?? \"\"\n    print(home)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let home: str = env(\"HOME\")\n    print(home)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn stamp() -> i64 / {} {\n    now_millis()\n}\n\nfn main() {\n    print(\"{stamp()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn stamp() -> i64 / {io} {\n    now_millis()\n}\n\nfn main() {\n    print(\"{stamp()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    var m = map()\n    m.set(\"k\", 1)\n    print(\"{[1].is_empty()} {\"s\".is_empty()} {m.is_empty()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    print(\"{(1).is_empty()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "test \"p\" (n: i64, s: str) {\n    assert(n == n)\n    assert(s.len() >= 0)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "test \"p\" (n: i64) {\n    assert(m == 0)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "test \"p\" (a: i64, b: f64, c: bool, d: str, e: [i64], f: Option[str]) {\n    assert(true)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Point = { x: i64, y: i64 }\n\ntest \"p\" (p: Point) {\n    assert(true)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "test \"p\" (inout n: i64) {\n    assert(true)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "test \"p\" (n: i64) {\n    n = 1\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "bench \"b\" {\n    let x = 1 + 1\n    assert(x == 2)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "bench \"b\" {\n    let x: i64 = \"text\"\n    assert(x == 2)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "effect Clock {\n    fn now() -> i64\n}\n\nbench \"b\" {\n    let t = Clock.now()\n    assert(t >= 0)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    var log: [str] = []\n    let n = 7\n    parallel {\n        spawn {\n            log.push(\"{n}\")\n        }\n    }\n    print(log.join(\",\"))\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    var log: [str] = []\n    parallel {\n        let shared = 1\n        spawn {\n            log.push(\"{shared}\")\n        }\n    }\n    print(log.join(\",\"))\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    var log: [str] = []\n    parallel {\n        for i in 0..3 {\n            spawn {\n                log.push(\"{i}\")\n            }\n        }\n    }\n    print(log.join(\",\"))\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    var log: [str] = []\n    parallel {\n        spawn {\n            let mine = 3\n            log.push(\"{mine}\")\n        }\n    }\n    print(log.join(\",\"))\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    parallel {\n        let shared = 1\n        print(\"{shared}\")\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    parallel {\n        spawn {\n            print(\"a\")\n        }\n    }\n    let after = 1\n    print(\"{after}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn inc(n: i64) -> i64 {\n    n + 1\n}\n\nfn main() {\n    let f = inc\n    print(\"{f(3)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let x = 5\n    print(\"{x(1)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn inc(n: i64) -> i64 {\n    n + 1\n}\n\nfn dbl(n: i64) -> i64 {\n    n * 2\n}\n\nfn main() {\n    let fs = [inc, dbl]\n    for g in fs {\n        print(\"{g(1)}\")\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn probe(i: i64) -> bool / {net} {\n    (tcp_listen(0) ?? -1) >= 0\n}\nfn main() / {io, net} {\n    let a: [bool] = net_workers(2, probe)\n    let b: [i64] = net_workers(2, |i| i + 1)\n    print(\"{a} {b}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn loud(i: i64) -> i64 / {io} {\n    print(\"hi\")\n    i\n}\nfn main() / {io, net} {\n    let a = net_workers(2, loud)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() / {io, net} {\n    let a = net_workers(2, |i| {\n        print(\"x\")\n        i\n    })\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Acc = { n: i64 }\nfn main() / {io, net} {\n    let acc = ref(Acc{ n: 0 })\n    let a = net_workers(2, |i| acc.n + i)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() / {io} {\n    let a = net_workers(2, |i| i)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let xs = [1, 2, 3]\n    let ys: [i64] = xs.par_map(|x| x * 2)\n    print(\"{ys}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let xs = [1, 2]\n    let ys: [bool] = xs.par_map(|x| x > 1)\n    print(\"{ys}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let xs = [1, 2]\n    let ys = xs.par_map(|x| {\n        print(\"{x}\")\n        x\n    })\n    print(\"{ys}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn shout(n: i64) -> i64 {\n    print(\"{n}\")\n    n\n}\n\nfn main() {\n    let xs = [1, 2]\n    print(\"{xs.par_map(|x| shout(x))}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "effect Clock {\n    fn now() -> i64\n}\n\nfn main() {\n    let xs = [1, 2]\n    let ys = xs.par_map(|x| x + Clock.now())\n    with Clock handled_by ClockHandler{ now: || 1 } {\n        print(\"{ys}\")\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn double(n: i64) -> i64 {\n    n * 2\n}\n\nfn main() {\n    let xs = [1, 2]\n    print(\"{xs.par_map(|x| double(x))}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let xs = [1, 2, 3]\n    let ys: [i64] = xs.par_filter(|x| x > 1)\n    print(\"{ys}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let xs = [1, 2]\n    let ys = xs.par_filter(|x| {\n        print(\"{x}\")\n        x > 1\n    })\n    print(\"{ys}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn noisy(n: i64) -> bool {\n    print(\"{n}\")\n    n > 1\n}\n\nfn main() {\n    print(\"{[1, 2].par_filter(|x| noisy(x))}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn announce(x: i64) -> i64 {\n    print(\"{x}\")\n    x * 2\n}\n\nfn main() {\n    print(\"{[1, 2].par_map(announce)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn announce(x: i64) -> i64 / {io} {\n    print(\"{x}\")\n    x * 2\n}\n\nfn main() {\n    print(\"{[1, 2].par_map(announce)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let f = |x| {\n        print(\"{x}\")\n        x * 2\n    }\n    print(\"{[1, 2].par_map(f)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn loud(x: i64) -> bool {\n    print(\"{x}\")\n    x > 1\n}\n\nfn main() {\n    print(\"{[1, 2].par_filter(loud)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn inner(x: i64) -> i64 {\n    print(\"{x}\")\n    x\n}\n\nfn outer(x: i64) -> i64 {\n    inner(x) + 1\n}\n\nfn main() {\n    print(\"{[1, 2].par_map(outer)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn dbl(x: i64) -> i64 {\n    x * 2\n}\n\nfn main() {\n    print(\"{[1, 2].par_map(dbl)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let f = |x| x * 2\n    print(\"{[1, 2].par_map(f)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn announce(x: i64) -> i64 {\n    print(\"{x}\")\n    x\n}\n\nfn main() {\n    print(\"{[1, 2].map(announce)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn shout(n: i64) -> i64 {\n    print(\"{n}\")\n    n\n}\n\nfn claims_pure(n: i64) -> i64 / {} {\n    let f = shout\n    f(n)\n}\n\nfn main() {\n    print(\"{claims_pure(1)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn claims_pure(n: i64) -> i64 / {} {\n    let f = |x| {\n        print(\"{x}\")\n        x\n    }\n    f(n)\n}\n\nfn main() {\n    print(\"{claims_pure(1)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn shout(n: i64) -> i64 {\n    print(\"{n}\")\n    n\n}\n\nfn claims_pure(n: i64) -> i64 / {} {\n    let fs = [shout]\n    var acc = 0\n    for f in fs {\n        acc = f(n)\n    }\n    acc\n}\n\nfn main() {\n    print(\"{claims_pure(1)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn shout(n: i64) -> i64 {\n    print(\"{n}\")\n    n\n}\n\nfn main() {\n    let fs = [shout]\n    var out = 0\n    for f in fs {\n        out = [1, 2].par_map(f).len()\n    }\n    print(\"{out}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "effect Clock {\n    fn now() -> i64\n}\n\nfn stamped(n: i64) -> i64 {\n    n + Clock.now()\n}\n\nfn claims_pure(n: i64) -> i64 / {} {\n    let f = stamped\n    f(n)\n}\n\nfn main() {\n    with Clock handled_by ClockHandler{ now: || 1 } {\n        print(\"{claims_pure(1)}\")\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn dbl(n: i64) -> i64 {\n    n * 2\n}\n\nfn stays_pure(n: i64) -> i64 / {} {\n    let f = dbl\n    f(n)\n}\n\nfn main() {\n    print(\"{stays_pure(1)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn stays_pure(n: i64) -> i64 / {} {\n    let f = |x| x * 2\n    f(n)\n}\n\nfn main() {\n    print(\"{stays_pure(1)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn shout(n: i64) -> i64 {\n    print(\"{n}\")\n    n\n}\n\nfn stays_pure() -> i64 / {} {\n    let fs = [shout]\n    fs.len()\n}\n\nfn main() {\n    print(\"{stays_pure()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn dbl(n: i64) -> i64 {\n    n * 2\n}\n\nfn stays_pure() -> i64 / {} {\n    let fs = [dbl]\n    fs.len()\n}\n\nfn main() {\n    print(\"{stays_pure()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn track(inout calls: i64, n: i64) -> i64 {\n    calls += 1\n    n\n}\nfn main() {\n    var calls = 0\n    let f = |n| track(calls, n)\n    print(\"{f(7)} {calls}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn track(inout c: i64, n: i64) -> i64 {\n    c += 1\n    n\n}\nfn main() {\n    let f = |n| { var c = 0\n        track(c, n) + c }\n    print(\"{f(7)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let m = {\"k\": *}\n    print(\"{m}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type P = { a: i64 }\nfn main() {\n    let p = P{ a: 1 }\n    print(\"{p.zz.len()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let x = match 1 { 1 -> 3  _ -> 3.5 }\n    print(\"{x}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let x = match 1 { 1 -> 3.5  _ -> 3 }\n    print(\"{x}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = { m: str }\nfn risky(n: i64) -> i64 ! E {\n    if n < 0 {\n        fail(E{ m: \"x\" })\n    }\n    n\n}\nfn main() {\n    let f = |x| risky(x)\n    f(-1)\n    print(\"after\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = { m: str }\nfn risky(n: i64) -> i64 ! E {\n    if n < 0 {\n        fail(E{ m: \"x\" })\n    }\n    n\n}\nfn main() ! E {\n    let f = |x| risky(x)\n    print(\"{f(1) ?? -1}\")\n    let g = |x| risky(x)\n    match g(1) {\n        Ok(v) -> print(\"{v}\")\n        Err(e) -> print(\"{e.m}\")\n    }\n    let h = |x| risky(x)\n    print(\"{try h(1)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let mk = |n| |m| n + m\n    let add3 = mk(3)\n    print(\"{add3(4)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn tally[T](xs: [T]) -> i64 {\n    var m: Map[T, i64] = {}\n    for x in xs {\n        m.set(x, 1)\n    }\n    m.len()\n}\nfn main() {\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "effect Cfg {\n    fn value() -> i64\n}\nfn keep[T](inout xs: [T], v: T) {\n    xs.push(v)\n}\nfn main() {\n    var fs: [fn() -> i64 / {Cfg}] = []\n    with Cfg handled_by CfgHandler{ value: || 1 } {\n        keep(fs, || Cfg.value())\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() -> i64 {\n    print(\"x\")\n    3\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = { m: str }\nfn boom() -> i64 ! E {\n    fail(E{ m: \"x\" })\n}\nfn main() ! E {\n    print(\"{try boom()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    print(\"{-3 * 2.5}\")\n    print(\"{2.5 * -3}\")\n    print(\"{-1 < 0.5}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = | Bad\nfn f(n: i64) -> f64 ! E {\n    if n == 0 {\n        4.5\n    } else {\n        6\n    }\n}\nfn main() {\n    print(\"{f(0) ?? -1.0}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = | Bad\nfn f(b: bool) -> i64 ! E {\n    if b {\n        Err(Bad)\n    } else {\n        3\n    }\n}\nfn main() {\n    print(\"{f(false) ?? -1}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let f = |x| x\n    print(\"done\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "effect Cfg {\n    fn value() -> i64\n}\nfn main() {\n    var o: Option[fn() -> i64 / {Cfg}] = None\n    with Cfg handled_by CfgHandler{ value: || 111 } {\n        o = Some(|| Cfg.value())\n    }\n    print(\"{(o ?? (|| 0))()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn shout(n: i64) -> i64 {\n    print(\"noisy\")\n    n\n}\nfn main() {\n    let o = Some(shout)\n    let g = o ?? shout\n    print(\"{[1, 2].par_map(g)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn write_report(p: str, b: str) {\n    write_file(p, b)\n}\nfn main() {\n    write_report(\"/x\", \"y\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    print(\"bye\")\n    exit(2)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    write_file(\"/x\", \"y\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() -> str {\n    let g: fn(i64) -> i64 = |x| {\n        return \"oops\"\n    }\n    print(\"{g(1)}\")\n    \"done\"\n}\nfn main() {\n    print(f())\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    for i in [1] {\n        let f = |x| {\n            break\n        }\n        print(\"{i}\")\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let g: fn(i64) -> i64 = |x| {\n        if x < 0 {\n            return 0\n        }\n        x * 2\n    }\n    print(\"{g(3)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn id[T](x: T) -> T {\n    x\n}\nfn main() {\n    let f: fn() -> i64 = id(|| {\n        print(\"IO\")\n        1\n    })\n    print(\"{f()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "effect Cfg {\n    fn value() -> i64\n}\nfn main() {\n    var keep: [fn() -> i64] = []\n    with Cfg handled_by CfgHandler{ value: || 1 } {\n        keep = [1].map(|_x| || Cfg.value())\n    }\n    print(\"{keep[0]()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = { c: str }\ntype Box = { f: fn(i64) -> i64 }\nfn build() -> Box ! E {\n    Box{ f: |x| if x == 0 { fail(E{ c: \"z\" }) } else { x } }\n}\nfn main() {\n    let b = build() ?? Box{ f: |x| x }\n    print(\"{b.f(0)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = | Bad\nfn go(xs: [i64]) -> [i64] ! E {\n    xs.par_map(|x| if x == 2 {\n        fail(Bad)\n    } else {\n        x\n    })\n}\nfn main() {\n    print(\"{go([1, 3]) ?? []}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(n: i64) -> i64 ! str {\n    if n == 1 {\n        10\n    } else {\n        Ok(n * 3)\n    }\n}\nfn main() {\n    print(\"{f(2) ?? 0 - 1}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(n: i64) -> i64 ! str {\n    match n {\n        1 -> 10\n        2 -> Ok(n * 3)\n        _ -> Err(\"no\")\n    }\n}\nfn main() {\n    print(\"{f(2) ?? 0 - 1}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(n: i64) -> i64 ! str {\n    if n == 1 {\n        \"x\"\n    } else {\n        Ok(n * 3)\n    }\n}\nfn main() {\n    print(\"{f(2) ?? 0 - 1}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main(x: i64) {\n    print(\"{x}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main(x: i64) {\n    print(\"hello\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Id = i64\ntype Id = str\nfn main() {\n    print(\"x\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Id = i64\ntype Id = { n: i64 }\nfn main() {\n    print(\"x\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "pub type N = i64\nfn main() {\n    print(\"x\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Id = i64\nfn main() {\n    let x: Id = 1\n    print(\"{x}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = | Bad\nfn risky(n: i64) -> i64 ! E {\n    if n < 0 {\n        fail(Bad)\n    } else {\n        n\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{prelude}fn main() {{\n    let rs = [1, 2].map(risky)\n    print(\"{{rs.len()}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{prelude}fn pick(n: i64) -> i64 ! E {{\n    if n == 0 {{\n        risky(1)\n    }} else {{\n        risky(n)\n    }}\n}}\nfn main() {{\n    print(\"{{pick(2) ?? 0 - 1}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{prelude}fn pick(n: i64) -> i64 ! E {{\n    if n == 0 {{\n        risky(1)\n    }} else {{\n        fail(Bad)\n    }}\n}}\nfn main() {{\n    print(\"{{pick(2) ?? 0 - 1}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = | Bad\nfn f(c: bool) -> f64 ! E {\n    if c {\n        4.5\n    } else {\n        6\n    }\n}\nfn main() {\n    print(\"{f(false) ?? 0.0}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = | Bad\nfn risky() -> i64 ! E {\n    fail(Bad)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{prelude}fn caller() {{\n    if true {{\n        risky()\n    }}\n}}\nfn main() {{\n    caller()\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn save(path: str, body: str) {\n    if not path.is_empty() {\n        write_file(path, body)\n    }\n}\nfn main() {\n    save(\"/x\", \"y\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{prelude}fn caller() {{\n    if true {{\n        risky() ?? 0\n    }}\n}}\nfn main() {{\n    caller()\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn inner[T](xs: [T]) -> i64 {\n    var m: Map[T, i64] = {}\n    for x in xs {\n        m.set(x, 1)\n    }\n    m.len()\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{inner}fn outer[T](xs: [T]) -> i64 {{\n    inner(xs)\n}}\nfn main() {{\n    print(\"{{outer([1.5])}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{inner}fn h2[T](xs: [T]) -> i64 {{\n    inner(xs)\n}}\nfn h3[T](xs: [T]) -> i64 {{\n    h2(xs)\n}}\nfn main() {{\n    print(\"{{h3([1.5])}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{inner}fn outer[T](xs: [T]) -> i64 {{\n    inner(xs)\n}}\nfn main() {{\n    let n = outer([\"a\"])\n    print(\"{{n}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    var t = (1, \"x\")\n    t.0 = 5\n    print(\"{t}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    var t = ([1], \"x\")\n    t.0.push(5)\n    print(\"{t}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let t = ([1], \"x\")\n    print(\"{t.0.len()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let m = map()\n    print(\"{m.values().all(|x| x != 0)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    var m: Map[str, i64] = map()\n    m.set(\"a\", 1)\n    print(\"{m.len()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    var m = map()\n    m.set(\"a\", 1)\n    print(\"{m.len()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn g() -> i64 {\n    let r: str = 1\n    2\n}\nfn main() {\n    print(\"{g()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn g() -> str {\n    1\n}\nfn main() {\n    print(\"{g()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "effect D {\n    fn depth() -> i64\n}\nfn go(n: i64) -> i64 {\n    if n == 0 {\n        7\n    } else {\n        with D handled_by DHandler{ depth: || n * 10 } {\n            n + 1\n        }\n    }\n}\nfn main() {\n    with D handled_by DHandler{ depth: || 0 } {\n        print(\"{go(3)}\")\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn g(n: i64) -> i64 {\n    if n < 0 {\n        return 0\n    } else {\n        n + 1\n    }\n}\nfn main() {\n    print(\"{g(2)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn g(n: i64) -> i64 {\n    if n == 0 {\n        7\n    } else {\n        var t = 0\n        for i in 0..n {\n            t = t + i\n        }\n        t\n    }\n}\nfn main() {\n    print(\"{g(4)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn two(inout a: [i64], inout b: [i64]) {\n    a.push(1)\n    b.push(2)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type P = {{ xs: [i64], ys: [i64] }}\n{two}fn main() {{\n    var p = P{{ xs: [], ys: [] }}\n    two(p.xs, p.ys)\n    print(\"{{p.xs}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type P = {{ xs: [i64] }}\n{two}fn main() {{\n    var p = P{{ xs: [] }}\n    two(p.xs, p.xs)\n    print(\"{{p.xs}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type P = { xs: [i64] }\nfn mix(inout a: P, inout b: [i64]) {\n    b.push(1)\n    a.xs.push(2)\n}\nfn main() {\n    var p = P{ xs: [] }\n    mix(p, p.xs)\n    print(\"{p.xs}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = | Bad\nfn f(c: bool) -> f64 ! E {\n    if c {\n        3\n    } else {\n        Ok(4.5)\n    }\n}\nfn main() {\n    print(\"{f(true) ?? 0.0}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = | Bad\nfn f(c: bool) -> f64 ! E {\n    if c {\n        Ok(4.5)\n    } else {\n        3\n    }\n}\nfn main() {\n    print(\"{f(true) ?? 0.0}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = | Bad\nfn f(n: i64) -> f64 ! E {\n    if n == 0 {\n        3\n    } else if n == 1 {\n        Ok(4.5)\n    } else {\n        Err(Bad)\n    }\n}\nfn main() {\n    print(\"{f(0) ?? 0.0}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = | Bad\nfn f(c: bool) -> f64 ! E {\n    if c {\n        \"x\"\n    } else {\n        Ok(4.5)\n    }\n}\nfn main() {\n    print(\"{f(true) ?? 0.0}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = | Bad\nfn main() {\n    let c = true\n    let v: f64 ! E = if c {\n        3.0\n    } else {\n        Ok(4.5)\n    }\n    print(\"{v ?? 0.0}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = | Bad\nfn main() {\n    let c = true\n    let v: i64 ! E = if c {\n        3\n    } else {\n        Ok(4)\n    }\n    print(\"{v ?? 0 - 1}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = | Bad\nfn main() {\n    let c = true\n    let v: i64 ! E = if c {\n        \"x\"\n    } else {\n        Ok(4)\n    }\n    print(\"{v ?? 0 - 1}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = | Bad\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{e}fn pick(c: bool) -> i64 ! E {{\n    return if c {{\n        3\n    }} else {{\n        Ok(4)\n    }}\n}}\nfn main() {{\n    print(\"{{pick(true) ?? 0 - 1}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{e}fn pick(c: bool) -> i64 ! E {{\n    return if c {{\n        Err(Bad)\n    }} else {{\n        Ok(4)\n    }}\n}}\nfn main() {{\n    print(\"{{pick(true) ?? 0 - 1}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{e}fn pick(c: bool) -> i64 ! E {{\n    return if c {{\n        3\n    }} else {{\n        4\n    }}\n}}\nfn main() {{\n    print(\"{{pick(true) ?? 0 - 1}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{e}fn pick(n: i64) -> i64 ! E {{\n    return match n {{\n        0 -> 3\n        1 -> Ok(4)\n        _ -> Err(Bad)\n    }}\n}}\nfn main() {{\n    print(\"{{pick(0) ?? 0 - 1}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = | Bad\ntype Report = { written: () ! E }\ntype Wrapped = | W(c: () ! E) | N\nfn save() -> () ! E {\n    fail(Bad)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{prelude}fn main() {{\n    let r = Some(save())\n    print(\"{{r.is_some()}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn bump(inout n: i64) {\n    n += 1\n}\nfn main() {\n    var t = (1, 2)\n    bump(t.0)\n    print(\"{t}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn bump(inout n: i64) {\n    n += 1\n}\nfn main() {\n    var n = 1\n    bump(n)\n    print(\"{n}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Clock = i64\neffect Clock {\n    fn now() -> i64\n}\nfn main() {\n    print(\"x\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type ClockHandler = i64\neffect Clock {\n    fn now() -> i64\n}\nfn main() {\n    print(\"x\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "effect Clock {\n    fn now() -> i64\n}\nfn main() {\n    with Clock handled_by ClockHandler{ now: || 1 } {\n        print(\"{Clock.now()}\")\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "pub extern fn getpid() -> i64\nfn main() {\n    unsafe {\n        print(\"{getpid() > 0}\")\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "extern fn sqrt(x: f64) -> f64\npub fn root(x: f64) -> f64 {\n    unsafe {\n        sqrt(x)\n    }\n}\nfn main() {\n    print(\"{root(16.0)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn write_all(paths: [str], body: str) / {io} {\n    paths.map(|p| write_file(p, body))\n}\nfn main() {\n    write_all([\"/x/a.txt\"], \"hi\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = | Bad\ntype R = { w: () ! E }\nfn s() -> () ! E {\n    fail(Bad)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{prelude}fn go() {{\n    {held}\n}}\nfn main() {{\n    go()\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{prelude}fn go() {{\n    let r = [s()]\n    print(\"{{r.len()}}\")\n}}\nfn main() {{\n    go()\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn shout(n: i64) -> i64 / {io} {\n    print(\"{n}\")\n    n\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{shout}fn bump(shout: i64) -> i64 / {{}} {{\n    shout + 1\n}}\nfn main() {{\n    print(\"{{bump(1)}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{shout}fn f() -> i64 / {{}} {{\n    let xs = [1, 2].par_map(|shout| shout * 2)\n    xs.len()\n}}\nfn main() {{\n    print(\"{{f()}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{shout}fn f() -> i64 / {{}} {{\n    let a = shout(1)\n    let shout = 5\n    a + shout\n}}\nfn main() {{\n    print(\"{{f()}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "effect Log {\n    fn info(m: str)\n}\nfn shout(m: str) / {Log} {\n    Log.info(\"!{m}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let f: fn(str) -> () / {Log} = shout\n        f(\"z\")"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let f = shout\n        f(\"z\")"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{base}fn main() {{\n    let f = shout\n    f(\"z\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn shout(n: i64) -> i64 / {io} {\n    print(\"x\")\n    n\n}\nfn call(f: fn(i64) -> i64) -> i64 {\n    f(1)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{base}fn main() {{\n    let fs = [shout]\n    print(\"{{fs.par_map(call)}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{base}fn main() {{\n    let fs = [shout]\n    print(\"{{fs.map(call)}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn dbl(n: i64) -> i64 {\n    n * 2\n}\nfn call(f: fn(i64) -> i64) -> i64 {\n    f(1)\n}\nfn main() {\n    let fs = [dbl]\n    print(\"{fs.par_map(call)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Acc = { n: i64, seen: [i64] }\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{base}fn main() {{\n    let acc = ref(Acc{{ n: 0, seen: [] }})\n    let ys = [1, 2].par_map(|x| {{\n        acc.n = acc.n + x\n        x\n    }})\n    print(\"{{ys}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{base}fn main() {{\n    let acc = ref(Acc{{ n: 0, seen: [] }})\n    let ys = [1, 2].par_map(|x| {{\n        acc.seen.push(x)\n        x\n    }})\n    print(\"{{ys}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{base}fn main() {{\n    let acc = ref(Acc{{ n: 0, seen: [] }})\n    let ys = [1, 2].par_filter(|x| {{\n        acc.n = acc.n + x\n        x > 0\n    }})\n    print(\"{{ys}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{base}fn main() {{\n    let ys = [1, 2].par_map(|x| {{\n        let mine = ref(Acc{{ n: x, seen: [] }})\n        mine.n = mine.n * 2\n        mine.n\n    }})\n    print(\"{{ys}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{base}fn main() {{\n    let acc = ref(Acc{{ n: 7, seen: [] }})\n    let ys = [1, 2].par_map(|x| x + acc.n)\n    print(\"{{ys}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{base}type Holder = {{ r: ref Acc }}\n\nfn main() {{\n    let acc = ref(Acc{{ n: 7, seen: [] }})\n    {build}\n    let ys = rs.{op}\n    print(\"{{ys.len()}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{base}fn main() {{\n    let acc = ref(Acc{{ n: 0, seen: [] }})\n    let ys = [1, 2].map(|x| {{\n        acc.n = acc.n + x\n        x\n    }})\n    print(\"{{ys}} {{acc.n}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "effect {name} {{\n    fn nothing() -> i64\n}}\n\nfn main() {{\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "effect io {\n    fn nothing() -> i64\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{decl}fn quiet(n: i64) -> i64 / {{}} {{\n    with io handled_by ioHandler{{ nothing: || 1 }} {{\n        print(\"x\")\n    }}\n    n\n}}\n\nfn main() {{\n    print(\"{{quiet(1)}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{decl}fn shout(n: i64) -> i64 / {{}} {{\n    with io handled_by ioHandler{{ nothing: || 1 }} {{\n        print(\"x\")\n    }}\n    n\n}}\n\nfn main() {{\n    print(\"{{[1, 2].par_map(shout)}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    with io handled_by ioHandler{ nothing: || 1 } {\n        print(\"x\")\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "effect Io {\n    fn nothing() -> i64\n}\n\nfn main() {\n    with Io handled_by IoHandler{ nothing: || 1 } {\n        print(\"{Io.nothing()}\")\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = | Bad\nfn risky(x: i64) -> i64 ! E {\n    if x == 0 {\n        fail(Bad)\n    } else {\n        Ok(x)\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{base}fn main() {{\n    let r = [1, 2].map(risky)\n    match r[0] {{\n        Ok(v) -> print(\"{{v}}\")\n        Err(e) -> print(\"bad\")\n    }}\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type S = { c: i64 }\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{base}fn main() {{\n    let f = |x| S{{ c: x }}\n    print(\"{{f(2).c}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{base}fn main() {{\n    let f = |x| S{{ c: x }}\n    let s = f(2)\n    print(\"{{s.c}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let f = |x| (x, x + 1)\n    print(\"{f(2).0} {f(2).1}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{base}fn main() {{\n    let f = |x| S{{ c: x }}\n    print(\"{{f(2).nope}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let f = |x| x\n    print(\"{f(2).nope}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{decl}\n\nfn main() {{\n    print(\"x\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Option = { x: i64 }\n\nfn main() {\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Good = { x: i64 }\n\nfn main() {\n    print(\"{Good{ x: 1 }.x}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn shout(n: i64) -> i64 {\n    print(\"shout {n}\")\n    n\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    print(\"{quiet([shout])}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn quiet(fs: [fn(i64) -> i64 / {io}]) -> i64 / {} {\n    let f = fs[0]\n    f(5)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn quiet(fs: [fn(i64) -> i64 / {io}]) -> i64 / {} {\n    for f in fs {\n        return f(5)\n    }\n    0\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn quiet(fs: [fn(i64) -> i64 / {io}]) -> i64 / {} {\n    match fs.find(|g| true) {\n        Some(f) -> f(5)\n        None -> 0\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn quiet(fs: [fn(i64) -> i64 / {io}]) -> i64 / {} {\n    fs.map(|f| f(5))[0]\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn quiet(fs: [fn(i64) -> i64 / {{io}}]) -> [i64] / {{}} {{\n    fs.par_map(|f| f(5))\n}}\n{base}{main}"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Cb = fn(i64) -> i64 / {io}\nfn shout(n: i64) -> i64 {\n    print(\"{n}\")\n    n\n}\nfn loud(f: Cb) -> i64 / {io} {\n    f(1)\n}\nfn dbl(n: i64) -> i64 {\n    n * 2\n}\nfn pure_sum(fs: [fn(i64) -> i64]) -> i64 / {} {\n    var t = 0\n    for f in fs {\n        t = t + f(2)\n    }\n    t\n}\nfn main() {\n    print(\"{loud(shout)}\")\n    print(\"{pure_sum([dbl])}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn shout(n: i64) -> i64 {\n    print(\"shout {n}\")\n    n\n}\n\nfn main() {\n    print(\"{quiet(shout, 5)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Cb = fn(i64) -> i64 / {{io}}\n\nfn quiet(f: Cb, x: i64) -> i64 / {{}} {{\n    f(x)\n}}\n\n{tail}"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Cb = fn(i64) -> i64 / {{io}}\ntype Cb2 = Cb\n\nfn quiet(f: Cb2, x: i64) -> i64 / {{}} {{\n    f(x)\n}}\n\n{tail}"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Cb = fn(i64) -> i64 / {io}\n\nfn quiet(fs: [Cb]) -> i64 / {} {\n    for f in fs {\n        return f(5)\n    }\n    0\n}\n\nfn shout(n: i64) -> i64 {\n    print(\"shout {n}\")\n    n\n}\n\nfn main() {\n    print(\"{quiet([shout])}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Pure = fn(i64) -> i64\n\nfn quiet(f: Pure, x: i64) -> i64 / {} {\n    f(x)\n}\n\nfn dbl(n: i64) -> i64 {\n    n * 2\n}\n\nfn main() {\n    print(\"{quiet(dbl, 5)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn {name}(x: str) -> i64 {{\n    99\n}}\n\nfn main() {{\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn describe(xs: [i64]) -> str {\n    \"n={xs.len()}\"\n}\n\nfn main() {\n    print(\"{[1, 2].describe()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{base}type V = | Hold(f: fn(i64) -> i64 / {{io}}) | Nil\n\nfn pure(v: V) -> i64 / {{}} {{\n    match v {{\n        Hold(g) -> g(7)\n        Nil -> 0\n    }}\n}}\n\nfn main() {{\n    print(\"{{pure(Hold(shout))}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Cb = fn(i64) -> i64 / {{io}}\ntype Box = {{ f: {field} }}\n{base}\nfn pure(b: Box) -> i64 / {{}} {{\n    b.f(5)\n}}\n\nfn main() {{\n    print(\"{{pure(Box{{ f: shout }})}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{base}type V = | Hold(f: fn(i64) -> i64 / {{io}}) | Nil\n\nfn main() {{\n    let v = Hold(shout)\n    print(\"{{[1, 2].par_map(|x| match v {{ Hold(g) -> g(x) Nil -> 0 }})}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type P = | Keep(f: fn(i64) -> i64) | Skip\n\nfn dbl(n: i64) -> i64 {\n    n * 2\n}\n\nfn pure(p: P) -> i64 / {} {\n    match p {\n        Keep(g) -> g(7)\n        Skip -> 0\n    }\n}\n\nfn main() {\n    print(\"{pure(Keep(dbl))}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn g(n: i64) -> Option[f64] {\n    match n {\n        1 -> Some(4.5)\n        _ -> Some(3)\n    }\n}\n\nfn main() {\n    print(\"{g(1) ?? -1.0} {g(2) ?? -1.0}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = { m: str }\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{e}fn g(n: i64) -> f64 ! E {{\n    match n {{\n        1 -> Ok(4.5)\n        _ -> Ok(3)\n    }}\n}}\n\nfn main() {{\n    print(\"{{g(1) ?? -1.0}} {{g(2) ?? -1.0}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{e}fn g(c: bool) -> f64 ! E {{\n    if c {{\n        {a}\n    }} else {{\n        {b}\n    }}\n}}\n\nfn main() {{\n    print(\"{{g(true) ?? -1.0}} {{g(false) ?? -1.0}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn g(n: i64) -> Option[f64] {\n    match n {\n        1 -> Some(4.5)\n        _ -> Some(\"x\")\n    }\n}\n\nfn main() {\n    print(\"{g(1) ?? -1.0}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Box = { f: fn(str) }\n\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{\n        let c = |m| print(\"x {m}\")\n        Box{ f: c }\n    }"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{head}fn build() -> Box / {{io}} {{\n    {build}\n}}\n\nfn pure_caller(b: Box) / {{}} {{\n    b.f(\"hello\")\n}}\n\nfn main() {{\n    pure_caller(build())\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    var fs: [fn(str)] = []\n    let c = |m| print(\"x {m}\")\n    fs.push(c)\n    fs[0](\"hi\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "effect Log {\n    fn info(m: str)\n}\n\nfn main() {\n    var fs: [fn(str) / {io}] = []\n    with Log handled_by LogHandler{ info: |m| print(\"shout {m}\") } {\n        let c = |m| Log.info(m)\n        fs.push(c)\n    }\n    fs[0](\"late\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Box = { f: fn(str) -> i64 }\n\nfn main() {\n    let c = |m| m.len()\n    let b = Box{ f: c }\n    print(\"{b.f(\"hi\")}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type A = {body}\n\nfn main() {{\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type A = [B]\ntype B = [A]\n\nfn main() {\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type A = { x: Option[A] }\ntype S = | W(x: [S]) | Z\n\nfn main() {\n    let a = A{ x: None }\n    print(\"{a.x.is_none()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn a() / {} {\n    print(\"a\")\n}\n\nfn b() / {} {\n    print(\"b\")\n}\n\nfn c() / {} {\n    print(\"c\")\n}\n\nfn main() {\n    a()\n    b()\n    c()\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{e}fn m(c: bool) -> f64 ! E {{\n    {body}\n}}\n\nfn main() {{\n    print(\"{{m(false) ?? -1.0}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{e}fn m(n: i64) -> f64 ! E {{\n    match n {{\n        1 -> Err(Bad)\n        _ -> 4\n    }}\n}}\n\nfn main() {{\n    print(\"{{m(2) ?? -1.0}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{e}fn m(c: bool) -> f64 ! E {{\n    match c {{\n        true -> 6.0\n        false -> Ok(7)\n    }}\n}}\n\nfn main() {{\n    print(\"{{m(false) ?? -1.0}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type MathError = | DivByZero\n\nfn safe_div(a: i64, b: i64) -> i64 ! MathError {\n    if b == 0 {\n        fail(DivByZero)\n    }\n    a / b\n}\n\nfn main() {\n    print(\"{safe_div(10, 2) ?? 0}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let t: (f64, f64) = match 1 {\n        _ -> (3.5, 4)\n    }\n    print(\"{t}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type P = { x: f64, y: f64 }\n\nfn main() {\n    let p: P = match 1 {\n        _ -> P{ x: 3.5, y: 4 }\n    }\n    print(\"{p.x} {p.y}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let t: (f64, f64) = match 1 {\n        _ -> (3.5, \"x\")\n    }\n    print(\"{t}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn nop(x: i64) {\n}\n\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let g = o ?? nop\n    g(1)"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let g = o.unwrap_or(nop)\n    g(1)"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{head}fn pure(o: Option[fn(i64) -> () / {{io}}]) / {{}} {{\n    {body}\n}}\n\nfn main() {{\n    pure(Some(|x| print(\"{{x}}\")))\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn nop(x: i64) -> i64 {\n    x\n}\n\nfn main() {\n    let o: Option[fn(i64) -> i64 / {io}] = Some(|x| {\n        print(\"{x}\")\n        x\n    })\n    let g = o ?? nop\n    print(\"{[1, 2].par_map(g)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn dbl(n: i64) -> i64 {\n    n * 2\n}\n\nfn pure(o: Option[fn(i64) -> i64]) -> i64 / {} {\n    let g = o ?? dbl\n    g(3)\n}\n\nfn main() {\n    print(\"{pure(None)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn shout(n: i64) -> i64 {\n    print(\"shout {n}\")\n    n\n}\n\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{head}fn quiet(shout: fn(i64) -> i64) -> i64 / {{}} {{\n    shout(1)\n}}\n\nfn main() {{\n    print(\"{{quiet(|x| x + 1)}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{head}fn twice(shout: fn(i64) -> i64) -> [i64] {{\n    [1, 2].par_map(shout)\n}}\n\nfn main() {{\n    print(\"{{twice(|x| x * 2)}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{head}fn quiet() -> i64 / {{}} {{\n    shout(1)\n}}\n\nfn main() {{\n    print(\"{{quiet()}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "effect Cfg {\n    fn value() -> i64\n}\n\nfn main() {\n    with Cfg handled_by CfgHandler{ value: || 21 } {\n        let cf = |x| x + Cfg.value()\n        print(\"{cf(0)}\")\n    }\n    let fs: [fn(i64) -> i64] = [|x| x + 1]\n    let g = fs[0]\n    print(\"{g(1)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn shout(n: i64) -> i64 {\n    print(\"x\")\n    n\n}\n\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{head}fn quiet() -> i64 / {{}} {{\n    let fs = [shout]\n    let g = fs[0]\n    g(1)\n}}\n\nfn main() {{\n    print(\"{{quiet()}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{head}fn quiet(fs: [fn(i64) -> i64 / {{io}}]) -> i64 / {{}} {{\n    let g = fs[0]\n    g(1)\n}}\n\nfn main() {{\n    print(\"{{quiet([shout])}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = | Bad\ntype Box = { f: fn(i64) -> f64 }\n\nfn take(f: fn(i64) -> f64) -> f64 {\n    f(1)\n}\n\nfn main() {\n    let a: fn(i64) -> f64 = |x| 3\n    let b = Box{ f: |x| 3 }\n    let cs: [fn(i64) -> f64] = [|x| 3]\n    let d: fn(i64) -> [f64] = |x| [1, 2]\n    let e: fn(i64) -> Option[f64] = |x| Some(3)\n    let g: fn() -> f64 = || 3\n    let h: fn(i64) -> f64 ! E = |x| 3\n    print(\"{a(0)} {b.f(0)} {cs[0](0)} {d(0)} {e(0) ?? -1.0} {g()} {h(0) ?? -1.0}\")\n    print(\"{take(|x| if x == 1 { 3 } else { 2.5 })}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn take(f: fn(i64) -> f64) -> f64 {\n    f(1)\n}\n\nfn main() {\n    print(\"{take(|x| \"oops\")}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let y = if true {\n        3\n    } else {\n        2.5\n    }\n    let z = match 1 {\n        1 -> 3\n        _ -> 2.5\n    }\n    print(\"{y} {z}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let y = if true {\n        2.5\n    } else {\n        3\n    }\n    print(\"{y}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let y = if true {\n        3\n    } else {\n        \"x\"\n    }\n    print(\"{y}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn shout(n: i64) -> i64 {\n    print(\"shout {n}\")\n    n\n}\n\nfn dflt(n: i64) -> i64 {\n    n\n}\n\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{head}type Bx = {{ opt: Option[fn(i64) -> i64 / {{io}}] }}\n\nfn pure(b: Bx) / {{}} {{\n    let f = b.opt ?? dflt\n    let r = f(1)\n}}\n\nfn main() {{\n    pure(Bx{{ opt: Some(shout) }})\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{head}fn pure(o: Option[fn(i64) -> i64 / {{io}}]) / {{}} {{\n    let r = [1, 2].{m}(o ?? dflt)\n}}\n\nfn main() {{\n    pure(Some(shout))\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn dflt(n: i64) -> i64 {\n    n\n}\n\ntype Bx = { opt: Option[fn(i64) -> i64] }\n\nfn pure(b: Bx) -> i64 / {} {\n    let f = b.opt ?? dflt\n    f(1)\n}\n\nfn main() {\n    print(\"{pure(Bx{ opt: None })}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{e}fn main() {{\n    let a: i64 ! E = if true {{ 1 }} else {{ Ok(2) }}\n    match a {{\n        Ok(n) -> print(\"Ok({{n}})\")\n        Err(x) -> print(\"Err\")\n    }}\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{e}fn main() {{\n    let b: i64 ! E = match 1 {{\n        1 -> 7\n        _ -> Ok(8)\n    }}\n    match b {{\n        Ok(n) -> print(\"Ok({{n}})\")\n        Err(x) -> print(\"Err\")\n    }}\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{e}fn f(n: i64) -> i64 ! E {{\n    let v: i64 ! E = if n == 0 {{\n        fail(Bad)\n    }} else {{\n        0 - 7\n    }}\n    v\n}}\n\nfn main() {{\n    print(\"{{f(1) ?? 0 - 1}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{e}fn f(a: bool, b: bool) -> i64 ! E {{\n    {body}\n}}\n\nfn main() {{\n    print(\"{{f(true, true) ?? 0 - 1}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn shout(m: str) {\n    print(m)\n}\n\nfn dbl(n: i64) -> i64 {\n    n * 2\n}\n\nfn main() {\n    print(\"{run(shout, dbl, [1, 2, 3])}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let f = step\n    xs.map(f)"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let f = step\n    xs.par_map(f)"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn run(log: fn(str) / {{io}}, step: fn(i64) -> i64, xs: [i64]) -> [i64] / {{}} {{\n    {body}\n}}\n\n{tail}"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn run(step: fn(i64) -> i64 / {io}, xs: [i64]) -> [i64] / {} {\n    let f = step\n    xs.map(f)\n}\n\nfn shout(n: i64) -> i64 {\n    print(\"x\")\n    n\n}\n\nfn main() {\n    print(\"{run(shout, [1])}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn loud(n: i64) -> i64 {\n    print(\"{n}\")\n    n\n}\n\nfn dbl(n: i64) -> i64 {\n    n * 2\n}\n\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{fns}fn main() {{\n    let f = {held}\n    let out = [1, 2].{op}(f)\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{fns}fn main() {{\n    let out = [1, 2].{op}({held})\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{fns}fn keep(n: i64) -> bool {{\n    n > 0\n}}\n\nfn main() {{\n    let f = {{ {pure} }}\n    print(\"{{[1, 2].{op}(f)}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "extern fn sqrt(x: f64) -> f64\n\nfn main() {\n    let f = unsafe { sqrt }\n    let out = [16.0].par_map(f)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "extern fn labs(x: i64) -> i64\n\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{ext}fn quiet(n: i64) -> i64 / {{unsafe}} {{\n    unsafe {{\n        {call}\n    }}\n}}\n\nfn main() {{\n    print(\"{{quiet(0 - 5)}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{ext}fn loud(n: i64) -> i64 / {{io, unsafe}} {{\n    unsafe {{\n        {call}\n    }}\n}}\n\nfn main() {{\n    print(\"{{loud(0 - 5)}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Loud = { g: fn(i64) -> i64 / {io} }\n\nfn inc(n: i64) -> i64 {\n    n + 1\n}\n\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "\nfn main() {\n    print(\"{go([inc], Loud{ g: inc })}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let f = fs[0]\n    f(1)"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let f = fs[0]\n    [1].map(f)[0]"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn shout(n: i64) -> i64 {\n    print(\"{n}\")\n    n\n}\n\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{loud}fn go(fs: [fn(i64) -> i64 / {{io}}]) -> i64 / {{}} {{\n    {body}\n}}\n\nfn main() {{\n    print(\"{{go([shout])}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(n: i64) -> i64 {\n    n = 5\n    n\n}\n\nfn main() {\n    print(\"{f(1)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(inout n: i64) {\n    n = 5\n}\n\nfn main() {\n    var x = 1\n    f(x)\n    print(\"{x}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let a = 1\n    a = 2\n    print(\"{a}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Cb = fn(i64) -> i64\ntype Loud = fn(i64) -> i64 / {io}\n\nfn inc(n: i64) -> i64 {\n    n + 1\n}\n\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn go(fs: [Cb], o: Option[Cb], t: (Cb, i64), l: Loud) -> i64 / {} {\n    "}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "\n}\n\nfn main() {\n    print(\"{go([inc], Some(inc), (inc, 1), inc)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let a = fs[0]\n    a(1)"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let d = t.0\n    d(1)"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let b = o ?? fs[0]\n    b(1)"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let b = o ?? t.0\n    b(1)"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let c = { fs[0] }\n    c(1)"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type A = { f: fn(i64) -> i64 / {io} }\ntype B = { f: fn(i64) -> i64 }\n\nfn inc(n: i64) -> i64 {\n    n + 1\n}\n\nfn ok(b: B) -> i64 / {} {\n    b.f(1)\n}\n\nfn main() {\n    print(\"{ok(B{ f: inc })}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type A = { f: fn(i64) -> i64 / {io} }\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Cb = fn(i64) -> i64 / {io}\ntype Box[T] = { v: T }\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type V = | Hold(f: fn(i64) -> i64 / {io}) | Nil\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{decls}\nfn shout(n: i64) -> i64 {{\n    print(\"{{n}}\")\n    n\n}}\n\n{sig}\n    {body}\n}}\n\nfn main() {{\n    print(\"{{go({arg})}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Cb = fn(i64) -> i64 / {io}\n\nfn shout(n: i64) -> i64 {\n    print(\"{n}\")\n    n\n}\n\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn go(fs: [Cb], o: Option[Cb], t: (Cb, i64)) -> i64 / {} {\n    "}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "\n}\n\nfn main() {\n    print(\"{go([shout], Some(shout), (shout, 1))}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "\nfn main() {\n    with Mk handled_by MkHandler{ get: || noisy } {\n        print(\"{quiet()}\")\n    }\n}\n\nfn noisy(x: i64) -> i64 {\n    print(\"{x}\")\n    x\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let f = Mk.get()\n    f(4)"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let fs = Mk.get()\n    fs[0](4)"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let f = Mk.get() ?? noisy\n    f(4)"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "effect Mk {{\n    fn get() -> {ret}\n}}\n\nfn quiet() -> i64 / {{Mk}} {{\n    {body}\n}}\n{handler}"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let f = Mk.get()\n    [1, 2].par_map(f)"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "effect Mk {{\n    fn get() -> fn(i64) -> i64 / {{io}}\n}}\n\nfn quiet() -> [i64] / {{Mk}} {{\n    {body}\n}}\n\nfn main() {{\n    with Mk handled_by MkHandler{{ get: || |x| x }} {{\n        print(\"{{quiet()}}\")\n    }}\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "effect Mk {\n    fn get() -> fn(i64) -> i64\n}\n\nfn quiet() -> i64 / {Mk} {\n    let f = Mk.get()\n    f(4)\n}\n\nfn main() {\n    with Mk handled_by MkHandler{ get: || |x| x * 2 } {\n        print(\"{quiet()}\")\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "effect Clock {\n    fn now() -> i64\n}\n\ntype C = { now: fn() -> i64 }\n\nfn quiet(Clock: C) -> i64 {\n    Clock.now()\n}\n\nfn main() {\n    print(\"{quiet(C{ now: || 42 })}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "effect Clock {\n    fn now() -> i64\n}\n\nfn quiet() -> i64 {\n    Clock.now()\n}\n\nfn main() {\n    print(\"{quiet()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type P = { shout: fn(i64) -> i64 / {io} }\n\nfn noisy(n: i64) -> i64 {\n    print(\"{n}\")\n    n\n}\n\nfn quiet() -> [i64] / {} {\n    let p = P{ shout: noisy }\n    [1, 2].par_map(p.shout)\n}\n\nfn main() {\n    print(\"{quiet()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Cb = fn(i64) -> i64\ntype Loud = fn(i64) -> i64 / {io}\ntype V = | Hold(f: Cb) | Nil\n\nfn inc(n: i64) -> i64 {\n    n + 1\n}\n\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let (f, n) = p\n    f(n)"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{pure}{sig}\n    {body}\n}}\n\nfn main() {{\n    print(\"{{go({arg})}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Cb = fn(i64) -> i64 / {io}\ntype V = | Hold(f: Cb) | Nil\n\nfn shout(n: i64) -> i64 {\n    print(\"{n}\")\n    n\n}\n\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{loud}{sig}\n    {body}\n}}\n\nfn main() {{\n    print(\"{{go({arg})}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {{\n    let x = {call}\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    \"hi\" |> print\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn double(n: i64) -> i64 {\n    n * 2\n}\n\nfn main() {\n    print(\"{5.double()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Acc = { n: i64 }\n\nfn hit(q: ref Acc) -> i64 {\n    q.n\n}\n\nfn dbl(n: i64) -> i64 {\n    n * 2\n}\n\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn go[T](xs: [T], f: fn(T) -> i64) -> [i64] {\n    xs.par_map(f)\n}\n\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn go[T](xs: [T], f: fn(T) -> i64) -> [i64] {\n    xs.par_map(f)\n}\n\nfn outer[T](xs: [T], f: fn(T) -> i64) -> [i64] {\n    go(xs, f)\n}\n\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{base}{decls}fn main() {{\n    let r = ref(Acc{{ n: 0 }})\n    let rs = [r]\n    print(\"{{{call}(rs, hit).len()}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Acc = { n: i64 }\ntype Pair = { a: i64, b: str }\n\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let acc = ref(Acc{ n: 0 })\n    let ys = [1, 2].map(|x| {\n        acc.n = acc.n + x\n        x\n    })\n    print(\"{ys} {acc.n}\")"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let acc = ref(Acc{ n: 1 })\n    let zs = [1, 2].filter(|x| acc.n > 0)\n    print(\"{zs}\")"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let acc = ref(Acc{ n: 1 })\n    let s = [1, 2].fold(0, |a, b| a + b + acc.n)\n    print(\"{s}\")"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let ps = [1, 2].par_map(|x| {\n        let mine = ref(Acc{ n: x })\n        mine.n = mine.n * 2\n        mine.n\n    })\n    print(\"{ps}\")"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let acc = ref(Acc{ n: 5 })\n    let qs = [1, 2].par_map(|x| x * 2)\n    print(\"{qs} {acc.n}\")"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let ps = [Pair{ a: 1, b: \"x\" }].par_map(|p| p.a * 10)\n    print(\"{ps}\")"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let ls = [[1], [2]].par_map(|l| l.sum())\n    print(\"{ls}\")"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let os: [Option[i64]] = [Some(1), None]\n    print(\"{os.par_map(|o| o ?? 0)}\")"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let ts = [(1, \"a\")].par_map(|t| t.0)\n    print(\"{ts}\")"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn go[T](xs: [T]) -> [i64] {\n    xs.par_map(|x| 1)\n}\n\nfn main() {\n    print(\"{go([1, 2])}\")\n    print(\"{go([\"a\"])}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Acc = { n: i64 }\ntype V = | Hold(r: ref Acc) | Nil\ntype E = | Bad\ntype W = { inner: Option[ref Acc] }\n\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let vs = [Hold(acc), Nil]\n    print(\"{vs.par_map(|v| 1)}\")"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let fs: [ref Acc ! E] = [Ok(acc)]\n    print(\"{fs.par_map(|f| 1)}\")"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let ms: [Map[str, ref Acc]] = [{\"a\": acc}]\n    print(\"{ms.par_map(|m| 1)}\")"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let ws = [W{ inner: Some(acc) }]\n    print(\"{ws.par_map(|w| 1)}\")"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let ts = [(acc, 1)]\n    print(\"{ts.par_map(|t| 1)}\")"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let ls = [[acc]]\n    print(\"{ls.par_map(|l| 1)}\")"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{decls}fn main() {{\n    let acc = ref(Acc{{ n: 1 }})\n    {build}\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Acc = { n: i64 }\n\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "let f = |x| {\n        acc.n = acc.n + x\n        x\n    }"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{base}fn main() {{\n    let acc = ref(Acc{{ n: 0 }})\n    {bind}\n    print(\"{{[1, 2].{op}}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{base}fn main() {{\n    let g = |x| x * 2\n    print(\"{{[1, 2].par_map(g)}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{base}fn main() {{\n    let acc = ref(Acc{{ n: 1 }})\n    let h = |x| x + acc.n\n    print(\"{{[1, 2].map(h)}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Node = { len: fn() -> i64 }\n\nfn len(xs: [i64]) -> i64 {\n    999\n}\n\nfn main() {\n    let n = Node{ len: || 7 }\n    print(\"{n.len()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Node = { len: fn() -> i64 }\n\nfn len(xs: [i64]) -> i64 {\n    999\n}\n\nfn main() {\n    let r = ref(Node{ len: || 7 })\n    let p = (Node{ len: || 8 }, 1)\n    print(\"{r.len()} {p.0.len()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Node = { len: fn() -> i64 }\n\nfn len(n: Node) -> i64 {\n    999\n}\n\nfn main() {\n    let n = Node{ len: || 7 }\n    print(\"{n.len()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn get(n: i64) -> i64 {\n    999\n}\n\nfn main() {\n    let xs = [1, 2]\n    print(\"{xs.get(0) ?? 0}\")\n    print(\"{5.get()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type N = {{ next: N, v: i64 }}\n\nfn depth(n: N) -> i64 {{\n    n{chain}.v\n}}\n\nfn main() {{\n    print(\"ok\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type W = {{ xs: [W], v: i64 }}\n\nfn f(w: W) -> i64 {{\n    w{idx}.v\n}}\n\nfn main() {{\n    print(\"ok\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let t = (((1, 2), 2), 3)\n    print(\"{t.0.0.0}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type B = {{ v: i64 }}\n\nfn bump(b: B, n: i64) -> B {{\n    B{{ v: b.v + n }}\n}}\n\nfn main() {{\n    let b = B{{ v: 0 }}\n    print(\"{{b{chain}.v}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = { c: str }\ntype Box = { f: fn(i64) -> i64 }\n\nfn build() -> Box ! E {\n    Box{ f: |x| if x == 0 { fail(E{ c: \"z\" }) } else { x } }\n}\n\nfn main() {\n    let b = build() ?? Box{ f: |x| x }\n    print(\"{b.f(0)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn shout(n: i64) -> i64 {\n    print(\"x\")\n    n\n}\n\nfn quiet(n: i64) -> i64 {\n    n * 2\n}\n\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{base}effect Mk {{\n    fn make() -> {ret}\n}}\n\nfn main() {{\n    with Mk handled_by MkHandler{{ make: || {give} }} {{\n        print(\"in\")\n    }}\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{base}effect Mk {{\n    fn make() -> {ret}\n}}\n\nfn main() {{\n    with Mk handled_by MkHandler{{ make: || {} }} {{\n        print(\"in\")\n    }}\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "effect Log {\n    fn write(s: str)\n}\n\nfn main() {\n    with Log handled_by LogHandler{ write: |s| print(s) } {\n        Log.write(\"hello\")\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{base}effect Mk {{\n    fn make() -> fn(i64) -> i64 / {{io}}\n}}\n\nfn main() {{\n    with Mk handled_by MkHandler{{ make: || shout }} {{\n        print(\"in\")\n    }}\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {{\n    let t = {e}\n    print(\"ok\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Box = { step: fn(i64) -> i64 }\n\nfn twice(n: i64) -> i64 {\n    n * 2\n}\n\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{base}fn step(b: Box, x: i64) -> i64 {{\n    x + 2\n}}\n\nfn main() {{\n    let r = ref(Box{{ step: twice }})\n    print(\"{{r.step(5)}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{base}fn step(b: ref Box, x: i64) -> i64 {{\n    x + 2\n}}\n\nfn main() {{\n    let b = Box{{ step: twice }}\n    print(\"{{b.step(5)}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{base}fn step(b: ref Box, x: i64) -> i64 {{\n    x + 2\n}}\n\nfn main() {{\n    let r = ref(Box{{ step: twice }})\n    print(\"{{r.step(5)}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {{\n    let v = {call}\n    print(\"{{v}}\")\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let r = 0..3\n    print(\"{r.count()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let o: Option[i64] = Some(3)\n    let g: fn(i64) -> i64 = match o { Some(n) -> |x| x + n  None -> |x| x }\n    print(\"{g(1)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let o: Option[i64] = Some(3)\n    let g: Option[fn(i64) -> i64] = match o {\n        Some(n) -> Some(|x| x + n)\n        None -> None\n    }\n    match g { Some(f) -> print(\"{f(1)}\")  None -> print(\"none\") }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn take(f: fn(i64) -> i64) -> i64 {\n    f(1)\n}\n\nfn main() {\n    let o: Option[i64] = Some(3)\n    let r = match o { Some(n) -> take(|x| x + n)  None -> 0 }\n    print(\"{r}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let o: Option[i64] = Some(3)\n    let g: fn(i64) -> fn(i64) -> i64 = match o {\n        Some(n) -> |x| |y| x + y + n\n        None -> |x| |y| x + y\n    }\n    print(\"{g(1)(2)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {{\n    let x = 1\n    if x > 0 {wrote} x < 5 {{\n        print(\"yes\")\n    }}\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let x = 1\n    let y = 9\n    if x > 0 && x < 5 || y == 9 {\n        print(\"yes\")\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type S = | A(v: i64) | B\n\nfn double(n: i64) -> i64 {\n    n * 2\n}\n\nfn main() {\n    let x = 1\n    if x > 0 and x < 5 or x == 9 {\n        print(\"{2 |> double}\")\n    }\n    match A(1) { A(v) -> print(\"{v}\")  B -> print(\"b\") }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let x: i64 = \"s\"\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let x = 1 + \"a\"\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    print(\"{nope}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let x = 1\n    if x > 0 && x < 5 {\n        print(\"y\")\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let t = (1, \"a\")\n    print(\"{t.9}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let d = \"abc\".index_of(\"b\", 1)\n    print(\"{d}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn g() -> i64 ! IoError {\n    Ok(1)\n}\n\nfn main() {\n    let c = g()\n    print(\"{c}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    var xs = [1]\n    xs.nope()\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type S = { a: i64 }\n\nfn main() {\n    let s = S{ a: 1 }\n    print(\"{s.b}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    \"hi\".print()\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(n: i64) -> i64 {\n    n\n}\n\nfn main() {\n    print(\"{f(1, 2)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn {name}() {{\n}}\n\nfn main() {{\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Res[T, E] = | Good(v: T) | Bad(e: E)\nfn main() {\n    let r = Good(1)\n    match r {\n        Good(v) -> print(\"{v}\")\n        Bad(e) -> print(\"bad\")\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Res[T, E] = | Good(v: T) | Bad(e: E)\nfn take(r: Res[i64, str]) -> i64 {\n    match r {\n        Good(v) -> v\n        Bad(e) -> -1\n    }\n}\nfn main() {\n    let a = Good(1)\n    print(\"{take(a)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let f: fn(i64) -> () = |v| nosuchname(v)\n    f(1)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn call(f: fn(i64) -> ()) {\n    f(1)\n}\nfn main() {\n    call(|v| nosuchname(v))\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type B = { f: fn(i64) -> () }\nfn main() {\n    let b = B{ f: |v| nosuchname(v) }\n    b.f(1)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "effect S {\n    fn put(v: i64)\n}\nfn main() {\n    with S handled_by SHandler{ put: |v| nosuchname(v) } {\n        S.put(1)\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let f: fn(i64) -> i64 = |v| v.nomethod()\n    print(\"{f(1)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let f: fn(i64) -> i64 = |v| v + \"s\"\n    print(\"{f(1)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "effect S {\n    fn put(k: str, v: i64)\n}\nfn main() {\n    var kv = map()\n    kv.set(\"seed\", 0)\n    with S handled_by SHandler{ put: |k, v| kv.set(k, v) } {\n        S.put(\"a\", 1)\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type E = { m: str }\nfn risky() -> i64 ! E {\n    Ok(1)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn plain() / {{}} {{\n    var cell: [i64] = []\n    let f = || {{\n        {frag}\n        0\n    }}\n    let _r = f()\n}}\nfn main() {{ plain() }}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn plain() / {{}} {{\n    var cell: [i64] = []\n    let f: fn() -> i64 = || {{\n        {frag}\n        0\n    }}\n    let _r = f()\n}}\nfn main() {{ plain() }}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn call(f: fn() -> i64) -> i64 {{\n    f()\n}}\nfn plain() / {{}} {{\n    var cell: [i64] = []\n    let _r = call(|| {{\n        {frag}\n        0\n    }})\n}}\nfn main() {{ plain() }}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type B = {{ f: fn() -> i64 }}\nfn plain() / {{}} {{\n    var cell: [i64] = []\n    let b = B{{ f: || {{\n        {frag}\n        0\n    }} }}\n    let _r = b.f()\n}}\nfn main() {{ plain() }}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "effect S {{\n    fn op() -> i64\n}}\nfn plain() / {{}} {{\n    var cell: [i64] = []\n    with S handled_by SHandler{{ op: || {{\n        {frag}\n        0\n    }} }} {{\n        let _r = S.op()\n    }}\n}}\nfn main() {{ plain() }}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn plain() / {{}} {{\n    var cell: [i64] = []\n    let _r = [1].map(|x| {{\n        {frag}\n        x\n    }})\n}}\nfn main() {{ plain() }}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn plain() / {{}} {{\n    var cell: [i64] = []\n    {frag}\n    let _k = cell.len()\n}}\nfn main() {{ plain() }}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Col = | Red | Green\nfn main() {\n    let r = ref(Red)\n    let c = r\n    c.value = Green\n    match r.value {\n        Red -> print(\"red\")\n        Green -> print(\"green\")\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let r = ref(Some(1))\n    r.value = None\n    print(\"{r.value}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type P = { n: i64 }\nfn main() {\n    let r = ref(P{ n: 1 })\n    print(\"{r.value}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn main() {\n    let r = ref((1, 2))\n    print(\"{r.value}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "interface Sink {\n    fn emit(self, line: str) / {io}\n}\ntype Net = { host: str }\nimpl Sink for Net {\n    fn emit(self, line: str) / {io, net} {\n        print(\"{self.host} {line}\")\n    }\n}\nfn main() / {io} {\n    Net{ host: \"h\" }.emit(\"x\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "interface Sink {\n    fn emit(self, line: str) / {io}\n}\nfn send[T: Sink](s: T) / {} {\n    s.emit(\"x\")\n}\nfn main() {\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "interface Show {\n    fn show(self) -> str\n}\ntype P = { x: i64 }\nimpl Show for P {\n    fn show(self) -> str / {io} { \"{self.x}\" }\n}\nfn main() {\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "interface Show {\n    fn show(self) -> str\n}\nimpl Show for i64 {\n    fn show(self) -> str { \"{self}\" }\n}\nimpl[T] Show for [T] {\n    fn show(self) -> str { self[0].show() }\n}\nfn main() {\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "interface Show {\n    fn show(self) -> str\n}\ntype Pair[A] = { left: A, right: A }\nimpl[A, B] Show for Pair[A] {\n    fn show(self) -> str { \"x\" }\n}\nfn main() {\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "interface Show {\n    fn show(self) -> str\n}\nimpl Show for [i64] {\n    fn show(self) -> str { \"x\" }\n}\nfn main() {\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() -> u64 {\n    let a: u64 = 18446744073709551615\n    let b: u64 = 0xFFFF_FFFF_FFFF_FFFF\n    let c: u64 = -0\n    let d = 18446744073709551615 - a\n    return a + b + c + d + 1\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() -> i64 {\n    return -9223372036854775808\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    let a: u64 = -1\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    let a = 9223372036854775808\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    let a: f64 = 9223372036854775808\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    let a: u8 = 18446744073709551615\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(a: u64) -> i64 {\n    return a\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(a: u64, b: i64) {\n    let c = a + b\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    let a: usize = 1\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(a: u64) -> i64 {\n    return match a {\n        18446744073709551615 -> 1\n        _ -> 2\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(a: u64) -> i64 {\n    return match a {\n        0xFFFF_FFFF_FFFF_FFFF -> 1\n        _ -> 2\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(a: u64) -> Option[u64] {\n    let s: str = a.to_str()\n    let i: i64 = a.as_i64()\n    let t: Option[i64] = a.try_i64()\n    let u: Option[u64] = s.parse_u64()\n    return \"ff\".parse_u64_base(16)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(a: u8, b: i16, c: u64) -> i64 {\n    let x: u8 = a.rotate_left(3)\n    let y: i16 = b.swap_bytes()\n    let z: u64 = c.rotate_right(-1)\n    return a.count_ones() + b.leading_zeros() + c.trailing_zeros()\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(a: u8) {\n    let x: i64 = a.rotate_left(1)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(a: u8, n: u8) {\n    let x = a.rotate_left(n)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(a: i64) {\n    let x = a.count_ones(1)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() -> str {\n    var s = str_builder()\n    s.push_str(\"a\")\n    var b = byte_builder()\n    b.push_byte(1)\n    b.push_bytes(bytes_of([2]))\n    b.push_str(\"c\")\n    b.set(0, 9)\n    let n: i64 = b.at(0) + b.len() + s.len()\n    let bs: bytes = b.to_bytes()\n    let empty: bool = s.is_empty()\n    return s.to_str() + b.to_str()\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Out = { text: StrBuilder, raw: ByteBuilder }\n\nfn emit(inout o: Out, s: str) {\n    o.text.push_str(s)\n    o.raw.push_str(s)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    let s = str_builder()\n    s.push_str(\"a\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    var t = str_builder()\n    t.push_byte(1)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    var b = byte_builder()\n    b.push_str(1)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    let u = str_builder(1)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Cell = { at: addr, next: Option[addr] }\n\nfn keep(c: Cell) -> bool {\n    c.next == Some(c.at)\n}\n\nfn peek(a: addr) -> i64 / {unsafe, mem} {\n    unsafe {\n        let b = a.offset(8)\n        b.store_u16(7)\n        let d: i64 = b.diff(a) + a.as_i64() + mem_size_of(u16) + mem_align_of(addr)\n        a.load_i64() + d + b.load_u16().as_i64()\n    }\n}\n\nfn main() / {unsafe, mem} {\n    let a = unsafe { mem_alloc(16, 8) }\n    let c = Cell{ at: a, next: None }\n    unsafe {\n        mem_free(mem_addr(a.as_i64()))\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() -> addr {\n    mem_alloc(8, 8)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(a: addr) -> i64 {\n    a.load_i64()\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(a: addr) -> i64 / {unsafe} {\n    unsafe {\n        a.load_i64()\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() -> i64 / {unsafe, mem} {\n    unsafe {\n        mem_size_of(str)\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f[T](x: T) -> i64 / {unsafe, mem} {\n    unsafe {\n        mem_size_of(T)\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(a: addr, b: addr) -> bool {\n    a < b\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(a: addr) {\n    var m: Map[addr, i64] = {}\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(a: addr) -> [i64] / {unsafe, mem} {\n    [0, 8].par_map(|i| unsafe { a.offset(i).load_i64() })\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(a: addr) -> u64 / {unsafe, mem} {\n    unsafe {\n        a.atomic_store_u64(1, Release)\n        let x: u64 = a.atomic_load_u64(Acquire) + a.atomic_add_u64(2, AcqRel)\n        let y: i8 = a.atomic_cas_i8(1, 2, SeqCst)\n        let z: u16 = a.atomic_load_u16(Relaxed)\n        x\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(a: addr) / {{unsafe, mem}} {{\n    unsafe {{\n        {call}\n    }}\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "effect {name} {{\n    fn ping() -> i64\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Unary = fn(i64) -> i64\n\nextern fn labs(n: i64) -> i64\n\nfn twice(n: i64) -> i64 {\n    n * 2\n}\n\nfn f() -> i64 / {io, unsafe, mem} {\n    unsafe {\n        let a = mem_fn_addr(twice)\n        let b = mem_fn_addr(labs)\n        a.call_c(Unary, 4) + b.call_c(Unary, -3)\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Unary = fn(i64) -> i64\n\nfn twice(n: i64) -> i64 {\n    n * 2\n}\n\nfn f(a: addr) -> i64 {\n    a.call_c(Unary, 4)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Unary = fn(i64) -> i64\n\nfn f(a: addr) -> i64 / {unsafe, mem} {\n    unsafe {\n        a.call_c(Unary, 4)\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "extern fn labs(n: i64) -> i64\n\nfn f() -> addr / {unsafe, mem} {\n    unsafe {\n        mem_fn_addr(labs)\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn twice(n: i64) -> i64 {\n    n * 2\n}\n\nfn f() -> [addr] / {unsafe, mem} {\n    [1, 2].par_map(|i| unsafe { mem_fn_addr(twice) })\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "{decl}\n\nfn f(a: addr) / {{io, unsafe, mem}} {{\n    unsafe {{\n        let x = {call}\n    }}\n}}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "type Sig = fn(str, bytes, addr, f64, u8) -> u64\n\nfn f(a: addr) -> u64 / {io, unsafe, mem} {\n    unsafe {\n        a.call_c(Sig, \"s\", bytes_of([1]), a, 1.5, 7)\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "extern fn shared(n: i64) -> i64\n\nexport fn shared(n: i64) -> i64 {\n    n\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "effect Ask {\n    fn ask() -> i64\n}\n\nexport fn ok_name() -> i64 {\n    Ask.ask()\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "export fn plain_export(n: i64, x: f64, p: addr) -> u32 {\n    7\n}\n\nfn export(n: i64) -> i64 {\n    n\n}\n\nfn main() {\n    let export = plain_export(1, 2.0, unsafe { mem_addr(0) })\n    print(\"{export}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "thread_local A: i64\nthread_local B: u8\nthread_local C: f64\nthread_local D: addr\n\nfn f() -> i64 / {unsafe, mem} {\n    unsafe {\n        mem_tls(B).store_u8(1)\n        let d = mem_tls(D)\n        mem_tls(A).load_i64() + mem_tls(C).load_f64().as_i32().as_i64()\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "thread_local A: i64\n\nfn f() -> addr {\n    mem_tls(A)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "thread_local A: i64\n\nfn f() -> addr / {unsafe} {\n    unsafe {\n        mem_tls(A)\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() -> addr / {unsafe, mem} {\n    unsafe {\n        mem_tls(B)\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "thread_local A: i64\n\nfn f(A: i64) -> addr / {unsafe, mem} {\n    unsafe {\n        mem_tls(A)\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn thread_local(n: i64) -> i64 {\n    n\n}\n\nfn main() {\n    let thread_local = 3\n    print(\"{thread_local}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() -> i64 {\n    var m: Map[(str, i64), i64] = {(\"a\", 1): 2}\n    var n: Map[(bool, (u8, str)), str] = {}\n    n.set((true, (1, \"x\")), \"y\")\n    m.set((\"b\", 2), 3)\n    m.get((\"a\", 1)) ?? 0\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    var m: Map[(f64, i64), i64] = {}\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    var m: Map[(i64, (str, [i64])), i64] = {}\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f() {\n    var m = map()\n    m.set((\"a\", 1.5), 1)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn g[T](x: T) -> i64 {\n    var m: Map[(T, i64), i64] = {}\n    m.set((x, 1), 1)\n    m.len()\n}\n\nfn f() -> i64 {\n    g(1.5)\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn g[T](x: T) -> i64 {\n    var m: Map[(T, i64), i64] = {}\n    m.set((x, 1), 1)\n    m.len()\n}\n\nfn f() -> i64 {\n    g(\"ok\") + g((1, true))\n}\n"}
+{"file": "crates/grasm_sema/tests/check_tests.rs", "source": "fn f(x: i64) -> i64 ! str {{\n    if x < 0 {{\n        fail(\"neg\")\n    }}\n    return x\n}}\n\nfn main() {{\n    let r: i64 ! str = f(5)\n    match r {{\n        {name} -> print(\"a\")\n        _ -> print(\"b\")\n    }}\n}}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn main() {\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "pub fn load[T](path: str, inout buf: [u8], own conn: Conn) -> Config ! (IoError | ParseError) / {io.fs, io.net} {\n    return\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn f() {\n    let x = 1\n    var y: f64 = 2.5\n    y = 3.0\n    y += 1.0\n    x.field[0] = 9\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn f() {\n    let x = 1 + 2 * 3\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn f() {\n    let x = 2 ^ 3 ^ 2\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn f() {\n    let ok = a < b and c >= d or not e\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn f() {\n    let r = xs |> filter(pred) |> sum\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn f() {\n    let n = user.name.len()\n    let x = xs.map(|v| v * 2)\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn f() {\n    if a { b() } else if c { d() } else { e() }\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn f() {\n    if a {\n        b()\n    }\n    else {\n        c()\n    }\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn f() {\n    if x { y() }\n    while n { z() }\n    for i in xs { w() }\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn f() {\n    let u = User{ id: 1, name: \"ada\" }\n    let v = Point{\n        x: 1.0\n        y: 2.0\n    }\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn f(s: Shape) -> f64 {\n    match s {\n        Circle(r) -> 3.14 * r ^ 2\n        Rect(w, h) if w > 0 -> w * h\n        Shape.Line -> 0.0\n        _ -> 0.0\n    }\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "type Shape =\n    | Circle(r: f64)\n    | Rect(w: f64, h: f64)\n    | Line\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "pub type User = {\n    id: u64\n    name: str,\n    email: Option[str]\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "type Port = i32\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "effect Clock {\n    fn now() -> Instant\n    fn sleep(ms: i64)\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "import math\nimport net.http\n\ntest \"adds\" {\n    assert_eq(1 + 1, 2)\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn f() {\n    print(\"hi {name}, next {age + 1}\")\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn f() {\n    for i in 0..10 { g(i) }\n    for j in 1..=n { g(j) }\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn f() {\n    let cfg = try load(path)\n    let port = cfg.port ?? 8080\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn f() {\n    let x = g(\n        1,\n        2,\n    )\n    let ys = [\n        1,\n        2,\n    ]\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn f() {\n    let x = 1 +\n        2 +\n        3\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn f() {\n    let id = |x| x\n    let add = |a, b| a + b\n    let block = |v| {\n        let d = v * 2\n        d\n    }\n    let thunk = || 42\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn broken() {\n    let = 5\n}\n\nfn good() {\n    let x = 1\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn f( {\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn f() {\n    1 + 2 = 3\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "// stats.gr\nimport math\n\ntype Stats = { mean: f64, sd: f64 }\n\ntype Shape =\n    | Circle(r: f64)\n    | Rect(w: f64, h: f64)\n\nfn area(s: Shape) -> f64 {\n    match s {\n        Circle(r) -> math.pi * r ^ 2\n        Rect(w, h) -> w * h\n    }\n}\n\npub fn stats(xs: [f64]) -> Stats {\n    let n = xs.len()\n    let mean = xs.sum() / n\n    var acc = 0.0\n    for x in xs {\n        acc += (x - mean) ^ 2\n    }\n    Stats{ mean: mean, sd: math.sqrt(acc / n) }\n}\n\nfn main() {\n    let shapes = [Circle(1.0), Rect(2.0, 3.0)]\n    var total = 0.0\n    for s in shapes {\n        total += area(s)\n    }\n    print(\"total area: {total}\")\n}\n\ntest \"area of rect\" {\n    assert_eq(area(Rect(2.0, 3.0)), 6.0)\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn broken() {\n    let x = g(1, +\n}\n\nfn good() {\n    let a = 1\n    let b = 2\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn main() {\n    parallel {\n        spawn {\n            f()\n        }\n    }\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn spawn(n: i64) -> i64 {\n    n\n}\n\nfn main() {\n    let parallel = 1\n    let x = spawn(parallel)\n    let y = obj.spawn(2)\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "test \"plain\" {\n    assert(true)\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "test \"prop\" (n: i64, xs: [str]) {\n    assert(true)\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "bench \"hot loop\" {\n    let x = 1\n    assert(x == 1)\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn bench(n: i64) -> i64 {\n    n\n}\n\nbench \"b\" {\n    let bench = 1\n    assert(bench == 1)\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "bench {\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "bench\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "bench bench\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "let\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "let = 1\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "bench {\n}\nfn main() {\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "bench {\n}\n\nfn after() {\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "/// Adds two numbers.\n/// Wraps on overflow.\nfn add(a: i64, b: i64) -> i64 {\n    a + b\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "/// Stray note.\n\n/// The real doc.\nfn f() {\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "// Just a comment.\n//// Also just a comment.\nfn f() {\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "/// A type.\ntype T = { x: i64 }\n\n/// An effect.\neffect E {\n    fn op() -> i64\n}\n\n/// A test.\ntest \"t\" {\n    assert(true)\n}\n\n/// A benchmark.\nbench \"b\" {\n    assert(true)\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn f() {\n}\n\n/// Documents nothing.\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn f() -> str {\n    \"/// not a doc\"\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn f() {\n    let m = {\"a\": 1}\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn f() {\n    let m = {\n        \"a\": 1,\n        \"b\": 2,\n    }\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn f() {\n    let m = {}\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn f() {\n    let b = { let n = 1\n        n }\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn f() {\n    let b = { 1 + 2 }\n}\n"}
+{"file": "crates/grasm_syntax/tests/parser_tests.rs", "source": "fn f() {\n    let b = { let n: i64 = 1\n        n }\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import utils\n\nfn main() {\n    print(\"{utils.double(21)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "pub fn double(x: i64) -> i64 {\n    x * 2\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import utils\n\nfn main() {\n    print(\"{utils.secret()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "fn secret() -> i64 {\n    1\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import nowhere\n\nfn main() {\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import utils\n\nfn main() {\n    utils.nope()\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "pub fn yep() {\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import utils\n\nfn main() {\n    let x: str = utils.double(2)\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import a\nimport b\n\nfn main() {\n    print(\"{a.get() + b.get()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "pub fn get() -> i64 {\n    1\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "pub fn get() -> i64 {\n    2\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import lib.math\n\nfn main() {\n    print(\"{math.sq(3)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "pub fn sq(x: i64) -> i64 {\n    x * x\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import logger\n\nfn quiet() / {} {\n    logger.log_it()\n}\n\nfn main() {\n    quiet()\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "pub fn log_it() {\n    print(\"hi\")\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import a\nimport b\n\nfn main() {\n    print(\"{a.fa() + b.fb()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import shared\n\npub fn fa() -> i64 {\n    shared.base()\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import shared\n\npub fn fb() -> i64 {\n    shared.base() * 2\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "pub fn base() -> i64 {\n    10\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import other\ntype Thing = { x: i64 }\n\nfn main() {\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "type Thing = { y: i64 }\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import lib\n\neffect Docs {\n    fn take(d: Diag) -> str\n}\n\nfn describe() -> str / {Docs} {\n    Docs.take(Diag{ msg: \"hello\" })\n}\n\nfn main() {\n    with Docs handled_by DocsHandler{ take: |d| \"got {d.msg}\" } {\n        print(\"{describe()}\")\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "type Diag = { msg: str }\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import lib\n\neffect Store {\n    fn read(k: str) -> str ! Missing\n}\n\nfn main() {\n    print(\"ok\")\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "type Missing = { key: str }\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import util\n\nfn apply(f: fn(i64) -> i64, v: i64) -> i64 {\n    f(v)\n}\n\nfn main() {\n    print(\"{[1, 2].map(util.dbl)}\")\n    var xs = [1, 3, 2]\n    xs.sort_by(util.key)\n    print(\"{apply(util.dbl, 5)} {5 |> util.dbl}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "pub fn dbl(n: i64) -> i64 {\n    n * 2\n}\npub fn key(n: i64) -> i64 {\n    0 - n\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import util\n\nfn main() {\n    print(\"{[1].map(util.hidden)}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "fn hidden(n: i64) -> i64 {\n    n\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import engine\nimport helper\n\nfn local_value() -> str {\n    \"local\"\n}\n\nfn main() {\n    print(\"{engine.apply(|| helper.value())}\")\n    print(\"{engine.apply(|| local_value())}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "pub fn apply(f: fn() -> str) -> str {\n    f()\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "pub fn value() -> str {\n    \"from helper\"\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import lib\n\ntype Wrap = { inner: Thing }\ntype Holder = | One(t: Thing) | None2\n\nfn main() {\n    let w = Wrap{ inner: Thing{ n: 5 } }\n    print(\"{w.inner.n}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "type Thing = { n: i64 }\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import lib\n\nfn main() {\n    let n = lib.uniq([1, 1, 2]).len()\n    let piped = [1, 1] |> lib.uniq\n    let mapped = [[1, 1]].map(lib.uniq)\n    print(\"{n} {piped} {mapped}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "pub fn uniq[T](xs: [T]) -> [T] {\n    var out: [T] = []\n    for x in xs {\n        if not out.contains(x) {\n            out.push(x)\n        }\n    }\n    out\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import lib\n\nfn main() {\n    print(\"{lib.WIDTH}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "pub let WIDTH = 42\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import lib\n\nfn main() {\n    print(\"{lib.HIDDEN}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "let HIDDEN = 7\npub fn w() -> i64 {\n    HIDDEN\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import helper\n\npub fn go() -> str {\n    helper.bad()\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "pub fn bad() -> str {\n    42\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import liba\n\nfn main() {\n    print(\"{liba.go()}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "pub fn tally[T](xs: [T]) -> i64 {\n    var m: Map[T, i64] = {}\n    for x in xs {\n        m.set(x, 1)\n    }\n    m.len()\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import mk\n\nfn main() {\n    print(\"{mk.tally([1.5, 2.5])}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import mk\n\nfn main() {\n    let n = mk.tally([\"a\"])\n    print(\"{n}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "effect Cfg {\n    fn value() -> i64\n}\npub fn cfg_user() -> i64 / {Cfg} {\n    Cfg.value()\n}\npub fn plain(n: i64) -> i64 {\n    n\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import lib\n\nfn main() {\n    with Cfg handled_by CfgHandler{ value: || 5 } {\n        let n = region {\n            lib.cfg_user()\n        }\n        print(\"{n}\")\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import lib\n\nfn main() {\n    let n = region {\n        lib.plain(5)\n    }\n    print(\"{n}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "type AError =\n    | Io(why: str)\n\npub fn go(n: i64) -> i64 ! AError {\n    if n < 0 {\n        fail(Io(\"negative\"))\n    }\n    n\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "type BError =\n    | Io(why: str)\n\npub fn go(n: i64) -> i64 ! BError {\n    if n < 0 {\n        fail(Io(\"negative\"))\n    }\n    n\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import a\nimport b\n\nfn main() {\n    match a.go(1) {\n        Ok(v) -> print(\"{v}\")\n        Err(e) -> print(\"no\")\n    }\n    match b.go(2) {\n        Ok(v) -> print(\"{v}\")\n        Err(e) -> print(\"no\")\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "import a\nimport b\n\nfn pick() -> i64 ! AError {\n    fail(Io(\"which?\"))\n}\n\nfn main() {\n    match pick() {\n        Ok(v) -> print(\"{v}\")\n        Err(e) -> print(\"no\")\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "type AErr =\n    | Nope\n\npub fn go(n: i64) -> i64 ! AErr {\n    if n < 0 {\n        fail(Nope)\n    }\n    n\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "type BErr =\n    | Nope\n\npub fn go(n: i64) -> i64 ! BErr {\n    if n < 0 {\n        fail(Nope)\n    }\n    n\n}\n"}
+{"file": "crates/grasm_sema/tests/module_tests.rs", "source": "fn push_one(inout xs: [i64], v: i64) -> i64 {\n    xs.push(v)\n    xs.len() - 1\n}\n\nfn main() {\n    var xs: [i64] = []\n    let outer = push_one(xs, push_one(xs, 10) + 100)\n    print(\"{xs} {outer}\")\n}\n"}
+{"file": "crates/grasm_sema/tests/stress_tests.rs", "source": "fn main() {\n    let x = 1 +\n"}
+{"file": "crates/grasm_sema/tests/stress_tests.rs", "source": "type Shape = | Circle(r: f64) | Rect(w: f64, h: f64)\n\neffect Clock {\n    fn now() -> i64\n}\n\nfn area(s: Shape) -> f64 ! IoError / {io} {\n    match s {\n        Circle(r) if r > 0.0 -> 3.14 * r ^ 2\n        _ -> 0.0\n    }\n}\n\nfn main() {\n    with Clock handled_by ClockHandler{ now: || 1 } {\n        print(\"area: {area(Circle(2.0))}\")\n    }\n}\n"}
+{"file": "crates/grasm_sema/tests/stress_tests.rs", "source": "fn main() {\n"}
+{"file": "crates/grasm_sema/tests/stress_tests.rs", "source": "fn f() -> i64 {\n    "}
+{"file": "crates/grasm_sema/tests/stress_tests.rs", "source": "fn f{i}(x: i64) -> i64 {{\n    {call}\n}}\n\n"}
+{"file": "crates/grasm_sema/tests/stress_tests.rs", "source": "fn main() {\n    print(\"{f1999(0)}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub fn greet() -> i64 {\n    print(\"side effect\")\n    5\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import quietlib\n\nfn main() {\n    print(\"{quietlib.greet()}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub fn double(n: i64) -> i64 {\n    n * 2\n}\n\ntest \"double works\" {\n    assert_eq(double(2), 4)\n}\n\ntest \"double is broken\" {\n    assert_eq(double(3), 999)\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import lib\n\ntest \"entry test\" {\n    assert_eq(lib.double(1), 2)\n}\n\nfn main() {\n    print(\"{lib.double(21)}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import sub.helper\n\npub fn f() -> i64 {\n    helper.g()\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub fn g() -> i64 {\n    7\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import liba\n\nfn main() {\n    print(\"{liba.f()}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub fn g() -> i64 {\n    999\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "/// ```\n/// assert(1 == 2)\n/// ```\npub fn f() -> i64 {\n    1\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import lib\n\nfn main() {\n    print(\"{lib.f()}\")\n}\n\ntest \"a test of its own\" {\n    assert(true)\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn down(n: i64) -> i64 {\n    if n <= 0 { 0 } else { down(n - 1) + 1 }\n}\nfn main() {\n    print(\"{down(2000000)}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn down(n: i64) -> i64 {\n    if n <= 0 { 0 } else { down(n - 1) + 1 }\n}\nfn main() {\n    print(\"{down(10000)}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub fn work(n: i64) -> i64 {\n    n * 2\n}\n\nbench \"lib work\" {\n    work(21)\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import lib\n\nfn main() {\n    print(\"{lib.work(1)}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn main( {\n  broken\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "/// ```\n/// assert_eq(describe(4), {body})\n/// ```\npub fn describe(n: i64) -> i64 {{\n    n * 2\n}}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import lib\n\nfn main() {\n    print(\"{lib.describe(2)}\")\n}\n\ntest \"own\" {\n    assert(true)\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import engine\nimport helper\n\nfn main() {\n    print(\"{engine.apply(|| helper.value())}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn main() {\n    if true {\n        let doc = \"\"\"\nalpha\n  beta\n\n\"\"\"\n        print(\"{doc.len()}\")\n    }\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "type Point = { x: i64, y: i64 }\npub fn origin() -> Point {\n    Point{ x: 0, y: 0 }\n}\nfn helper() -> i64 {\n    1\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import lib\n\nfn main() {\n    print(\"{lib.origin().x}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "type Point = { x: i64, y: i64 }\npub fn origin() -> Point {\n    Point{ x: 0, y: 0 }\n}\npub fn unit() -> Point {\n    Point{ x: 1, y: 1 }\n}\nfn helper() -> i64 {\n    1\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "type Point = { x: f64, y: i64 }\npub fn origin() -> Point {\n    Point{ x: 0.0, y: 0 }\n}\nfn helper() -> i64 {\n    1\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub fn show(n: i64) -> str {\n    \"{n}\"\n}\n\nfn main() {\n    print(\"{show(1)}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "type Text = str\n\npub fn show(n: i64) -> Text {\n    \"{n}\"\n}\n\nfn main() {\n    print(\"{show(1)}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub fn show(n: i64) -> i64 {\n    n\n}\n\nfn main() {\n    print(\"{show(1)}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "/// Doubles a number.\n///\n/// ```\n/// print(\"{twice(2)}\")\n/// ```\npub fn twice(n: i64) -> i64 {\n    n * 2\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import quietlib\n\nfn main() {\n    print(\"{quietlib.twice(2)}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "/// Doubles a number.\n///\n/// ```\n/// assert(twice(2) == 4)\n/// ```\npub fn twice(n: i64) -> i64 {\n    n * 2\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn main() {\n    exit(-1)\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub fn who() -> str {\n    \"the real util\"\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import util\n\npub fn ask() -> str {\n    util.who()\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import lib\n\nfn main() {\n    print(\"{lib.ask()}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub fn who() -> str {\n    \"hijacked\"\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub fn secret() -> i64 {\n    42\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import deep\n\npub fn m() -> i64 {\n    deep.secret()\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import mid\nimport deep\n\nfn main() {\n    print(\"{mid.m()} {deep.secret()}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "effect Log {\n    fn info(m: str)\n}\n\npub fn run(h: LogHandler) {\n    with Log handled_by h {\n        Log.info(\"x\")\n    }\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import pure\n\nfn main() {\n    pure.run(LogHandler{ info: |m| print(\"{m}\") })\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "effect Log {\n    fn info(m: str)\n}\n\nfn noisy() -> LogHandler {\n    LogHandler{ info: |m| print(\"loud: {m}\") }\n}\n\npub fn run() {\n    let h = noisy()\n    with Log handled_by h {\n        Log.info(\"x\")\n    }\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import loud\n\nfn main() {\n    loud.run()\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn main() {\n    print(\"hi\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn main() {\n    print(\"before\")\n    write_file(\"/no/such/dir/x.txt\", \"data\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub fn inc(n: i64) -> i64 {\n    n + 1\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import libb\nimport nope.here\n\npub fn twice(n: i64) -> i64 {\n    libb.inc(n) * 2\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import liba\n\nfn main() {\n    print(\"{liba.twice(4)}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import libb\nimport libb.gone\n\npub fn twice(n: i64) -> i64 {\n    libb.inc(n) * 2\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn boom() -> i64 {\n    panic(\"mid\")\n}\nfn main() {\n    print(\"{boom()}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "let A = f()\n\nfn f() -> i64 {\n    A\n}\n\nfn main() {\n    print(\"{A}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "type E = | Bad\nfn f(n: i64) -> str ! E {\n    let v: str ! E = if n == 0 {\n        \"c\"\n    } else {\n        \"d\"\n    }\n    v\n}\nfn main() {\n    let a = f(0) ?? \"-\"\n    let b = f(1) ?? \"-\"\n    print(\"{a} {b}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "type E = | Bad\nfn f(n: i64) -> i64 ! E {\n    let v: i64 ! E = if n == 0 {\n        fail(Bad)\n    } else {\n        0 - 7\n    }\n    v\n}\nfn main() {\n    print(\"{f(0) ?? 0 - 1}\")\n    print(\"{f(1) ?? 0 - 1}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub fn shout(n: i64) -> i64 {\n    print(\"noisy {n}\")\n    n\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import lib\nfn quiet() -> [i64] / {} {\n    [1, 2].map(lib.shout)\n}\nfn main() {\n    print(\"{quiet()}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import lib\nfn main() {\n    print(\"{[1, 2].par_map(lib.shout)}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import lib\nfn main() {\n    let f: fn(i64) -> i64 = lib.shout\n    print(\"{f(1)}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import lib\nfn main() {\n    print(\"{lib.shout(1)}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub fn f() -> i64 {\n    1\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import lib\n\nfn main() {\n    print(\"{lib.f()}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import {next}\n\npub fn v() -> i64 {{\n    {i} + {next}.v()\n}}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub fn v() -> i64 {{\n    {i}\n}}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import acme_pkg_component_0\n\nfn main() {\n    print(\"{acme_pkg_component_0.v()}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import p{}\n\npub fn v() -> i64 {{\n    1 + p{}.v()\n}}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub fn v() -> i64 {\n    0\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import p0\n\nfn main() {\n    print(\"{p0.v()}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import nope.here\n\npub fn v() -> i64 {\n    0\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub fn f( -> i64 {\n    1\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import dep\n\nfn main() {\n    print(\"{dep.f()}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub fn crash(n: i64) -> i64 {\n    n / 0\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import helper\n\nfn main() {\n    print(\"{helper.crash(2)}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub fn go(n: i64) -> i64 {\n    \"not an int\"\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import lib\n\nfn main() {\n    print(\"{lib.go(3)}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "effect io {\n    fn nothing() -> i64\n}\n\npub fn go(n: i64) -> i64 {\n    with io handled_by ioHandler{ nothing: || 1 } {\n        print(\"lib wrote to your stdout\")\n    }\n    n * 2\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn main() {\n    print(\"x\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub fn call_all(fs: [fn(i64) -> i64 / {io, unsafe}]) -> i64 {\n    for f in fs {\n        return f(0)\n    }\n    0\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import lib\n\nextern fn getpid() -> i64\n\nfn pid(x: i64) -> i64 {\n    unsafe {\n        getpid() + x\n    }\n}\n\nfn main() {\n    print(\"{lib.call_all([pid])}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn main() {\n    let x = 1\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "test \"one\" {\n    assert(1 == 1)\n}\n\nfn main() {\n    print(\"x\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "/// Doubles a number.\n///\n/// ```\n/// assert(dbl(2) == 4)\n/// ```\npub fn dbl(n: i64) -> i64 {\n    n * 2\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import helper\n\nfn main() {\n    print(\"{helper.dbl(1)}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "type A = | On | Off\ntype B = | Yes | No\ntype W = | Wrap(v: i64)\n\nfn main() {\n    let n = 7\n    let a = match n { None -> \"bound\" }\n    print(a)\n    let o: Option[i64] = Some(3)\n    let b = match o { Yes -> \"bound-o\" }\n    print(b)\n    let c = match o { Some(v) -> \"some\" None -> \"none\" }\n    print(c)\n    let p = (1, 2)\n    let d = match p { (Yes, No) -> \"bound-t\" }\n    print(d)\n    let e = match W.Wrap(5) { Wrap(Yes) -> \"bound-w\" }\n    print(e)\n    let f = match A.Off { On -> \"on\" Off -> \"off\" }\n    print(f)\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "/// ```\n/// print(\"x\")\n/// ```\nfn a() -> i64 {\n    1\n}\n\n/// ```\n/// assert(b() == 99)\n/// ```\nfn b() -> i64 {\n    2\n}\n\nfn main() {\n    print(\"{a()}{b()}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "effect Src {\n    fn get() -> i64\n}\n\ntype Sub = { n: i64 }\n\nfn main() {\n    var n = 1\n    let h = SrcHandler{ get: || n }\n    n = 100\n    with Src handled_by h {\n        print(\"{Src.get()}\")\n    }\n    var xs = [1, 2, 3]\n    let g = SrcHandler{ get: || xs.len() }\n    xs.push(4)\n    with Src handled_by g {\n        print(\"{Src.get()}\")\n    }\n    var sub = Sub{ n: 5 }\n    let u = SrcHandler{ get: || sub.n }\n    sub.n = 50\n    with Src handled_by u {\n        print(\"{Src.get()}\")\n    }\n    var k = 1\n    let a = SrcHandler{ get: || k }\n    k = 2\n    let b = SrcHandler{ get: || k * 10 }\n    k = 3\n    with Src handled_by a {\n        print(\"{Src.get()}\")\n    }\n    with Src handled_by b {\n        print(\"{Src.get()}\")\n    }\n    with Src handled_by SrcHandler{ get: || k } {\n        print(\"{Src.get()}\")\n    }\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "/// Adds.\n///\n/// ```\n/// print(\"{add(2, 3)}\")\n/// ```\npub fn add(a: i64, b: i64) -> i64 {\n    a + b\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import dep\n\nfn main() {\n    let n = dep.add(1, 2)\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "type E = | Bad\ntype Box = { v: i64 ! E }\n\nfn main() {\n    let b = Box{ v: if true { 3 } else { Ok(4) } }\n    print(\"boxed: {b}\")\n    let l: [i64 ! E] = [if true { 5 } else { Ok(6) }]\n    print(\"list: {l}\")\n    let a: i64 ! E = if true { 1 } else { Ok(2) }\n    print(\"eq: {a == Ok(1)}\")\n    let c: i64 ! E = match 1 {\n        1 -> 7\n        _ -> Ok(8)\n    }\n    match c {\n        Ok(n) -> print(\"Ok({n})\")\n        Err(x) -> print(\"Err\")\n    }\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import helper\n\nfn main() {\n    print(\"{helper.K} {helper.L} {helper.f()}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub let K = 10\npub let L = [1, 2]\n\npub fn f() -> i64 {\n    5\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub let K = 999\npub let L = [7, 8, 9]\n\npub fn f() -> i64 {\n    101\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "type TabH = { xs: [str], ys: [str] }\n\npub fn make() -> TabH {\n    return TabH{ xs: [\"a\", \"b\", \"c\"], ys: [\"d\"] }\n}\n\npub fn has(t: TabH, s: str) -> bool {\n    return t.xs.contains(s)\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import helper\n\nfn main() {\n    let t = helper.make()\n    print([\"a\", \"z\"].map(|s| if helper.has(t, s) { \"y\" } else { \"n\" }).join(\",\"))\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import helper\n\nfn main() {\n    let t = helper.make()\n    print(\"{t.xs.len()} {t.ys.len()}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import helper\n\nfn main() {\n    print(\"{helper.f(5)} {helper.f(40)}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub fn f(n: i64) -> i64 {\n    n + 1\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub fn f(n: i64) -> i64 {\n    if n <= 0 {\n        1\n    } else {\n        f(n - 1) + 1\n    }\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn isqrt(n: i64) -> i64\n    requires n >= 0 and n < 1000000\n    ensures |r| r * r <= n and (r + 1) * (r + 1) > n\n{\n    var r = 0\n    while (r + 1) * (r + 1) <= n {\n        r += 1\n    }\n    r\n}\n\nfn sloppy(n: i64) -> i64\n    requires n >= 0 and n < 10000\n    ensures |r| r * r <= n and (r + 1) * (r + 1) > n\n{\n    var r = 0\n    while (r + 1) * (r + 1) < n or ((r + 1) * (r + 1) == n and n <= 100) {\n        r += 1\n    }\n    r\n}\n\nfn first[T](xs: [T]) -> T\n    requires xs.len() > 0\n    ensures |f| f == xs[0]\n{\n    xs[0]\n}\n\nfn main() {\n    print(\"{isqrt(10)}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn main() {\n    print(\"{1.shl(64)}\")\n    print(\"{256.shr(-1)}\")\n    print(\"{1.shl(63)}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "type Shape = | Circle(r: f64) | Square(s: f64)\n\npub fn unit() -> f64 {\n    1.0\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub fn two() -> i64 {\n    2\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import shapes\nimport spare\n\nfn area(s: Shape) -> f64 {\n    return match s {\n        Circle(r) -> 3.0 * r * r\n        Square(x) -> x * x\n    }\n}\n\nfn main() {\n    print(area(Square(2.0)).to_str())\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub fn p() -> i64 {\n    1\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import parse\n\npub fn f() -> i64 {\n    parse.p() + 1\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import file\n\npub fn g() -> i64 {\n    file.f() + 1\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import file\nimport printf\n\npub fn h() -> i64 {\n    file.f() + printf.g()\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import lib\n\nfn main() {\n    print(lib.h().to_str())\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn main() {\n    var b = bytes_filled(4, 9)\n    let win = b.slice(0, 2)\n    b.set(0, 1)\n    b.fill(7)\n    b.copy_from(0, bytes_of([3, 4]))\n    print(\"{b.to_list()} {win.to_list()} {b.len()}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn main() {\n    let b = bytes_filled(4611686018427387904, 0)\n    print(\"{b.len()}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn main() {\n    let b = bytes_filled(2, 0)\n    b.set(0, 1)\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "type H = { h: u64 }\n\nfn main() {\n    let top: u64 = 18446744073709551615\n    let xs: [u64] = [top, 1]\n    print(\"{top} {top / 2} {top > 1} {xs} {H{ h: top }}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "type Out = { text: StrBuilder }\n\nfn emit(inout o: Out, s: str) {\n    o.text.push_str(s)\n}\n\nfn main() {\n    var b = byte_builder()\n    b.push_byte(1)\n    let kept = b\n    b.push_bytes(bytes_of([2, 3]))\n    var o = Out{ text: str_builder() }\n    emit(o, \"ab\")\n    let snap = o\n    emit(o, \"cd\")\n    print(\"{kept} {b} {snap.text} {o.text} {o.text.len()}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn step(n: i64) -> () ! str {\n    if n < 0 {\n        fail(\"negative\")\n    }\n    \"a value nobody asked for {n}\"\n}\n\nfn main() {\n    for i in 0..1000 {\n        step(i) ?? ()\n    }\n    print(\"done\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "type Leaf = | L(n: i64)\n\ntype Cell = { tag: str }\n\ntype Box2 = { c: Cell, xs: [str] }\n\nfn bump(c: ref Cell) {\n    c.tag += \"+\"\n}\n\nfn main() {\n    let c = ref(Cell{ tag: \"xyz\" })\n    bump(c)\n    bump(c)\n    let more = [ref(L(8)), ref(L(9))]\n    var b = Box2{ c: Cell{ tag: \"a\" }, xs: [\"p\", \"q\"] }\n    for i in 0..100 {\n        b.c.tag += \"+\"\n        b.xs[0] += \"!\"\n    }\n    let r = ref(\"s\")\n    r.value += \"t\"\n    r.value += \"u\"\n    print(\"{c.tag} {more.len()} {b.c.tag.len()} {b.xs[0].len()} {r.value} at {r}\")\n    print(r)\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn early(xs: [i64]) -> [str] {\n    xs.map(|x| {\n        if x > 2 {\n            return \"big\"\n        }\n        \"small {x}\"\n    })\n}\n\nfn total(xs: [i64]) -> i64 {\n    xs.fold(0, |acc, x| {\n        if x > 2 {\n            return acc + 100\n        }\n        acc + x\n    })\n}\n\nfn keep(xs: [i64]) -> [i64] {\n    xs.filter(|x| {\n        if x == 3 {\n            return false\n        }\n        true\n    })\n}\n\nfn order(xs: [i64]) -> [i64] {\n    var ys = xs\n    ys.sort_by(|a| {\n        if a == 1 {\n            return 100\n        }\n        0 - a\n    })\n    ys\n}\n\nfn anybig(xs: [i64]) -> bool {\n    xs.any(|x| {\n        if x > 3 {\n            return true\n        }\n        false\n    })\n}\n\nfn first(xs: [i64]) -> Option[i64] {\n    xs.find(|x| {\n        if x > 1 {\n            return true\n        }\n        false\n    })\n}\n\nfn main() {\n    print(early([1, 2, 3, 4]))\n    print(total([1, 2, 3, 4]))\n    print(keep([1, 2, 3, 4]))\n    print(order([3, 1, 4, 1, 5]))\n    print(anybig([1, 2, 3, 4]))\n    print(first([1, 2, 3]) ?? -1)\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub fn peek(a: addr) -> i64 {\n    unsafe {\n        a.load_i64()\n    }\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import rawlib\n\nfn main() {\n    unsafe {\n        let a = mem_alloc(8, 8)\n        a.store_i64(41)\n        print(\"{rawlib.peek(a) + 1}\")\n        mem_free(a)\n    }\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn offset(n: i64, by: i64) -> i64 {\n    n * 100 + by\n}\n\nfn diff(n: i64, m: i64) -> i64 {\n    n * m\n}\n\nfn load_i64(n: i64) -> i64 {\n    n - 1\n}\n\nfn main() / {io, unsafe, mem} {\n    let n = 5\n    unsafe {\n        let a = mem_alloc(16, 8)\n        a.offset(8).store_i64(n.offset(3))\n        print(\"{n.offset(3)} {n.diff(4)} {n.load_i64()} {a.offset(8).load_i64()} {a.offset(8).diff(a)}\")\n        mem_free(a)\n    }\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "extern fn qsort(base: addr, n: i64, width: i64, cmp: addr)\nextern fn dlsym(handle: addr, name: str) -> addr\n\ntype Unary = fn(i64) -> i64\ntype Wide = fn(i64, i64) -> i64\n\nfn by_value(a: addr, b: addr) -> i32 / {unsafe, mem} {\n    var r: i32 = 0\n    unsafe {\n        let x = a.load_i32()\n        let y = b.load_i32()\n        if x < y {\n            r = -1\n        } else if x > y {\n            r = 1\n        }\n    }\n    r\n}\n\nexport fn cli_triple(n: i64) -> i64 {\n    n * 3\n}\n\nexport fn cli_narrow(a: i8, b: u16) -> i64 {\n    a.as_i64() * 100000 + b.as_i64()\n}\n\n// Named by nothing in the program: only `dlsym` reaches it.\nexport fn cli_lonely(n: i64) -> i64 {\n    n + 100\n}\n\nfn main() {\n    unsafe {\n        let xs = [5, -3, 9, -1, 7, 0]\n        let base = mem_alloc(4 * xs.len(), 4)\n        for i in 0..xs.len() {\n            base.offset(4 * i).store_i32(xs[i].as_i32())\n        }\n        qsort(base, xs.len(), 4, mem_fn_addr(by_value))\n        var sorted: [i32] = []\n        for i in 0..xs.len() {\n            sorted.push(base.offset(4 * i).load_i32())\n        }\n        mem_free(base)\n        print(\"{sorted}\")\n        let found = dlsym(mem_addr(-2), \"cli_triple\")\n        print(\"{found == mem_fn_addr(cli_triple)} {found.call_c(Unary, 14)}\")\n        print(\"{mem_fn_addr(cli_narrow).call_c(Wide, 0x1ff, 0x7fff0005)}\")\n        print(\"{dlsym(mem_addr(-2), \"cli_lonely\").call_c(Unary, 1)}\")\n    }\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub fn quiet(n: i64) -> i64 {\n    n\n}\n\nexport fn xlib_twice(n: i64) -> i64 {\n    n * 2\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import xlib\n\nfn main() {\n    print(\"{xlib.quiet(4)}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import other\n\nexport fn twice_named(n: i64) -> i64 {\n    n * 2\n}\n\nfn main() {\n    print(\"{twice_named(1)}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "pub fn inc(n: i64) -> i64 {\n    n + 1\n}\n\npub fn inc_at() -> addr / {unsafe, mem} {\n    unsafe {\n        mem_fn_addr(inc)\n    }\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import helpers\n\ntype Unary = fn(i64) -> i64\n\nfn main() {\n    unsafe {\n        let here = mem_fn_addr(helpers.inc)\n        print(\"{here == helpers.inc_at()} {here.call_c(Unary, 41)}\")\n    }\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "extern fn pthread_create(thread: addr, attr: addr, start: addr, arg: addr) -> i32\nextern fn pthread_join(thread: addr, ret: addr) -> i32\n\nthread_local MINE: i64\n\n// Each thread finds its own cell at zero, counts into it, and adds to the\n// shared counter atomically; it reports what it saw at the start.\nfn worker(arg: addr) -> addr / {unsafe, mem} {\n    unsafe {\n        let start = mem_tls(MINE).load_i64()\n        for i in 0..100000 {\n            mem_tls(MINE).store_i64(mem_tls(MINE).load_i64() + 1)\n            let _old = arg.atomic_add_i64(1, AcqRel)\n        }\n        mem_addr(start * 1000000 + mem_tls(MINE).load_i64())\n    }\n}\n\nfn main() {\n    unsafe {\n        mem_tls(MINE).store_i64(7)\n        let shared = mem_alloc(8, 8)\n        let ts = mem_alloc(32, 8)\n        let rs = mem_alloc(32, 8)\n        for k in 0..4 {\n            let rc = pthread_create(ts.offset(8 * k), mem_addr(0), mem_fn_addr(worker), shared)\n            if rc != 0 {\n                print(\"pthread_create failed {rc}\")\n            }\n        }\n        for k in 0..4 {\n            let rc = pthread_join(ts.offset(8 * k).load_addr(), rs.offset(8 * k))\n        }\n        for k in 0..4 {\n            print(\"thread {k}: {rs.offset(8 * k).load_addr().as_i64()}\")\n        }\n        print(\"shared {shared.load_i64()} main still {mem_tls(MINE).load_i64()}\")\n        mem_free(shared)\n        mem_free(ts)\n        mem_free(rs)\n    }\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "thread_local HIDDEN: i64\n\npub fn hidden_at() -> addr / {unsafe, mem} {\n    unsafe {\n        mem_tls(HIDDEN)\n    }\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import other\n\nfn main() {\n    unsafe {\n        let a = mem_tls(other.HIDDEN)\n    }\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "import other\n\nfn main() {\n    unsafe {\n        let a = other.hidden_at()\n        a.store_i64(5)\n        print(\"{other.hidden_at().load_i64()}\")\n    }\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "process_local LIVE: i64\nthread_local POOL: addr\n\nexport fn grt_bump() -> i64 {\n    unsafe {\n        let a = mem_process(LIVE)\n        a.atomic_add_i64(1, SeqCst)\n        let s = mem_static(\"no \\\"room\\\"\\n\")\n        ctx_switch(a, mem_tls(POOL))\n        ctx_init(a, s, s, a)\n        mem_static_len(\"no \\\"room\\\"\\n\") + a.atomic_load_i64(SeqCst)\n    }\n}\n\nfn main() {\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "process_local A: i64\n\nfn f() -> addr {\n    mem_process(A)\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn f() -> addr / {unsafe, mem} {\n    unsafe {\n        mem_process(B)\n    }\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn f(s: str) -> addr / {unsafe, mem} {\n    unsafe {\n        mem_static(s)\n    }\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn f(n: i64) -> i64 / {unsafe, mem} {\n    unsafe {\n        mem_static_len(\"n = {n}\")\n    }\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn f(a: addr) / {unsafe, mem} {\n    unsafe {\n        ctx_switch(a, 1)\n    }\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn f() -> i64 / {unsafe} {\n    unsafe {\n        mem_static_len(\"x\")\n    }\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn f(a: addr) / {unsafe} {\n    unsafe {\n        ctx_switch(a, a)\n        ctx_init(a, a, a, a)\n    }\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "type P = { a: i64, s: str }\ntype Q = { k: i64 }\n\nfn bump(inout p: P) -> i64 {\n    p.a = p.a + 1\n    p.a\n}\n\nfn reset(inout p: P) -> i64 {\n    p = P{ a: 100, s: \"fresh\" }\n    p.a\n}\n\nfn small(a: P, b: i64) -> i64 { a.a * 10 + b }\nfn first(b: i64, a: P) -> str { \"{a.a} {a.s} {b}\" }\n\nfn big(a: P, b: i64) -> i64 {\n    var t = 0\n    var i = 0\n    while i < 3 {\n        t = t + a.a * 10 + b\n        i = i + 1\n    }\n    t\n}\n\nfn checked(a: P, b: i64) -> i64 ! str {\n    if b < 0 {\n        fail(\"negative\")\n    }\n    a.a * 10 + b\n}\n\nfn mix(q: Q, a: P, b: i64) -> i64 {\n    var t = 0\n    var i = 0\n    while i < 3 {\n        t = t + q.k + a.a * 10 + b\n        i = i + 1\n    }\n    t\n}\n\nfn main() {\n    var p = P{ a: 0, s: \"old\" }\n    print(\"{small(p, bump(p))}\")\n    p = P{ a: 0, s: \"old\" }\n    print(\"{big(p, bump(p))}\")\n    p = P{ a: 0, s: \"old\" }\n    print(\"{small(p, small(p, bump(p)))}\")\n    p = P{ a: 0, s: \"old\" }\n    let q = Q{ k: 1 }\n    print(\"{q.mix(p, bump(p))}\")\n    p = P{ a: 0, s: \"old\" }\n    print(\"{checked(p, bump(p)) ?? -1}\")\n    p = P{ a: 1, s: \"old\" }\n    print(first(reset(p), p))\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn main() / {io, net} {\n    let l = tcp_listen(0) ?? -1\n    let c = tcp_connect(\"127.0.0.1\", net_port(l) ?? 0) ?? -1\n    let s = tcp_accept(l) ?? -1\n    let b = bytes_of([1, 2, 3, 4, 5, 6])\n    let _ = tcp_write_bytes(c, b.slice(0, 2)) ?? ()\n    print(\"{tcp_read_bytes(s) ?? bytes_of([])}\")\n    let u = udp_bind(0) ?? -1\n    let v = udp_bind(0) ?? -1\n    let _ = udp_send(u, \"127.0.0.1\", net_port(v) ?? 0, b.slice(3, 5)) ?? -1\n    print(\"{udp_recv(v) ?? bytes_of([])}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn main() / {io, net} {\n    let u = udp_bind(0) ?? -1\n    let p = net_port(u) ?? 0\n    print(\"{udp_send(u, \"localhost\", p, bytes_of([1])) ?? -1}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn deep(n: i64) -> i64 {\n    if n <= 0 { 0 } else { deep(n - 1) + 1 }\n}\n\nfn main() / {io, async} {\n    var x = 0\n    var y = 0\n    parallel {\n        spawn { x = deep(30000000) }\n        spawn { y = deep(3) }\n    }\n    print(\"{x} {y}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn word(n: i64) -> str {\n    var s = \"\"\n    for i in 0..n { s = s + \"ab\" }\n    s\n}\n\nfn main() / {io, async} {\n    var a = \"\"\n    var b = \"\"\n    parallel {\n        spawn { a = word(30) }\n        spawn { b = word(40) }\n    }\n    print(\"{a.len()} {b.len()}\")\n}\n"}
+{"file": "crates/grasm/tests/cli_tests.rs", "source": "fn main() / {io, async} {\n    let ch = chan_new()\n    concurrent {\n        go {\n            chan_send(ch, 1)\n            print(\"sent\")\n        }\n        go {\n            print(\"got {chan_recv(ch)}\")\n        }\n        go {\n            let inner = chan_new()\n            concurrent {\n                go {\n                    chan_send(inner, 2)\n                }\n                go {\n                    print(\"inner {chan_recv(inner)}\")\n                }\n            }\n        }\n    }\n}\n"}

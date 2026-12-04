@@ -43,9 +43,7 @@ if [ -n "${FILES:-}" ]; then
 else
     git ls-files '*.gr' >"$WORK/files"
     mkdir -p "$WORK/rust"
-    python3 scripts/lib/rust_sources.py "$WORK/rust" crates/grasm_sema/tests/check_tests.rs \
-        crates/grasm_syntax/tests/parser_tests.rs crates/grasm_sema/tests/module_tests.rs \
-        crates/grasm_sema/tests/stress_tests.rs crates/grasm/tests/cli_tests.rs >/dev/null
+    python3 scripts/lib/rust_sources.py --from scripts/lib/rust-literals.jsonl "$WORK/rust" >/dev/null || exit 1
     find "$WORK/rust" -name '*.gr' | sort >>"$WORK/files"
     python3 scripts/lib/diagcases.py "$WORK/cases" >>"$WORK/files"
 fi
