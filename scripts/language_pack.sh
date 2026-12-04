@@ -34,8 +34,8 @@ Everything needed to write correct Grasm, in one file. No prior exposure
 required: the normative rules, then a guided tour.
 
 Each `[TAG]` below is a normative clause. Every clause has a corresponding
-executable program in one of the `grasm-conformance-*.md` files, and `cargo test -p
-grasm_spec` fails if a clause has no program, if a program names a clause that
+executable program in one of the `grasm-conformance-*.md` files, and the
+conformance gate (`scripts/conformance.py`) fails if a clause has no program, if a program names a clause that
 does not exist, or if any program behaves differently from what it declares. So
 the rules and the examples cannot disagree.
 """]
@@ -83,7 +83,7 @@ def header(title, blurb, count):
 
 {blurb.capitalize()}. {count} executable program(s), one per normative clause of
 `grasm-language-pack.md`. Each header states the tag it demonstrates and the
-exact expected behaviour, and every one is run by `cargo test -p grasm_spec`, so
+exact expected behaviour, and every one is run by `scripts/conformance.py`, so
 a program here cannot describe behaviour the implementation does not have.
 
 This is the companion to the definition rather than part of it. Read the

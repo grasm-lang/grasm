@@ -14,7 +14,7 @@ This directory is the normative description of Grasm-Core.
 
 Every normative rule carries a stable tag such as **[E-ARITH-INT]**. For each
 tag there is a conformance program under `conformance/` whose name begins with
-that tag, and `cargo test -p grasm_spec` fails if:
+that tag, and the conformance gate, `scripts/conformance.py`, fails if:
 
 1. a tagged rule has no conformance program, or
 2. a conformance program's actual behavior differs from the `//! expect:`
@@ -22,10 +22,10 @@ that tag, and `cargo test -p grasm_spec` fails if:
 
 So the specification cannot drift from the implementation without a red test.
 
-Run the suite:
+Run the suite (`cargo test -p grasm_spec` too, until the Rust tree goes):
 
 ```
-cargo test -p grasm_spec
+GRASM=<grasm> python3 scripts/conformance.py
 ```
 
 ## Status

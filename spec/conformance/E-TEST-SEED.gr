@@ -1,8 +1,11 @@
 //! tag: E-TEST-SEED
 //! expect: test-output
+//! "no positive ints" ... FAILED
 //! counterexample: n = 1
-//! "never 2" ... FAILED counterexample: n = 2
-//! "never MIN" ... FAILED counterexample: n = -9223372036854775808
+//! "never 2" ... FAILED
+//! counterexample: n = 2
+//! "never MIN" ... FAILED
+//! counterexample: n = -9223372036854775808
 // Generation is a pure function of the seed, so this report is identical on
 // every run and every machine.
 //

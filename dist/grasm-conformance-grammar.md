@@ -2,7 +2,7 @@
 
 The grammar — what is a program. 20 executable program(s), one per normative clause of
 `grasm-language-pack.md`. Each header states the tag it demonstrates and the
-exact expected behaviour, and every one is run by `cargo test -p grasm_spec`, so
+exact expected behaviour, and every one is run by `scripts/conformance.py`, so
 a program here cannot describe behaviour the implementation does not have.
 
 This is the companion to the definition rather than part of it. Read the
