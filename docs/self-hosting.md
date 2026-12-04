@@ -14580,6 +14580,839 @@ the Grasm control a gate of its own, `spawntest`, in `allgates.sh` and in
 comment mended; and (6) the 19 constants, `O_CLOEXEC` with them, accepted.
 The diagnosis, the gate's shape and the rating proposed were this stage's.
 
+### 6.36 S9 part four: the gates off the Rust tree, designed and measured
+
+Written 2026-12-04, as a design note and nothing else: **no gate, script,
+workflow or crate is changed by it.** Part four's exit, from §6.31:
+`allgates.sh` green with `GRASM=` the stage-2 command, run with no `cargo`
+and no `rustc` on the `PATH`, every gate that keeps `rust-final` naming its
+binary's SHA-256 -- `selfperf` the one failure expected, by name, until part
+five. This section says, for each of the suite's 267 gates, what it takes
+from the Rust tree, which oracle group of §6.31's Step 2 it is in, what
+happened when it was run that way, and what it becomes; what the reference
+binary is until `rust-final` exists; how the conformance runner and the
+kernel check are ported; where the programs held as Rust literals go; what
+`selfperf` is; and how the runner counts it all. Every proposal is numbered
+(Q1) to (Q12) and waits for the coordinator's decision; decisions (1) to (12)
+of §6.31 are the owner's and are taken as given.
+
+**How it was measured.** In scratch, from master `4f13ab59`, never in the
+checkout's `target/`. Stage 0 is `scripts/stage0.sh`'s Rust `grasm` (rustc
+1.99.1, 62 s; SHA-256 `beb5ca2b...c6eb13b5`); stage 2 is
+`scripts/stage2_build.sh` from it (551 s: stage 1 26 s, stage 2 85 s, the
+command's stage 1 203 s at a peak of 390 MB, its stage 2 237 s at 730 MB),
+`grasm` 5,113,272 bytes (`78ebe970...4b7ecfbc`) and `rt.o` 565,632 bytes
+(`9191c088...e9309f44`). The suite was run as `allgates.sh` runs it, from the
+worktree's root, with:
+
+- `GRASM=` the stage-2 command, and no `target/` in the worktree at all --
+  what a tree after part six has;
+- a `PATH` with every directory holding `cargo`, `rustc` or `rustup` taken
+  out, and in their place, first on it, six stand-ins (`cargo`, `rustc`,
+  `rustup`, `rustdoc`, `cargo-clippy`, `clippy-driver`) that each write who
+  called them -- the time, the arguments, the working directory and the
+  chain of parent processes -- to a log, print "command not found" and exit
+  127, as a missing command does. So a gate that reached for the Rust
+  toolchain is named by the log, not inferred from its failure;
+- `GRASM_X64_ROOT` set, as the local gates run; the oracles pinned as
+  `allgates.sh` pins them; a watchdog that stops the run's process group
+  while free disk is under 6 GB or swap over 6 GB.
+
+The day's one-minute load ran from 2 to 12.5, other work's; swap stayed 4.7 to 5.8 GB until 22:10. No figure here is a timing for publication. Every gate's log was kept and read; the figures below are its own
+lines. What is **measured** is what that run did; what is **read** is from a
+gate's source and says so.
+
+#### The reference, until `rust-final` is a tag
+
+`rust-final` is made in part six. Until then, what a gate that keeps the Rust
+tree as its oracle reads is the Rust tree's build at a named state. Reading
+every gate and its helpers for each file of `target/` it opens gives nine,
+not one: the gates use the Rust command, and also its runtime archive for
+four triples, the archive's poisoned build, the playground module, the libm
+probe, and `grasm-link`:
+
+| file | what it is | read by (read) | SHA-256 here |
+|---|---|---|---|
+| `grasm` | the Rust command, `cargo build -p grasm` | the A groups' reference, A7's stage 0, `ddc`'s T1 | `beb5ca2b...c6eb13b5` |
+| `libgrasm_rt_abi.a` | the Rust runtime | every link of a Cranelift object; `S3_RT`'s default | `c28e27c1...981e8e31` |
+| `libgrasm_rt_abi.poison.a` | `--features grasm_rt/poison` | `rtswap`, `s3rc`, `fuzz_rtrelease`, `rtlayout` | `b9c0d15b...5f6f2da7` |
+| `x86_64-apple-darwin/libgrasm_rt_abi.a` | the runtime for x86-64 macOS | `xs3subset`, `xrtswap`, `objtest_x64`, `linkdiff_x64`, `ra_check_x64`, `fuzz_x64`, `crosstest` | `272daca3...9aa6d9d4` |
+| `x86_64-unknown-linux-gnu/libgrasm_rt_abi.a`, `aarch64-unknown-linux-gnu/...` | the runtime for Linux | `elfsubset`, `elfrtswap`, `objtest_elf`, `linkdiff_elf` | `84327c32...fb88955f`, `7fc27023...75ffd7f1` |
+| `grasm_wasm.wasm` | the Rust playground module | `wasmtest`, `wasmsubset`, `playtest`, `replaytest` | `5c1d7c2a...c322bab2` |
+| `libmprobe.wasm` | `scripts/wasm/libmprobe.rs` by rustc | `fuzz_wasmmath` | `e721c3de...8d5126b7` |
+| `grasm-link` | `compiler/link` built by the Rust command, as `fresh.sh`'s `linker_fresh` builds it | the Rust command's own links on arm64 macOS | `5d934156...b62d4a75` |
+
+(`elfrtswap`'s poisoned Linux archives are built the same way and not
+listed; the Linux gates do not run on this Mac.)
+
+**Measured: one recipe gives one set of bytes.** A prototype of the script
+proposed below built all nine with `scripts/stage0.sh`'s flags -- the
+checkout, the target directory and cargo's home remapped, and `-Wl,-S` on
+the macOS link of the command -- in 79 s and 360 MB of target directory,
+then again into a second directory at a longer path: **all nine the same
+bytes**, and `grasm` and `libgrasm_rt_abi.a` are `stage0.sh`'s own. The
+playground module is already in the repository at these bytes:
+`ProjectGold/web/grasm.wasm` and `site/grasm.wasm` are `5c1d7c2a...c322bab2`
+(`wasmtest` holds them to a fresh build today). No crate has a build
+script, so these bytes are a function of `crates/`, `Cargo.toml`,
+`Cargo.lock`, the rustc and the flags, and of nothing else -- not the commit
+or the directory. The last commit to touch any of them is `fab17283`;
+`4f13ab59` has their trees (`crates/` `3035530b`, `Cargo.lock` `ddcd38ef`,
+`Cargo.toml` `2236e85f`). Part four changes no crate (decision (11)), so
+these SHA-256s hold on every commit of the part.
+
+**Which commit:** `4f13ab59`, master when part four began, and the Rust
+tree's state since `fab17283`. **Where the files live:** never in the
+repository but for the playground module, which is already there (decision
+(10)): locally, a directory the caller names with `RUST_FINAL=` (in scratch
+for this part); on CI, built in a job of its own from the checkout and
+handed on as an artifact (below). Whether a `macos-latest` runner's build
+is this Mac's bytes is **not known**: the command's `LC_BUILD_VERSION`
+names the SDK (15.2 here) and the linker's version (ld 1115.7.3 here), and
+a runner's Xcode is not this Mac's Command Line Tools. The first CI run
+says, and the manifest then has a line per host, as decision
+(10) says ("its SHA-256 for each rustc is recorded, so a rebuild that
+differs is seen").
+
+**Proposed (Q1): `scripts/rustfinal.sh DIR`**, the kit: the nine files built
+by that recipe into DIR, with `DIR/SHA256SUMS`, checked against
+`scripts/lib/rust-final.sha256` before it returns. The manifest is tracked:
+for each host triple, each file's SHA-256, the rustc version, and the git
+tree hashes of `crates/`, `Cargo.toml` and `Cargo.lock` it was built from.
+`stage0.sh` stays as it is, and its output is the kit's first two files. A
+gate checks only the files it reads.
+
+**Proposed (Q2): how a gate refuses.** `scripts/lib/rustfinal.sh`, and its
+Python twin for the generators, gives one call, `rustfinal_need FILE...`:
+
+- `RUST_FINAL` set: every file named must exist and its SHA-256 must be the
+  manifest's for this host; the gate prints `rust-final: <file> sha256
+  <hash> (the manifest's, tree crates 3035530b)` for each, which is the
+  exit's "naming its binary's SHA-256". A difference is `error: RUST_FINAL's
+  grasm is <have>, the recorded rust-final is <want> -- not the reference`
+  and exit 1. A file the manifest does not list for this host is exit 1
+  too.
+- `RUST_FINAL` unset and `GRASM` unset: today's behaviour, unchanged
+  (decision (11)): the reference is the checkout's own `target/release`,
+  built by `fresh_or_stop`, and the line says `rust-final: the checkout's
+  own build, not checked against the manifest`.
+- `RUST_FINAL` unset and `GRASM` set: exit 1, "this gate compares with the
+  Rust command: name it with RUST_FINAL". Never 77, never a fallback to
+  `GRASM` -- the run above shows what a fallback is: the gate comparing the
+  stage-2 command with itself and passing.
+
+#### What the run found
+
+**The survey, and how each gate's line was established.** The suite was
+first run whole, in `allgates.sh`'s order, from 10:17. It had reached 68
+gates nine hours later -- `tirdiff` alone took 3 h 43 min, both of its sides
+now Grasm frontends -- so the coordinator changed the method: from `frontsmoke` on, each gate was
+cut at 40 minutes (snapshotting what it was doing, so a cut gate is shown
+running, not stuck); from `stagediff` on, the rest of the suite was split by
+a static scan, below, with a 30-minute cap; and from `clidiff` on, a
+15-minute cap. Each gate's line in
+the tables says how it was established:
+
+- **run**: run without the toolchain, as `allgates.sh` invokes it: 68 gates
+  in the whole run, then `stagediff` and `fixpointcontrols` (each to a
+  30-minute cap), `clidiff` (stopped, below), and while the survey was
+  paused, two light ones: `gatecheck`, and `site` as `site.py --check`.
+- **static**: classified by the scan alone. The scan found Rust in 126
+  call trees; 59 of those had not run when the survey stopped, and are
+  marked *run pending*.
+- **static, sample pending**: the scan found nothing of Rust. The rule for
+  checking it: every sixth such gate in `allgates.sh`'s order, from the
+  first not yet run -- 23 gates, from `elfrtlayout` to `findings`. None of
+  the 23 had run when the survey stopped. Six gates the scan calls clean
+  did run in the whole run (`agreetest`, `nativegaps`, `rtlint`,
+  `tokentest`, `asttest`, `tomldiff`) and none reached for the toolchain:
+  evidence for the scan, but not a sample by the rule.
+
+**Why the survey is not finished.** At 22:10 other work on this Mac took swap
+past 6 GB (10.3 GB of 11.3 at 22:29, and 10.1 to 10.6 GB at every 15-minute
+check to 23:44) and free disk to 6 to 7 GB; the brief's rule paused the run
+(the watchdog stopped `clidiff` 11 minutes in, inside its own build of the
+command), and the coordinator stopped it at 22:29. What remains is 59 gates
+the scan says reach Rust, `clidiff` again, and the 23 of the sample, at
+most 15 minutes each: 21 hours at the most; most of the 59 are expected to
+stop in their first minute, as their kind did in the whole run, so five to
+eight hours is likelier (an estimate).
+
+**The static scan** (a script in scratch, not a gate). For each gate:
+its command, every script it sources or names on a code line, every
+`scripts/lib` module a Python gate imports or loads by name, transitively;
+in each, every code line (comments and Python docstrings dropped) naming
+`cargo`, `rustc`, `rustup`, `target/` (or `"target"` as a path part),
+`crates/`, `CARGO_TARGET_DIR`, `rust-final`, `libgrasm_rt_abi`,
+`grasm_wasm`, `grasm-link`, `GRASM_LINKER`, `stage0.sh` or a `.rs` file.
+Three exclusions, each an exact rule: the `GRASM` default
+(`${GRASM:-./target/release/grasm}` and its Python forms), which applies
+only when `GRASM` is unset; `fresh_or_stop` and its library, which return at
+once when `GRASM` is set; and a message telling a reader to run cargo.
+Result: **141 gates with nothing, 126 with something.** It over-counts by
+design: `b41diff` and `gitwirediff` are in the 126 for a symbolic link named
+`target`. Its first version was blind twice, both found by reading its
+output before trusting it: it did not follow `_lib("s3engine")`, the way the
+generators load their engine, so all 21 generators read as clean although
+the engine's default runtime is `target/release/libgrasm_rt_abi.a`; and it
+scanned files only, so `clippy` and `unittests`, whose commands are cargo
+itself, read as clean. Both fixed before the second run was chosen.
+
+**What the scan cannot see,** measured: a gate whose oracle is *the command
+`GRASM` names*, meant to be the Rust one. `tokentest`, `asttest`,
+`tomldiff`, `agreetest` and `nativegaps` have no Rust name anywhere in their
+call trees and ran without the toolchain -- and four of the five are A1/B1
+gates whose reference is `GRASM`. Under `GRASM=` the stage-2 command they
+compare the stage-2 command with itself. So the scan answers "does it start
+without cargo", which is what it was asked; the vacuity question is answered
+by group, from the gates' sources, below.
+
+**Findings, by kind.**
+
+1. **Vacuous passes: the A groups compare the stage-2 command with
+   itself.** Every A1 gate that ran to its end passed (`frontsmoke` stopped on a
+   missing Rust file, `diagdiff` was cut): `tokentest` (4,367,640 tokens),
+   `asttest` (193,830,459 bytes), `parsediag` (794 accepted by both),
+   `loaddiff` (1,737 programs), `tomldiff`, `tirdiff` (8,073 modules,
+   640,250,216 bytes), `tirrefuse` (582 refused by both, 313 the same TIR);
+   so did A2's `tirinterp` (651 identical, 78 min). With `GRASM=` the stage-2
+   command, `grasm tokens`/`ast`/`tir`/`check`/`run` *are* `compiler/front`
+   and `tools/tirinterp`, built into it: the reference and the subject are
+   one source. These are the passes the exit must not count. With the roles
+   named -- `GRASM=` the kit's Rust command, `FRONT=` `compiler/front` built
+   by the stage-2 command (42 s) -- `tokentest` passes as a real comparison
+   today, without the toolchain and with no change: 2,090 of 2,090 files
+   identical, 4,367,640 tokens, 53 s.
+2. **The toolchain, called** (the stand-ins' log, every call): `usecheck`
+   (`cargo build --workspace --features grasm_rt/poison`), `rtlayout`,
+   `fuzz_rtrelease` and `rtcontrols` 13 times (`-p grasm_rt_abi --features
+   grasm_rt/poison`), and `xs3subset`, `objtest_x64`, `ra_check_x64`,
+   `xrtswap`, `linkdiff_x64`, `fuzz_x64` and `x64controls` 20 times (`-p
+   grasm_rt_abi --target x86_64-apple-darwin`). Each is one of
+   the kit's files.
+3. **The Rust tree's build, read:** `s3subset`, `objtest`, `ra_check`,
+   `s3rc`, `linktest`, `linkdiff`, `rtswap`, `rtdialect` and `frontsmoke`
+   stop at once on "`./target/release/libgrasm_rt_abi.a` is missing" (the
+   Grasm backend's default `S3_RT`). Their controls follow: `s3controls` 7
+   of 42 caught, `rtcontrols` and `rtdialectcontrols` most missed and
+   `linkcontrols` refusing to start ("linktest FAILS unmutated") -- every
+   miss "failed for another reason", the missing archive, which the controls
+   rightly do not count.
+4. **The Rust command's own switch, used:** all sixteen `fuzz_rt*` and
+   `spawntest` say their probe "does not build" -- and the log shows it
+   built ("natively (117568 bytes, Grasm)"). They build it with the Rust
+   command and `GRASM_LINKER` set to `scripts/lib/rtswap_link`, which links
+   a second copy against the Grasm runtime beside the first; the stage-2
+   command links in its own process and reads no `GRASM_LINKER` (decision
+   (9)), so the twin is never made. These need the Rust command for the
+   build itself: `RUST_FINAL`.
+5. **A gate's verdict worded wrongly.** `nativegaps` failed with "NOW
+   COMPILES: polymorphic recursion ... remove it from the table". Both
+   commands refuse that program: the Rust one with "native backend does not
+   yet support a generic function whose type argument keeps growing", the
+   stage-2 one with "outside the subset: polymorphic recursion in
+   `main::f`" and exit 1. The gate greps for the Rust wording, and reads its
+   absence as success. It is the gate's one refusal case; its other 43, of
+   shapes that must compile, compile and agree. Proposed (Q12): judge a
+   refusal by the exit status and the missing output file, and hold the
+   wording separately.
+6. **Gates that ran, and passed, with nothing of Rust:** `difftest` (648
+   identical, as the last Rust runs: 648), `leakcheck` (623 leak-free),
+   `agreetest` (29), `tirtest` (1,671 emitted, no holes), `tirccall`,
+   `encodetest`, `encodetest_x64`, `rtlint`, and the controls whose gates
+   are A1's (`frontcontrols` 8 of 8, `tircontrols` 8 of 8, `diagcontrols` 9
+   of 9 -- caught against the stage-2 command's own frontend, which is what
+   a self-comparison can still show: that the broken copy differs).
+7. **Not run here:** the five Linux gates (`objtest_elf`, `elfsubset`,
+   `elfrtswap`, `linkdiff_elf`, `elfcontrols`) exit 77, "the OrbStack
+   machine `ubuntu` is not running" -- as on every local run since §6.30;
+   CI's `elf.yml` runs them.
+8. **Cut at the cap, running:** `diagdiff` (past its 66 conformance
+   negatives, the 829 Rust literals, the case, chain and fuzz lists, at
+   tracked file 114 of 2,090, `compiler/grasm/src/build.gr`), `querytest`
+   (at tracked file 1,121, `packages/packet2-demo`), `fixpoint` (all ten
+   builds made, the stage-2 command standing in as stage 0: stage 1 83 s
+   and 385 MB, stages 2 and 3 123-125 s, the command's stage 1 326 s and
+   854 MB, its stages 2 and 3 346-347 s; cut in the checks after them),
+   `stagediff` ("the runtime each makes, its TIR and object, and the
+   poisoned one's: the same: 4 of 4", then `front tir` of the command's
+   files), `fixpointcontrols` (inside its first control's fixpoint, building
+   the command's stage 2). None had printed a difference when cut.
+9. **What the gates write without a `target/`:** the run made `target/`
+   itself -- `target/demo-out` (during `difftest`) and two
+   `target/grasm_*_conformance` directories (during `tirinterp`): programs
+   of the corpus writing under `target/`. It is ignored, so `litter` allows
+   it; recorded because a tree after part six has no other reason for a
+   `target/`.
+
+**Throughput** (the coordinator asked for it; under the run's load of 2 to
+3.5): `grasm tir` of three programs by the kit's Rust command, the stage-2
+command and the stage-2 build of `compiler/front`:
+
+| program | Rust | stage 2 | `front` | TIR |
+|---|---:|---:|---:|---:|
+| `compiler/link/src/main.gr` | 0.99 s | 3.99 s | 4.05 s | 2.1 MB |
+| `compiler/grasm/src/main.gr` | 178.1 s | 312.1 s | 312.6 s | 15.8 MB |
+| `packages/b29-demo/src/main.gr` | 0.56 s | 1.64 s | 1.58 s | 0.8 MB |
+
+So `tirdiff` was not hung: each of `compiler/grasm`'s files has the whole
+command's TIR (the Rust frontend takes three minutes over it too), and with
+both sides Grasm each costs about ten minutes where it cost about three and
+five. It is part five's frontend row and a CI-time fact: a gate that emits
+TIR for every tracked file costs hours with the stage-2 command on both
+sides.
+
+#### Every gate
+
+By §6.31's groups (and R, the release gates added since). Columns: the gate; how its line was established (above); what of Rust its call tree names, by the scan, and what it called, by the stand-ins' log; what happened without the toolchain, in the gate's own words, with its wall time; what it becomes (proposed). Wall times are under the day's load and only say where the hours go.
+
+**A1 the frontend against the Rust frontend** (12)
+
+| gate | how | names / calls | without cargo | becomes |
+|---|---|---|---|---|
+| `tokentest` | run | nothing | PASS tokens: 4367640 lexical errors: 1 (in the identical files) (82 s) -- a self-comparison | RUST_FINAL the reference (`tokens`/`ast`/`tir`/`check`/loader/TOML), the subject built by GRASM |
+| `asttest` | run | nothing | PASS rejected by the parser: 5 diagnostics: 6 bytes compared: 193830459 (114 s) -- a self-comparison | RUST_FINAL the reference (`tokens`/`ast`/`tir`/`check`/loader/TOML), the subject built by GRASM |
+| `parsediag` | run | crates/ | PASS accepted by both: 794 rust panics: 0 (82 s) -- a self-comparison | A1, and the Rust literals from the tracked file (Q5) |
+| `loaddiff` | run | target/ | PASS programs: 1737 same modules: 1671 (5403 modules; 321 with a package' (532 s) -- a self-comparison | RUST_FINAL the reference (`tokens`/`ast`/`tir`/`check`/loader/TOML), the subject built by GRASM |
+| `tomldiff` | run | nothing | PASS causes: accepts-invalid / key with a space: 24, accepts-invalid / lead (176 s) -- a self-comparison | RUST_FINAL the reference (`tokens`/`ast`/`tir`/`check`/loader/TOML), the subject built by GRASM |
+| `tirdiff` | run | target/ | PASS modules compared: 8073 bytes compared: 640250216 emitted twice: 20 (12432 s) -- a self-comparison | RUST_FINAL the reference (`tokens`/`ast`/`tir`/`check`/loader/TOML), the subject built by GRASM |
+| `tirrefuse` | run | crates/ | PASS refused by both: 582 (conformance: 66) accepted by both, same TIR: 3 (50 s) -- a self-comparison | A1, and the Rust literals from the tracked file (Q5) |
+| `frontsmoke` | run | grasm-link, rt archive, target/ | FAIL: error: ./target/release/libgrasm_rt_abi.a is missing (77 s) | RUST_FINAL the reference (`tokens`/`ast`/`tir`/`check`/loader/TOML), the subject built by GRASM |
+| `diagdiff` | run | crates/, target/ | CUT at 40 min, running: past the 66 conformance negatives, 829 Rust literals, case, chain and fuzz lists; at tracked file 114 of 2,090 | A1, and the Rust literals from the tracked file (Q5) |
+| `fuzz_diag` | static, run pending | crates/, target/ | not yet run | RUST_FINAL the reference (`tokens`/`ast`/`tir`/`check`/loader/TOML), the subject built by GRASM |
+| `fuzz_front` | static, run pending | crates/ | not yet run | RUST_FINAL the reference (`tokens`/`ast`/`tir`/`check`/loader/TOML), the subject built by GRASM |
+| `fuzz_tir` | static, run pending | crates/, target/ | not yet run | RUST_FINAL the reference (`tokens`/`ast`/`tir`/`check`/loader/TOML), the subject built by GRASM |
+
+**A2 the interpreter** (1)
+
+| gate | how | names / calls | without cargo | becomes |
+|---|---|---|---|---|
+| `tirinterp` | run | target/ | PASS identical: 651 mismatched: 0 timed out: 0 skipped: 0 (4670 s) -- a self-comparison | RUST_FINAL's `grasm run` the reference; tirinterp built by GRASM |
+
+**A3 the backend** (5)
+
+| gate | how | names / calls | without cargo | becomes |
+|---|---|---|---|---|
+| `s3subset` | run | GRASM_LINKER, rt archive, target/ | FAIL: error: ./target/release/libgrasm_rt_abi.a is missing (18 s) | RUST_FINAL's Cranelift build and runtime the reference; `s3` built by GRASM |
+| `xs3subset` | run | GRASM_LINKER, cargo, rt archive, target/; called: cargo build -p grasm_rt_abi --target x86_64-apple-darwin | FAIL: cargo: command not found (stripped PATH, S9 part four) (18 s) | RUST_FINAL's Cranelift build and runtime the reference; `s3` built by GRASM |
+| `fuzz_x64` | run | GRASM_LINKER, cargo, crates/, rt archive, target/; called: cargo build -p grasm_rt_abi --target x86_64-apple-darwin | FAIL: cargo: command not found (stripped PATH, S9 part four) (0 s) | RUST_FINAL's Cranelift build and runtime the reference; `s3` built by GRASM |
+| `elfsubset` | run | GRASM_LINKER, cargo, rt archive, target/ | NOT RUN (no OrbStack) (0 s) | RUST_FINAL's Cranelift build and runtime the reference; `s3` built by GRASM |
+| `fuzz_s3` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, target/ | not yet run | RUST_FINAL's Cranelift build and runtime the reference; `s3` built by GRASM |
+
+**A4 the runtime** (22)
+
+| gate | how | names / calls | without cargo | becomes |
+|---|---|---|---|---|
+| `xrtswap` | run | GRASM_LINKER, cargo, rt archive, target/; called: cargo build -p grasm_rt_abi --target x86_64-apple-darwin | FAIL: cargo: command not found (stripped PATH, S9 part four) (26 s) | RUST_FINAL's runtime archives (and its build, whose `GRASM_LINKER` hook links the Grasm-runtime twin); the Grasm runtime built by GRASM |
+| `elfrtswap` | run | GRASM_LINKER, cargo, rt archive, target/ | NOT RUN (no OrbStack) (1 s) | RUST_FINAL's runtime archives (and its build, whose `GRASM_LINKER` hook links the Grasm-runtime twin); the Grasm runtime built by GRASM |
+| `rtlayout` | run | cargo, crates/, rt archive, target/; called: cargo build -p grasm_rt_abi --features grasm_rt/poison target/s3rc-poison | FAIL: cargo: command not found (stripped PATH, S9 part four) (1 s) | A4: the poisoned archive from the kit; keeps `crates/grasm_rt/src/lib.rs` as its witness until A4 retires |
+| `rtswap` | run | GRASM_LINKER, cargo, rt archive, target/ | FAIL: error: ./target/release/libgrasm_rt_abi.a is missing (26 s) | RUST_FINAL's runtime archives (and its build, whose `GRASM_LINKER` hook links the Grasm-runtime twin); the Grasm runtime built by GRASM |
+| `fuzz_rtfmt` | run | GRASM_LINKER, rt archive, target/ | FAIL: error: compiler/rt/probe/fmtfuzz.gr does not build: (67 s) | RUST_FINAL's runtime archives (and its build, whose `GRASM_LINKER` hook links the Grasm-runtime twin); the Grasm runtime built by GRASM |
+| `fuzz_rtmath` | run | GRASM_LINKER, rt archive, target/ | FAIL: error: compiler/rt/probe/mathfuzz.gr does not build: (67 s) | RUST_FINAL's runtime archives (and its build, whose `GRASM_LINKER` hook links the Grasm-runtime twin); the Grasm runtime built by GRASM |
+| `fuzz_rtrelease` | run | GRASM_LINKER, cargo, rt archive, target/; called: cargo build -p grasm_rt_abi --features grasm_rt/poison target/s3rc-poison | FAIL: cargo: command not found (stripped PATH, S9 part four) (67 s) | RUST_FINAL's runtime archives (and its build, whose `GRASM_LINKER` hook links the Grasm-runtime twin); the Grasm runtime built by GRASM |
+| `fuzz_rtmaps` | run | GRASM_LINKER, rt archive, target/ | FAIL: error: compiler/rt/probe/mapfuzz.gr does not build: (67 s) | RUST_FINAL's runtime archives (and its build, whose `GRASM_LINKER` hook links the Grasm-runtime twin); the Grasm runtime built by GRASM |
+| `fuzz_rteq` | run | GRASM_LINKER, rt archive, target/ | FAIL: error: compiler/rt/probe/eqfuzz.gr does not build: (67 s) | RUST_FINAL's runtime archives (and its build, whose `GRASM_LINKER` hook links the Grasm-runtime twin); the Grasm runtime built by GRASM |
+| `fuzz_rtshow` | run | GRASM_LINKER, rt archive, target/ | FAIL: error: compiler/rt/probe/showfuzz.gr does not build: (67 s) | RUST_FINAL's runtime archives (and its build, whose `GRASM_LINKER` hook links the Grasm-runtime twin); the Grasm runtime built by GRASM |
+| `fuzz_rtstructs` | run | GRASM_LINKER, rt archive, target/ | FAIL: error: compiler/rt/probe/structfuzz.gr does not build: (67 s) | RUST_FINAL's runtime archives (and its build, whose `GRASM_LINKER` hook links the Grasm-runtime twin); the Grasm runtime built by GRASM |
+| `fuzz_rtrefs` | run | GRASM_LINKER, rt archive, target/ | FAIL: error: compiler/rt/probe/reffuzz.gr does not build: (67 s) | RUST_FINAL's runtime archives (and its build, whose `GRASM_LINKER` hook links the Grasm-runtime twin); the Grasm runtime built by GRASM |
+| `fuzz_rtbytes` | run | GRASM_LINKER, rt archive, target/ | FAIL: error: compiler/rt/probe/bytesfuzz.gr does not build: (67 s) | RUST_FINAL's runtime archives (and its build, whose `GRASM_LINKER` hook links the Grasm-runtime twin); the Grasm runtime built by GRASM |
+| `fuzz_rtlists` | run | GRASM_LINKER, rt archive, target/ | FAIL: error: compiler/rt/probe/listfuzz.gr does not build: (67 s) | RUST_FINAL's runtime archives (and its build, whose `GRASM_LINKER` hook links the Grasm-runtime twin); the Grasm runtime built by GRASM |
+| `fuzz_rtstrings` | run | GRASM_LINKER, rt archive, target/ | FAIL: error: compiler/rt/probe/strfuzz.gr does not build: (68 s) | RUST_FINAL's runtime archives (and its build, whose `GRASM_LINKER` hook links the Grasm-runtime twin); the Grasm runtime built by GRASM |
+| `fuzz_rtcase` | run | GRASM_LINKER, rt archive, target/ | FAIL: error: compiler/rt/probe/casedump.gr does not build: (66 s) | RUST_FINAL's runtime archives (and its build, whose `GRASM_LINKER` hook links the Grasm-runtime twin); the Grasm runtime built by GRASM |
+| `fuzz_rtparse` | run | GRASM_LINKER, rt archive, target/ | FAIL: error: compiler/rt/probe/parsefuzz.gr does not build: (67 s) | RUST_FINAL's runtime archives (and its build, whose `GRASM_LINKER` hook links the Grasm-runtime twin); the Grasm runtime built by GRASM |
+| `fuzz_rttasks` | run | GRASM_LINKER, rt archive, target/ | FAIL: error: compiler/rttasks/taskfuzz.gr does not build: (68 s) | RUST_FINAL's runtime archives (and its build, whose `GRASM_LINKER` hook links the Grasm-runtime twin); the Grasm runtime built by GRASM |
+| `fuzz_rtout` | run | GRASM_LINKER, rt archive, target/ | FAIL: error: compiler/rt/probe/outfuzz.gr does not build: (67 s) | RUST_FINAL's runtime archives (and its build, whose `GRASM_LINKER` hook links the Grasm-runtime twin); the Grasm runtime built by GRASM |
+| `fuzz_rtsys` | run | GRASM_LINKER, rt archive, target/ | FAIL: error: compiler/rtsys/sysfuzz.gr does not build: (67 s) | RUST_FINAL's runtime archives (and its build, whose `GRASM_LINKER` hook links the Grasm-runtime twin); the Grasm runtime built by GRASM |
+| `spawntest` | run | GRASM_LINKER, rt archive, target/ | FAIL: error: scripts/fixtures/spawn/atfork.gr does not build: (66 s) | A4: RUST_FINAL's runtime and build, as `rtswap`; or `SPAWN_GRASM=` GRASM for the stage-2 half |
+| `fuzz_rtpar` | run | GRASM_LINKER, rt archive, target/ | FAIL: error: compiler/rtsys/parfuzz.gr does not build: (67 s) | RUST_FINAL's runtime archives (and its build, whose `GRASM_LINKER` hook links the Grasm-runtime twin); the Grasm runtime built by GRASM |
+
+**A5 the command** (1)
+
+| gate | how | names / calls | without cargo | becomes |
+|---|---|---|---|---|
+| `clidiff` | run, stopped | target/ | STOPPED after 11 min running (paused for swap, then stopped): building the command for its `gj` section | RUST_FINAL the reference command; the subject command is GRASM, not rebuilt |
+
+**A6 wasm** (3)
+
+| gate | how | names / calls | without cargo | becomes |
+|---|---|---|---|---|
+| `wasmsubset` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, rustc, target/, wasm module | not yet run | the Rust module as the committed file (its SHA-256 the kit's); `grasm run` of GRASM the lasting oracle |
+| `playtest` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, rustc, target/, wasm module | not yet run | the Rust module as the committed file (its SHA-256 the kit's); `grasm run` of GRASM the lasting oracle |
+| `fuzz_wasmmath` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, rustc, target/, wasm module | not yet run | A6: `libmprobe.wasm` from the kit or the rustc oracle off the PATH (Q6) |
+
+**A7 the stages** (3)
+
+| gate | how | names / calls | without cargo | becomes |
+|---|---|---|---|---|
+| `fixpoint` | run | GRASM_LINKER | CUT at 40 min, running: all ten builds made (stage-2 command as stage 0), in the checks after them | stage 1 built by STAGE0 (RUST_FINAL until part six's pinned release) |
+| `stagediff` | run | GRASM_LINKER, rt archive, target/ | CUT at 30 min, running: 'the runtime each makes ... the same: 4 of 4', then `front tir` of the command's files | stage 1 built by STAGE0 (RUST_FINAL until part six's pinned release) |
+| `fixpointcontrols` | run | GRASM_LINKER, rt archive, target/ | CUT at 30 min, running: in its first control's fixpoint, building the command's stage 2 | stage 1 built by STAGE0 (RUST_FINAL until part six's pinned release) |
+
+**A8 the mutation controls** (11)
+
+| gate | how | names / calls | without cargo | becomes |
+|---|---|---|---|---|
+| `s3controls` | run | GRASM_LINKER, cargo, crates/, rt archive, target/ | FAIL: error: ./target/release/libgrasm_rt_abi.a is missing (699 s) | broken copies built by GRASM; the gate they run keeps its own reference (RUST_FINAL) |
+| `x64controls` | run | GRASM_LINKER, cargo, crates/, rt archive, target/; called: cargo build -p grasm_rt_abi --target x86_64-apple-darwin | FAIL: cargo: command not found (stripped PATH, S9 part four) (767 s) | broken copies built by GRASM; the gate they run keeps its own reference (RUST_FINAL) |
+| `elfcontrols` | run | GRASM_LINKER, cargo, crates/, rt archive, target/ | NOT RUN (no OrbStack) (0 s) | broken copies built by GRASM; the gate they run keeps its own reference (RUST_FINAL) |
+| `linkcontrols` | run | GRASM_LINKER, cargo, crates/, rt archive, target/ | FAIL: baseline: linktest FAILS unmutated; the controls below would prove nothing (130 s) | broken copies built by GRASM; the gate they run keeps its own reference (RUST_FINAL) |
+| `rtcontrols` | run | GRASM_LINKER, cargo, crates/, rt archive, target/; called: cargo build -p grasm_rt_abi --features grasm_rt/poison target/s3rc-poison | FAIL: MISSED: rc-twice failed for another reason (3268 s) | broken copies built by GRASM; the gate they run keeps its own reference (RUST_FINAL) |
+| `rtdialectcontrols` | run | GRASM_LINKER, rt archive, target/ | FAIL: MISSED: switch-forgets failed for another reason (113 s) | broken copies built by GRASM; the gate they run keeps its own reference (RUST_FINAL) |
+| `frontcontrols` | run | crates/ | PASS controls: 8 caught: 8 missed: 0 (440 s) | broken copies built by GRASM; the gate they run keeps its own reference (RUST_FINAL) |
+| `tircontrols` | run | crates/, target/ | PASS controls: 8 caught: 8 missed: 0 (459 s) | broken copies built by GRASM; the gate they run keeps its own reference (RUST_FINAL) |
+| `diagcontrols` | run | crates/, target/ | PASS controls: 9 caught: 9 missed: 0 (388 s) | broken copies built by GRASM; the gate they run keeps its own reference (RUST_FINAL) |
+| `clicontrols` | static, run pending | target/ | not yet run | broken copies built by GRASM; the gate they run keeps its own reference (RUST_FINAL) |
+| `wasmcontrols` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, rustc, target/, wasm module | not yet run | broken copies built by GRASM; the gate they run keeps its own reference (RUST_FINAL) |
+
+**B1 the toolchain as the subject** (15)
+
+| gate | how | names / calls | without cargo | becomes |
+|---|---|---|---|---|
+| `difftest` | run | target/ | PASS identical: 648 mismatched: 0 unsupported: 0 external: 3 timed  (3095 s) | GRASM, the stage-2 command, is the subject: unchanged |
+| `leakcheck` | run | target/ | PASS leak-free: 623 leaking: 0 not compiled: 0 external: 3 timed ou (745 s) | GRASM, the stage-2 command, is the subject: unchanged |
+| `usecheck` | run | cargo, target/; called: cargo build --workspace --features grasm_rt/poison | FAIL: error: the poisoned build failed (1 s) | B1: the Grasm runtime's poisoned build through a copy of GRASM beside `rt.poison.o`; no cargo |
+| `agreetest` | run | nothing | PASS agreeing: 29 disagreeing: 0 (27 s) | GRASM, the stage-2 command, is the subject: unchanged |
+| `nativegaps` | run | nothing | FAIL: NOW COMPILES: polymorphic recursion (23 s) | B1: judge a refusal by its exit status and missing output, and by either command's wording; the gap list is GRASM's |
+| `tirtest` | run | target/ | PASS emitted: 1671 holes: 0 not checking: 66 emitted twice: 335 uns (526 s) | GRASM, the stage-2 command, is the subject: unchanged |
+| `tirccall` | run | crates/ | PASS ok (0 s) | unchanged (reads no crate; names ffi.rs in a comment) |
+| `reprotest` | static, run pending | GRASM_LINKER, rt archive, target/ | not yet run | B1: GRASM's native builds twice |
+| `replaytest` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, rustc, target/, wasm module | not yet run | B1, plus its builtin list from the frontend's table (Q7) and the Rust module as the committed file |
+| `northstar` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, rustc, target/, wasm module | not yet run | B1: GRASM's scorecard |
+| `depth` | static, run pending | crates/ | not yet run | B1: GRASM's own depth margin |
+| `deepshape` | static, run pending | GRASM_LINKER, cargo, crates/, grasm-link, rt archive, rustc, stage0, target/ | not yet run | B1 with a Rust column: GRASM not rebuilt, RUST_FINAL for the Rust `check` |
+| `bigio` | static, run pending | GRASM_LINKER, cargo, crates/, grasm-link, rt archive, rustc, stage0, target/ | not yet run | B1 with a Rust column: GRASM not rebuilt, RUST_FINAL for the Rust build |
+| `panics` | static | nothing | not yet run | GRASM, the stage-2 command, is the subject: unchanged |
+| `gold` | static | nothing | not yet run | GRASM, the stage-2 command, is the subject: unchanged |
+
+**B2 the generators** (21)
+
+| gate | how | names / calls | without cargo | becomes |
+|---|---|---|---|---|
+| `fuzz_builder` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, target/ | not yet run | GRASM's two engines, RUST_FINAL's interpreter and Cranelift build as third and fourth while the language is frozen |
+| `fuzz_captures` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, target/ | not yet run | GRASM's two engines, RUST_FINAL's interpreter and Cranelift build as third and fourth while the language is frozen |
+| `fuzz_differential` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, target/ | not yet run | GRASM's two engines, RUST_FINAL's interpreter and Cranelift build as third and fourth while the language is frozen |
+| `fuzz_exits` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, target/ | not yet run | GRASM's two engines, RUST_FINAL's interpreter and Cranelift build as third and fourth while the language is frozen |
+| `fuzz_extern` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, target/ | not yet run | GRASM's two engines, RUST_FINAL's interpreter and Cranelift build as third and fourth while the language is frozen |
+| `fuzz_fallible` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, target/ | not yet run | GRASM's two engines, RUST_FINAL's interpreter and Cranelift build as third and fourth while the language is frozen |
+| `fuzz_fnaddr` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, target/ | not yet run | GRASM's two engines, RUST_FINAL's interpreter and Cranelift build as third and fourth while the language is frozen |
+| `fuzz_fusions` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, target/ | not yet run | GRASM's two engines, RUST_FINAL's interpreter and Cranelift build as third and fourth while the language is frozen |
+| `fuzz_generics` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, target/ | not yet run | GRASM's two engines, RUST_FINAL's interpreter and Cranelift build as third and fourth while the language is frozen |
+| `fuzz_handlers` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, target/ | not yet run | GRASM's two engines, RUST_FINAL's interpreter and Cranelift build as third and fourth while the language is frozen |
+| `fuzz_intwidth` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, target/ | not yet run | GRASM's two engines, RUST_FINAL's interpreter and Cranelift build as third and fourth while the language is frozen |
+| `fuzz_laws` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, target/ | not yet run | GRASM's two engines, RUST_FINAL's interpreter and Cranelift build as third and fourth while the language is frozen |
+| `fuzz_mapkeys` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, target/ | not yet run | GRASM's two engines, RUST_FINAL's interpreter and Cranelift build as third and fourth while the language is frozen |
+| `fuzz_methods` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, target/ | not yet run | GRASM's two engines, RUST_FINAL's interpreter and Cranelift build as third and fourth while the language is frozen |
+| `fuzz_modules` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, target/ | not yet run | GRASM's two engines, RUST_FINAL's interpreter and Cranelift build as third and fourth while the language is frozen |
+| `fuzz_operators` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, target/ | not yet run | GRASM's two engines, RUST_FINAL's interpreter and Cranelift build as third and fourth while the language is frozen |
+| `fuzz_panics` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, target/ | not yet run | GRASM's two engines, RUST_FINAL's interpreter and Cranelift build as third and fourth while the language is frozen |
+| `fuzz_places` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, target/ | not yet run | GRASM's two engines, RUST_FINAL's interpreter and Cranelift build as third and fourth while the language is frozen |
+| `fuzz_rawmem` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, target/ | not yet run | GRASM's two engines, RUST_FINAL's interpreter and Cranelift build as third and fourth while the language is frozen |
+| `fuzz_rows` | static, run pending | target/ | not yet run | GRASM's two engines, RUST_FINAL's interpreter and Cranelift build as third and fourth while the language is frozen |
+| `fuzz_tls` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, target/ | not yet run | GRASM's two engines, RUST_FINAL's interpreter and Cranelift build as third and fourth while the language is frozen |
+
+**B3 Rust-only** (6)
+
+| gate | how | names / calls | without cargo | becomes |
+|---|---|---|---|---|
+| `inctest` | static | nothing | not yet run | B3: retired with the incremental cache (decision (2)) |
+| `wasmtest` | static, run pending | GRASM_LINKER, cargo, crates/, rt archive, rustc, target/, wasm module | not yet run | B3: retired; successors `wasmsubset` and `playtest` |
+| `crosstest` | static, run pending | cargo, rt archive, target/ | not yet run | B3: retired; successor `xs3subset` |
+| `gfmttest` | static | nothing | not yet run | B3: retired; successor `fmttest` (the stage-2 `fmt` is `tools/gfmt`) |
+| `clippy` | static, run pending | cargo | not yet run | B3: retired from allgates; ci.yml's Rust job keeps it until part six |
+| `unittests` | static, run pending | cargo | not yet run | B3: retired from allgates; ci.yml's Rust job keeps it until part six |
+
+**C the Grasm components against outside tools** (17)
+
+| gate | how | names / calls | without cargo | becomes |
+|---|---|---|---|---|
+| `encodetest` | run | GRASM_LINKER, rt archive, target/ | PASS emittable forms: 115 with no cases: 0 (19 s) | unchanged; a reference the Rust command built comes from RUST_FINAL |
+| `encodetest_x64` | run | GRASM_LINKER, rt archive, target/ | PASS emittable forms: 104 with no cases: 0 (18 s) | unchanged; a reference the Rust command built comes from RUST_FINAL |
+| `objtest_x64` | run | GRASM_LINKER, cargo, rt archive, target/; called: cargo build -p grasm_rt_abi --target x86_64-apple-darwin | FAIL: cargo: command not found (stripped PATH, S9 part four) (18 s) | unchanged; a reference the Rust command built comes from RUST_FINAL |
+| `ra_check_x64` | run | GRASM_LINKER, cargo, rt archive, target/; called: cargo build -p grasm_rt_abi --target x86_64-apple-darwin | FAIL: cargo: command not found (stripped PATH, S9 part four) (18 s) | unchanged; a reference the Rust command built comes from RUST_FINAL |
+| `linkdiff_x64` | run | GRASM_LINKER, cargo, rt archive, target/; called: cargo build -p grasm_rt_abi --target x86_64-apple-darwin | FAIL: cargo: command not found (stripped PATH, S9 part four) (27 s) | unchanged; a reference the Rust command built comes from RUST_FINAL |
+| `objtest_elf` | run | GRASM_LINKER, cargo, rt archive, target/ | NOT RUN (no OrbStack) (1 s) | unchanged; a reference the Rust command built comes from RUST_FINAL |
+| `linkdiff_elf` | run | GRASM_LINKER, cargo, rt archive, target/ | NOT RUN (no OrbStack) (0 s) | unchanged; a reference the Rust command built comes from RUST_FINAL |
+| `objtest` | run | GRASM_LINKER, rt archive, target/ | FAIL: error: ./target/release/libgrasm_rt_abi.a is missing (18 s) | unchanged; a reference the Rust command built comes from RUST_FINAL |
+| `ra_check` | run | GRASM_LINKER, rt archive, target/ | FAIL: error: ./target/release/libgrasm_rt_abi.a is missing (18 s) | unchanged; a reference the Rust command built comes from RUST_FINAL |
+| `s3rc` | run | GRASM_LINKER, cargo, rt archive, target/ | FAIL: error: ./target/release/libgrasm_rt_abi.a is missing (18 s) | unchanged; a reference the Rust command built comes from RUST_FINAL |
+| `linktest` | run | GRASM_LINKER, rt archive, target/ | FAIL: error: ./target/release/libgrasm_rt_abi.a is missing (26 s) | unchanged; a reference the Rust command built comes from RUST_FINAL |
+| `linkdiff` | run | GRASM_LINKER, cargo, rt archive, target/ | FAIL: error: ./target/release/libgrasm_rt_abi.a is missing (26 s) | unchanged; a reference the Rust command built comes from RUST_FINAL |
+| `rtdialect` | run | GRASM_LINKER, rt archive, target/ | FAIL: error: ./target/release/libgrasm_rt_abi.a is missing (26 s) | unchanged; a reference the Rust command built comes from RUST_FINAL |
+| `rtlint` | run | nothing | PASS controls: 2 caught: 2 missed: 0 (20 s) | unchanged; a reference the Rust command built comes from RUST_FINAL |
+| `querytest` | run | crates/ | CUT at 40 min, running: at tracked file 1,121 of 2,090 (`packages/packet2-demo`) | C: unchanged but for the Rust literals (Q5) |
+| `elfrtlayout` | static, sample pending | nothing | not yet run | C: unchanged (C probe against the C headers) |
+| `encodetest_wasm` | static, run pending | GRASM_LINKER, rt archive, target/ | not yet run | unchanged; a reference the Rust command built comes from RUST_FINAL |
+
+**E the tree and the gates** (8)
+
+| gate | how | names / calls | without cargo | becomes |
+|---|---|---|---|---|
+| `gatecheck` | run | GRASM_LINKER, cargo, crates/, grasm-link, rt archive, rustc, stage0, target/, wasm module (it reads every gate) | PASS gate helpers checked: 667 undefined: 0 gates not executable: 0 | E: unchanged |
+| `fmttest` | static, run pending | cargo | not yet run | E: take GRASM (it reads GRASM_BIN, else target/release/grasm, else cargo) |
+| `linttest` | static, run pending | cargo | not yet run | E: take GRASM (it reads GRASM_BIN, else target/release/grasm, else cargo) |
+| `grammar` | static, run pending | GRASM_LINKER, cargo, crates/, grasm-link, rt archive, rustc, stage0, target/, wasm module | not yet run | E: retargeted to compiler/front's tables (Q7) |
+| `findings` | static, sample pending | nothing | not yet run | unchanged |
+| `litter` | static | nothing | not run (a function of the runner; the whole run left only ignored files) | unchanged |
+| `sitefacts` | static | nothing | not run (runs only after a green suite) | unchanged |
+| `site` | run, as `site.py --check` | GRASM_LINKER, cargo, crates/, grasm-link, rt archive, rustc, stage0, target/, wasm module (it reads every gate) | PASS pages: 24 checked (it reads `token.rs` as text) | E: its keyword list from compiler/front (Q7) |
+
+**R the release gates (S9 parts one and two; new since §6.31)** (4)
+
+| gate | how | names / calls | without cargo | becomes |
+|---|---|---|---|---|
+| `hostarm64` | static, run pending | GRASM_LINKER, cargo, crates/, grasm-link, rt archive, rustc, stage0, target/ | not yet run | R: stage 2 from STAGE0 (or `HOSTGATE_STAGE2=` the tree's stage 2) |
+| `hostx64` | static, run pending | GRASM_LINKER, cargo, crates/, grasm-link, rt archive, rustc, stage0, target/ | not yet run | R: stage 2 from STAGE0 (or `HOSTGATE_STAGE2=` the tree's stage 2) |
+| `reproarchive` | static, run pending | GRASM_LINKER, cargo, crates/, grasm-link, rt archive, rustc, stage0, target/ | not yet run | R: `package.sh` with STAGE0 and its SHA-256; 'stage 0 the same' becomes 'stage 0 is the manifest's' (its rebuild is CI's kit job) |
+| `ddc` | static, run pending | GRASM_LINKER, cargo, crates/, grasm-link, rt archive, rustc, stage0, target/ | not yet run | R: T1 is RUST_FINAL's command; T2 and T3 stay on CI, where cargo is |
+
+**D packages and programs against outside oracles** (138)
+
+| gate | how | names / calls | without cargo | becomes |
+|---|---|---|---|---|
+| `b41diff` | static, run pending | target/ | not yet run | unchanged: GRASM= the stage-2 command |
+| `b54diff` | static, run pending | rustc | not yet run | D: the rustc oracle (Q6) |
+| `b55diff` | static, run pending | rustc | not yet run | D: the rustc oracle (Q6) |
+| `b56diff` | static, run pending | rustc | not yet run | D: the rustc oracle (Q6) |
+| `b57diff` | static, run pending | rustc | not yet run | D: the rustc oracle (Q6) |
+| `b58diff` | static, run pending | rustc | not yet run | D: the rustc oracle (Q6) |
+| `b60diff` | static, run pending | rustc | not yet run | D: the rustc oracle (Q6) |
+| `b61diff` | static, run pending | rustc | not yet run | D: the rustc oracle (Q6) |
+| `gitwirediff` | static, run pending | target/ | not yet run | unchanged: GRASM= the stage-2 command |
+| `casefolddiff` | static, run pending | GRASM_LINKER, cargo, crates/, grasm-link, rt archive, rustc, stage0, target/, wasm module | not yet run | unchanged: GRASM= the stage-2 command |
+| `wasmdiff` | static, run pending | wasm module | not yet run | unchanged: GRASM= the stage-2 command |
+
+The other 127 name nothing of Rust in their call trees (static); they become nothing new -- `GRASM=` the stage-2 command, their oracles outside Rust: `brokertest`, `audiodiff`, `mixertest`, `langdiff`, `lang2diff`\*, `sdltest`, `jpegtest`, `fonttest`, `tifftest`, `blake3test`\*, `imagetest`, `zstdtest`, `rontest`, `webptest`, `rmcptest`, `pngwrite`\*, `xxhashtest`, `tiffwrite`, `multisearch`, `walkdirtest`, `tempdirtest`, `gostddiff`\*, `pubkeydiff`, `pqcdiff`, `gostd2diff`, `packetdiff`, `graphdiff`, `dsdiff`\*, `ds2diff`, `b28diff`, `numdiff`, `b18diff`, `gitdiff`, `caldiff`\*, `sigdiff`, `cjkdiff`, `packet4diff`, `b28bdiff`, `b28cdiff`, `b29diff`\*, `b30diff`, `b31diff`, `b32diff`, `b33diff`, `b34diff`, `b35diff`\*, `b36diff`, `b37diff`, `b38diff`, `b39diff`, `b40diff`, `b42diff`\*, `b43diff`, `b44diff`, `b45diff`, `b46diff`, `b47diff`, `b48diff`\*, `b49diff`, `b50diff`, `b51diff`, `b52diff`, `b53diff`, `b59diff`\*, `b62diff`, `grasmwire`, `cryptodiff`, `certdiff`, `tlsdiff`, `httpsdiff`\*, `h2diff`, `uritdiff`, `patchdiff`, `segmentdiff`, `normdiff`, `bip39diff`\*, `sfdiff`, `linebreakdiff`, `gitconfigdiff`, `netrcdiff`, `knownhostsdiff`, `ipv6diff`\*, `purldiff`, `rpmvercmpdiff`, `gemdiff`, `sniffdiff`, `cpiodiff`, `checksumdiff`\*, `mimeworddiff`, `addressdiff`, `mboxdiff`, `wsserverdiff`, `respdiff`, `structdiff`\*, `encodingdiff`, `md5diff`, `enc4diff`, `closematchdiff`, `compressdiff`, `unixcryptdiff`\*, `sshkeydiff`, `japanesediff`, `iso3166diff`, `mersennediff`, `gettextdiff`, `picklediff`\*, `formatspecdiff`, `xmlrpcdiff`, `difftextdiff`, `floatreprdiff`, `idnadiff`, `encoding5diff`\*, `gitfilediff`, `prepdiff`, `paramdiff`, `gitsigndiff`, `signingdiff`, `repodiff`\*, `dbcsdiff`, `text2diff`, `net3diff`, `pydatadiff`, `unixdiff`, `kvcrash`\*, `zlibdiff`, `asminterop`, `gitinterop`. (\* the 21 of the sample in this group, pending.)
+
+#### The conformance runner and the kernel check
+
+Both are `cargo test -p grasm_spec` today: on CI as "Specification
+conformance" and "The kernel split holds" (`ci.yml`), and locally only
+inside `unittests`. Decision (3): a Python script over the command, like the
+other gates, and the kernel budget restated for `tools/tirinterp`.
+
+**The conformance runner** (`crates/grasm_spec/tests/conformance.rs`, ten
+tests). Two run programs; eight read files:
+
+- *every conformance program behaves as specified*: each of the 275 files in
+  `spec/conformance/` run in-process -- `grasm_interp::run_src_capturing_fault`
+  for one file, `load_from_disk` and `check_program` for the two with an
+  `import`, and a test runner of its own (seed 1234, 500 cases) for the four
+  `test-output` files -- and judged by its header: output, output-failing,
+  error (each needle in the diagnostics, with `| help:` appended), panic
+  (exit 101, each needle in the text) or test-output (each needle in the
+  report). Ported, it is `grasm run FILE` from an empty directory with stdin
+  closed, and `grasm test FILE --seed 1234 --cases 500` for `test-output`.
+  **Measured**, a prototype of that port over both commands: **273 of 275
+  as specified, by the Rust command (18.7 s) and by the stage-2 command
+  (17.1 s) alike**, and the same two not, each a difference of the harness,
+  not of a command:
+  - `E-MAIN-ERR` (output-failing): the expected line `error: unhandled
+    error from main: Bad` is on stderr, where [E-PANIC-EXIT] puts it; the
+    in-process harness appends the fault to the program's text, so the
+    port must judge stdout and then stderr's fault line, as the harness's
+    `run_program` does.
+  - `E-TEST-SEED` (test-output): its needles are `"never 2" ... FAILED
+    counterexample: n = 2` -- the harness's own rendering of a failure. Both
+    commands report `test "never 2" ... FAILED on case 4 of 500`, then
+    `counterexample: n = 2` on a line of its own. The same counterexample,
+    in another layout: the file's needles are restated in the commands'
+    layout (proposed, (Q3)) -- the one change to a conformance program the
+    port needs -- or the port renders the report back into the harness's.
+- *every tutorial program compiles and runs*: the runnable blocks of
+  `docs/tutorial.md` (at least 12), by `grasm run`, or `grasm test` for a
+  block with tests. **Measured** by a prototype of the port: 27 blocks, 27
+  run clean under each command.
+- The other eight read `spec/*.md`, `docs/stability.md` and `dist/` -- every
+  tag covered, every program naming a real tag, file names matching tags,
+  the stability tally and headings, the language pack current and under
+  200 KB a part -- and port line for line.
+- Where it runs: a gate, `conformance` (`scripts/conformance.py`, with
+  `GRASM=` the command), in `allgates.sh` and in `ci.yml`'s step in place of
+  `cargo test -p grasm_spec`. Its floor: the 275 programs and the tag count
+  derived from the files and asserted, so a runner that found no programs
+  fails ("no conformance programs found", as the Rust one says).
+
+**The kernel check** (`core.rs`, five tests). Two read the Rust tree:
+
+- *every AST form is classified* reads the variants of `Expr`, `Stmt`,
+  `Decl`, `TypeExpr` and `Pattern` out of `crates/grasm_syntax/src/ast.rs`.
+  Ported, it reads the node kinds of `compiler/front/src/ast.gr` -- the
+  frontend that ships. **Measured**: the Rust enums have 62 variants and
+  `ast.gr` declares 62 kinds of those five families (`D_` 12, `S_` 12, `E_`
+  23, `Y_` 7, `P_` 8), one to one under a fixed map of names (`D_TLS`
+  ThreadLocal, `D_PLS` ProcessLocal, `E_STRUCT` StructLit, `E_METHOD`
+  MethodCall, `S_LET_TUPLE` LetTuple, `P_WILD` Wildcard, and the rest by
+  spelling). The map is the gate's, and a kind not in it fails, as an
+  unclassified variant fails today.
+- *the kernel budgets do not regress* counts the lines of
+  `crates/grasm_interp/src`: 10,026 today, against 9,992 recorded in
+  `spec/core.md` (and 10% slack, 10,991). Restated for `tools/tirinterp`
+  (decision (3)): its `src/` is **11,504 lines**, so the check as written
+  would fail. Proposed (Q4): `spec/core.md`'s row is restated as "the
+  reference interpreter (`tools/tirinterp`): 11,504", the slack rule kept,
+  and the Rust figure moved to the row's history; the interpreter that
+  defines the language is then the one that ships. The other three tests
+  read `spec/core.md` and `README.md` and port as they are.
+
+#### The programs held as Rust literals
+
+`parsediag`, `diagdiff`, `tirrefuse` and `querytest` read programs out of
+five Rust test files (`check_tests.rs`, `parser_tests.rs`,
+`module_tests.rs`, `stress_tests.rs`, `cli_tests.rs`) through
+`scripts/lib/rust_sources.py`. **Measured**: it writes **829 distinct
+programs, 89,341 bytes** in all. They cannot simply become `.gr` files in
+the tree: most are negatives on purpose -- an unterminated string, a stray
+byte, a NUL -- and `tokentest`, `asttest`, `fmttest`, `linttest` and others
+take every `.gr` file `git ls-files` lists, so 829 more would change those
+gates' corpora, and `fmttest` would refuse every one that does not parse
+(read, not tried). Proposed (Q5): one tracked file,
+`scripts/lib/rust-literals.jsonl`, a JSON string per line (which keeps NUL
+and CR exact), in `rust_sources.py`'s order and with
+the test file and line each came from; `rust_sources.py` gains `--from` it,
+writing the same `NNNNN.gr` files the four gates read today. While the
+crates exist, a check in `parsediag` that extracting from the crates gives
+the tracked file byte for byte, so the two cannot drift before part six;
+each gate's floor (its count of programs) asserted from the file's line
+count.
+
+#### rustc as an outside oracle
+
+Four package gates hold ports of Rust's standard library to Rust itself:
+each builds an `oracle.rs` with `rustc -O` at run time -- `rustnum`
+(`b54diff`), `rustpath` and `rustescape` (`b56diff`), `rustfmt` (`b60diff`),
+`rustduration` and `rustipaddr` (`b61diff`) -- and their shell wrappers
+refuse to start without `rustc` on the `PATH` ("rustc is required").
+`b55diff`, `b57diff` and `b58diff` carry the same `rust_tool` helper and
+never call it (read). `fuzz_wasmmath`'s oracle is
+`scripts/wasm/libmprobe.rs`, Rust's `libm` as the playground has it, built
+by `rustc --target wasm32-unknown-unknown`. These are group D's kind of
+oracle, an outside implementation like Go's or Python's, and nothing of the
+Rust tree; but the exit says no `rustc` on the `PATH`. Proposed (Q6), for
+the coordinator to choose:
+
+- (a) **a named oracle, off the `PATH`**: the four gates take
+  `GRASM_RUSTC_ORACLE=` (an absolute path, pinned to 1.99.1 as `python3.13`
+  is pinned to 3.13.1, `allgates.sh` setting it when that toolchain is
+  installed), and a gate whose oracle is missing exits 1 naming it. Rust
+  stays a development-time oracle after part six, as Go, Node and Perl are.
+  `libmprobe.wasm` is then a file of the kit (above), or built the same way.
+- (b) **the oracles' answers recorded**: each oracle run once over its
+  generated cases and the answers committed beside it, the gate comparing
+  with the file. No Rust at all, at the price of a fixed case set: the
+  generators' seeds are fixed today, so nothing is lost now, but a change
+  to a generator then needs the oracle run again somewhere.
+
+(a) is the smaller change and keeps the oracles live; (b) is the only one
+that holds after a machine without Rust. Not chosen here.
+
+#### The Rust tree read as text
+
+Some gates read Rust source files and run nothing of them, so they start
+without the toolchain and break only in part six, when the files go:
+`grammar.py` (keywords from `token.rs`, builtins from `builtins.rs`,
+primitives from `check.rs`), `site` (its highlighter's keywords from
+`token.rs`), `replaytest` (the `Journal::Recorded` rows of `builtins.rs`),
+`rtlayout` (`crates/grasm_rt/src/lib.rs`, a witness to the Rust runtime's
+layouts), the four gates of the Rust literals, and the kernel check.
+(`depthtest` and `tirccall` name crate files in messages and generated
+comments only.) Proposed (Q7): each retargeted in this part to what ships --
+`grammar.py` and the highlighter to `compiler/front` (`lex.gr`'s keywords,
+`builtin_rows.gr`'s `is_free_fn`, the checker's primitive types),
+`replaytest` to the frontend's builtin table -- each with a check, while
+both exist, that the two sources give the same list; `rtlayout` keeps the
+Rust file as a witness because it is A4's, and retires with A4 (§6.31).
+
+#### `selfperf`
+
+The bar is the owner's (4b), from §6.31: the geometric mean of `bench.sh`'s
+eight programs, serial proxies for the two parallel rows, at most 1.25 times
+the Cranelift build's; no program over 2 times; the frontend at least 250k
+lines/s; the language server's p50 under 50 ms; on two sessions taken
+apart. Proposed (Q8), the gate's shape:
+
+- **Its two commands.** The subject is `GRASM=`, and it must be a stage-2
+  command: its SHA-256 is not the reference's, and it finds `rt.o` beside
+  it. The reference is `RUST_FINAL`'s `grasm` (with its runtime and
+  `grasm-link`), checked as every A gate checks it. With `GRASM` unset (the
+  main checkout's default, a Rust command) the gate builds stage 2 from the
+  tree with `stage2_build.sh` first (about ten minutes, above) rather than
+  compare the Rust command with itself.
+- **Its programs.** `benchmarks/grasm`'s `fib`, `sieve`, `matmul`,
+  `wordfreq`, `tree`, `sort`, and `parmap` and `parwords` as their serial
+  proxies -- `par_map` replaced by `map`, made in the gate's directory by a
+  substitution that must match exactly once in each file, or the gate stops.
+  The parallel rows themselves are timed and printed, not judged
+  (their rows swing by about 10% from run to run here, which is why the
+  owner's bar names proxies). Each built by both commands' `build --native`;
+  every binary must print what the reference's `grasm run` prints before
+  anything is timed, as `bench.sh` refuses a wrong answer.
+- **A session.** Every binary run once untimed (macOS's first-run charge on
+  a new executable is about 450 ms and would be in the first sample), then
+  21 rounds, each running every binary once in an order rotated every round,
+  the wall time of one spawn taken in one Python process (as `bench.sh`
+  times); per program the median of each side and the ratio of medians;
+  the geometric mean of the eight ratios; and the frontend and the server
+  for the subject: `northstar.sh`'s generated 76,000-line program checked
+  five times, best of five less the floor of `grasm version`, and
+  `scripts/lsp_latency.py`'s p50. A session passes when all four hold.
+- **Two sessions taken apart.** The gate runs a session, checks every binary's
+  output again, waits until the
+  machine's one-minute load is under `bench.sh`'s limit (0.35 times the
+  cores, 2.8 here) for up to 30 minutes, and runs the second. Both must pass.
+  A session started above the load limit is not taken: the gate waits, and
+  after the wait fails with "the machine never fell under the load limit"
+  -- never a pass on numbers it refused to take.
+- **Its controls** (each must fail for its reason, or the gate fails):
+  *self* -- the reference against itself, which must pass every row with a
+  geomean within 1.05 (the gate can pass, and its noise is under the bar's
+  margin); *slow* -- the subject's `fib` replaced by its interpreter bundle
+  (`grasm build` without `--native`), which must be named over 2x; *wrong*
+  -- one subject binary given a different checksum, which must be refused
+  before any timing.
+- **What it prints**: the per-program table of §6.31's Step 3 (medians,
+  minimums, ratio), the geomean, lines/s and p50, each against its bar,
+  for each session, and the load at each session's start and end.
+
+`selfperf` is **expected to fail until part five**: §6.31 measured 2.65x
+(2.72x with the serial proxies), `parwords`' proxy at 13.98x, 34k lines/s
+and 270 ms. Nothing in this part may weaken it to pass.
+
+**The expected failure, by name** (Q9). `allgates.sh` gains one list,
+`EXPECTED_FAIL=(selfperf)`, with its reason beside it ("the bar of §6.31
+(4b), part five's"). A gate on that list still runs and keeps its log. If
+it fails, the line reads `EXPECTED FAIL  selfperf -- until part five
+(docs/self-hosting.md §6.36)` and is counted apart: the last line becomes
+"every gate passed but the 1 expected to fail (selfperf) -- 267 of them",
+exit 0. If it passes, that is a failure of the run ("selfperf passed: take
+it off EXPECTED_FAIL"), so the list cannot outlive its reason. Every other
+gate is judged as now, and `site`/`sitefacts` still need every other gate
+green. Nothing else may join the list without the coordinator's word.
+
+#### The runner, and CI
+
+Proposed (Q10), `allgates.sh`:
+
+- It reads `GRASM`, `RUST_FINAL` and `STAGE0` and exports them, printing
+  each with its SHA-256 on its first lines, beside the oracles' versions.
+  `STAGE0` defaults to `RUST_FINAL`'s `grasm` (A7's builder and the release
+  gates' stage 0, until part six's pinned release).
+- With `GRASM` set and `RUST_FINAL` unset it stops before the first gate
+  ("RUST_FINAL names the reference for N gates") instead of letting each of
+  them fail alike.
+- A line counting what ran without the toolchain: when `cargo` or `rustc`
+  resolves on the `PATH`, the last line says so ("cargo on the PATH: this
+  is not the part-four run"), so a green run on a machine with the Rust
+  toolchain is never quoted as the exit.
+- The expected failure, above (Q9). The gate count is derived, as now.
+
+The suite after the changes, counted: 267 today; less the six retired
+(`inctest`, `crosstest`, `wasmtest`, `gfmttest`, `clippy`, `unittests`);
+plus `conformance`, `kernel` and `selfperf`: **264**. While the crates are
+in the tree, `ci.yml`'s Rust jobs keep `cargo test` and `cargo clippy` --
+decision (11) keeps the Rust tree guarded until part six -- so retiring
+`clippy` and `unittests` from `allgates.sh` loses nothing until the crates
+go with them.
+
+Proposed (Q11), CI (`ci-s9p4`, pushed by the coordinator): a job that builds
+the kit with `scripts/rustfinal.sh` on `macos-latest` and records its
+SHA-256s against the manifest (the first run says whether a runner's bytes
+are this Mac's); the stage-2 command from `stage2.yml`'s existing job; and a
+`gates-nocargo` job that takes both as artifacts, deletes the runner's
+`~/.cargo/bin` from the `PATH`, asserts `cargo` and `rustc` resolve to
+nothing, and runs the gates `ci.yml` runs today plus `conformance`,
+`kernel`, one gate of each A group on a slice of the corpus, and the
+generators -- with `GRASM=` the stage-2 command and `RUST_FINAL=` the kit.
+The whole suite does not fit a runner's six hours (this Mac: more than nine hours for the first 68 gates); it stays the local gate. Linux: `elf.yml`'s
+gates take the Linux archives of the kit, built on each Linux runner.
+
+#### The work, and what it costs (estimates, labelled)
+
+- `scripts/rustfinal.sh`, the manifest and `scripts/lib/rustfinal.sh`/`.py`,
+  with a control (a kit file with one byte changed must be refused by
+  every gate that reads it): **a day**.
+- The A groups (A1 to A6, 44 gates) and C's references switched to
+  `RUST_FINAL`, each with its floor asserted and a line naming the SHA-256:
+  most are a changed variable (A1 already takes `GRASM=` the reference and
+  `FRONT=` the subject); A4's seventeen probes need the Rust command's build
+  for their twin link; **three to four days**, most of it gate time.
+- A7 and A8 from `STAGE0`/`GRASM`, and the release gates (`hostarm64`,
+  `hostx64`, `reproarchive`, `ddc`) taking a stage 0 they are given: **two
+  days**.
+- B1 and B2 on the stage-2 command: `usecheck`'s poisoned runtime by a copy
+  of the command, `nativegaps`' verdict, the generators' engine given
+  `RUST_FINAL`'s two: **two days**.
+- The conformance runner and the kernel check (Q3, Q4), the Rust literals
+  (Q5), the rustc oracles (Q6), the crate-reading gates (Q7): **two to
+  three days**.
+- `selfperf` and its controls (Q8), the runner's changes (Q9, Q10): **two
+  days**.
+- Gates on the final tree: the whole suite twice -- once the old way, for
+  the counts, once with `GRASM=` the stage-2 command and no toolchain.
+  Measured here: the A1 gates alone cost far more when both sides are
+  Grasm (`tirdiff` 3 h 43 min); **the stage-2 run is estimated at 15 to 25
+  hours on this Mac**, under its usual load, against about six for the Rust
+  run of 2026-12-02 (22,730 s). That is the largest single cost of the
+  part, and the reason (Q11)'s CI job runs a subset.
+
+**In all, an estimate of two to three weeks**, of which more than half is
+gate time on this machine. §6.31's "one to two weeks" did not know the
+A1 gates' cost with the stage-2 command on both sides.
+
+#### The proposals
+
+(Q1) `scripts/rustfinal.sh` builds the nine-file kit by `stage0.sh`'s
+recipe; `scripts/lib/rust-final.sha256` records each file's SHA-256 per host
+with the rustc and the source trees; the reference is commit `4f13ab59`
+(the Rust tree as of `fab17283`).
+
+(Q2) A gate that keeps the Rust tree as its oracle reads it from
+`RUST_FINAL`, checks every file it reads against the manifest and names its
+SHA-256 in its log; with `GRASM` set and `RUST_FINAL` unset it exits 1,
+never 77, never a fallback; with both unset, today's behaviour.
+
+(Q3) The conformance runner as `scripts/conformance.py` over `grasm run`
+and `grasm test --seed 1234 --cases 500`, a gate in `allgates.sh` and the
+step in `ci.yml`; `E-TEST-SEED`'s needles restated in the commands' report
+layout; the fault judged on stderr as the in-process harness judged it.
+
+(Q4) The kernel check as `scripts/kernel.py`, the AST forms read from
+`compiler/front/src/ast.gr` under a fixed name map, and `spec/core.md`'s
+interpreter row restated for `tools/tirinterp`: 11,504 lines.
+
+(Q5) The 829 Rust literals as one tracked JSON-lines file, with a check
+while the crates exist that extraction gives the same file.
+
+(Q6) The seven package gates' rustc oracles: (a) a pinned rustc named off
+the `PATH`, or (b) the oracles' answers recorded. Not chosen.
+
+(Q7) `grammar.py`, `site`'s highlighter and `replaytest` read
+`compiler/front` instead of the crates, checked against the crates while
+both exist; `rtlayout` keeps its Rust witness and retires with A4.
+
+(Q8) `selfperf` as described: the bar (4b), two sessions apart, the load
+limit waited for, three controls.
+
+(Q9) `EXPECTED_FAIL=(selfperf)` in `allgates.sh`, by name, with an
+unexpected pass a failure.
+
+(Q10) `allgates.sh` exports `GRASM`, `RUST_FINAL` and `STAGE0` with their
+SHA-256s, stops early when `GRASM` is set without `RUST_FINAL`, and says on
+its last line when `cargo` or `rustc` was on the `PATH`; B3's six leave it
+(`clippy` and `unittests` stay in `ci.yml`'s Rust job until part six);
+`conformance`, `kernel` and `selfperf` join it: 264 gates.
+
+(Q11) CI: a kit job, the stage-2 job that exists, and a `gates-nocargo`
+job on a subset; the whole suite stays local.
+
+(Q12) `nativegaps` judges a refusal by exit status and output, not by the
+Rust command's wording.
+
+Nothing above is implemented. Decisions (1) to (12) of §6.31 stand as the
+owner took them; (Q1) to (Q12) are the coordinator's to take. The survey's
+changes of method -- the 40-minute cap, the static split with its sample
+rule, the 15-minute cap, and the pause for swap -- were the coordinator's;
+the measurements, the designs and the proposals are this stage's.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
