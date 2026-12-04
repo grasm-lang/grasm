@@ -15432,6 +15432,65 @@ local-only. (Q12) accepted. **The survey's remaining 59 gates and its
 23-gate sample are not run**: the coordinator's call, since step 3's full run
 without the toolchain on the final tree measures every gate.
 
+**(Q4), put to the owner.** `spec/core.md`'s kernel row is not a tagged clause
+and is not listed in `spec/stability.md`, so it is not marked stable; but
+`spec/README.md` calls the whole directory "the normative description of
+Grasm-Core", and the document itself rules out meeting a number by changing
+what it counts. So restating the row for `tools/tirinterp` (11,504 lines
+against the 9,992 recorded for `crates/grasm_interp`, 10,026 today) is the
+owner's question, not changed here. Until it is answered, `scripts/kernel.py`
+measures the interpreter the row names and prints the other beside it; when
+`crates/grasm_interp` goes in part six it fails, naming the question, rather
+than measure something else silently. The specification itself stands at
+70 pages, the ceiling the check holds: one more page of `spec/` fails it.
+
+#### Part four's changes, as made
+
+- **The reference** (Q1, Q2): `scripts/rustfinal.sh` builds the kit (eight
+  files; the wasm probe is no longer one of them, below) and checks it
+  against `scripts/lib/rust-final.sha256`; `scripts/lib/rustfinal.sh` and
+  `rustfinal.py` give a gate one checked file at a time and name it in the
+  log, refuse a command under test given with no reference, and refuse two
+  roles that are one program by path or SHA-256. A gate `rustfinal`
+  (`scripts/rustfinaltest.sh`) checks the kit and holds six controls --
+  the kit's `grasm` replaced by the command under test, both roles one
+  program, no reference, one byte of the runtime changed, and the Python
+  twin's two -- **6 of 6 caught** when run here against the stage-2 command.
+- **A groups**: the A1 gates and generators, A2, A3, A4 (with `spawntest`)
+  and C take their Rust side -- `tokens`/`ast`/`tir`/`check`/`run`, the
+  Cranelift build, the runtime archive and its poisoned and per-triple
+  builds -- from the reference, GRASM building the subject; cargo runs only
+  in the checkout's own mode. `clidiff`, `deepshape` and `bigio` take GRASM
+  itself as the command under test, not rebuilt. A6 reads the committed
+  playground module, checked against the manifest. A7 and the release gates
+  take STAGE0, or the kit's command (`rustfinal_stage0`, in `stage0.sh`'s
+  shape); T2 and T3 stay on CI.
+- **B**: `usecheck` poisons a Grasm command's own runtime through a copy of
+  the command beside an `rt.o` built with `POISON = true`; `nativegaps`
+  judges a refusal by exit status and output (Q12); the generators' engine
+  gives the Rust reference's interpreter and Cranelift build as the third and
+  fourth engines, every agreed program held by both.
+- **The rest**: `scripts/conformance.py` and `scripts/kernel.py` (Q3, Q4);
+  the 829 literals in `scripts/lib/rust-literals.jsonl` (Q5); the Rust
+  oracles recorded (Q6, below); `grammar.py`, the highlighter and
+  `replaytest` reading `compiler/front` and `tools/tirinterp`, held to the
+  Rust tables while they exist (Q7: 31 keywords, 68 built-ins, 18
+  primitives, 40 journaled -- the same today); `selfperf` (Q8);
+  `EXPECTED_FAIL` (Q9); B3 retired, the site's figures from `wasmsubset` and
+  `xs3subset`, the suite **265 gates** -- the decided 264 and `rustfinal`
+  (Q10); `scripts/cigates.sh` and `nocargo.yml` (Q11).
+- **(Q6), one correction to the note.** The note said the package gates'
+  seeds are fixed; they are not -- each run draws its own unless `SEED` is
+  given -- and recorded answers can only answer recorded cases. So the Rust
+  families of `b54diff`, `b56diff`, `b60diff` and `b61diff` are now asked
+  cases made from a fixed seed each, the gates' other families keeping the
+  run's seed: the Rust families lose their per-run variety, the price of
+  (b). `b55diff`, `b57diff` and `b58diff` only define the helper and are
+  unchanged. `fuzz_wasmmath`'s oracle is the probe rustc built, tracked as
+  `scripts/wasm/libmprobe.wasm` (1,767,595 bytes, the kit's build).
+  `scripts/oracle_record.sh` makes the record, and with `--check`, in
+  `ci.yml`'s Rust job, makes it again and fails on any difference.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
