@@ -33,6 +33,16 @@ cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}
 . "$(dirname "$0")/lib/fresh.sh"
 fresh_or_stop "./target/release/grasm"
+# Stage 0 -- what builds stage 1 -- is STAGE0, or the rust-final kit's command,
+# checked against its manifest (docs/self-hosting.md §6.36, A7); with neither,
+# GRASM, as before. Part six makes it the pinned previous release.
+if [ -n "${STAGE0:-}" ]; then
+    GRASM=$STAGE0
+elif [ -n "${RUST_FINAL:-}" ]; then
+    . "$(dirname "$0")/lib/rustfinal.sh"
+    GRASM=$(rustfinal_file grasm) || exit 1
+fi
+export GRASM
 GRASM=$(cd "$(dirname "$GRASM")" && pwd)/$(basename "$GRASM")
 export GRASM
 . "$(dirname "$0")/lib/stages.sh"

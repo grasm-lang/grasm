@@ -24,6 +24,15 @@ W=$(mktemp -d "${TMPDIR:-/tmp}/hostgate.XXXXXX")
 trap 'rm -rf "$W"' EXIT
 S2=${HOSTGATE_STAGE2:-}
 if [ -z "$S2" ]; then
+    # Stage 0 is STAGE0, or the rust-final kit's command, checked
+    # (docs/self-hosting.md §6.36): never a cargo build here.
+    if [ -n "${STAGE0:-}" ]; then
+        export GRASM=$STAGE0
+    elif [ -n "${RUST_FINAL:-}" ]; then
+        . scripts/lib/rustfinal.sh
+        GRASM=$(rustfinal_file grasm) || exit 1
+        export GRASM
+    fi
     scripts/stage2_build.sh "$W/st" || exit 1
     S2="$W/st/d2"
 fi

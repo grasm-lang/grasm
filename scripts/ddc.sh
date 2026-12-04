@@ -159,7 +159,13 @@ for t in "${TS[@]}"; do
     mkdir -p "$d/x"
     tt=$SECONDS
     case "$t" in
-    t1) scripts/stage0.sh "$d/s0" >"$d/s0.log" 2>&1 ;;
+    t1) if [ -n "${RUST_FINAL:-}" ]; then
+            # T1 from the rust-final kit, checked against its manifest
+            # (docs/self-hosting.md §6.36); T2 and T3 build with cargo, on CI.
+            (. scripts/lib/rustfinal.sh && rustfinal_stage0 "$d/s0") >"$d/s0.log" 2>&1
+        else
+            scripts/stage0.sh "$d/s0" >"$d/s0.log" 2>&1
+        fi ;;
     t2)
         bin=${DDC_T2_BIN:-}
         if [ -z "$bin" ]; then

@@ -140,3 +140,18 @@ rustfinal_check_all() {
     [ "$n" -gt 0 ] || { echo "error: no file recorded for $(rustfinal_host)" >&2; return 1; }
     echo "rust-final files checked: $n" >&2
 }
+
+# A stage 0 from the kit, in `scripts/stage0.sh`'s shape: DIR/grasm,
+# DIR/libgrasm_rt_abi.a and DIR/STAGE0, both files checked against the
+# manifest -- what `package.sh` and `ddc`'s T1 take in place of a cargo build
+# when RUST_FINAL is named (docs/self-hosting.md §6.36).
+rustfinal_stage0() {
+    local d=$1 g a c v
+    mkdir -p "$d" || return 1
+    g=$(rustfinal_file grasm) || return 1
+    a=$(rustfinal_file libgrasm_rt_abi.a) || return 1
+    cp "$g" "$d/grasm" && cp "$a" "$d/libgrasm_rt_abi.a" || return 1
+    c=$(sed -n 's/^# commit: //p' "$RF_MANIFEST")
+    v=$(sed -n 's/^# rustc: //p' "$RF_MANIFEST")
+    echo "stage 0: grasm (Rust) at $c, built by scripts/stage0.sh (the rust-final kit), rustc $v, sha256 $(rf_sha "$d/grasm")" >"$d/STAGE0"
+}

@@ -7,6 +7,9 @@
 # 2236e85f, Cargo.lock ddcd38ef (git tree hashes); rustc 1.99.1 (58cf8f9c3
 # 2026-10-13). A host with no line here has no recorded reference yet.
 #
+# commit: 4f13ab59
+# rustc: 1.99.1 (58cf8f9c3 2026-10-13)
+#
 # host                  sha256                                                            file
 aarch64-apple-darwin  7fc270234cb33f161a8da97ddebc185fe7a54e0894fbf23e057f6b2775ffd7f1  aarch64-unknown-linux-gnu/libgrasm_rt_abi.a
 aarch64-apple-darwin  beb5ca2b888f27c85afe1faa69364b1577ef58581fdf5d0f2908a02dc6eb13b5  grasm

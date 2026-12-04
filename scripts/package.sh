@@ -49,6 +49,12 @@ if [ -n "${STAGE0:-}" ]; then
         exit 1
     fi
     S0=$STAGE0
+elif [ -n "${RUST_FINAL:-}" ]; then
+    # The rust-final kit, checked against its manifest, in place of a cargo
+    # build (docs/self-hosting.md §6.36): what builds with no cargo here.
+    . scripts/lib/rustfinal.sh
+    rustfinal_stage0 "$OUT/stage0" || exit 1
+    S0="$OUT/stage0/grasm"
 else
     scripts/stage0.sh "$OUT/stage0" || exit 1
     S0="$OUT/stage0/grasm"

@@ -17,8 +17,12 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 
 EXCLUDE="spec/conformance/L-WHITESPACE.gr"
-GRASM="${GRASM_BIN:-target/release/grasm}"
-[ -x "$GRASM" ] || cargo build --release -p grasm >/dev/null 2>&1
+# GRASM names the command (docs/self-hosting.md §6.36); GRASM_BIN as before.
+GRASM="${GRASM_BIN:-${GRASM:-target/release/grasm}}"
+if [ ! -x "$GRASM" ] && [ "$GRASM" = target/release/grasm ]; then
+    cargo build --release -p grasm >/dev/null 2>&1
+fi
+[ -x "$GRASM" ] || { echo "error: no command at $GRASM"; exit 1; }
 
 checked=0
 unformatted=0
