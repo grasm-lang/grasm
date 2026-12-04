@@ -91,9 +91,9 @@ whole record:</p>
 <div class="scroll"><table>
 <tr><th>Gate</th><th>What it compared</th><th>Figure</th><th>Taken</th></tr>
 <tr><td><code>difftest</code></td><td>interpreter, bundle and native identical</td><td>648</td><td>25 October 2026</td></tr>
-<tr><td><code>wasmtest</code></td><td>identical in the browser engine</td><td>508</td><td>25 October 2026</td></tr>
-<tr><td><code>wasmtest</code></td><td>skipped: no filesystem, socket, process or thread</td><td>143</td><td>25 October 2026</td></tr>
-<tr><td><code>crosstest</code></td><td>cross-compiled to x86_64, identical under Rosetta</td><td>648</td><td>25 October 2026</td></tr>
+<tr><td><code>wasmsubset</code></td><td>compiled to wasm by the Grasm backend, identical in the browser engine</td><td>508</td><td>25 October 2026</td></tr>
+<tr><td><code>wasmsubset</code></td><td>set aside: no filesystem, socket, process or thread</td><td>143</td><td>25 October 2026</td></tr>
+<tr><td><code>xs3subset</code></td><td>compiled to x86_64 by the Grasm backend, identical under Rosetta</td><td>648</td><td>25 October 2026</td></tr>
 <tr><td><code>ProjectGold</code></td><td>whole programs agreeing on every engine</td><td>44</td><td>25 October 2026</td></tr>
 <tr><td><code>fuzz_laws</code></td><td>laws that held against arithmetic</td><td>218</td><td>25 October 2026</td></tr>
 <tr><td><code>depth</code></td><td>nested calls the interpreter reaches, against 10,000 promised</td><td>31,093</td><td>25 October 2026</td></tr>

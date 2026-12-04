@@ -30,8 +30,8 @@ cd "$(dirname "$0")/.."
 # across runs leaves it unable to find them -- it failed with "the crosstest
 # gate left no log, so its figure cannot be recorded", which is the gate
 # being right. Set `LOGS` to one directory across the slices, or run
-# `sitefacts` in the same slice as the gates it reads: difftest, wasmtest,
-# crosstest, gold, fuzz_laws and depth.
+# `sitefacts` in the same slice as the gates it reads: difftest, wasmsubset,
+# xs3subset, gold, fuzz_laws and depth.
 ONLY=("$@")
 matches() {
     [ ${#ONLY[@]} -eq 0 ] && return 0
@@ -74,6 +74,42 @@ echo "oracles: python3 $(python3 -c 'import sys; print(sys.version.split()[0])' 
     "pip $(python3.13 -c 'import pip; print(pip.__version__)' 2>/dev/null)," \
     "sqlite $(DYLD_LIBRARY_PATH=${GRASM_SQLITE_ORACLE:-} python3.13 -c 'import sqlite3; print(sqlite3.sqlite_version)' 2>/dev/null)," \
     "$(openssl version 2>/dev/null)"
+# The commands the suite holds (docs/self-hosting.md §6.36, decisions (Q2)
+# and (Q10)): GRASM the command under test; RUST_FINAL the Rust reference
+# (`scripts/rustfinal.sh`'s kit, each file checked against
+# `scripts/lib/rust-final.sha256` by the gates that read it); STAGE0 what
+# builds stage 1 (the kit's command until part six's pinned release). Named
+# here with their SHA-256s. A command under test with no reference would make
+# every gate that compares with Rust compare it with itself, so that stops
+# the run before its first gate.
+[ -n "${GRASM:-}" ] && export GRASM
+[ -n "${RUST_FINAL:-}" ] && export RUST_FINAL
+if [ -z "${STAGE0:-}" ] && [ -n "${RUST_FINAL:-}" ]; then
+    STAGE0="$RUST_FINAL/grasm"
+fi
+[ -n "${STAGE0:-}" ] && export STAGE0
+for v in GRASM RUST_FINAL STAGE0; do
+    eval "val=\${$v:-}"
+    if [ -z "$val" ]; then
+        echo "$v: unset"
+    elif [ -f "$val" ]; then
+        echo "$v: $val sha256 $(shasum -a 256 "$val" | cut -d' ' -f1)"
+    elif [ -f "$val/grasm" ]; then
+        echo "$v: $val (grasm sha256 $(shasum -a 256 "$val/grasm" | cut -d' ' -f1))"
+    else
+        echo "$v: $val (missing)"
+    fi
+done
+if [ -n "${GRASM:-}" ] && [ -z "${RUST_FINAL:-}" ] &&
+    [ "$(cd "$(dirname "$GRASM")" 2>/dev/null && pwd -P)/$(basename "$GRASM")" != "$(pwd -P)/target/release/grasm" ]; then
+    echo "GRASM names a command and RUST_FINAL is unset: the gates that hold the Grasm"
+    echo "toolchain to the Rust one would compare GRASM with itself. Name the reference"
+    echo "with RUST_FINAL (scripts/rustfinal.sh), or leave GRASM unset."
+    exit 1
+fi
+# Whether the Rust toolchain is on the PATH: part four's exit is a run with
+# neither, and a green run with them is never quoted as that.
+TOOLCHAIN=$(for t in cargo rustc; do command -v "$t" >/dev/null 2>&1 && printf '%s ' "$t"; done)
 # What git did not track before the run, so the `litter` gate can tell what
 # the run itself left behind.
 git ls-files --others --exclude-standard | sort > "$LOGS/untracked-before.txt"
@@ -84,8 +120,25 @@ failed=0
 ran=0
 skipped=0
 notrun=0
+xfailed=0
 declare -a FAILED=()
 declare -a NOTRUN=()
+declare -a XFAILED=()
+# Gates expected to fail, by name, each with its reason: never a blanket skip.
+# One runs and keeps its log like any other; failing, it is counted apart and
+# said so; passing, it is a failure of the run, so that the list cannot outlive
+# its reason. Nothing joins it without the coordinator's word.
+EXPECTED_FAIL=(selfperf)
+expected_why() {
+    case "$1" in
+    selfperf) echo "the bar of docs/self-hosting.md §6.31 (4b), part five's (§6.36)" ;;
+    esac
+}
+expected() {
+    local e
+    for e in "${EXPECTED_FAIL[@]}"; do [ "$e" = "$1" ] && return 0; done
+    return 1
+}
 
 # Runs one gate and reports it. `$1` is the label, the rest is the command.
 run_gate() {
@@ -105,6 +158,12 @@ run_gate() {
         # misleading summary of its own.
         local note
         note=$(grep -hE '[a-z-]+: [0-9]+.*[a-z-]+: [0-9]+' "$log" | tail -1)
+        if expected "$name"; then
+            echo "UNEXPECTED PASS  ${note:-ok} -- take $name off EXPECTED_FAIL in scripts/allgates.sh"
+            failed=$((failed + 1))
+            FAILED+=("$name")
+            return 0
+        fi
         echo "PASS  ${note:-ok}"
     else
         local code=$?
@@ -115,6 +174,12 @@ run_gate() {
             echo "NOT RUN  $(tail -1 "$log")"
             notrun=$((notrun + 1))
             NOTRUN+=("$name")
+            return 0
+        fi
+        if expected "$name"; then
+            echo "EXPECTED FAIL  (exit $code) $log -- $(expected_why "$name")"
+            xfailed=$((xfailed + 1))
+            XFAILED+=("$name")
             return 0
         fi
         echo "FAIL  (exit $code) $log"
@@ -210,24 +275,31 @@ run_gate hostx64       scripts/hostgate.sh x86_64-apple-darwin
 # t1 t2 t3`).
 run_gate reproarchive  scripts/reproarchive.sh
 run_gate ddc           scripts/ddcgate.sh t1
-run_gate inctest       python3 scripts/inctest.py
 run_gate brokertest    scripts/broker_test.sh
 run_gate audiodiff     scripts/audio_diff.sh
 run_gate mixertest     scripts/mixer_test.sh
 run_gate langdiff      scripts/lang_diff.sh
 run_gate lang2diff     scripts/lang2_diff.sh
 run_gate replaytest    scripts/replaytest.sh
-run_gate wasmtest      scripts/wasmtest.sh
 run_gate wasmsubset    scripts/wasmsubset.sh
 run_gate playtest      scripts/playtest.sh
 run_gate encodetest_wasm scripts/encodetest_wasm.sh
 run_gate fuzz_wasmmath scripts/fuzz_wasmmath.sh
 run_gate wasmcontrols  scripts/wasmcontrols.sh
 run_gate gatecheck     scripts/gatecheck.sh
-run_gate crosstest     scripts/crosstest.sh
+# S9 part four (docs/self-hosting.md §6.36): the Rust reference and its
+# controls; the specification's conformance suite and the kernel check, off
+# cargo; and the bar of §6.31 (4b), expected to fail until part five. The
+# retired -- inctest (decision (2)), crosstest (for xs3subset), wasmtest (for
+# wasmsubset and playtest), gfmttest (for fmttest, the stage-2 command's fmt
+# being tools/gfmt) -- are gone from here, and clippy and unittests run in
+# ci.yml's Rust job until part six removes the crates.
+run_gate rustfinal     scripts/rustfinaltest.sh
+run_gate conformance   python3 scripts/conformance.py
+run_gate kernel        python3 scripts/kernel.py
+run_gate selfperf      scripts/selfperf.sh
 run_gate fmttest       scripts/fmttest.sh
 run_gate linttest      scripts/linttest.sh
-run_gate gfmttest      scripts/gfmttest.sh
 run_gate grammar       python3 scripts/grammar.py --check
 run_gate sdltest       scripts/sdltest.sh
 run_gate jpegtest      scripts/jpegtest.sh
@@ -369,8 +441,6 @@ run_gate bigio         scripts/bigio.sh
 run_gate panics        scripts/panictest.sh
 run_gate gold          ProjectGold/run.sh
 run_gate findings      scripts/findings_index.sh --check
-run_gate clippy        cargo clippy --release --workspace --all-targets -- -D warnings
-run_gate unittests     cargo test --release --workspace
 
 for f in scripts/fuzz_*.py; do
     run_gate "$(basename "$f" .py)" python3 "$f"
@@ -387,13 +457,16 @@ import datetime, json, os, re, sys
 
 logs = sys.argv[1]
 # gate log -> (the site's name for it, the count that gate's summary prints)
+# (`wasmtest` and `crosstest` were retired by S9 part four, docs/self-hosting.md
+# §6.36: their figures come from their successors, `wasmsubset` and
+# `xs3subset`.)
 WANT = {
-    "difftest":  [("corpus", "identical")],
-    "wasmtest":  [("wasm_ok", "identical"), ("wasm_skip", "skipped")],
-    "crosstest": [("cross", "identical")],
-    "gold":      [("agreeing", "agreeing")],
-    "fuzz_laws": [("laws", "laws")],
-    "depth":     [("depth_cap", "capacity")],
+    "difftest":   [("corpus", r"\bidentical: ([0-9]+)")],
+    "wasmsubset": [("wasm_ok", r"\bas grasm run: ([0-9]+)"), ("wasm_skip", r"\b([0-9]+) set aside")],
+    "xs3subset":  [("cross", r"\bidentical: ([0-9]+)")],
+    "gold":       [("agreeing", r"\bagreeing: ([0-9]+)")],
+    "fuzz_laws":  [("laws", r"\blaws: ([0-9]+)")],
+    "depth":      [("depth_cap", r"\bcapacity: ([0-9]+)")],
 }
 out = {}
 for gate, wants in sorted(WANT.items()):
@@ -403,9 +476,9 @@ for gate, wants in sorted(WANT.items()):
         sys.exit(1)
     text = open(path).read()
     for key, field in wants:
-        hit = re.findall(r"\b" + field + r": ([0-9]+)", text)
+        hit = re.findall(field, text)
         if not hit:
-            print(f"the {gate} gate no longer prints '{field}:'. Writing the")
+            print(f"the {gate} gate no longer prints what {field!r} reads. Writing the")
             print("site from this run would state a figure nobody measured.")
             sys.exit(1)
         out[key] = int(hit[-1])
@@ -462,6 +535,17 @@ echo
 # investigation.
 reruns=$(cat "$LOGS"/*.log 2>/dev/null | grep -c '^inplace: ')
 echo "in-place reruns across the gates' logs: $reruns"
+# The whole suite runs here, on a developer's machine; CI runs a named subset
+# of it (docs/self-hosting.md §6.36, decision (Q11)).
+echo "the full suite is local-only: CI runs the subset scripts/cigates.sh names"
+if [ -n "$TOOLCHAIN" ]; then
+    echo "on the PATH for this run: $TOOLCHAIN-- not the no-toolchain run of S9 part four"
+else
+    echo "on the PATH for this run: neither cargo nor rustc"
+fi
+if [ "$xfailed" -gt 0 ]; then
+    for e in "${XFAILED[@]}"; do echo "expected to fail, and failed: $e -- $(expected_why "$e")"; done
+fi
 if [ "$failed" -gt 0 ]; then
     echo "$failed gate(s) failed: ${FAILED[*]}"
     echo "logs under $LOGS"
@@ -488,4 +572,8 @@ fi
 # of the gates come out of a loop over `scripts/fuzz_*.py`, so a grep for
 # the call sees one where there are fifteen -- which is how this was being
 # quoted as 110 when it is 123.
+if [ "$xfailed" -gt 0 ]; then
+    echo "every gate passed but the $xfailed expected to fail (${XFAILED[*]}) — $ran of them"
+    exit 0
+fi
 echo "every gate passed — $ran of them"

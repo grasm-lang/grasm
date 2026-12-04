@@ -441,9 +441,9 @@ MEASURED = ["corpus", "wasm_ok", "wasm_skip", "cross", "agreeing", "laws",
 # table on the status page.
 FIGURE_ROWS = [
     ("corpus", "difftest", "interpreter, bundle and native identical"),
-    ("wasm_ok", "wasmtest", "identical in the browser engine"),
-    ("wasm_skip", "wasmtest", "skipped: no filesystem, socket, process or thread"),
-    ("cross", "crosstest", "cross-compiled to x86_64, identical under Rosetta"),
+    ("wasm_ok", "wasmsubset", "compiled to wasm by the Grasm backend, identical in the browser engine"),
+    ("wasm_skip", "wasmsubset", "set aside: no filesystem, socket, process or thread"),
+    ("cross", "xs3subset", "compiled to x86_64 by the Grasm backend, identical under Rosetta"),
     ("agreeing", "ProjectGold", "whole programs agreeing on every engine"),
     ("laws", "fuzz_laws", "laws that held against arithmetic"),
     ("depth_cap", "depth", "nested calls the interpreter reaches, against 10,000 promised"),
