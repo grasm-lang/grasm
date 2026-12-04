@@ -986,7 +986,7 @@ pub mod process {
         if program.as_bytes().contains(&b'/') {
             candidates.push(program.as_bytes().to_vec());
         } else {
-            let path = unsafe { getenv(c"PATH".as_ptr() as *const u8) };
+            let path = unsafe { getenv(c"PATH".as_ptr().cast::<u8>()) };
             let path: &[u8] = if path.is_null() {
                 b"/bin:/usr/bin"
             } else {
@@ -1010,7 +1010,7 @@ pub mod process {
             match spawn.run(path.as_ptr(), &with_path, false) {
                 Ok(pid) => return Ok(pid),
                 Err(ENOEXEC) => {
-                    let sh = c"/bin/sh".as_ptr() as *const u8;
+                    let sh = c"/bin/sh".as_ptr().cast::<u8>();
                     let mut shell: Vec<*const u8> = Vec::with_capacity(argv.pointers.len() + 1);
                     shell.push(sh);
                     shell.push(path.as_ptr());

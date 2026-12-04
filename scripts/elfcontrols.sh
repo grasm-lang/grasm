@@ -39,13 +39,16 @@
 #   elf-tls        the runtime's thread-local getter on arm64 starts from 0
 #                  rather than the thread pointer -> elfsubset
 #   elf-variadic   `open`'s and `fcntl`'s variadic argument is passed on the
-#                  stack, as on Apple's arm64, so `fcntl` reads 0 from a
-#                  register: no descriptor is closed on `exec`, and the
-#                  processes' conformance test waits past the limit
-#                  -> elfsubset. (`open`'s mode is 0 the same way, which no
-#                  gate sees: the programs' /tmp is on the Mac's disk, and
-#                  OrbStack's mount of it does not hold a file's owner to its
-#                  mode.)
+#                  stack, as on Apple's arm64, so each reads 0 from a
+#                  register: `open`'s mode is 0, and the bytes conformance
+#                  test cannot read back the file it wrote -> elfsubset.
+#                  (It planted in `fcntl(F_SETFD, FD_CLOEXEC)` on a pipe, the
+#                  processes' test then waiting past the limit, until both
+#                  runtimes made Linux pipes with `pipe2(O_CLOEXEC)`,
+#                  docs/self-hosting.md §6.35; and a file's mode was not seen
+#                  while the programs ran in OrbStack, whose mount of the
+#                  Mac's disk did not hold a file's owner to it. On CI's
+#                  runners the programs run as a user who is not root.)
 #   elf-creat      Linux's runtime takes Darwin's `O_CREAT` -> elfsubset
 #   elf-dirent     Linux's runtime reads a directory entry's name where
 #                  Darwin's is -> elfrtswap (the Cranelift build with each
@@ -340,7 +343,7 @@ control elf-tls compiler/aarch64/src/leaves.gr \
 
 control elf-variadic compiler/aarch64/src/isel.gr \
     "        fixed = variadic_fixed(vrt[f.imm[i]])" "        fixed = -1" -- \
-    "ELF_TARGETS=aarch64-linux ELF_PROGRAMS=L-LIB-PROC $SUB" "s3 124"
+    "ELF_TARGETS=aarch64-linux ELF_PROGRAMS=L-LIB-BYTES $SUB" "FAILED:"
 
 control elf-creat compiler/rt/os/linux.gr \
     "pub let O_CREAT = 64" "pub let O_CREAT = 512" -- \

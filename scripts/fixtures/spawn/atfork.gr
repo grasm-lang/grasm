@@ -1,10 +1,21 @@
 // `scripts/spawntest.sh`: a child is started without running this process's
 // fork handlers in it (docs/self-hosting.md §6.35). A handler of the
-// program's own, registered with `pthread_atfork`, writes a byte to
+// program's own, registered as a fork handler, writes a byte to
 // descriptor 201 -- a pipe's writer -- whenever it runs in a child; after a
 // run and a pipeline the bytes are counted. `fork` and `exec` run it; no
 // `posix_spawn` does.
-extern fn pthread_atfork(prepare: addr, parent: addr, child: addr) -> i32
+//
+// The handler is registered through whichever function the C library
+// exports, found by `dlsym`. On macOS that is `pthread_atfork`. glibc 2.34
+// and later export no default `pthread_atfork` (libc.so.6 has only the
+// compat `pthread_atfork@GLIBC_2.2.5`): theirs is a wrapper in
+// `libc_nonshared.a` that calls `__register_atfork(prepare, parent, child,
+// __dso_handle)`, and `__dso_handle` is null in an executable. glibc stores
+// that last argument and compares it only to unregister a library's
+// handlers when the library is unloaded, so null is what an executable
+// passes (docs/self-hosting.md §6.35).
+extern fn dlopen(path: addr, mode: i32) -> addr
+extern fn dlsym(handle: addr, name: addr) -> addr
 extern fn pipe(ends: addr) -> i32
 extern fn dup2(from: i32, to: i32) -> i32
 extern fn close(fd: i32) -> i32
@@ -12,6 +23,28 @@ extern fn read(fd: i32, p: addr, n: i64) -> i64
 extern fn write(fd: i32, p: addr, n: i64) -> i64
 
 let SAYS = 201
+/// `dlopen`'s RTLD_NOW, 2 on macOS and Linux alike.
+let RTLD_NOW = 2
+
+/// "__register_atfork" and "pthread_atfork", as bytes.
+let REGISTER_ATFORK = [95, 95, 114, 101, 103, 105, 115, 116, 101, 114, 95, 97, 116, 102, 111, 114, 107]
+let PTHREAD_ATFORK = [112, 116, 104, 114, 101, 97, 100, 95, 97, 116, 102, 111, 114, 107]
+
+type Atfork = fn(addr, addr, addr) -> i32
+type RegisterAtfork = fn(addr, addr, addr, addr) -> i32
+
+/// A C string of the byte values `codes`, its NUL the allocation's last zero.
+fn c_string(codes: [i64]) -> addr / {unsafe, mem} {
+    unsafe {
+        let p = mem_alloc(codes.len() + 1, 1)
+        var i = 0
+        while i < codes.len() {
+            p.offset(i).store_u8(codes[i].as_u8())
+            i += 1
+        }
+        p
+    }
+}
 
 // Allocates nothing -- it runs in a child that has only the forking thread
 // -- so the byte written is the first of its own code.
@@ -28,7 +61,13 @@ fn main() / {io, proc, unsafe, mem} {
         let w = ends.offset(4).load_i32()
         let _ = dup2(w, SAYS.as_i32())
         let _ = close(w)
-        let _ = pthread_atfork(mem_addr(0), mem_addr(0), mem_fn_addr(spawntest_in_child))
+        let me = dlopen(mem_addr(0), RTLD_NOW.as_i32())
+        let glibc = dlsym(me, c_string(REGISTER_ATFORK))
+        if glibc.as_i64() != 0 {
+            let _ = glibc.call_c(RegisterAtfork, mem_addr(0), mem_addr(0), mem_fn_addr(spawntest_in_child), mem_addr(0))
+        } else {
+            let _ = dlsym(me, c_string(PTHREAD_ATFORK)).call_c(Atfork, mem_addr(0), mem_addr(0), mem_fn_addr(spawntest_in_child))
+        }
     }
     match proc_run("sh", ["-c", "exit 5"]) {
         Ok(r) -> print("run: {r.0}")

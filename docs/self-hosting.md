@@ -14528,6 +14528,27 @@ Linux is CI's: `elfrtlayout`'s 80 and 524,288 against glibc, `pipe2`,
 `environ` by `dlsym` in an executable `grasm-link` made, and the search for
 a script as it ships.
 
+**What CI found** on the branch's first push (2026-12-03), three faults of
+this section's own, each mended: (a) `clippy` on Linux arm64 refused `c"..".as_ptr() as *const u8`
+as an unnecessary cast -- `c_char` is `u8` there and `i8` elsewhere -- now
+`.cast::<u8>()`, which `clippy -D warnings` accepts for `grasm_sys` on
+aarch64 and x86-64 Linux and macOS, musl and wasm32; (b) `spawntest`'s
+`atfork` did not build on Linux: glibc 2.34 and later export
+`pthread_atfork` only as the compat `pthread_atfork@GLIBC_2.2.5` -- the one a
+program links is a wrapper in `libc_nonshared.a`, which disassembles to
+`__register_atfork(prepare, parent, child, __dso_handle)` -- so the fixture
+finds `__register_atfork` by `dlsym` and passes null for the library handle,
+which glibc's `posix/register-atfork.c` stores and compares only to
+unregister a library's handlers, and an executable's `__dso_handle` is null;
+where that name is absent, macOS, it calls `pthread_atfork`; (c) `elfcontrols`'
+`elf-variadic` was missed on aarch64 Linux, 17 of 18: it planted a variadic
+argument read as 0, and the call it showed up in was the pipe's
+`fcntl(F_SETFD, FD_CLOEXEC)`, which `pipe2` replaced on Linux. It is planted
+now where `open`'s mode arrives as 0 -- the bytes conformance test writes a
+file and cannot read it back, its programs run on CI as a user who is not
+root -- and must make `elfsubset` fail. (c) holds on CI alone: no Linux
+machine runs here.
+
 **Decisions** (the coordinator's, 2026-12-03): (1) `posix_spawnp` in both
 runtimes, with `SPAWN_ACTIONS` held by `elfrtlayout` and the `rtwasm` stubs
 answering `ENOTSUP_W`; (2) no behaviour change for a file without `#!` on
