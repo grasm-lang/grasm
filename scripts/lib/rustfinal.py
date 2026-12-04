@@ -58,13 +58,31 @@ def _checkout_path(name):
     return os.path.join(t, "release", name)
 
 
+def toolchain():
+    """`rustfinal_toolchain` of rustfinal.sh: the linker and SDK an executable's
+    bytes depend on, `sdk<v>-ld<v>` on macOS."""
+    import re
+    import subprocess
+    s = platform.system()
+    if s == "Darwin":
+        sdk = subprocess.run(["xcrun", "--show-sdk-version"], capture_output=True, text=True).stdout.strip()
+        ld = subprocess.run(["ld", "-v"], capture_output=True, text=True)
+        m = re.search(r"PROJECT:ld-([0-9.]+)", ld.stdout + ld.stderr)
+        return f"sdk{sdk}-ld{m.group(1) if m else ''}"
+    if s == "Linux":
+        ld = subprocess.run(["ld", "--version"], capture_output=True, text=True).stdout.splitlines()
+        return "ld" + (ld[0].split()[-1] if ld else "")
+    return "unknown"
+
+
 def recorded(name):
-    for line in open(MANIFEST):
-        f = line.split()
-        if line.startswith("#") or len(f) != 3:
-            continue
-        if f[0] == host() and f[2] == name:
-            return f[1]
+    """The SHA-256 for `name` under `<host>@<toolchain>`, else under `<host>`."""
+    rows = [l.split() for l in open(MANIFEST) if not l.startswith("#") and len(l.split()) == 3]
+    key = f"{host()}@{toolchain()}"
+    for k in (key, host()):
+        for f in rows:
+            if f[0] == k and f[2] == name:
+                return f[1]
     return None
 
 

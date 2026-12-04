@@ -73,5 +73,13 @@ fi
 rm -rf "$D/target"
 (cd "$D" && find . -type f ! -name '*.log' ! -name SHA256SUMS | sed 's#^\./##' | LC_ALL=C sort | xargs shasum -a 256 >SHA256SUMS) || exit 1
 cat "$D/SHA256SUMS"
+# In the manifest's form, so a new host's lines can be read off the log: the
+# executables under the toolchain that linked them, the archives under the
+# triple.
+echo "this host: $HOST, toolchain $(rustfinal_toolchain); in the manifest's form:"
+while read -r sum f; do
+    case "$f" in grasm | grasm-link) k="$HOST@$(rustfinal_toolchain)" ;; *) k=$HOST ;; esac
+    echo "  $k  $sum  $f"
+done <"$D/SHA256SUMS"
 RUST_FINAL=$D rustfinal_check_all || exit 1
 echo "rust-final: $D matches scripts/lib/rust-final.sha256 for $HOST ($(rustc -V 2>/dev/null))"

@@ -28,8 +28,20 @@ jobs:
         with:
           toolchain: "1.99.1"
           targets: x86_64-apple-darwin,x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,wasm32-unknown-unknown
+      - name: The linker and the SDK, which the executables' bytes depend on
+        run: |
+          sw_vers
+          xcrun --show-sdk-version
+          ld -v 2>&1 | head -1
       - name: The kit
         run: scripts/rustfinal.sh "$RUNNER_TEMP/rf"
+      - name: What the executables say of how they were linked
+        if: always()
+        run: |
+          for f in grasm grasm-link; do
+            echo "== $f"
+            otool -l "$RUNNER_TEMP/rf/$f" 2>/dev/null | grep -A7 -e LC_BUILD_VERSION -e LC_UUID || true
+          done
       - name: Its SHA-256s, whatever happened
         if: always()
         run: cat "$RUNNER_TEMP/rf/SHA256SUMS" 2>/dev/null || echo "no SHA256SUMS"

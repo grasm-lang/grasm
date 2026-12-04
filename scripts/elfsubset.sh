@@ -102,7 +102,11 @@ if elf_produces; then
                 echo "error: the runtime for $triple does not build (rustup target add $triple)"
                 exit 1
             fi
-            RUST_RT[$i]="$(cd "$CARGO_OUT/$triple/release" && pwd -P)/libgrasm_rt_abi.a"
+            if [ "$(rustfinal_mode)" = kit ]; then
+                RUST_RT[$i]=$(rustfinal_file "$triple/libgrasm_rt_abi.a") || exit 1
+            else
+                RUST_RT[$i]="$(cd "$CARGO_OUT/$triple/release" && pwd -P)/libgrasm_rt_abi.a"
+            fi
         else
             RUST_RT[$i]=${!var}
         fi

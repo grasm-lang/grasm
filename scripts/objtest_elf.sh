@@ -88,7 +88,11 @@ if elf_produces; then
                 echo "error: the runtime for $triple does not build (rustup target add $triple)"
                 exit 1
             fi
-            printf -v "$var" '%s' "$(cd "$CARGO_OUT/$triple/release" && pwd -P)/libgrasm_rt_abi.a"
+            if [ "$(rustfinal_mode)" = kit ]; then
+                printf -v "$var" '%s' "$(rustfinal_file "$triple/libgrasm_rt_abi.a")" || exit 1
+            else
+                printf -v "$var" '%s' "$(cd "$CARGO_OUT/$triple/release" && pwd -P)/libgrasm_rt_abi.a"
+            fi
         fi
         [ -f "${!var}" ] || { echo "error: ${!var} is missing"; exit 1; }
         printf -v "$var" '%s' "$(elf_rust_copy "$triple" "${!var}" plain)" || exit 1

@@ -100,7 +100,7 @@ if elf_produces; then
                 echo "error: the runtime for $triple does not build (rustup target add $triple)"
                 exit 1
             fi
-            if [ "$(rustfinal_mode)" = kit ]; then RRT[$i]=$(rustfinal_file "$triple/libgrasm_rt_abi.a") || exit 1; else RRT[$i]="$(cd "$CARGO_OUT/$triple/release" \&\& pwd -P)/libgrasm_rt_abi.a"; fi
+            if [ "$(rustfinal_mode)" = kit ]; then RRT[$i]=$(rustfinal_file "$triple/libgrasm_rt_abi.a") || exit 1; else RRT[$i]="$(cd "$CARGO_OUT/$triple/release" && pwd -P)/libgrasm_rt_abi.a"; fi
         fi
         var=ELF_RTP_$v
         if [ -n "${!var:-}" ]; then
@@ -110,7 +110,7 @@ if elf_produces; then
                 echo "error: the poisoned runtime for $triple does not build"
                 exit 1
             fi
-            if [ "$(rustfinal_mode)" = kit ]; then RRTP[$i]=$(rustfinal_file "$triple/libgrasm_rt_abi.poison.a") || exit 1; else RRTP[$i]="$(cd "$CARGO_OUT/elf-poison/$triple/release" \&\& pwd -P)/libgrasm_rt_abi.a"; fi
+            if [ "$(rustfinal_mode)" = kit ]; then RRTP[$i]=$(rustfinal_file "$triple/libgrasm_rt_abi.poison.a") || exit 1; else RRTP[$i]="$(cd "$CARGO_OUT/elf-poison/$triple/release" && pwd -P)/libgrasm_rt_abi.a"; fi
         fi
         for f in "${RRT[$i]}" "${RRTP[$i]}"; do
             [ -f "$f" ] || { echo "error: $f is missing"; exit 1; }

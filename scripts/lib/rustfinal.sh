@@ -44,6 +44,30 @@ rustfinal_triples() {
     esac
 }
 
+# What, besides the source and the rustc, an executable's bytes depend on:
+# the linker and the SDK it links against, which write their versions into
+# the binary (LC_BUILD_VERSION) and lay it out. The runtime archives are
+# not linked, and are the same on every host of a triple (measured on CI,
+# §6.36); the executables are recorded per toolchain, under
+# `<triple>@<toolchain>`, and an archive under the plain triple.
+rustfinal_toolchain() {
+    case "$(uname -s)" in
+    Darwin) echo "sdk$(xcrun --show-sdk-version 2>/dev/null)-ld$(ld -v 2>&1 | sed -n 's/.*PROJECT:ld-\([0-9.]*\).*/\1/p' | head -1)" ;;
+    Linux) echo "ld$(ld --version 2>/dev/null | head -1 | awk '{print $NF}')" ;;
+    *) echo unknown ;;
+    esac
+}
+
+# The manifest's SHA-256 for one file on this host and toolchain.
+rf_recorded() {
+    local f=$1 h k
+    h=$(rustfinal_host)
+    k="$h@$(rustfinal_toolchain)"
+    awk -v h="$h" -v k="$k" -v f="$f" '!/^#/ && $3 == f && $1 == k {print $2; found = 1; exit}
+        END { if (!found) exit 1 }' "$RF_MANIFEST" ||
+        awk -v h="$h" -v f="$f" '!/^#/ && $3 == f && $1 == h {print $2; exit}' "$RF_MANIFEST"
+}
+
 rf_sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
 rf_abs() { (cd "$(dirname "$1")" 2>/dev/null && echo "$(pwd -P)/$(basename "$1")"); }
 
@@ -76,9 +100,9 @@ rustfinal_file() {
     case "$(rustfinal_mode)" in
     kit)
         p="$RUST_FINAL/$name"
-        want=$(awk -v h="$(rustfinal_host)" -v f="$name" '!/^#/ && $1 == h && $3 == f {print $2}' "$RF_MANIFEST")
+        want=$(rf_recorded "$name")
         if [ -z "$want" ]; then
-            echo "error: scripts/lib/rust-final.sha256 records no $name for $(rustfinal_host): no reference to check RUST_FINAL against" >&2
+            echo "error: scripts/lib/rust-final.sha256 records no $name for $(rustfinal_host)@$(rustfinal_toolchain): no reference to check RUST_FINAL against" >&2
             exit 1
         fi
         if [ ! -f "$p" ]; then
@@ -87,7 +111,7 @@ rustfinal_file() {
         fi
         have=$(rf_sha "$p")
         if [ "$have" != "$want" ]; then
-            echo "error: RUST_FINAL's $name is $have; the recorded rust-final is $want -- not the reference" >&2
+            echo "error: RUST_FINAL's $name is $have; the recorded rust-final is $want -- not the reference ($(rustfinal_host)@$(rustfinal_toolchain))" >&2
             exit 1
         fi
         echo "rust-final: $name sha256 $have (the manifest's)" >&2
@@ -133,7 +157,7 @@ rustfinal_ref() {
 # Every file the manifest records for this host (scripts/rustfinal.sh).
 rustfinal_check_all() {
     local f n=0
-    for f in $(awk -v h="$(rustfinal_host)" '!/^#/ && $1 == h {print $3}' "$RF_MANIFEST"); do
+    for f in $(awk -v h="$(rustfinal_host)" -v k="$(rustfinal_host)@$(rustfinal_toolchain)" '!/^#/ && ($1 == h || $1 == k) {print $3}' "$RF_MANIFEST" | sort -u); do
         rustfinal_file "$f" >/dev/null || return 1
         n=$((n + 1))
     done
