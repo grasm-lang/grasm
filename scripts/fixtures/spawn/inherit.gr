@@ -1,0 +1,31 @@
+// `scripts/spawntest.sh`: whether a child inherits a descriptor it was not
+// handed that is not close-on-exec -- what a pipe made on another thread is
+// between `pipe` and `fcntl` on macOS, a moment that cannot be planted on
+// purpose (docs/self-hosting.md §6.35). A plain pipe's writer is copied to
+// descriptor 200 and the child lists its own. On macOS the spawn closes it
+// (`POSIX_SPAWN_CLOEXEC_DEFAULT`); on Linux it is inherited, as `exec`
+// inherits it, and the runtime's own pipes are made close-on-exec by
+// `pipe2`.
+extern fn pipe(ends: addr) -> i32
+extern fn dup2(from: i32, to: i32) -> i32
+
+fn main() / {io, proc, unsafe, mem} {
+    unsafe {
+        let ends = mem_alloc(8, 4)
+        let _ = pipe(ends)
+        let _ = dup2(ends.offset(4).load_i32(), 200.as_i32())
+    }
+    match proc_run("sh", ["-c", "ls /dev/fd"]) {
+        Ok(r) -> {
+            let listed = r.1.split("\n")
+            var seen = false
+            for n in listed {
+                if n.trim() == "200" {
+                    seen = true
+                }
+            }
+            print("descriptor 200 in the child: {if seen { "inherited" } else { "not inherited" }}")
+        }
+        Err(e) -> print("{e}")
+    }
+}

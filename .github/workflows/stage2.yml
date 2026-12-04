@@ -38,7 +38,9 @@ name: Stage-2 archives
 # Nothing here publishes anything.
 on:
   push:
-    branches: [main, master]
+    # ci-procflake: temporary, while the spawn fix is iterated on CI; removed
+    # before the merge, as ci-s9p3's was (docs/self-hosting.md §6.35).
+    branches: [main, master, ci-procflake]
   workflow_dispatch:
     inputs:
       release:
@@ -383,6 +385,7 @@ jobs:
           RELEASE: ${{ inputs.release }}
         run: |
           n=0
+          s=0
           for h in macos-arm64 macos-x86_64 linux-x86_64 linux-arm64; do
             line=$(grep "^hostcheck " "logs/hostcheck-$h/hostcheck-$h.log" | tail -1)
             echo "$line"
@@ -392,10 +395,19 @@ jobs:
             case "$line" in
               *"controls: $want   caught: $want") n=$((n + 1)) ;;
             esac
+            # spawntest with the archive's command (docs/self-hosting.md
+            # §6.35): no fork handler run in a child, 1,000 races right, a
+            # script without #! run, and the descriptors inherited as the
+            # host should.
+            case "$line" in
+              *"   spawn: right   "*) s=$((s + 1)) ;;
+            esac
           done
           echo "hosts checked with every control caught: $n of 4"
+          echo "hosts with spawntest right: $s of 4"
           ok=yes
           [ "$n" = 4 ] || ok=no
+          [ "$s" = 4 ] || ok=no
           # bigio: passed with its controls on every host (two on macOS,
           # nocap there alone; one on Linux), but for macos-arm64, which may
           # instead be NOT RUN for memory, stated; the exemption's own

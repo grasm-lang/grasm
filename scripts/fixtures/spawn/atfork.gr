@@ -1,0 +1,53 @@
+// `scripts/spawntest.sh`: a child is started without running this process's
+// fork handlers in it (docs/self-hosting.md §6.35). A handler of the
+// program's own, registered with `pthread_atfork`, writes a byte to
+// descriptor 201 -- a pipe's writer -- whenever it runs in a child; after a
+// run and a pipeline the bytes are counted. `fork` and `exec` run it; no
+// `posix_spawn` does.
+extern fn pthread_atfork(prepare: addr, parent: addr, child: addr) -> i32
+extern fn pipe(ends: addr) -> i32
+extern fn dup2(from: i32, to: i32) -> i32
+extern fn close(fd: i32) -> i32
+extern fn read(fd: i32, p: addr, n: i64) -> i64
+extern fn write(fd: i32, p: addr, n: i64) -> i64
+
+let SAYS = 201
+
+// Allocates nothing -- it runs in a child that has only the forking thread
+// -- so the byte written is the first of its own code.
+export fn spawntest_in_child() {
+    unsafe {
+        let _ = write(SAYS.as_i32(), mem_fn_addr(spawntest_in_child), 1)
+    }
+}
+
+fn main() / {io, proc, unsafe, mem} {
+    let ends = unsafe { mem_alloc(8, 4) }
+    unsafe {
+        let _ = pipe(ends)
+        let w = ends.offset(4).load_i32()
+        let _ = dup2(w, SAYS.as_i32())
+        let _ = close(w)
+        let _ = pthread_atfork(mem_addr(0), mem_addr(0), mem_fn_addr(spawntest_in_child))
+    }
+    match proc_run("sh", ["-c", "exit 5"]) {
+        Ok(r) -> print("run: {r.0}")
+        Err(e) -> print("run: {e}")
+    }
+    match proc_pipeline([("sh", ["-c", "cat"]), ("sh", ["-c", "cat > /dev/null; exit 6"])], "x") {
+        Ok(r) -> print("pipeline: {r.0}")
+        Err(e) -> print("pipeline: {e}")
+    }
+    var heard = 0
+    unsafe {
+        let _ = close(SAYS.as_i32())
+        let r = ends.load_i32()
+        let buf = mem_alloc(64, 1)
+        var n = read(r, buf, 64)
+        while n > 0 {
+            heard += n
+            n = read(r, buf, 64)
+        }
+    }
+    print("fork handlers run in a child: {heard}")
+}

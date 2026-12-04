@@ -1,0 +1,35 @@
+// `scripts/spawntest.sh`, run many times: a thread resolving a name for the
+// first time while the main thread starts a child (docs/self-hosting.md
+// §6.35). With `fork`, macOS's fork handler `_notify_fork_child` found the
+// resolver's one-time initialisation part way done and the child was killed
+// before it ran, a status of -1, about one run in a hundred on arm64. Each
+// run is a fresh process, since the initialisation happens once in one.
+extern fn pthread_create(out: addr, attr: addr, entry: addr, arg: addr) -> i32
+extern fn getaddrinfo(host: addr, service: addr, hint: addr, out: addr) -> i32
+
+export fn spawntest_resolve(host: addr) -> addr {
+    unsafe {
+        let out = mem_alloc(8, 8)
+        let _ = getaddrinfo(host, mem_addr(0), mem_addr(0), out)
+        mem_addr(0)
+    }
+}
+
+fn main() / {io, proc, unsafe, mem} {
+    unsafe {
+        // "localhost", and the NUL `mem_alloc`'s zeroes leave after it.
+        let name = [108, 111, 99, 97, 108, 104, 111, 115, 116]
+        let host = mem_alloc(16, 1)
+        var i = 0
+        while i < name.len() {
+            host.offset(i).store_u8(name[i].as_u8())
+            i += 1
+        }
+        let t = mem_alloc(8, 8)
+        let _ = pthread_create(t, mem_addr(0), mem_fn_addr(spawntest_resolve), host)
+    }
+    match proc_run("sh", ["-c", "exit 3"]) {
+        Ok(r) -> print("{r.0}")
+        Err(e) -> print("{e}")
+    }
+}

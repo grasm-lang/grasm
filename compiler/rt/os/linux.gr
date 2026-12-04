@@ -44,6 +44,12 @@ pub let SA_FAMILY = 0
 /// Where an `addrinfo` keeps its address (before `ai_canonname` here).
 pub let AI_ADDR = 24
 
+/// `O_CLOEXEC`, which every pipe is made with (`new_pipe`).
+pub let O_CLOEXEC = 524288
+
+/// The size of a `posix_spawn_file_actions_t`.
+pub let SPAWN_ACTIONS = 80
+
 extern fn pthread_self() -> addr
 extern fn pthread_setname_np(t: addr, name: addr) -> i32
 
@@ -63,4 +69,40 @@ pub fn name_thread(name: addr) {
     unsafe {
         let _ = pthread_setname_np(pthread_self(), name)
     }
+}
+
+extern fn pipe2(ends: addr, flags: i32) -> i32
+extern fn dlsym(handle: addr, name: addr) -> addr
+
+/// A pipe into `ends`, both ends close-on-exec from the moment it is made,
+/// so no child started on another thread inherits it: `pipe2`'s answer.
+pub fn new_pipe(ends: addr) -> i64 {
+    unsafe { pipe2(ends, O_CLOEXEC.as_i32()) }.as_i64()
+}
+
+/// Nothing: there is no flag here that closes what the file actions do not
+/// name, and every pipe is already close-on-exec. The attributes are not
+/// handed over (`spawn_attr_arg`).
+pub fn spawn_attr(attr: addr) -> i64 {
+    0
+}
+
+/// No attributes: the defaults.
+pub fn spawn_attr_arg(attr: addr) -> addr {
+    unsafe { mem_addr(0) }
+}
+
+pub fn spawn_attr_free(attr: addr) {
+}
+
+/// Nothing to name: a descriptor not replaced is inherited as `exec`
+/// inherits it.
+pub fn spawn_keep(actions: addr, fd: i64) -> i64 {
+    0
+}
+
+/// The process's environment, which a child is given: glibc's `environ`,
+/// found by `dlsym` -- a variable, which an `extern fn` cannot name.
+pub fn environment() -> addr {
+    unsafe { dlsym(mem_addr(RTLD_DEFAULT), mem_static("environ")).load_addr() }
 }

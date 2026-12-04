@@ -29,6 +29,11 @@
 #              machine's too. On macOS the SDK is this machine's: when its
 #              version is not the one the archive was linked against, the
 #              difference is printed and not held against it
+#   spawn      `scripts/spawntest.sh` with this command (SPAWN_GRASM): a
+#              child started with no fork handler run in it, a thread's
+#              first `getaddrinfo` beside 1,000 runs of `sh -c "exit 3"`, a
+#              script without `#!` run by `/bin/sh`, and which descriptors a
+#              child inherits (docs/self-hosting.md §6.35)
 #   subset     every tenth corpus program with a `main` that links no system
 #              library, by the Rust command here (GRASM=) and by this one:
 #              `run` (the Rust panic trace stripped, [E-PANIC-TRACE]) and
@@ -210,6 +215,17 @@ else
     FAILED+=("self: the command does not build itself: $(tail -2 "$WORK/self.log" | tr '\n' ' ')")
 fi
 
+# ----- spawn
+spawn="wrong"
+SPAWN_GRASM="$G" scripts/spawntest.sh >"$WORK/spawn.log" 2>&1
+scode=$?
+sed 's/^/  spawn: /' "$WORK/spawn.log" | tail -8
+if [ "$scode" = 0 ] && grep -c '^spawntest ' "$WORK/spawn.log" >/dev/null; then
+    spawn="right"
+else
+    FAILED+=("spawn: scripts/spawntest.sh exit $scode: $(grep -m1 -A3 '^FAILED' "$WORK/spawn.log" | tr '\n' ' ')")
+fi
+
 # ----- subset
 sub_n=0; sub_run=0; sub_nat=0; sub_want=0
 if [ -x "$REF" ] && "$REF" --version >/dev/null 2>&1; then
@@ -319,7 +335,7 @@ if [ "${HOSTCHECK_CONTROLS:-1}" != 0 ]; then
 fi
 
 echo
-echo "hostcheck $n (on $(uname -s) $(uname -m)$( [ "$(uname -s)" = Darwin ] && file "$G" | grep -c x86_64 >/dev/null && [ "$(uname -m)" = arm64 ] && echo ", under Rosetta")): IoFailed lines: $io of 4   replay: $replay   exports unjournaled_host: $exported   self-build: $self   subset: $sub_n of $sub_want programs, run the same: $sub_run, native the same: $sub_nat (against $("$REF" --version 2>/dev/null || echo 'no Rust command'))   controls: $ctl_n   caught: $ctl_caught"
+echo "hostcheck $n (on $(uname -s) $(uname -m)$( [ "$(uname -s)" = Darwin ] && file "$G" | grep -c x86_64 >/dev/null && [ "$(uname -m)" = arm64 ] && echo ", under Rosetta")): IoFailed lines: $io of 4   replay: $replay   exports unjournaled_host: $exported   self-build: $self   spawn: $spawn   subset: $sub_n of $sub_want programs, run the same: $sub_run, native the same: $sub_nat (against $("$REF" --version 2>/dev/null || echo 'no Rust command'))   controls: $ctl_n   caught: $ctl_caught"
 if [ ${#FAILED[@]} -gt 0 ]; then
     echo
     echo "FAILED:"

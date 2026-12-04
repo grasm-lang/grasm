@@ -1,0 +1,25 @@
+// `scripts/spawntest.sh`: an executable file without `#!` runs under
+// `/bin/sh` with its arguments, found by `PATH` and named by its path, as a
+// run and as a pipeline's stage (docs/self-hosting.md §6.35). `execvp` did
+// so on every host; glibc's `posix_spawnp` refuses it with `ENOEXEC`, and
+// the runtime runs the shell itself. The gate puts the script in a
+// directory of `PATH` and names its path as the first argument.
+fn main() / {io, proc} {
+    let a = args()
+    match proc_run("spawntest-noshebang", ["a", "b c"]) {
+        Ok(t) -> print("by name: {t.0} {t.1.trim()} [{t.2.trim()}]")
+        Err(e) -> print("by name: {e}")
+    }
+    match proc_run(a[a.len() - 1], ["d"]) {
+        Ok(t) -> print("by path: {t.0} {t.1.trim()} [{t.2.trim()}]")
+        Err(e) -> print("by path: {e}")
+    }
+    match proc_pipeline([("spawntest-noshebang", ["e"]), ("cat", [])], "") {
+        Ok(t) -> print("as a stage: {t.0} {t.1.trim()} [{t.2.trim()}]")
+        Err(e) -> print("as a stage: {e}")
+    }
+    match proc_run("spawntest-no-such-program", []) {
+        Ok(t) -> print("missing: ran, {t.0}")
+        Err(e) -> print("missing: {e}")
+    }
+}

@@ -19,6 +19,9 @@ extern fn grasm_panic_msg(p: addr, n: i64)
 /// The error number of the last failed call.
 process_local ERRNO: i64
 
+/// A null: `_NSGetEnviron`'s environment, which has no variables.
+process_local NO_ENVIRON: i64
+
 /// Darwin's `ENOTSUP`, which nothing else here sets.
 let ENOTSUP_W = 45
 /// Darwin's `EINVAL`: an error number with no message here.
@@ -251,16 +254,48 @@ export fn pipe(ends: addr) -> i32 {
     refuse()
 }
 
-export fn dup2(from: i32, to: i32) -> i32 {
-    refuse()
+// The spawn calls answer their error number rather than setting it, so
+// each answers `ENOTSUP_W` itself. None is reached: `proc_run` and
+// `proc_pipeline` make a pipe first, and `pipe` refuses.
+export fn posix_spawn(pid: addr, path: addr, actions: addr, attr: addr, argv: addr, envp: addr) -> i32 {
+    ENOTSUP_W.as_i32()
 }
 
-export fn fork() -> i32 {
-    refuse()
+export fn posix_spawnp(pid: addr, file: addr, actions: addr, attr: addr, argv: addr, envp: addr) -> i32 {
+    ENOTSUP_W.as_i32()
 }
 
-export fn execvp(file: addr, argv: addr) -> i32 {
-    refuse()
+export fn posix_spawn_file_actions_init(actions: addr) -> i32 {
+    ENOTSUP_W.as_i32()
+}
+
+export fn posix_spawn_file_actions_adddup2(actions: addr, fd: i32, to: i32) -> i32 {
+    ENOTSUP_W.as_i32()
+}
+
+export fn posix_spawn_file_actions_addinherit_np(actions: addr, fd: i32) -> i32 {
+    ENOTSUP_W.as_i32()
+}
+
+export fn posix_spawn_file_actions_destroy(actions: addr) -> i32 {
+    0.as_i32()
+}
+
+export fn posix_spawnattr_init(attr: addr) -> i32 {
+    ENOTSUP_W.as_i32()
+}
+
+export fn posix_spawnattr_setflags(attr: addr, flags: i32) -> i32 {
+    ENOTSUP_W.as_i32()
+}
+
+export fn posix_spawnattr_destroy(attr: addr) -> i32 {
+    0.as_i32()
+}
+
+/// An environment of no variables: the address of a null.
+export fn _NSGetEnviron() -> addr {
+    unsafe { mem_process(NO_ENVIRON) }
 }
 
 export fn waitpid(pid: i32, status: addr, flags: i32) -> i32 {

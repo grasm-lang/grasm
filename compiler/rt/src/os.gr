@@ -48,6 +48,23 @@ pub let SA_FAMILY = 1
 /// Where an `addrinfo` keeps its address (after `ai_canonname` here).
 pub let AI_ADDR = 32
 
+/// `O_CLOEXEC`. Linux's runtime makes its pipes with it, by `pipe2`; there
+/// is no `pipe2` here, and the number is held to the headers all the same.
+pub let O_CLOEXEC = 16777216
+
+/// The size of a `posix_spawn_file_actions_t`: a pointer here.
+pub let SPAWN_ACTIONS = 8
+
+/// `posix_spawnattr_setflags`'s flag that closes in the child every
+/// descriptor the file actions do not name.
+let POSIX_SPAWN_CLOEXEC_DEFAULT = 16384
+
+/// `fcntl`'s command that reads a descriptor's flags; answers -1 for a
+/// descriptor that is not open.
+let F_GETFD = 1
+let F_SETFD = 2
+let FD_CLOEXEC = 1
+
 extern fn kqueue() -> i32
 extern fn kevent(kq: i32, changes: addr, nchanges: i32, events: addr, nevents: i32, timeout: addr) -> i32
 extern fn pthread_setname_np(name: addr) -> i32
@@ -67,4 +84,73 @@ pub fn name_thread(name: addr) {
     unsafe {
         let _ = pthread_setname_np(name)
     }
+}
+
+extern fn pipe(ends: addr) -> i32
+// Variadic in C: declared as `fsys` declares it, the argument ninth.
+extern fn fcntl(fd: i32, cmd: i32, r2: i64, r3: i64, r4: i64, r5: i64, r6: i64, r7: i64, arg: i64) -> i32
+extern fn posix_spawnattr_init(attr: addr) -> i32
+// The flags are a `short`; an `i32` is what reaches the register.
+extern fn posix_spawnattr_setflags(attr: addr, flags: i32) -> i32
+extern fn posix_spawnattr_destroy(attr: addr) -> i32
+extern fn posix_spawn_file_actions_addinherit_np(actions: addr, fd: i32) -> i32
+extern fn _NSGetEnviron() -> addr
+
+/// A pipe into `ends`, both ends close-on-exec: `pipe`'s answer. There is
+/// no `pipe2` here, so the flag is set after; a child this runtime starts
+/// in that moment inherits nothing all the same (`spawn_attr`), but one a C
+/// library forks on another thread could (docs/self-hosting.md §6.35).
+pub fn new_pipe(ends: addr) -> i64 {
+    let r = unsafe { pipe(ends) }.as_i64()
+    if r >= 0 {
+        unsafe {
+            let _ = fcntl(ends.load_u32().as_i32(), F_SETFD.as_i32(), 0, 0, 0, 0, 0, 0, FD_CLOEXEC)
+            let _ = fcntl(ends.offset(4).load_u32().as_i32(), F_SETFD.as_i32(), 0, 0, 0, 0, 0, 0, FD_CLOEXEC)
+        }
+    }
+    r
+}
+
+/// The spawn attributes at `attr` (a pointer's room) made, with
+/// `POSIX_SPAWN_CLOEXEC_DEFAULT`: the child keeps only the descriptors the
+/// file actions name. 0, or the error number, when nothing is left to free.
+pub fn spawn_attr(attr: addr) -> i64 {
+    let r = unsafe { posix_spawnattr_init(attr) }.as_i64()
+    if r != 0 {
+        return r
+    }
+    let f = unsafe { posix_spawnattr_setflags(attr, POSIX_SPAWN_CLOEXEC_DEFAULT.as_i32()) }.as_i64()
+    if f != 0 {
+        unsafe {
+            let _ = posix_spawnattr_destroy(attr)
+        }
+    }
+    f
+}
+
+/// What `posix_spawn` is handed for the attributes `spawn_attr` made.
+pub fn spawn_attr_arg(attr: addr) -> addr {
+    attr
+}
+
+/// Frees what `spawn_attr` made.
+pub fn spawn_attr_free(attr: addr) {
+    unsafe {
+        let _ = posix_spawnattr_destroy(attr)
+    }
+}
+
+/// Descriptor `fd` (0, 1 or 2, not replaced) kept in the child: named, when
+/// it is open -- naming a closed one fails the spawn, where `exec` left it
+/// closed. 0, or the error number.
+pub fn spawn_keep(actions: addr, fd: i64) -> i64 {
+    if unsafe { fcntl(fd.as_i32(), F_GETFD.as_i32(), 0, 0, 0, 0, 0, 0, 0) }.as_i64() < 0 {
+        return 0
+    }
+    unsafe { posix_spawn_file_actions_addinherit_np(actions, fd.as_i32()) }.as_i64()
+}
+
+/// The process's environment, which a child is given.
+pub fn environment() -> addr {
+    unsafe { _NSGetEnviron().load_addr() }
 }

@@ -5,7 +5,8 @@
 # against the SDK's. A C probe, compiled here with the system's `cc`,
 # prints each constant those modules take from C -- the error numbers, the
 # `open` flags, the clock, `sysconf`'s name, `mmap`'s flags, `dlsym`'s
-# handles, `struct dirent`'s name offset, the socket numbers and offsets --
+# handles, `struct dirent`'s name offset, the socket numbers and offsets,
+# `O_CLOEXEC` and the size of a `posix_spawn_file_actions_t` (§6.35) --
 # and each must be the module's `pub let`. `RTLD_MAIN` is checked as what it
 # stands for: RTLD_MAIN_ONLY on macOS, and on Linux RTLD_DEFAULT, glibc
 # having no RTLD_MAIN_ONLY.
@@ -42,6 +43,7 @@ cat >"$WORK/probe.c" <<EOF
 #include <dirent.h>
 #include <sys/socket.h>
 #include <netdb.h>
+#include <spawn.h>
 #ifndef MAP_ANONYMOUS
 #define MAP_ANONYMOUS MAP_ANON
 #endif
@@ -63,6 +65,8 @@ int main(void) {
     printf("AF_INET6 %ld\n", (long)AF_INET6);
     printf("SA_FAMILY %ld\n", (long)offsetof(struct sockaddr, sa_family));
     printf("AI_ADDR %ld\n", (long)offsetof(struct addrinfo, ai_addr));
+    printf("O_CLOEXEC %ld\n", (long)O_CLOEXEC);
+    printf("SPAWN_ACTIONS %ld\n", (long)sizeof(posix_spawn_file_actions_t));
     return 0;
 }
 EOF
@@ -106,6 +110,6 @@ if [ "$ndiff" -gt 0 ]; then
     sed 's/^/  /' "$WORK/diff.txt"
     exit 1
 fi
-[ "$n" = 17 ] && [ "$want" = 17 ] || { echo "expected 17 constants compared, compared $n"; exit 1; }
+[ "$n" = 19 ] && [ "$want" = 19 ] || { echo "expected 19 constants compared, compared $n"; exit 1; }
 [ "$caught" = yes ] || { echo "the control was not caught: $(cat "$WORK/planted.txt")"; exit 1; }
 exit 0

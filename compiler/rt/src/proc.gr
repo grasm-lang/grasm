@@ -4,16 +4,19 @@
 // what `grasm_sys::process` and the Rust runtime's two builtins were, each
 // journaled.
 //
-// Two rules decide the shape, as they decide the Rust runtime's. Nothing is
-// allocated between `fork` and `exec`: another thread may hold `malloc`'s
-// lock at the fork, and the child has only the thread that forked, so every
-// C string and the argument vector exist before it, and the child calls only
-// `close`, `dup2`, `execvp`, `write` and `_exit`. And both pipes are drained
-// together by one `poll` loop, or a child writing more to one than its pipe
-// holds while the parent reads the other would wait forever. A pipe's ends
-// are close-on-exec, so no child holds open a pipe it does not use; whether
-// `execvp` ran is said by a pipe of its own, which a failed one writes its
-// error number to and a successful one closes.
+// Two rules decide the shape, as they decide the Rust runtime's. No `fork`:
+// a child is made by `posix_spawnp`, which runs none of this process's code
+// in it. A `fork` in a process with another thread runs the C library's fork
+// handlers in the child, and on macOS one of them waits on a one-time
+// initialisation another thread may be part way through -- the first
+// `getaddrinfo` is one -- and the child is killed before it runs
+// (docs/self-hosting.md §6.35). `posix_spawnp` also answers whether the
+// program could be started, which [L-LIB-PROC] needs told apart from one that
+// ran and failed. And both pipes are drained together by one `poll` loop, or
+// a child writing more to one than its pipe holds while the parent reads the
+// other would wait forever. A pipe's ends are close-on-exec, so no child
+// holds open a pipe it does not use, and on macOS the spawn closes in the
+// child every descriptor it is not handed (`os.spawn_attr`).
 import layout
 import sys
 import strread
@@ -22,15 +25,16 @@ import display
 import lists
 import structs
 import sysv
-import fsys
 import journal
+import os
 
-extern fn pipe(ends: addr) -> i32
-extern fn fork() -> i32
-extern fn dup2(from: i32, to: i32) -> i32
 extern fn close(fd: i32) -> i32
-extern fn execvp(file: addr, argv: addr) -> i32
-extern fn _exit(code: i32)
+extern fn posix_spawn(pid: addr, path: addr, actions: addr, attr: addr, argv: addr, envp: addr) -> i32
+extern fn posix_spawnp(pid: addr, file: addr, actions: addr, attr: addr, argv: addr, envp: addr) -> i32
+extern fn posix_spawn_file_actions_init(actions: addr) -> i32
+extern fn posix_spawn_file_actions_adddup2(actions: addr, fd: i32, to: i32) -> i32
+extern fn posix_spawn_file_actions_destroy(actions: addr) -> i32
+extern fn getenv(name: addr) -> addr
 extern fn waitpid(pid: i32, status: addr, flags: i32) -> i32
 extern fn read(fd: i32, p: addr, n: i64) -> i64
 extern fn write(fd: i32, p: addr, n: i64) -> i64
@@ -41,6 +45,12 @@ extern fn pthread_detach(t: addr) -> i32
 
 let SIGKILL = 9
 let POLLIN = 1
+/// The error numbers the search for a script reads: the same on macOS and
+/// Linux.
+let ENOENT = 2
+let ENOEXEC = 8
+let EACCES = 13
+let ENOTDIR = 20
 
 fn shut(fd: i64) {
     if fd >= 0 {
@@ -54,7 +64,7 @@ fn shut(fd: i64) {
 /// 0, or the error number.
 fn new_pipe(inout r: i64, inout w: i64) -> i64 {
     let ends = sys.alloc(8)
-    if unsafe { pipe(ends) }.as_i64() < 0 {
+    if os.new_pipe(ends) < 0 {
         let e = sysv.errno()
         sys.dealloc(ends)
         return e
@@ -62,14 +72,12 @@ fn new_pipe(inout r: i64, inout w: i64) -> i64 {
     r = unsafe { ends.load_u32() }.as_i64()
     w = unsafe { ends.offset(4).load_u32() }.as_i64()
     sys.dealloc(ends)
-    let _ = fsys.fcntl3(r, fsys.F_SETFD, fsys.FD_CLOEXEC)
-    let _ = fsys.fcntl3(w, fsys.F_SETFD, fsys.FD_CLOEXEC)
     0
 }
 
 /// The argument vector of `program` and the `n` strings at `args` (text
-/// pairs): NUL-terminated copies and a null-terminated array of them, made
-/// before any fork. Freed by `argv_free`.
+/// pairs): NUL-terminated copies and a null-terminated array of them. Freed
+/// by `argv_free`.
 fn argv_of(prog: addr, pn: i64, args: addr, n: i64) -> addr {
     let v = sys.alloc(8 * (n + 2))
     unsafe {
@@ -116,58 +124,166 @@ fn wait_for(pid: i64) -> i64 {
     -1
 }
 
-/// Forks and execs `program` with `args` (its argument vector made first),
-/// giving it `stdin`, `stdout` and `stderr` (-1 to leave its own): the
-/// child's pid, or the error number negated.
+/// `posix_spawnp` of `file` (`search`), else `posix_spawn` of the path
+/// `file`, with `argv` and what `start` made: 0 with the pid at `pid`, or
+/// the error number.
+fn spawn_one(pid: addr, file: addr, actions: addr, attr: addr, argv: addr, search: bool) -> i64 {
+    unsafe {
+        if search {
+            posix_spawnp(pid, file, actions, os.spawn_attr_arg(attr), argv, os.environment()).as_i64()
+        } else {
+            posix_spawn(pid, file, actions, os.spawn_attr_arg(attr), argv, os.environment()).as_i64()
+        }
+    }
+}
+
+/// Descriptor `fd` made the child's `to`, or with `fd` -1 the child's own
+/// `to` kept: 0, or the error number.
+fn place(actions: addr, fd: i64, to: i64) -> i64 {
+    if fd >= 0 {
+        return unsafe { posix_spawn_file_actions_adddup2(actions, fd.as_i32(), to.as_i32()) }.as_i64()
+    }
+    os.spawn_keep(actions, to)
+}
+
+/// Starts `program` with `args` (its argument vector made first), giving it
+/// `stdin`, `stdout` and `stderr` (-1 to leave its own): the child's pid, or
+/// the error number negated.
 fn start(prog: addr, pn: i64, args: addr, n: i64, stdin: i64, stdout: i64, stderr: i64) -> i64 {
     let argv = argv_of(prog, pn, args, n)
-    var tr = 0
-    var tw = 0
-    let e = new_pipe(tr, tw)
+    let actions = sys.alloc_zeroed(os.SPAWN_ACTIONS)
+    let attr = sys.alloc_zeroed(8)
+    var e = unsafe { posix_spawn_file_actions_init(actions) }.as_i64()
     if e != 0 {
+        sys.dealloc(actions)
+        sys.dealloc(attr)
         argv_free(argv, n)
         return 0 - e
     }
-    let why = sys.alloc_zeroed(8)
-    let pid = unsafe { fork() }.as_i64()
-    if pid < 0 {
-        let fe = sysv.errno()
-        shut(tr)
-        shut(tw)
-        sys.dealloc(why)
-        argv_free(argv, n)
-        return 0 - fe
-    }
-    if pid == 0 {
+    e = os.spawn_attr(attr)
+    if e != 0 {
         unsafe {
-            let _ = close(tr.as_i32())
-            if stdin >= 0 {
-                let _ = dup2(stdin.as_i32(), 0.as_i32())
-            }
-            if stdout >= 0 {
-                let _ = dup2(stdout.as_i32(), 1.as_i32())
-            }
-            if stderr >= 0 {
-                let _ = dup2(stderr.as_i32(), 2.as_i32())
-            }
-            let _ = execvp(argv.load_addr(), argv)
-            why.store_u32(__error().load_u32())
-            let _ = write(tw.as_i32(), why, 4)
-            _exit(127.as_i32())
+            let _ = posix_spawn_file_actions_destroy(actions)
+        }
+        sys.dealloc(actions)
+        sys.dealloc(attr)
+        argv_free(argv, n)
+        return 0 - e
+    }
+    e = place(actions, stdin, 0)
+    if e == 0 {
+        e = place(actions, stdout, 1)
+    }
+    if e == 0 {
+        e = place(actions, stderr, 2)
+    }
+    let pid = sys.alloc_zeroed(8)
+    if e == 0 {
+        e = spawn_one(pid, unsafe { argv.load_addr() }, actions, attr, argv, true)
+        if e == ENOEXEC {
+            e = as_script(pid, prog, pn, actions, attr, argv, n)
         }
     }
-    shut(tw)
-    let got = unsafe { read(tr.as_i32(), why, 4) }
-    shut(tr)
-    argv_free(argv, n)
-    if got == 4 {
-        let code = unsafe { why.load_u32() }.as_i64()
-        sys.dealloc(why)
-        let _ = wait_for(pid)
-        return 0 - code
+    unsafe {
+        let _ = posix_spawn_file_actions_destroy(actions)
     }
-    sys.dealloc(why)
-    pid
+    os.spawn_attr_free(attr)
+    sys.dealloc(actions)
+    sys.dealloc(attr)
+    argv_free(argv, n)
+    let child = unsafe { pid.load_u32() }.as_i64()
+    sys.dealloc(pid)
+    if e != 0 {
+        return 0 - e
+    }
+    child
+}
+
+/// A file that is executable and not a program the system can load -- a
+/// script without `#!` -- run by `/bin/sh`, as `execvp` runs it: `/bin/sh`,
+/// the path the search found, and the arguments. glibc's `posix_spawnp`
+/// answers `ENOEXEC` for it where macOS's runs the shell itself; this keeps
+/// the answer one on every host. The search is `execvp`'s: the name itself
+/// when it holds a `/`, else each entry of `PATH` (`/bin:/usr/bin` when
+/// unset, an empty entry the current directory) in turn, past any that is
+/// missing or may not be run. 0 with the pid at `pid`, or the error number.
+fn as_script(pid: addr, prog: addr, pn: i64, actions: addr, attr: addr, argv: addr, n: i64) -> i64 {
+    var slash = false
+    var i = 0
+    while i < pn {
+        if unsafe { prog.offset(i).load_u8() }.as_i64() == 47 {
+            slash = true
+        }
+        i += 1
+    }
+    if slash {
+        return as_script_at(pid, unsafe { argv.load_addr() }, actions, attr, argv, n)
+    }
+    var path = unsafe { getenv(mem_static("PATH")) }
+    if sysv.null(path) {
+        path = unsafe { mem_static("/bin:/usr/bin") }
+    }
+    var seen_eacces = false
+    var from = 0
+    var at = 0
+    while true {
+        let b = unsafe { path.offset(at).load_u8() }.as_i64()
+        if b == 0 or b == 58 {
+            let dn = at - from
+            let c = sys.alloc(dn + pn + 2)
+            var cn = 0
+            if dn > 0 {
+                sys.copy(c, unsafe { path.offset(from) }, dn)
+                unsafe { c.offset(dn).store_u8(47.as_u8()) }
+                cn = dn + 1
+            }
+            sys.copy(unsafe { c.offset(cn) }, prog, pn)
+            unsafe { c.offset(cn + pn).store_u8(0.as_u8()) }
+            let r = as_script_at(pid, c, actions, attr, argv, n)
+            sys.dealloc(c)
+            if r == EACCES {
+                seen_eacces = true
+            } else if r != ENOENT and r != ENOTDIR {
+                return r
+            }
+            if b == 0 {
+                break
+            }
+            from = at + 1
+        }
+        at += 1
+    }
+    if seen_eacces {
+        return EACCES
+    }
+    ENOENT
+}
+
+/// The path `c` started as itself, and if that is `ENOEXEC`, by `/bin/sh`
+/// with the arguments of `argv` after it: 0 with the pid at `pid`, or the
+/// error number.
+fn as_script_at(pid: addr, c: addr, actions: addr, attr: addr, argv: addr, n: i64) -> i64 {
+    let first = unsafe { argv.load_addr() }
+    unsafe { argv.store_addr(c) }
+    let r = spawn_one(pid, c, actions, attr, argv, false)
+    unsafe { argv.store_addr(first) }
+    if r != ENOEXEC {
+        return r
+    }
+    let sh = unsafe { mem_static("/bin/sh") }
+    let shell = sys.alloc(8 * (n + 3))
+    unsafe {
+        shell.store_addr(sh)
+        shell.offset(8).store_addr(c)
+        var i = 1
+        while i <= n + 1 {
+            shell.offset(8 * (i + 1)).store_addr(argv.offset(8 * i).load_addr())
+            i += 1
+        }
+    }
+    let s = spawn_one(pid, sh, actions, attr, shell, false)
+    sys.dealloc(shell)
+    s
 }
 
 extern fn __error() -> addr

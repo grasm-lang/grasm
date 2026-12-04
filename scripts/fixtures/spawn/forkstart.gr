@@ -1,0 +1,62 @@
+// The control of `scripts/spawntest.sh`: the Grasm runtime's `start` as it
+// was before docs/self-hosting.md §6.35 -- `fork`, then `dup2` and `execvp`
+// in the child -- planted in a copy of `compiler/rt/src/proc.gr` in place of
+// the `posix_spawnp` one. Not part of any build.
+extern fn fork() -> i32
+extern fn dup2(from: i32, to: i32) -> i32
+extern fn execvp(file: addr, argv: addr) -> i32
+extern fn _exit(code: i32)
+
+/// Forks and execs `program` with `args` (its argument vector made first),
+/// giving it `stdin`, `stdout` and `stderr` (-1 to leave its own): the
+/// child's pid, or the error number negated.
+fn start(prog: addr, pn: i64, args: addr, n: i64, stdin: i64, stdout: i64, stderr: i64) -> i64 {
+    let argv = argv_of(prog, pn, args, n)
+    var tr = 0
+    var tw = 0
+    let e = new_pipe(tr, tw)
+    if e != 0 {
+        argv_free(argv, n)
+        return 0 - e
+    }
+    let why = sys.alloc_zeroed(8)
+    let pid = unsafe { fork() }.as_i64()
+    if pid < 0 {
+        let fe = sysv.errno()
+        shut(tr)
+        shut(tw)
+        sys.dealloc(why)
+        argv_free(argv, n)
+        return 0 - fe
+    }
+    if pid == 0 {
+        unsafe {
+            let _ = close(tr.as_i32())
+            if stdin >= 0 {
+                let _ = dup2(stdin.as_i32(), 0.as_i32())
+            }
+            if stdout >= 0 {
+                let _ = dup2(stdout.as_i32(), 1.as_i32())
+            }
+            if stderr >= 0 {
+                let _ = dup2(stderr.as_i32(), 2.as_i32())
+            }
+            let _ = execvp(argv.load_addr(), argv)
+            why.store_u32(__error().load_u32())
+            let _ = write(tw.as_i32(), why, 4)
+            _exit(127.as_i32())
+        }
+    }
+    shut(tw)
+    let got = unsafe { read(tr.as_i32(), why, 4) }
+    shut(tr)
+    argv_free(argv, n)
+    if got == 4 {
+        let code = unsafe { why.load_u32() }.as_i64()
+        sys.dealloc(why)
+        let _ = wait_for(pid)
+        return 0 - code
+    }
+    sys.dealloc(why)
+    pid
+}

@@ -648,18 +648,18 @@ pub mod io {
     }
 }
 
-/// Subprocesses: `fork`, `execvp`, `waitpid`, and pipes.
+/// Subprocesses: `posix_spawnp`, `waitpid`, and pipes.
 ///
 /// Two hazards decide the shape of this module, and both are the kind that
 /// works in testing and fails in production.
 ///
-/// **Nothing is allocated between `fork` and `exec`.** This runtime has
-/// threads -- `par_map` and the network workers -- and `fork` gives the child
-/// one thread while leaving every lock as it was. If another thread held
-/// `malloc`'s lock at the moment of the fork, the child deadlocks the first
-/// time it allocates. So every C string and pointer array is built before the
-/// fork, and the child calls only `dup2`, `close`, `execvp` and `_exit`, all
-/// of which are async-signal-safe.
+/// **No `fork`.** This runtime has threads -- `par_map` and the network
+/// workers -- and a `fork` gives the child one thread while leaving every
+/// lock and every one-time initialisation as it was, and runs the C
+/// library's fork handlers in it. On macOS one of those handlers waits on an
+/// initialisation another thread may be part way through, and the child is
+/// killed before it runs (docs/self-hosting.md §6.35). `posix_spawnp` makes
+/// the child with no code of this process running in it.
 ///
 /// **Two pipes are drained together, not one after the other.** Reading
 /// stdout to the end before touching stderr deadlocks as soon as the child
@@ -681,12 +681,32 @@ pub mod process {
     }
 
     extern "C" {
+        #[cfg(target_os = "macos")]
         fn pipe(into: *mut i32) -> i32;
-        fn fork() -> i32;
-        fn dup2(from: i32, to: i32) -> i32;
+        #[cfg(not(target_os = "macos"))]
+        fn pipe2(into: *mut i32, flags: i32) -> i32;
         fn close(fd: i32) -> i32;
-        fn execvp(file: *const u8, argv: *const *const u8) -> i32;
-        fn _exit(code: i32) -> !;
+        fn posix_spawn(
+            pid: *mut i32,
+            path: *const u8,
+            actions: *const SpawnActions,
+            attr: *const SpawnAttr,
+            argv: *const *const u8,
+            envp: *const *const u8,
+        ) -> i32;
+        fn posix_spawnp(
+            pid: *mut i32,
+            file: *const u8,
+            actions: *const SpawnActions,
+            attr: *const SpawnAttr,
+            argv: *const *const u8,
+            envp: *const *const u8,
+        ) -> i32;
+        fn posix_spawn_file_actions_init(actions: *mut SpawnActions) -> i32;
+        fn posix_spawn_file_actions_destroy(actions: *mut SpawnActions) -> i32;
+        fn posix_spawn_file_actions_adddup2(actions: *mut SpawnActions, fd: i32, to: i32)
+            -> i32;
+        fn getenv(name: *const u8) -> *const u8;
         fn waitpid(pid: i32, status: *mut i32, flags: i32) -> i32;
         #[link_name = "read"]
         fn sys_read(fd: i32, buf: *mut core::ffi::c_void, n: usize) -> isize;
@@ -694,39 +714,71 @@ pub mod process {
         fn sys_write(fd: i32, buf: *const core::ffi::c_void, n: usize) -> isize;
         fn poll(fds: *mut PollFd, n: u32, timeout: i32) -> i32;
         // Variadic too, for the same reason as `open` above.
+        #[cfg(target_os = "macos")]
         fn fcntl(fd: i32, cmd: i32, ...) -> i32;
         fn kill(pid: i32, signal: i32) -> i32;
     }
 
+    #[cfg(target_os = "macos")]
+    extern "C" {
+        fn posix_spawnattr_init(attr: *mut SpawnAttr) -> i32;
+        fn posix_spawnattr_destroy(attr: *mut SpawnAttr) -> i32;
+        fn posix_spawnattr_setflags(attr: *mut SpawnAttr, flags: i16) -> i32;
+        fn posix_spawn_file_actions_addinherit_np(actions: *mut SpawnActions, fd: i32) -> i32;
+        fn _NSGetEnviron() -> *const *const *const u8;
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    extern "C" {
+        static environ: *const *const u8;
+    }
+
+    #[cfg(target_os = "macos")]
     const F_SETFD: i32 = 2;
+    #[cfg(target_os = "macos")]
     const FD_CLOEXEC: i32 = 1;
+    #[cfg(target_os = "macos")]
+    const F_GETFD: i32 = 1;
+    /// Linux's `O_CLOEXEC`, the same on x86-64 and arm64.
+    #[cfg(not(target_os = "macos"))]
+    const O_CLOEXEC: i32 = 0o2000000;
+    /// Darwin's: every descriptor not named by a file action is closed in
+    /// the child.
+    #[cfg(target_os = "macos")]
+    const POSIX_SPAWN_CLOEXEC_DEFAULT: i16 = 0x4000;
+    // The same numbers on macOS and on Linux.
+    const ENOENT: i32 = 2;
+    const EACCES: i32 = 13;
+    const ENOTDIR: i32 = 20;
+    const ENOEXEC: i32 = 8;
     pub const SIGKILL: i32 = 9;
 
     pub fn stop(pid: i32) {
         unsafe { kill(pid, SIGKILL) };
     }
 
-    /// The argument vector, owned, so that the child between `fork` and
-    /// `exec` only reads pointers that already exist.
+    /// The argument vector, owned, so that every pointer handed to
+    /// `posix_spawnp` points into something that outlives the call.
     struct Argv {
         _owned: Vec<Vec<u8>>,
         pointers: Vec<*const u8>,
     }
 
+    fn c_string(bytes: &[u8]) -> Vec<u8> {
+        let mut c = Vec::with_capacity(bytes.len() + 1);
+        c.extend_from_slice(bytes);
+        c.push(0);
+        c
+    }
+
     fn argv_of(program: &str, args: &[String]) -> Argv {
         let mut owned = Vec::with_capacity(args.len() + 1);
-        let mut one = Vec::with_capacity(program.len() + 1);
-        one.extend_from_slice(program.as_bytes());
-        one.push(0);
-        owned.push(one);
+        owned.push(c_string(program.as_bytes()));
         for arg in args {
-            let mut next = Vec::with_capacity(arg.len() + 1);
-            next.extend_from_slice(arg.as_bytes());
-            next.push(0);
-            owned.push(next);
+            owned.push(c_string(arg.as_bytes()));
         }
         let mut pointers: Vec<*const u8> = owned.iter().map(|a| a.as_ptr()).collect();
-        // `execvp` reads until it sees a null, so the array must end with one.
+        // The vector ends with a null, as `exec` reads it.
         pointers.push(core::ptr::null());
         Argv {
             _owned: owned,
@@ -739,19 +791,33 @@ pub mod process {
         pub writer: i32,
     }
 
-    /// Both ends are marked close-on-exec, which is what makes a pipeline
+    /// Both ends are close-on-exec, which is what makes a pipeline
     /// terminate. A child inherits every open descriptor, so without this
     /// the second stage would hold the first stage's writer open and the
     /// first stage's reader would never see end of file -- a pipeline that
-    /// hangs instead of finishing. `dup2` clears the flag on the descriptor
-    /// it makes, so the child still gets its own 0, 1 and 2.
+    /// hangs instead of finishing. The child still gets its own 0, 1 and 2,
+    /// which the file actions `dup2` into place.
+    ///
+    /// On Linux the pipe is made close-on-exec, by `pipe2`, so no child
+    /// started on another thread can inherit it. macOS has no `pipe2`, so
+    /// the flag is set after: a child this runtime starts in that moment
+    /// still inherits nothing, by `POSIX_SPAWN_CLOEXEC_DEFAULT`, but one a
+    /// C library forks or spawns on another thread could
+    /// (docs/self-hosting.md §6.35).
     pub fn new_pipe() -> Result<Pipe> {
         let mut ends = [0i32; 2];
-        if unsafe { pipe(ends.as_mut_ptr()) } < 0 {
+        #[cfg(not(target_os = "macos"))]
+        if unsafe { pipe2(ends.as_mut_ptr(), O_CLOEXEC) } < 0 {
             return Err(Error::last_os_error());
         }
-        for fd in ends {
-            unsafe { fcntl(fd, F_SETFD, FD_CLOEXEC) };
+        #[cfg(target_os = "macos")]
+        {
+            if unsafe { pipe(ends.as_mut_ptr()) } < 0 {
+                return Err(Error::last_os_error());
+            }
+            for fd in ends {
+                unsafe { fcntl(fd, F_SETFD, FD_CLOEXEC) };
+            }
         }
         Ok(Pipe {
             reader: ends[0],
@@ -765,9 +831,132 @@ pub mod process {
         }
     }
 
-    /// Forks and execs. `stdin`, `stdout` and `stderr` replace the child's
-    /// own when given. Every other descriptor is already close-on-exec, so
-    /// the child keeps nothing else.
+    /// `posix_spawn_file_actions_t`: a pointer on macOS, 80 bytes in glibc
+    /// and in musl. Opaque everywhere, so it is given room for any of them
+    /// and only ever touched through the functions that own it.
+    #[repr(C, align(16))]
+    struct SpawnActions([u8; 128]);
+
+    /// `posix_spawnattr_t`, used on macOS alone, where it is a pointer.
+    #[repr(C)]
+    struct SpawnAttr(*mut u8);
+
+    /// What a child is started with: its descriptors, and on macOS the
+    /// attribute that closes every other one.
+    struct Spawn {
+        actions: SpawnActions,
+        #[cfg(target_os = "macos")]
+        attr: SpawnAttr,
+    }
+
+    impl Spawn {
+        /// `stdin`, `stdout` and `stderr` moved into place as 0, 1 and 2.
+        /// On macOS every other descriptor is closed in the child
+        /// (`POSIX_SPAWN_CLOEXEC_DEFAULT`), so one of 0, 1 and 2 not
+        /// replaced is named to be kept -- when it is open: naming a closed
+        /// one fails the spawn, where `exec` would have left it closed.
+        fn new(stdin: Option<i32>, stdout: Option<i32>, stderr: Option<i32>) -> Result<Spawn> {
+            let mut s = Spawn {
+                actions: SpawnActions([0; 128]),
+                #[cfg(target_os = "macos")]
+                attr: SpawnAttr(core::ptr::null_mut()),
+            };
+            let r = unsafe { posix_spawn_file_actions_init(&mut s.actions) };
+            if r != 0 {
+                return Err(Error::from_raw_os_error(r));
+            }
+            #[cfg(target_os = "macos")]
+            {
+                let r = unsafe { posix_spawnattr_init(&mut s.attr) };
+                if r != 0 {
+                    unsafe { posix_spawn_file_actions_destroy(&mut s.actions) };
+                    return Err(Error::from_raw_os_error(r));
+                }
+            }
+            // From here `Drop` destroys both.
+            #[cfg(target_os = "macos")]
+            let mut r = unsafe { posix_spawnattr_setflags(&mut s.attr, POSIX_SPAWN_CLOEXEC_DEFAULT) };
+            #[cfg(not(target_os = "macos"))]
+            let mut r = 0;
+            for (fd, to) in [(stdin, 0), (stdout, 1), (stderr, 2)] {
+                if r != 0 {
+                    break;
+                }
+                match fd {
+                    Some(fd) => {
+                        r = unsafe { posix_spawn_file_actions_adddup2(&mut s.actions, fd, to) }
+                    }
+                    #[cfg(target_os = "macos")]
+                    None => {
+                        if unsafe { fcntl(to, F_GETFD) } >= 0 {
+                            r = unsafe {
+                                posix_spawn_file_actions_addinherit_np(&mut s.actions, to)
+                            };
+                        }
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    None => {}
+                }
+            }
+            if r != 0 {
+                return Err(Error::from_raw_os_error(r));
+            }
+            Ok(s)
+        }
+
+        fn attr(&self) -> *const SpawnAttr {
+            #[cfg(target_os = "macos")]
+            return &self.attr;
+            #[cfg(not(target_os = "macos"))]
+            return core::ptr::null();
+        }
+
+        /// `posix_spawnp` of `argv` (`search`), or `posix_spawn` of the path
+        /// `path` with `argv`: the pid, or the error number.
+        fn run(&self, path: *const u8, argv: &[*const u8], search: bool) -> core::result::Result<i32, i32> {
+            let mut pid = 0i32;
+            let r = unsafe {
+                if search {
+                    posix_spawnp(&mut pid, path, &self.actions, self.attr(), argv.as_ptr(), environment())
+                } else {
+                    posix_spawn(&mut pid, path, &self.actions, self.attr(), argv.as_ptr(), environment())
+                }
+            };
+            if r == 0 {
+                Ok(pid)
+            } else {
+                Err(r)
+            }
+        }
+    }
+
+    impl Drop for Spawn {
+        fn drop(&mut self) {
+            unsafe { posix_spawn_file_actions_destroy(&mut self.actions) };
+            #[cfg(target_os = "macos")]
+            unsafe {
+                posix_spawnattr_destroy(&mut self.attr)
+            };
+        }
+    }
+
+    /// Starts `program` with `args`. `stdin`, `stdout` and `stderr` replace
+    /// the child's own when given; the child keeps no other descriptor of
+    /// this process's -- each is close-on-exec, and on macOS the spawn
+    /// closes any that is not.
+    ///
+    /// `posix_spawnp`, not `fork` and `exec` (docs/self-hosting.md §6.35).
+    /// A `fork` in a process with more than one thread runs the C library's
+    /// fork handlers in the child, and on macOS one of them
+    /// (`_notify_fork_child`) waits on a one-time initialisation that
+    /// another thread may be in the middle of -- the first `getaddrinfo` is
+    /// one. The child then holds a gate whose owner does not exist in it,
+    /// and libplatform kills it ("os_once_t is corrupt", "crashed on child
+    /// side of fork pre-exec"): SIGILL on x86-64, SIGKILL on arm64, a status
+    /// of -1 for a program that never ran. `posix_spawnp` makes the child
+    /// without running any handler in this process, and says itself
+    /// whether the program could be started, which [L-LIB-PROC] needs told
+    /// apart from a program that ran and failed.
     pub fn start(
         program: &str,
         args: &[String],
@@ -775,70 +964,80 @@ pub mod process {
         stdout: Option<i32>,
         stderr: Option<i32>,
     ) -> Result<i32> {
-        // Before the fork, while allocating is still safe.
         let argv = argv_of(program, args);
-
-        // A pipe whose only job is to say whether `execvp` ran, because
-        // `fork` cannot. The fork succeeds even for a program that does not
-        // exist; the failure happens in the child, where the parent cannot
-        // see it. Without this, "could not be started" and "ran and failed"
-        // are the same answer -- and [L-LIB-PROC] requires them to differ.
-        //
-        // Both ends are close-on-exec, so a *successful* exec closes the
-        // writer and the parent reads end-of-file. A failed one writes its
-        // errno first.
-        let tell = new_pipe()?;
-
-        let pid = unsafe { fork() };
-        if pid < 0 {
-            let e = Error::last_os_error();
-            shut(tell.reader);
-            shut(tell.writer);
-            return Err(e);
+        let spawn = Spawn::new(stdin, stdout, stderr)?;
+        match spawn.run(argv.pointers[0], &argv.pointers, true) {
+            Ok(pid) => Ok(pid),
+            Err(ENOEXEC) => as_script(&spawn, program, &argv),
+            Err(e) => Err(Error::from_raw_os_error(e)),
         }
-        if pid == 0 {
-            unsafe {
-                close(tell.reader);
-                if let Some(fd) = stdin {
-                    dup2(fd, 0);
+    }
+
+    /// A file that is executable and not a program the system can load --
+    /// a script without `#!` -- run by `/bin/sh`, as `execvp` runs it:
+    /// `/bin/sh`, the path the search found, and the arguments. glibc's and
+    /// musl's `posix_spawnp` answer `ENOEXEC` for it where macOS's runs the
+    /// shell itself; this keeps the answer one on every host. The search is
+    /// `execvp`'s: the name itself when it holds a `/`, else each entry of
+    /// `PATH` (`/bin:/usr/bin` when unset, an empty entry the current
+    /// directory) in turn, past any that is missing or may not be run.
+    fn as_script(spawn: &Spawn, program: &str, argv: &Argv) -> Result<i32> {
+        let mut candidates: Vec<Vec<u8>> = Vec::new();
+        if program.as_bytes().contains(&b'/') {
+            candidates.push(program.as_bytes().to_vec());
+        } else {
+            let path = unsafe { getenv(c"PATH".as_ptr() as *const u8) };
+            let path: &[u8] = if path.is_null() {
+                b"/bin:/usr/bin"
+            } else {
+                unsafe { crate::c_bytes(path) }
+            };
+            for dir in path.split(|&b| b == b':') {
+                let mut c = Vec::with_capacity(dir.len() + program.len() + 1);
+                if !dir.is_empty() {
+                    c.extend_from_slice(dir);
+                    c.push(b'/');
                 }
-                if let Some(fd) = stdout {
-                    dup2(fd, 1);
-                }
-                if let Some(fd) = stderr {
-                    dup2(fd, 2);
-                }
-                execvp(argv.pointers[0], argv.pointers.as_ptr());
-                // Only reached if `execvp` failed. Tell the parent why, then
-                // exit 127, which is what a shell reports for a command it
-                // could not run.
-                let why = errno();
-                sys_write(
-                    tell.writer,
-                    &why as *const i32 as *const core::ffi::c_void,
-                    core::mem::size_of::<i32>(),
-                );
-                _exit(127)
+                c.extend_from_slice(program.as_bytes());
+                candidates.push(c);
             }
         }
-
-        shut(tell.writer);
-        let mut why = [0u8; 4];
-        let got = unsafe {
-            sys_read(
-                tell.reader,
-                why.as_mut_ptr() as *mut core::ffi::c_void,
-                why.len(),
-            )
-        };
-        shut(tell.reader);
-        if got == why.len() as isize {
-            // The child never became the program. Reap it so it is not left
-            // a zombie, and report what stopped it.
-            let _ = wait_for(pid);
-            return Err(Error::from_raw_os_error(i32::from_ne_bytes(why)));
+        let mut seen_eacces = false;
+        for c in candidates {
+            let path = c_string(&c);
+            let mut with_path = argv.pointers.clone();
+            with_path[0] = path.as_ptr();
+            match spawn.run(path.as_ptr(), &with_path, false) {
+                Ok(pid) => return Ok(pid),
+                Err(ENOEXEC) => {
+                    let sh = c"/bin/sh".as_ptr() as *const u8;
+                    let mut shell: Vec<*const u8> = Vec::with_capacity(argv.pointers.len() + 1);
+                    shell.push(sh);
+                    shell.push(path.as_ptr());
+                    shell.extend_from_slice(&argv.pointers[1..]);
+                    return spawn
+                        .run(sh, &shell, false)
+                        .map_err(Error::from_raw_os_error);
+                }
+                Err(EACCES) => seen_eacces = true,
+                Err(ENOENT) | Err(ENOTDIR) => {}
+                Err(e) => return Err(Error::from_raw_os_error(e)),
+            }
         }
-        Ok(pid)
+        Err(Error::from_raw_os_error(if seen_eacces { EACCES } else { ENOENT }))
+    }
+
+    /// The process's environment, which the child is given as `execvp`
+    /// gave it. Nothing in this crate sets a variable, so it is read as it
+    /// stands.
+    #[cfg(target_os = "macos")]
+    fn environment() -> *const *const u8 {
+        unsafe { *_NSGetEnviron() }
+    }
+    #[cfg(not(target_os = "macos"))]
+    fn environment() -> *const *const u8 {
+        // Volatile: the C library owns it and may move it.
+        unsafe { core::ptr::read_volatile(core::ptr::addr_of!(environ)) }
     }
 
     /// The exit code, or -1 for a signal -- which is what the caller already
@@ -3522,11 +3721,12 @@ mod tests {
         // other would stall here rather than fail.
         //
         // This and `a_child_reports_its_status_and_its_stderr` assert a
-        // child's exact output, so they are load-sensitive: both failed once
-        // at load 146, where a child can be killed outright, and pass 24 of
-        // 24 three times over at load 63. Kept strict -- a test that tolerates
-        // a killed child tolerates a lost one -- so read a failure here
-        // against the machine's load before believing it.
+        // child's exact output, and kept strict -- a test that tolerates a
+        // killed child tolerates a lost one. Both used to fail now and then
+        // with a status of -1, once put down to load (146): it was the child
+        // killed inside `fork` while `resolve_tests` made their first
+        // `getaddrinfo` on another thread, about one run in five under
+        // Rosetta, and gone with `posix_spawnp` (docs/self-hosting.md §6.35).
         let (code, out, err) = crate::process::run(
             "sh",
             &[
@@ -3559,9 +3759,9 @@ mod tests {
     }
 
     /// A program that could not be started is an **error**, not a run that
-    /// exited 127 -- [L-LIB-PROC] requires those to be distinguishable, and
-    /// `fork` succeeding for a program that does not exist is what makes
-    /// that hard. The errno comes back through the close-on-exec pipe.
+    /// exited 127 -- [L-LIB-PROC] requires those to be distinguishable.
+    /// `posix_spawnp` answers the error number itself; the `fork` and `exec`
+    /// before it needed a close-on-exec pipe of its own to carry it back.
     ///
     /// This test asserted `code == 127` when it was first written, which is
     /// what the code did and not what the spec says.
@@ -3578,6 +3778,128 @@ mod tests {
         let (code, _out, _err) =
             crate::process::run("sh", &["-c".to_string(), "exit 7".to_string()]).unwrap();
         assert_eq!(code, 7);
+    }
+
+    /// Where the fork handler below writes, or -1 for nowhere.
+    static FORK_HANDLER_WRITES_TO: core::sync::atomic::AtomicI32 =
+        core::sync::atomic::AtomicI32::new(-1);
+
+    extern "C" fn a_fork_handler_ran() {
+        let fd = FORK_HANDLER_WRITES_TO.load(core::sync::atomic::Ordering::SeqCst);
+        if fd >= 0 {
+            extern "C" {
+                #[link_name = "write"]
+                fn sys_write(fd: i32, buf: *const core::ffi::c_void, n: usize) -> isize;
+            }
+            unsafe { sys_write(fd, b"x".as_ptr() as *const core::ffi::c_void, 1) };
+        }
+    }
+
+    /// Starting a child runs none of this process's fork handlers in it.
+    ///
+    /// That is what made a child die before it ran (docs/self-hosting.md
+    /// §6.35): `fork` runs the C library's handlers in the child, and on
+    /// macOS one of them waits on a one-time initialisation another thread
+    /// may be part way through -- the first `getaddrinfo` -- and the child is
+    /// killed, a status of -1 for `sh -c "exit 3"`, once in a few hundred
+    /// runs here and once in five under Rosetta. That race cannot be planted
+    /// in a process that has already resolved a name, so this plants a
+    /// handler of its own: run by `fork` and `exec` (the code before the
+    /// fix, which fails here), and by no `posix_spawn` -- macOS's is a system
+    /// call, and glibc's and musl's make the child by `clone` and run no
+    /// handler.
+    #[test]
+    fn starting_a_child_runs_no_fork_handler() {
+        extern "C" {
+            fn pthread_atfork(
+                prepare: Option<extern "C" fn()>,
+                parent: Option<extern "C" fn()>,
+                child: Option<extern "C" fn()>,
+            ) -> i32;
+        }
+        let said = crate::process::new_pipe().unwrap();
+        FORK_HANDLER_WRITES_TO.store(said.writer, core::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            unsafe { pthread_atfork(None, None, Some(a_fork_handler_ran)) },
+            0
+        );
+        let (code, _out, _err) =
+            crate::process::run("sh", &["-c".to_string(), "exit 5".to_string()]).unwrap();
+        FORK_HANDLER_WRITES_TO.store(-1, core::sync::atomic::Ordering::SeqCst);
+        crate::process::shut(said.writer);
+        let (heard, _) = crate::process::drain_both(said.reader, -1);
+        assert_eq!(code, 5);
+        assert!(
+            heard.is_empty(),
+            "a fork handler ran in a child {} time(s)",
+            heard.len()
+        );
+    }
+
+    /// An executable file the system cannot load -- a script without `#!`
+    /// -- is run by `/bin/sh` with the arguments, as `execvp` ran it: on
+    /// glibc and musl `posix_spawnp` refuses it with `ENOEXEC`, where
+    /// macOS's runs the shell itself, so the runtime does it (§6.35).
+    #[test]
+    fn a_script_without_a_shebang_runs_under_sh() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("noshebang");
+        let path = format!("{dir}/noshebang");
+        std::fs::write(&path, "printf '%s|' \"$#\" \"$@\"\necho\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (code, out, err) =
+            crate::process::run(&path, &["a".to_string(), "b c".to_string()]).unwrap();
+        assert_eq!((code, err), (0, Vec::new()));
+        assert_eq!(out, b"2|a|b c|\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Every pipe the runtime makes is close-on-exec, so no child inherits
+    /// one it was not handed. On Linux `pipe2` makes it so at once; on macOS
+    /// the flag is set after `pipe`, and the next test is what covers the
+    /// moment between.
+    #[test]
+    fn a_pipe_is_made_close_on_exec() {
+        extern "C" {
+            fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+        }
+        let p = crate::process::new_pipe().unwrap();
+        for fd in [p.reader, p.writer] {
+            // F_GETFD and FD_CLOEXEC are 1 on both systems.
+            assert_eq!(unsafe { fcntl(fd, 1) } & 1, 1, "descriptor {fd}");
+        }
+        crate::process::shut(p.reader);
+        crate::process::shut(p.writer);
+    }
+
+    /// On macOS a child keeps only the descriptors it is handed, even one
+    /// that is not close-on-exec -- which is what a pipe made on another
+    /// thread is between `pipe` and `fcntl`. That moment cannot be planted
+    /// on purpose, so a descriptor left in it is: a plain `pipe`, its writer
+    /// copied up past anything else open, and the child asked what it has.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_child_inherits_no_descriptor_it_was_not_handed() {
+        extern "C" {
+            fn pipe(into: *mut i32) -> i32;
+            fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+        }
+        let mut ends = [0i32; 2];
+        assert_eq!(unsafe { pipe(ends.as_mut_ptr()) }, 0);
+        // F_DUPFD: the lowest free descriptor from 200 up, not close-on-exec.
+        let high = unsafe { fcntl(ends[1], 0, 200) };
+        assert!(high >= 200);
+        let (code, out, _err) =
+            crate::process::run("sh", &["-c".to_string(), "ls /dev/fd".to_string()]).unwrap();
+        for fd in [ends[0], ends[1], high] {
+            crate::process::shut(fd);
+        }
+        assert_eq!(code, 0);
+        let listed = String::from_utf8_lossy(&out);
+        assert!(
+            !listed.split_whitespace().any(|n| n == high.to_string()),
+            "the child inherited descriptor {high}: {listed}"
+        );
     }
 }
 
