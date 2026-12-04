@@ -14549,6 +14549,22 @@ file and cannot read it back, its programs run on CI as a user who is not
 root -- and must make `elfsubset` fail. (c) holds on CI alone: no Linux
 machine runs here.
 
+**The rest of the gates, and CI**, on `fab17283` (2026-12-04, one gate at a
+time): `wasmtest` 508 identical, none mismatched, the module current;
+`wasmcontrols` 25 of 25; `fmttest` 2,084 formatted, none not; `gfmttest`
+1,540, none disagreeing; `linttest` 2,085 linted, none broke; `clippy` and
+`unittests` (782 tests) passed; `clidiff` with `ONLY=run,test,bundle,build,journal`
+exit 0 -- `run` 651 of 651, `test` 1,960 of 1,961 commands the same and one
+timed out on both, `main` as a test 651 of 651, `bundle` 651 on every count,
+`build` 648 on every count, `journal` 652 of 652 with the two differences
+`docs/known-issues.md` already lists (a failed lookup's `IoFailed` text,
+socket handles after a `net_close`), and the command's package calling
+`proc_run` 0 times. CI on the branch: `ci.yml` green on the four hosts,
+`elf.yml` green on both Linux hosts with `elf-variadic` caught, and the
+trial release green -- the four archives' checks with `spawn: right` on
+Linux through `__register_atfork`, the release again from another
+directory, and `ddc` T1, T2 and T3.
+
 **Decisions** (the coordinator's, 2026-12-03): (1) `posix_spawnp` in both
 runtimes, with `SPAWN_ACTIONS` held by `elfrtlayout` and the `rtwasm` stubs
 answering `ENOTSUP_W`; (2) no behaviour change for a file without `#!` on
