@@ -16,11 +16,10 @@ reference interpreter, a <= 50-page specification. So, as core.rs had it:
   records (10% slack on the interpreter);
 * the route to 30 is as long as the gap, in the document and in README.md.
 
-The interpreter `spec/core.md` records is `crates/grasm_interp`'s. Whether its
-row is restated for `tools/tirinterp` (11,504 lines against 9,992 recorded) is
-the owner's question (§6.36); until it is answered this measures the
-interpreter the row names and prints the other beside it, and when the Rust
-interpreter is gone it fails rather than measure something else silently.
+The reference interpreter is `tools/tirinterp` (the owner's decision of
+2026-12-05, §6.36 (Q4)): its `src/` is measured on every run against the
+figure `spec/core.md` records, and may drift by 10% but not grow away from
+the target unremarked. The §19.2 target of 5,000 lines stands, unmet.
 """
 
 import os
@@ -149,22 +148,17 @@ def main():
     if sum(counts.values()) != core:
         FAILURES.append(f"spec/core.md's section counts {counts} sum to {sum(counts.values())}, its summary says {core}")
     # the budgets
-    interp = os.path.join(ROOT, "crates/grasm_interp/src")
     tir = os.path.join(ROOT, "tools/tirinterp/src")
-    tir_lines = sum(open(os.path.join(tir, f), encoding="utf-8").read().splitlines().__len__() for f in os.listdir(tir) if f.endswith(".gr"))
+    lines = sum(len(open(os.path.join(tir, f), encoding="utf-8").read().splitlines())
+                for f in os.listdir(tir) if f.endswith(".gr"))
     row = next((l for l in doc.splitlines() if "Reference interpreter" in l and "5,000" in l), None)
     recorded = int("".join(ch for ch in row.rsplit("|", 2)[1] if ch.isdigit())) if row else None
     if recorded is None:
         FAILURES.append("spec/core.md does not record the interpreter's measured size")
-    if os.path.isdir(interp):
-        lines = sum(open(os.path.join(interp, f), encoding="utf-8").read().splitlines().__len__()
-                    for f in os.listdir(interp) if f.endswith(".rs"))
-        if recorded is not None and lines > recorded + recorded // 10:
-            FAILURES.append(f"the reference interpreter is {lines} lines; spec/core.md records {recorded}")
-    else:
-        lines = None
-        FAILURES.append("spec/core.md's interpreter row names the Rust interpreter, which is gone: "
-                        "its restatement for tools/tirinterp is the owner's question (docs/self-hosting.md §6.36)")
+    elif lines > recorded + recorded // 10:
+        FAILURES.append(f"the reference interpreter (tools/tirinterp) is {lines} lines; spec/core.md "
+                        f"records {recorded} and §19.2 asks for 5,000: it may shrink, and drift by 10%, "
+                        "but not grow away from the target unremarked")
     spec_lines = sum(open(os.path.join(ROOT, "spec", f), encoding="utf-8").read().splitlines().__len__()
                      for f in os.listdir(os.path.join(ROOT, "spec")) if f.endswith(".md"))
     pages = spec_lines // 50
@@ -191,8 +185,8 @@ def main():
         FAILURES.append(f"README.md disagrees with spec/core.md about the Core count ({core})")
     for f in FAILURES:
         print(f)
-    print(f"forms: {total}   core: {core}   full rows: {len(rows)}   interpreter: {lines} lines "
-          f"(recorded {recorded})   tools/tirinterp: {tir_lines} lines   spec pages: {pages}   "
+    print(f"forms: {total}   core: {core}   full rows: {len(rows)}   interpreter (tools/tirinterp): {lines} lines "
+          f"(recorded {recorded})   spec pages: {pages}   "
           f"failures: {len(FAILURES)}")
     sys.exit(1 if FAILURES else 0)
 

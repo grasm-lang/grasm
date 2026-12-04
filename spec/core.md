@@ -20,7 +20,7 @@ Until this document existed the split was **asserted and not true**. `spec/READM
 said "this directory is the normative description of Grasm-Core"; the AST had 58
 syntactic forms, the reference interpreter 9046 lines, and no rewrite from any
 construct to any other was written down anywhere. This document defines the
-split, and `crates/grasm_spec/tests/core.rs` fails if it drifts.
+split, and `scripts/kernel.py` fails if it drifts.
 
 ## The rule
 
@@ -213,7 +213,7 @@ route to 30 is written down; claiming 30 today would be false.
 
 ## What the gate checks
 
-`cargo test -p grasm_spec --test core` fails when:
+`scripts/kernel.py` fails when:
 
 1. a syntactic form exists in the AST and is classified in neither table here;
 2. a form is classified in both;
@@ -227,7 +227,7 @@ The budgets, measured rather than asserted:
 | Budget | §19.2 target | Today |
 |---|---|---|
 | Core constructs | ≤ 30 | **37** |
-| Reference interpreter | ≤ 5,000 lines | **9992** |
+| Reference interpreter (`tools/tirinterp`) | ≤ 5,000 lines | **11504** |
 | Specification | ≤ 50 pages | **~70 pages** |
 
 None of the three is met, and all three are measured on every run. The

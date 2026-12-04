@@ -31,7 +31,7 @@ function's parameter of the same name, in both checkers, to be fixed in
 both at or after S9; and four in the manifest reader (`grasm_pkg::toml`,
 and the Grasm toolchain's `packages/toml` with it): a string cut at an
 escaped quote, escapes not undone, a multi-line string read with its
-quotes, and text after a string taken into it. Open S4: nineteen -- `bigio`
+quotes, and text after a string taken into it. Open S4: twenty -- `bigio`
 with no run on arm64 macOS, for memory; four in
 `grasm lsp` and `grasm dap` -- a surrogate pair read as two U+FFFD, an
 unparsable `Content-Length` after a good one, `terminate` not stopping the
@@ -45,7 +45,9 @@ carets placed by bytes, "did you mean" in hash order, a type shown as `_`,
 a contract's row breach reported twice, a ceiling refusal without its
 reason, and a `match`'s names unbound after an error; and one in
 `tools/pack`, the stage-2 release's archive writer, its archives a fifth
-larger than `gzip -9`'s. Two differences [E-RECURSION-DEPTH] allows between
+larger than `gzip -9`'s; and one in the package gates, the Rust families of
+`b54diff`, `b56diff`, `b60diff` and `b61diff` asked the same seeded cases
+every run. Two differences [E-RECURSION-DEPTH] allows between
 the Grasm command and the Rust one (§6.23): a recursion between the Rust
 interpreter's stack and 100,000 calls runs under the Grasm command, and one
 inside a task past 10,999 calls is refused by it. Latent: four, both
@@ -87,6 +89,23 @@ load, investigated since 2026-10-26, closed as not the toolchain's.
 other than the four release triples (CI's `cross-emit` writes riscv64 and
 s390x Linux objects with the Rust command), lost at the cutover unless it is
 ported -- the owner's to decide.**
+
+## Found on 2026-12-05 by S9 part four (the gates off the Rust tree)
+
+**The Rust families of four package gates lose their per-run variety -- *open,
+S4, the coordinator's decision (Q6)*.** `b54diff` (`rustnum`), `b56diff`
+(`rustpath`, `rustescape`), `b60diff` (`rustfmt`) and `b61diff`
+(`rustduration`, `rustipaddr`) held ports of Rust's standard library to Rust
+itself, built by rustc at run time over cases drawn from a seed each run
+chose. The gates no longer call rustc: the answers are recorded
+(`scripts/lib/oracle-answers/`, replayed by `scripts/lib/recorded.py`), and
+recorded answers answer only the recorded cases, so those six families are
+asked cases made from a fixed seed each -- the same 8,000 to 10,000 lines
+every run, where each run used to draw new ones. Every other family keeps
+the run's own seed. `scripts/oracle_record.sh --check`, in `ci.yml`'s Rust
+job, remakes the record with the pinned rustc and fails on any difference.
+Closing it would take the oracle back on every run, which is what (Q6)
+chose against.
 
 ## Found on 2026-12-03 by the flaky child status on the Intel runner
 

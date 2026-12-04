@@ -6,6 +6,19 @@ specification to a page budget (MASTERPLAN §19.2), and a defect's history is
 worth keeping but is not the language. Each is filed under the clause it sat
 beside; the rule itself is unchanged in `spec/`.
 
+## spec/core.md (the reference interpreter's budget), restated 2026-12-05
+
+The owner's decision of 2026-12-05 (docs/self-hosting.md §6.36, (Q4)):
+`tools/tirinterp`, the TIR interpreter in Grasm, becomes the reference
+interpreter, and the budget's "Today" figure is its measured size, 11,504
+lines of `tools/tirinterp/src`, measured on every run by `scripts/kernel.py`.
+It was 9,992, `crates/grasm_interp`'s, which goes with the Rust tree at the
+cutover. The §19.2 target of 5,000 lines is unchanged, and unmet. The rule
+`spec/core.md` sets for its numbers -- that one is not met by redefining what
+it counts -- is why this was the owner's to decide: the interpreter counted
+changed because the interpreter that defines the language changed, and the
+count went up, not down.
+
 ## spec/types.md, after [T-ALIAS-NOT-RECURSIVE]
 
 `type A = [A]` was accepted at the declaration and then walked recursively by

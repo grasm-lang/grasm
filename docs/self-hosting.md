@@ -15444,6 +15444,17 @@ measures the interpreter the row names and prints the other beside it; when
 than measure something else silently. The specification itself stands at
 70 pages, the ceiling the check holds: one more page of `spec/` fails it.
 
+**The owner's decision on (Q4), 2026-12-05:** `tools/tirinterp` becomes the
+reference interpreter. `spec/core.md`'s "Today" figure is restated to its
+measured size, **11,504 lines**, and `scripts/kernel.py` measures it on every
+run against `tools/tirinterp/src`; the §19.2 target of 5,000 lines is
+unchanged and still unmet. Recorded in `docs/spec-history.md` as the
+owner's. The edit to `spec/core.md` is line for line -- the row, and the two
+sentences naming the check -- so the specification stays at 3,549 lines, 70
+pages. The fixed seed for the Rust families of the four package gates was
+accepted by the coordinator, and its lost per-run variety is an open S4 in
+`docs/known-issues.md`.
+
 #### Part four's changes, as made
 
 - **The reference** (Q1, Q2): `scripts/rustfinal.sh` builds the kit (eight
