@@ -65,14 +65,27 @@ jobs:
           name: rust-final
           path: ${{ runner.temp }}/rf
       - name: Stage 2, from the kit's command
+        # Its stage 0 is the kit's grasm, named by the kit's STAGE0 line (the
+        # rustc that built it), whatever rustc this runner has.
         run: |
           chmod +x "$RUNNER_TEMP/rf/grasm" "$RUNNER_TEMP/rf/grasm-link"
           GRASM="$RUNNER_TEMP/rf/grasm" scripts/stage2_build.sh "$RUNNER_TEMP/st"
+          shasum -a 256 "$RUNNER_TEMP/rf/grasm" "$RUNNER_TEMP/st/d2/grasm" "$RUNNER_TEMP/st/d2/rt.o"
       - name: The subset, without the toolchain
         run: |
-          PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -v -e '/\.cargo/bin' -e '/\.rustup/' | paste -sd: -)
-          export PATH
-          ! command -v cargo && ! command -v rustc || { echo "the Rust toolchain is still on the PATH"; exit 1; }
+          # Every directory of the PATH that holds a cargo or a rustc goes,
+          # tested by what is in it, not by its name; each one dropped is named.
+          kept=
+          IFS=: read -ra dirs <<<"$PATH"
+          for d in "${dirs[@]}"; do
+            if [ -x "$d/cargo" ] || [ -x "$d/rustc" ]; then
+              echo "dropped from the PATH: $d"
+            else
+              kept="$kept${kept:+:}$d"
+            fi
+          done
+          export PATH="$kept"
+          if command -v cargo || command -v rustc; then echo "the Rust toolchain is still on the PATH"; exit 1; fi
           GRASM="$RUNNER_TEMP/st/d2/grasm" RUST_FINAL="$RUNNER_TEMP/rf" LOGS="$RUNNER_TEMP/logs" scripts/cigates.sh
       - uses: actions/upload-artifact@v4
         if: failure()

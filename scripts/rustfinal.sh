@@ -71,7 +71,11 @@ if [ "$HOST" = aarch64-apple-darwin ]; then
     echo "grasm-link: $((SECONDS - t)) s"
 fi
 rm -rf "$D/target"
-(cd "$D" && find . -type f ! -name '*.log' ! -name SHA256SUMS | sed 's#^\./##' | LC_ALL=C sort | xargs shasum -a 256 >SHA256SUMS) || exit 1
+# The line BUILD-INFO and stage2_build.sh name this stage 0 by, in
+# stage0.sh's form, with the rustc that built it -- not whatever rustc a
+# later job has on its PATH.
+echo "stage 0: grasm (Rust) at $(git rev-parse HEAD 2>/dev/null || echo unknown), built by scripts/rustfinal.sh (stage0.sh's recipe), rustc $(rustc -V 2>/dev/null | sed 's/^rustc //'), sha256 $(shasum -a 256 "$D/grasm" | cut -d' ' -f1)" >"$D/STAGE0"
+(cd "$D" && find . -type f ! -name '*.log' ! -name SHA256SUMS ! -name STAGE0 | sed 's#^\./##' | LC_ALL=C sort | xargs shasum -a 256 >SHA256SUMS) || exit 1
 cat "$D/SHA256SUMS"
 # In the manifest's form, so a new host's lines can be read off the log: the
 # executables under the toolchain that linked them, the archives under the

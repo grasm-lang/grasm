@@ -63,6 +63,8 @@ def toolchain():
     bytes depend on, `sdk<v>-ld<v>` on macOS."""
     import re
     import subprocess
+    if os.environ.get("RUSTFINAL_TOOLCHAIN"):
+        return os.environ["RUSTFINAL_TOOLCHAIN"]
     s = platform.system()
     if s == "Darwin":
         sdk = subprocess.run(["xcrun", "--show-sdk-version"], capture_output=True, text=True).stdout.strip()

@@ -51,6 +51,8 @@ rustfinal_triples() {
 # §6.36); the executables are recorded per toolchain, under
 # `<triple>@<toolchain>`, and an archive under the plain triple.
 rustfinal_toolchain() {
+    # RUSTFINAL_TOOLCHAIN names another, for the controls.
+    [ -n "${RUSTFINAL_TOOLCHAIN:-}" ] && { echo "$RUSTFINAL_TOOLCHAIN"; return; }
     case "$(uname -s)" in
     Darwin) echo "sdk$(xcrun --show-sdk-version 2>/dev/null)-ld$(ld -v 2>&1 | sed -n 's/.*PROJECT:ld-\([0-9.]*\).*/\1/p' | head -1)" ;;
     Linux) echo "ld$(ld --version 2>/dev/null | head -1 | awk '{print $NF}')" ;;
@@ -154,15 +156,30 @@ rustfinal_ref() {
     rustfinal_roles "$@"
 }
 
-# Every file the manifest records for this host (scripts/rustfinal.sh).
+# The kit whole (scripts/rustfinal.sh, and the gate `rustfinal`): every file
+# in RUST_FINAL resolves to a manifest entry -- under `<host>@<toolchain>`,
+# else under `<host>` -- and has its SHA-256; and every file the manifest
+# records for this host and toolchain is in the kit. A file with no entry is
+# a failure naming it and the label: a check that found nothing to compare
+# would otherwise pass, as the first CI run's did for two executables.
 rustfinal_check_all() {
-    local f n=0
-    for f in $(awk -v h="$(rustfinal_host)" -v k="$(rustfinal_host)@$(rustfinal_toolchain)" '!/^#/ && ($1 == h || $1 == k) {print $3}' "$RF_MANIFEST" | sort -u); do
+    local f n=0 miss=0 label
+    label="$(rustfinal_host)@$(rustfinal_toolchain)"
+    for f in $(cd "$RUST_FINAL" && find . -type f ! -name '*.log' ! -name SHA256SUMS ! -name STAGE0 | sed 's#^\./##' | LC_ALL=C sort); do
+        if [ -z "$(rf_recorded "$f")" ]; then
+            echo "error: RUST_FINAL's $f has no entry in scripts/lib/rust-final.sha256 under $label or $(rustfinal_host)" >&2
+            miss=$((miss + 1))
+            continue
+        fi
         rustfinal_file "$f" >/dev/null || return 1
         n=$((n + 1))
     done
-    [ "$n" -gt 0 ] || { echo "error: no file recorded for $(rustfinal_host)" >&2; return 1; }
-    echo "rust-final files checked: $n" >&2
+    for f in $(awk -v h="$(rustfinal_host)" -v k="$label" '!/^#/ && ($1 == h || $1 == k) {print $3}' "$RF_MANIFEST" | sort -u); do
+        [ -f "$RUST_FINAL/$f" ] || { echo "error: the manifest records $f for $label and RUST_FINAL has none" >&2; miss=$((miss + 1)); }
+    done
+    [ "$miss" -eq 0 ] || return 1
+    [ "$n" -gt 0 ] || { echo "error: RUST_FINAL holds no file to check" >&2; return 1; }
+    echo "rust-final files checked: $n (as $label)" >&2
 }
 
 # A stage 0 from the kit, in `scripts/stage0.sh`'s shape: DIR/grasm,
