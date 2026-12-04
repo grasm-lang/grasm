@@ -1,0 +1,68 @@
+name: Gates without the Rust toolchain
+
+# S9 part four (docs/self-hosting.md §6.36, decisions (Q1), (Q2), (Q11)): the
+# gates with GRASM= the stage-2 command and no cargo or rustc on the PATH,
+# holding it to the Rust reference built here as scripts/rustfinal.sh builds
+# it and checked against scripts/lib/rust-final.sha256.
+#
+#   kit    (macos-latest, with Rust 1.99.1): the reference's files, checked;
+#          its SHA256SUMS uploaded whatever happens, so a runner whose bytes
+#          are not the manifest's says which
+#   gates  (macos-latest, no Rust): stage 2 built from the kit's command,
+#          then scripts/cigates.sh -- the subset its rule names -- with the
+#          runner's cargo taken off the PATH and that asserted
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  kit:
+    runs-on: macos-latest
+    name: the Rust reference
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+          targets: x86_64-apple-darwin,x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,wasm32-unknown-unknown
+      - name: The kit
+        run: scripts/rustfinal.sh "$RUNNER_TEMP/rf"
+      - name: Its SHA-256s, whatever happened
+        if: always()
+        run: cat "$RUNNER_TEMP/rf/SHA256SUMS" 2>/dev/null || echo "no SHA256SUMS"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-final
+          path: ${{ runner.temp }}/rf
+          retention-days: 1
+
+  gates:
+    needs: kit
+    runs-on: macos-latest
+    name: the gates, no cargo, no rustc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@v4
+        with:
+          name: rust-final
+          path: ${{ runner.temp }}/rf
+      - name: Stage 2, from the kit's command
+        run: |
+          chmod +x "$RUNNER_TEMP/rf/grasm" "$RUNNER_TEMP/rf/grasm-link"
+          GRASM="$RUNNER_TEMP/rf/grasm" scripts/stage2_build.sh "$RUNNER_TEMP/st"
+      - name: The subset, without the toolchain
+        run: |
+          PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -v -e '/\.cargo/bin' -e '/\.rustup/' | paste -sd: -)
+          export PATH
+          ! command -v cargo && ! command -v rustc || { echo "the Rust toolchain is still on the PATH"; exit 1; }
+          GRASM="$RUNNER_TEMP/st/d2/grasm" RUST_FINAL="$RUNNER_TEMP/rf" LOGS="$RUNNER_TEMP/logs" scripts/cigates.sh
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: nocargo-logs
+          path: ${{ runner.temp }}/logs
+          retention-days: 3

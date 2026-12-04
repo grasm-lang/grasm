@@ -90,6 +90,20 @@ jobs:
         run: ./scripts/difftest.sh
       - name: Specification conformance
         run: cargo test -p grasm_spec
+      - name: Specification conformance, over the command
+        # The same suite run by scripts/conformance.py through `grasm run` and
+        # `grasm test` (docs/self-hosting.md §6.36, (Q3)); the cargo step
+        # above goes with the crates in part six.
+        run: python3 scripts/conformance.py && python3 scripts/kernel.py
+      - name: The recorded Rust oracles are what rustc answers
+        # Rust's standard library is an oracle of four package gates and of
+        # fuzz_wasmmath, recorded so the gates call no rustc (§6.36, (Q6));
+        # this makes the record again with the pinned rustc and fails on any
+        # difference, so it cannot rot. arm64 macOS only: one host checks it.
+        if: matrix.name == 'macos-arm64'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          scripts/oracle_record.sh --check
       - name: ProjectGold — thirty-one whole programs, three engines
         # These are programs written to somebody else's list rather than to the
         # compiler's shape, which is why they found most of the gaps in
