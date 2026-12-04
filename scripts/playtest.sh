@@ -76,7 +76,19 @@ CORPUS_DIRS=${DIRS:-$CORPUS_DIRS}
 corpus_require
 . "$(dirname "$0")/lib/trace.sh"
 . "$(dirname "$0")/lib/wasmskip.sh"
-RUST_WASM=${WASM:-./target/wasm32-unknown-unknown/release/grasm_wasm.wasm}
+# The Rust playground module is the committed one, which is the Rust
+# reference's bytes (docs/self-hosting.md §6.36, A6); with RUST_FINAL named,
+# its SHA-256 is checked against the manifest's.
+RUST_WASM=${WASM:-./ProjectGold/web/grasm.wasm}
+if [ -n "${RUST_FINAL:-}" ] && [ -z "${WASM:-}" ]; then
+    . "$(dirname "$0")/lib/rustfinal.sh"
+    want=$(awk -v h="$(rustfinal_host)" '!/^#/ && $1 == h && $3 == "grasm_wasm.wasm" {print $2}' scripts/lib/rust-final.sha256)
+    if [ -z "$want" ] || [ "$(shasum -a 256 "$RUST_WASM" | cut -d' ' -f1)" != "$want" ]; then
+        echo "error: $RUST_WASM is not the Rust reference's grasm_wasm.wasm (scripts/lib/rust-final.sha256)"
+        exit 1
+    fi
+    echo "rust-final: grasm_wasm.wasm sha256 $want (the committed module, the manifest's)"
+fi
 ONLY=${PLAYTEST_ONLY:-"build frame session stack corpus replay speed"}
 STOP=${PLAYTEST_STOP:-}
 LIMIT=${PLAYTEST_LIMIT:-600}

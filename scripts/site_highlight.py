@@ -2,7 +2,7 @@
 
 A highlighter with its own copy of the keywords drifts the moment one is added,
 and the drift is invisible: the page still renders, one word is just the wrong
-colour. So the list is read out of `crates/grasm_syntax/src/token.rs` when the
+colour. So the list is read out of `compiler/front/src/lex.gr` when the
 site is written, and `scripts/site.py --check` fails if this file cannot find
 it. That is the same rule every count on the site follows.
 
@@ -18,16 +18,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def keywords():
-    """Every keyword, from the compiler's own `keyword_from`."""
-    path = os.path.join(ROOT, "crates", "grasm_syntax", "src", "token.rs")
-    src = open(path).read()
-    body = re.search(r"pub fn keyword_from.*?\n    \}", src, re.S)
-    if not body:
-        raise SystemExit("token.rs no longer has a keyword_from to read")
-    found = re.findall(r'"([a-z_]+)" =>', body.group(0))
-    if len(found) < 20:
-        raise SystemExit(f"only {len(found)} keywords found in token.rs — the shape changed")
-    return set(found)
+    """`keyword_of` in compiler/front/src/lex.gr, held to the Rust frontend's
+    while it is here (scripts/lib/front_tables.py; docs/self-hosting.md §6.36,
+    decision (Q7))."""
+    import sys
+    sys.path.insert(0, os.path.join(ROOT, "scripts", "lib"))
+    import front_tables
+    return front_tables.keywords()
 
 
 KW = keywords()

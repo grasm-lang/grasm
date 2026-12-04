@@ -11,9 +11,12 @@ block highlighted as if the rest of it were a string.
 So the grammar is not maintained. It is derived, from the three places the
 compiler already keeps the facts:
 
-* keywords      `crates/grasm_syntax/src/token.rs`   `keyword_from`
-* builtins      `crates/grasm_sema/src/builtins.rs`  the table
-* primitives    `crates/grasm_sema/src/check.rs`     the `prim` match
+* keywords      `compiler/front/src/lex.gr`           `keyword_of`
+* builtins      `compiler/front/src/builtin_rows.gr`  `is_free_fn`
+* primitives    `compiler/front/src/tys.gr` and `sema.gr`, the names it resolves
+
+each held, while the Rust tree is here, to the Rust frontend's
+(`scripts/lib/front_tables.py`)
 
 and `--check` fails the build when the committed file is not what this would
 write. Same contract as `scripts/site.py`, for the same reason.
@@ -83,41 +86,26 @@ def read(rel):
     return (ROOT / rel).read_text()
 
 
+# The three lists, from the frontend that ships and held to the Rust one while
+# it is here (scripts/lib/front_tables.py; docs/self-hosting.md §6.36,
+# decision (Q7)).
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import front_tables  # noqa: E402
+
+
 def keywords():
-    """The arms of `TokenKind::keyword_from`."""
-    src = read("crates/grasm_syntax/src/token.rs")
-    body = re.search(
-        r"pub fn keyword_from\(s: &str\) -> Option<TokenKind> \{(.*?)\n    \}",
-        src,
-        re.S,
-    )
-    if not body:
-        sys.exit("grammar.py: could not find `keyword_from` in token.rs")
-    found = re.findall(r'"([a-z_]+)" => Kw', body.group(1))
-    if len(found) < 20:
-        sys.exit(f"grammar.py: only {len(found)} keywords parsed; the shape changed")
-    return found
+    """The arms of `keyword_of` in compiler/front/src/lex.gr."""
+    return front_tables.keywords()
 
 
 def builtins():
-    """Every `name:` in the builtin table."""
-    src = read("crates/grasm_sema/src/builtins.rs")
-    found = re.findall(r'^\s+name: "([a-z_0-9]+)",', src, re.M)
-    if len(found) < 40:
-        sys.exit(f"grammar.py: only {len(found)} builtins parsed; the shape changed")
-    return found
+    """`is_free_fn` in compiler/front/src/builtin_rows.gr."""
+    return front_tables.builtins()
 
 
 def primitives():
-    """The `prim` match in the type checker."""
-    src = read("crates/grasm_sema/src/check.rs")
-    body = re.search(r"let prim = match name\.as_str\(\) \{(.*?)_ => None,", src, re.S)
-    if not body:
-        sys.exit("grammar.py: could not find the `prim` match in check.rs")
-    found = re.findall(r'"([a-z_0-9]+)"', body.group(1))
-    if "bytes" not in found or "i64" not in found:
-        sys.exit("grammar.py: the `prim` match did not parse as expected")
-    return found
+    """The primitive type names compiler/front resolves."""
+    return front_tables.primitives()
 
 
 def alt(names):

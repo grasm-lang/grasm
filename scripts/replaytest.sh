@@ -73,14 +73,16 @@ prog() {
 # reported "journaled: 0 unhooked: 0" and exited 0 — passing while checking
 # none of the 39. A gate that tests nothing and says so quietly is worse than
 # no gate, so the count is asserted against the file further down.
-NAMES=$(awk '/name: "/ { n = $0; sub(/.*name: "/, "", n); sub(/".*/, "", n) }
-             /journal: Journal::Recorded/ { if (n != "") { print n; n = "" } }' \
-        crates/grasm_sema/src/builtins.rs)
-WANT=$(grep -c 'journal: Journal::Recorded' crates/grasm_sema/src/builtins.rs)
+# From the Grasm toolchain's own table (tools/tirinterp's `journaled` over
+# its `builtin_names`), held to the Rust one name for name while that is
+# here (scripts/lib/journaled.py; docs/self-hosting.md §6.36, decision (Q7)).
+NAMES=$(python3 scripts/lib/journaled.py) || exit 1
+WANT=$(awk '/pub fn journaled\(code: i64\)/ { on = 1 } on && /^ *[0-9]+ -> true/ { n++ } on && /_ -> false/ { exit } END { print n + 0 }' \
+        tools/tirinterp/src/journal.gr)
 GOT=$(printf '%s\n' "$NAMES" | grep -c .)
-if [ "$GOT" -ne "$WANT" ]; then
+if [ "$GOT" -ne "$WANT" ] || [ "$GOT" -eq 0 ]; then
     echo "error: found $GOT recorded builtins but the table declares $WANT."
-    echo "       the extractor above and crates/grasm_sema/src/builtins.rs have"
+    echo "       scripts/lib/journaled.py and tools/tirinterp/src/journal.gr have"
     echo "       drifted apart; fix the extractor rather than this message."
     exit 1
 fi
@@ -188,7 +190,19 @@ fn main() / {io, proc} {
   }
 }
 EOF
-WASM=${WASM:-./target/wasm32-unknown-unknown/release/grasm_wasm.wasm}
+# The Rust playground module is the committed one, which is the Rust
+# reference's bytes (docs/self-hosting.md §6.36, A6); with RUST_FINAL named,
+# its SHA-256 is checked against the manifest's.
+WASM=${WASM:-./ProjectGold/web/grasm.wasm}
+if [ -n "${RUST_FINAL:-}" ] && [ -z "${WASM:-}" ]; then
+    . "$(dirname "$0")/lib/rustfinal.sh"
+    want=$(awk -v h="$(rustfinal_host)" '!/^#/ && $1 == h && $3 == "grasm_wasm.wasm" {print $2}' scripts/lib/rust-final.sha256)
+    if [ -z "$want" ] || [ "$(shasum -a 256 "$WASM" | cut -d' ' -f1)" != "$want" ]; then
+        echo "error: $WASM is not the Rust reference's grasm_wasm.wasm (scripts/lib/rust-final.sha256)"
+        exit 1
+    fi
+    echo "rust-final: grasm_wasm.wasm sha256 $want (the committed module, the manifest's)"
+fi
 cross="skipped (native build unavailable)"
 if "$GRASM" build --native "$WORK/cross.gr" -o "$WORK/cross" >/dev/null 2>&1; then
   GRASM_RECORD="$WORK/cross.jrnl" "$WORK/cross" > "$WORK/cross.native" 2>&1
