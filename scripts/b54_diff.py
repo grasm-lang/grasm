@@ -542,7 +542,7 @@ def rustnum_line():
 
 
 family("rustnum", "rustnum", [rustnum_line() for _ in range(int(os.environ.get("RUSTNUM_LINES", "8000")))],
-       [rust_tool("rustnum", os.path.join(LIB, "rustnum/oracle.rs"))])
+       [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib", "recorded.py"), "rustnum", "--rustc", os.path.join(LIB, "rustnum/oracle.rs")])
 
 
 # --- Java's LocalDate, against Java 17 ------------------------------------------------------------------------

@@ -827,7 +827,7 @@ def rustfmt_line():
 
 
 family("rustfmt", "rustfmt", [rustfmt_line() for _ in range(int(os.environ.get("RUSTFMT_LINES", "10000")))],
-       ["python3", os.path.join(LIB, "rustfmt/oracle.py")])
+       [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib", "recorded.py"), "rustfmt", "--", "python3", os.path.join(LIB, "rustfmt/oracle.py")])
 
 
 # --- Lua's arithmetic, against Lua 5.5 ----------------------------------------------------------------------

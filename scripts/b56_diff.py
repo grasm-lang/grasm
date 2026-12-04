@@ -140,7 +140,7 @@ def rp_path():
     return head + "/".join(parts) + tail
 
 
-RUSTPATH = rust_tool("rustpath", os.path.join(LIB, "rustpath/oracle.rs"))
+RUSTPATH = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib", "recorded.py"), "rustpath", "--rustc", os.path.join(LIB, "rustpath/oracle.rs")]
 
 
 def rustpath_line():
@@ -157,7 +157,7 @@ def rustpath_line():
     return f"rustpath {op} {h(a)}"
 
 
-family("rustpath", "rustpath", [rustpath_line() for _ in range(int(os.environ.get("RUSTPATH_LINES", "10000")))], [RUSTPATH])
+family("rustpath", "rustpath", [rustpath_line() for _ in range(int(os.environ.get("RUSTPATH_LINES", "10000")))], RUSTPATH)
 
 
 # --- Perl's Text::ParseWords, against Perl 5.34 -----------------------------------------------------------------
@@ -293,7 +293,7 @@ def rustescape_line():
     return f"rustescape {op} {s.encode().hex() or '-'}"
 
 
-RUSTESCAPE = rust_tool("rustescape", os.path.join(LIB, "rustescape/oracle.rs"))
+RUSTESCAPE = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib", "recorded.py"), "rustescape", "--rustc", os.path.join(LIB, "rustescape/oracle.rs")]
 def rustescape_edges():
     """Every edge of both sets, each side, through char escape_debug."""
     out = []
@@ -304,7 +304,7 @@ def rustescape_edges():
     return out
 
 
-family("rustescape", "rustescape", rustescape_edges() + [rustescape_line() for _ in range(int(os.environ.get("RUSTESCAPE_LINES", "10000")))], [RUSTESCAPE])
+family("rustescape", "rustescape", rustescape_edges() + [rustescape_line() for _ in range(int(os.environ.get("RUSTESCAPE_LINES", "10000")))], RUSTESCAPE)
 
 
 # --- Perl's Text::Wrap and Text::Tabs, against Perl 5.34 -----------------------------------------------------------

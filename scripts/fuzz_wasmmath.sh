@@ -29,10 +29,20 @@ trap 'rm -rf "$WORK"' EXIT
 . "$(dirname "$0")/lib/s3.sh"
 s3_driver
 command -v node >/dev/null 2>&1 || { echo "error: node is needed"; exit 1; }
-if ! "$RUSTC" --target wasm32-unknown-unknown --crate-type cdylib -O scripts/wasm/libmprobe.rs -o "$WORK/probe.wasm" >"$WORK/rustc.log" 2>&1; then
-    echo "error: rustc cannot build the probe for wasm32-unknown-unknown (RUSTC= names another):"
-    head -5 "$WORK/rustc.log"
-    exit 1
+# The oracle is the probe rustc built from scripts/wasm/libmprobe.rs, tracked
+# as scripts/wasm/libmprobe.wasm so that this gate calls no rustc
+# (docs/self-hosting.md §6.36, decision (Q6)); scripts/oracle_record.sh
+# --check rebuilds it with the pinned rustc on CI and fails on any byte.
+# GRASM_RECORD_ORACLES set builds it here instead, as before.
+if [ -n "${GRASM_RECORD_ORACLES:-}" ]; then
+    if ! "$RUSTC" --target wasm32-unknown-unknown --crate-type cdylib -O --remap-path-prefix="$PWD=/grasm" scripts/wasm/libmprobe.rs -o "$WORK/probe.wasm" >"$WORK/rustc.log" 2>&1; then
+        echo "error: rustc cannot build the probe for wasm32-unknown-unknown (RUSTC= names another):"
+        head -5 "$WORK/rustc.log"
+        exit 1
+    fi
+    mkdir -p "$GRASM_RECORD_ORACLES" && cp "$WORK/probe.wasm" "$GRASM_RECORD_ORACLES/libmprobe.wasm"
+else
+    cp scripts/wasm/libmprobe.wasm "$WORK/probe.wasm" || exit 1
 fi
 if ! "$GRASM" tir compiler/rt/src/main.gr >"$WORK/rt.tir" ||
     ! "$GRASM" tir "${WASM_LIBC:-compiler/rtwasm}/src/main.gr" >"$WORK/rtwasm.tir" ||

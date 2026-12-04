@@ -252,7 +252,7 @@ def rustduration_line():
 
 
 family("rustduration", "rustduration", [rustduration_line() for _ in range(int(os.environ.get("RUSTDURATION_LINES", "10000")))],
-       ["python3", os.path.join(LIB, "rustduration/oracle.py")])
+       [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib", "recorded.py"), "rustduration", "--", "python3", os.path.join(LIB, "rustduration/oracle.py")])
 
 
 # --- Rust's std::net addresses, against rustc 1.99 ----------------------------------------------------------
@@ -418,7 +418,7 @@ def rustipaddr_line():
 
 
 family("rustipaddr", "rustipaddr", [rustipaddr_line() for _ in range(int(os.environ.get("RUSTIPADDR_LINES", "10000")))],
-       ["python3", os.path.join(LIB, "rustipaddr/oracle.py")])
+       [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib", "recorded.py"), "rustipaddr", "--", "python3", os.path.join(LIB, "rustipaddr/oracle.py")])
 
 
 # --- jq's path builtins, against jq 1.7.1 ------------------------------------------------------------------
