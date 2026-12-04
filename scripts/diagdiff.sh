@@ -75,7 +75,7 @@ else
     git grep -l '^//! expect: error$' -- 'spec/conformance/*.gr' >>"$WORK/files"
     conf=$(wc -l <"$WORK/files" | tr -d ' ')
     mkdir -p "$WORK/rust"
-    inline=$(python3 scripts/lib/rust_sources.py --from scripts/lib/rust-literals.jsonl "$WORK/rust")
+    inline=$(python3 scripts/lib/rust_sources.py --from scripts/lib/rust-literals.jsonl "$WORK/rust") || exit 1
     find "$WORK/rust" -name '*.gr' | sort >>"$WORK/files"
     python3 scripts/lib/diagcases.py "$WORK/cases" >"$WORK/cases.list"
     cases=$(wc -l <"$WORK/cases.list" | tr -d ' ')
