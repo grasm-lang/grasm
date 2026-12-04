@@ -39,11 +39,29 @@ LIB = os.environ.get("B56_LIB") or os.path.join(ROOT, "scripts/lib/b56")
 GRASM = os.environ.get("GRASM", os.path.join(ROOT, "target/release/grasm"))
 SEED = int(os.environ.get("SEED", random.randrange(1 << 30)))
 rng = random.Random(SEED)
+
+
+# Rust's answers are recorded, not computed here (docs/self-hosting.md §6.36,
+# decision (Q6)): its families are asked cases made from a fixed seed, so
+# that they are the recorded ones, while every other family keeps the run's
+# own seed. GRASM_RECORD_ORACLES set (scripts/oracle_record.sh) asks only the
+# recorded oracles, for their answers, and builds and runs nothing else.
+RECORD = os.environ.get("GRASM_RECORD_ORACLES")
+
+
+def seeded(seed, make):
+    saved = rng.getstate()
+    rng.seed(seed)
+    try:
+        return make()
+    finally:
+        rng.setstate(saved)
 work = tempfile.mkdtemp(prefix="b56")
 harness = os.path.join(work, "b56test")
-built = subprocess.run([GRASM, "build", os.path.join(PKG, "b56test/src/main.gr"), "--native", "-o", harness], cwd=ROOT, capture_output=True, text=True)
-if built.returncode != 0:
-    print(built.stdout[-800:] + built.stderr[-1500:]); sys.exit(1)
+if not RECORD:
+    built = subprocess.run([GRASM, "build", os.path.join(PKG, "b56test/src/main.gr"), "--native", "-o", harness], cwd=ROOT, capture_output=True, text=True)
+    if built.returncode != 0:
+        print(built.stdout[-800:] + built.stderr[-1500:]); sys.exit(1)
 
 cases = []   # (family, op, path, want lines)
 hx = lambda t: t.encode("utf-8").hex() or "-"
@@ -65,7 +83,7 @@ if os.path.isdir(os.path.join(LIB, "java")):
     for f in os.listdir(os.path.join(LIB, "java")):
         if f.endswith(".java"):
             shutil.copy(os.path.join(LIB, "java", f), JAVA)
-if any(f.endswith(".java") for f in os.listdir(JAVA)):
+if not RECORD and any(f.endswith(".java") for f in os.listdir(JAVA)):
     subprocess.run(["javac", "-d", JAVA] + [os.path.join(JAVA, f) for f in os.listdir(JAVA) if f.endswith(".java")], check=True)
 
 
@@ -76,6 +94,8 @@ def rust_tool(name, src):
 
 
 def go_tool(name, src):
+    if RECORD:
+        return os.devnull
     mod = os.path.join(work, name)
     os.makedirs(mod)
     shutil.copy(src, os.path.join(mod, "main.go"))
@@ -86,6 +106,8 @@ def go_tool(name, src):
 
 
 def family(name, op, lines, oracle_argv, chunk=500):
+    if RECORD and not (len(oracle_argv) > 1 and str(oracle_argv[1]).endswith("recorded.py")):
+        return
     want = subprocess.run(oracle_argv, input="\n".join(lines) + "\n", capture_output=True, text=True).stdout.splitlines()
     if len(want) != len(lines):
         print(f"{name}: the oracle answered {len(want)} of {len(lines)}"); sys.exit(1)
@@ -157,7 +179,7 @@ def rustpath_line():
     return f"rustpath {op} {h(a)}"
 
 
-family("rustpath", "rustpath", [rustpath_line() for _ in range(int(os.environ.get("RUSTPATH_LINES", "10000")))], RUSTPATH)
+family("rustpath", "rustpath", seeded(5601, lambda: [rustpath_line() for _ in range(int(os.environ.get("RUSTPATH_LINES", "10000")))]), RUSTPATH)
 
 
 # --- Perl's Text::ParseWords, against Perl 5.34 -----------------------------------------------------------------
@@ -304,7 +326,7 @@ def rustescape_edges():
     return out
 
 
-family("rustescape", "rustescape", rustescape_edges() + [rustescape_line() for _ in range(int(os.environ.get("RUSTESCAPE_LINES", "10000")))], RUSTESCAPE)
+family("rustescape", "rustescape", seeded(5602, lambda: rustescape_edges() + [rustescape_line() for _ in range(int(os.environ.get("RUSTESCAPE_LINES", "10000")))]), RUSTESCAPE)
 
 
 # --- Perl's Text::Wrap and Text::Tabs, against Perl 5.34 -----------------------------------------------------------
@@ -870,6 +892,11 @@ def pystr_lines(count):
 
 
 family("pystr", "pystr", pystr_lines(int(os.environ.get("PYSTR_LINES", "10000"))), ["python3.13", os.path.join(LIB, "pystr/oracle.py")])
+
+
+if RECORD:
+    print(f"recorded the Rust oracles' answers into {RECORD}")
+    sys.exit(0)
 
 
 # --- run ------------------------------------------------------------------------------------------------

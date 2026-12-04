@@ -36,11 +36,29 @@ LIB = os.environ.get("B61_LIB") or os.path.join(ROOT, "scripts/lib/b61")
 GRASM = os.environ.get("GRASM", os.path.join(ROOT, "target/release/grasm"))
 SEED = int(os.environ.get("SEED", random.randrange(1 << 30)))
 rng = random.Random(SEED)
+
+
+# Rust's answers are recorded, not computed here (docs/self-hosting.md §6.36,
+# decision (Q6)): its families are asked cases made from a fixed seed, so
+# that they are the recorded ones, while every other family keeps the run's
+# own seed. GRASM_RECORD_ORACLES set (scripts/oracle_record.sh) asks only the
+# recorded oracles, for their answers, and builds and runs nothing else.
+RECORD = os.environ.get("GRASM_RECORD_ORACLES")
+
+
+def seeded(seed, make):
+    saved = rng.getstate()
+    rng.seed(seed)
+    try:
+        return make()
+    finally:
+        rng.setstate(saved)
 work = tempfile.mkdtemp(prefix="b61")
 harness = os.path.join(work, "b61test")
-built = subprocess.run([GRASM, "build", os.path.join(PKG, "b61test/src/main.gr"), "--native", "-o", harness], cwd=ROOT, capture_output=True, text=True)
-if built.returncode != 0:
-    print(built.stdout[-800:] + built.stderr[-1500:]); sys.exit(1)
+if not RECORD:
+    built = subprocess.run([GRASM, "build", os.path.join(PKG, "b61test/src/main.gr"), "--native", "-o", harness], cwd=ROOT, capture_output=True, text=True)
+    if built.returncode != 0:
+        print(built.stdout[-800:] + built.stderr[-1500:]); sys.exit(1)
 
 cases = []   # (family, op, path, want lines)
 hx = lambda t: t.encode("utf-8").hex() or "-"
@@ -62,7 +80,7 @@ if os.path.isdir(os.path.join(LIB, "java")):
     for f in os.listdir(os.path.join(LIB, "java")):
         if f.endswith(".java"):
             shutil.copy(os.path.join(LIB, "java", f), JAVA)
-if any(f.endswith(".java") for f in os.listdir(JAVA)):
+if not RECORD and any(f.endswith(".java") for f in os.listdir(JAVA)):
     subprocess.run(["javac", "-d", JAVA] + [os.path.join(JAVA, f) for f in os.listdir(JAVA) if f.endswith(".java")], check=True)
 
 
@@ -73,6 +91,8 @@ def rust_tool(name, src):
 
 
 def go_tool(name, src):
+    if RECORD:
+        return os.devnull
     mod = os.path.join(work, name)
     os.makedirs(mod)
     shutil.copy(src, os.path.join(mod, "main.go"))
@@ -83,6 +103,8 @@ def go_tool(name, src):
 
 
 def family(name, op, lines, oracle_argv, chunk=500):
+    if RECORD and not (len(oracle_argv) > 1 and str(oracle_argv[1]).endswith("recorded.py")):
+        return
     if not lines:
         return
     want = subprocess.run(oracle_argv, input="\n".join(lines) + "\n", capture_output=True, text=True).stdout.split("\n")[:-1]
@@ -251,7 +273,7 @@ def rustduration_line():
     return f"{rng.choice(['mulf', 'divf'])} {rd_dur()} {rd_float()}"
 
 
-family("rustduration", "rustduration", [rustduration_line() for _ in range(int(os.environ.get("RUSTDURATION_LINES", "10000")))],
+family("rustduration", "rustduration", seeded(6101, lambda: [rustduration_line() for _ in range(int(os.environ.get("RUSTDURATION_LINES", "10000")))]),
        [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib", "recorded.py"), "rustduration", "--", "python3", os.path.join(LIB, "rustduration/oracle.py")])
 
 
@@ -417,7 +439,7 @@ def rustipaddr_line():
     return f"c6 {ip_v6_bits()}"
 
 
-family("rustipaddr", "rustipaddr", [rustipaddr_line() for _ in range(int(os.environ.get("RUSTIPADDR_LINES", "10000")))],
+family("rustipaddr", "rustipaddr", seeded(6102, lambda: [rustipaddr_line() for _ in range(int(os.environ.get("RUSTIPADDR_LINES", "10000")))]),
        [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib", "recorded.py"), "rustipaddr", "--", "python3", os.path.join(LIB, "rustipaddr/oracle.py")])
 
 
@@ -992,6 +1014,11 @@ def perlansicolor_line():
 
 family("perlansicolor", "perlansicolor", [perlansicolor_line() for _ in range(int(os.environ.get("PERLANSICOLOR_LINES", "10000")))],
        ["perl", os.path.join(LIB, "perlansicolor/oracle.pl")])
+
+
+if RECORD:
+    print(f"recorded the Rust oracles' answers into {RECORD}")
+    sys.exit(0)
 
 
 # --- run ------------------------------------------------------------------------------------------------

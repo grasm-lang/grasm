@@ -3,7 +3,7 @@
 # families and the reference each is held to.
 set -uo pipefail
 cd "$(dirname "$0")/.."
-for t in lua perl python3 sbcl; do
+[ -n "${GRASM_RECORD_ORACLES:-}" ] || for t in lua perl python3 sbcl; do
   command -v "$t" >/dev/null || { echo "$t is required"; exit 1; }
 done
 GRASM=${GRASM:-./target/release/grasm} exec python3 scripts/b60_diff.py
