@@ -38,7 +38,9 @@ name: Stage-2 archives
 # Nothing here publishes anything.
 on:
   push:
-    branches: [main, master]
+    # ci-s9p4: temporary, while S9 part four is tried on CI; removed before
+    # the merge, as ci-procflake's was (docs/self-hosting.md §6.36).
+    branches: [main, master, ci-s9p4]
   workflow_dispatch:
     inputs:
       release:

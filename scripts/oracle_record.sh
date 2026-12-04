@@ -34,6 +34,12 @@ if ! GRASM_RECORD_ORACLES="$OUT/wasm" FUZZ_WASMMATH_SEEDS=1 FUZZ_WASMMATH_CALLS=
     tail -5 "$OUT/wasmmath.log" | sed 's/^/  /'
     status=1
 fi
+# ORACLE_RECORD_KEEP=<dir> keeps what was made, whatever happens next: CI's
+# Rust job uploads it, so a record can be made where rustc is and committed.
+if [ -n "${ORACLE_RECORD_KEEP:-}" ]; then
+    mkdir -p "$ORACLE_RECORD_KEEP"
+    cp -R "$OUT/answers" "$OUT/wasm" "$ORACLE_RECORD_KEEP/" 2>/dev/null
+fi
 [ "$status" = 0 ] || exit 1
 want="rustnum rustpath rustescape rustfmt rustduration rustipaddr"
 n=0

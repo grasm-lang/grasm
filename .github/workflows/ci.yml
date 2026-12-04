@@ -5,7 +5,9 @@ name: CI
 # disagrees with scripts/allgates.sh about the same commit.
 on:
   push:
-    branches: [main, master]
+    # ci-s9p4: temporary, while S9 part four is tried on CI; removed before
+    # the merge, as ci-procflake's was (docs/self-hosting.md §6.36).
+    branches: [main, master, ci-s9p4]
   pull_request:
 
 jobs:
@@ -103,7 +105,15 @@ jobs:
         if: matrix.name == 'macos-arm64'
         run: |
           rustup target add wasm32-unknown-unknown
-          scripts/oracle_record.sh --check
+          ORACLE_RECORD_KEEP="$RUNNER_TEMP/oracles" scripts/oracle_record.sh --check
+      - name: The record this runner made, to commit
+        if: always() && matrix.name == 'macos-arm64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-oracle-record
+          path: ${{ runner.temp }}/oracles
+          if-no-files-found: warn
+          retention-days: 7
       - name: ProjectGold — thirty-one whole programs, three engines
         # These are programs written to somebody else's list rather than to the
         # compiler's shape, which is why they found most of the gaps in

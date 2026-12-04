@@ -13,7 +13,9 @@ name: Gates without the Rust toolchain
 #          runner's cargo taken off the PATH and that asserted
 on:
   push:
-    branches: [main, master]
+    # ci-s9p4: temporary, while S9 part four is tried on CI; removed before
+    # the merge, as ci-procflake's was (docs/self-hosting.md §6.36).
+    branches: [main, master, ci-s9p4]
   workflow_dispatch:
 
 jobs:
