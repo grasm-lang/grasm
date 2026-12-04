@@ -45,6 +45,21 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GRASM = os.environ.get("GRASM") or os.path.join(ROOT, "target", "release", "grasm")
+
+
+# The reference is the Rust command, named and checked, and never the command
+# under test (docs/self-hosting.md §6.36, decision (Q2)).
+_REF = []
+
+
+def REF():
+    if not _REF:
+        sys.path.insert(0, os.path.join(ROOT, "scripts", "lib"))
+        import rustfinal
+        r = rustfinal.path("grasm")
+        rustfinal.roles(r, GRASM)
+        _REF.append(r)
+    return _REF[0]
 # The generators are imported, and some build the compiler when imported
 # without a named one; this run names it.
 os.environ["GRASM"] = GRASM
@@ -290,7 +305,7 @@ def main():
             st["made"] += 1
             if kind:
                 st["mutants"] += 1
-            rc, rout, rerr = run([GRASM, "tir", path])
+            rc, rout, rerr = run([REF(), "tir", path])
             gc, gout, gerr = run([front, "tir", path])
             if rc is None or gc is None:
                 st["timeout"] += 1

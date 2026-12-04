@@ -15413,6 +15413,25 @@ changes of method -- the 40-minute cap, the static split with its sample
 rule, the 15-minute cap, and the pause for swap -- were the coordinator's;
 the measurements, the designs and the proposals are this stage's.
 
+**The coordinator's decisions, 2026-12-04.** (Q1) and (Q2) accepted, with
+(Q2)'s rule closing the vacuous case this survey found: every A-group gate
+names both roles -- the reference `RUST_FINAL`'s files, checked against the
+manifest, the subject the stage-2-built tool -- and exits 1 when the two
+resolve to one file or one SHA-256; a control sets both roles to one binary
+and must be caught. (Q3) accepted. (Q4) accepted on a condition: if
+`spec/core.md`'s kernel row is marked stable or normative, restating it is
+the owner's call, put as a question and not changed. (Q5) accepted. (Q6):
+**(b), the oracles' answers recorded**, as tracked files, with a CI step --
+in the Rust job while it exists, then with a pinned rustc -- that
+regenerates them and fails on any difference; the gates no longer call
+rustc. (Q7), (Q8) and (Q9) accepted: `selfperf` in `EXPECTED_FAIL`, an
+unexpected pass a failure. (Q10) accepted, `clippy` and `unittests` staying
+in `ci.yml`'s Rust job until part six. (Q11) accepted: the CI subset named by
+a stated rule, and a line in `allgates.sh`'s output saying the full suite is
+local-only. (Q12) accepted. **The survey's remaining 59 gates and its
+23-gate sample are not run**: the coordinator's call, since step 3's full run
+without the toolchain on the final tree measures every gate.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names

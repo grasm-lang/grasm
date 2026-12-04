@@ -52,6 +52,12 @@ GRASM=${GRASM:-./target/release/grasm}
 elf_phase_require
 . scripts/lib/fresh.sh
 elf_produces && fresh_or_stop "./target/release/grasm"
+# The Rust side -- the Cranelift build, the Rust runtime and its archives --
+# is the Rust reference, named and checked, never the command under test
+# (docs/self-hosting.md §6.36, decision (Q2)); GRASM builds the subject.
+. "$(dirname "$0")/lib/rustfinal.sh"
+rustfinal_ref
+NATIVE_GRASM=$REF
 . scripts/lib/corpus.sh
 CORPUS_DIRS=${DIRS:-$CORPUS_DIRS}
 elf_produces && corpus_require
@@ -90,21 +96,21 @@ if elf_produces; then
         if [ -n "${!var:-}" ]; then
             RRT[$i]=${!var}
         else
-            if [ "${GRASM_NO_BUILD:-}" != 1 ] && ! cargo build --release -q -p grasm_rt_abi --target "$triple"; then
+            if [ "$(rustfinal_mode)" = checkout ] && [ "${GRASM_NO_BUILD:-}" != 1 ] && ! cargo build --release -q -p grasm_rt_abi --target "$triple"; then
                 echo "error: the runtime for $triple does not build (rustup target add $triple)"
                 exit 1
             fi
-            RRT[$i]="$(cd "$CARGO_OUT/$triple/release" && pwd -P)/libgrasm_rt_abi.a"
+            if [ "$(rustfinal_mode)" = kit ]; then RRT[$i]=$(rustfinal_file "$triple/libgrasm_rt_abi.a") || exit 1; else RRT[$i]="$(cd "$CARGO_OUT/$triple/release" \&\& pwd -P)/libgrasm_rt_abi.a"; fi
         fi
         var=ELF_RTP_$v
         if [ -n "${!var:-}" ]; then
             RRTP[$i]=${!var}
         else
-            if [ "${GRASM_NO_BUILD:-}" != 1 ] && ! cargo build --release -q -p grasm_rt_abi --features grasm_rt/poison --target "$triple" --target-dir "$CARGO_OUT/elf-poison"; then
+            if [ "$(rustfinal_mode)" = checkout ] && [ "${GRASM_NO_BUILD:-}" != 1 ] && ! cargo build --release -q -p grasm_rt_abi --features grasm_rt/poison --target "$triple" --target-dir "$CARGO_OUT/elf-poison"; then
                 echo "error: the poisoned runtime for $triple does not build"
                 exit 1
             fi
-            RRTP[$i]="$(cd "$CARGO_OUT/elf-poison/$triple/release" && pwd -P)/libgrasm_rt_abi.a"
+            if [ "$(rustfinal_mode)" = kit ]; then RRTP[$i]=$(rustfinal_file "$triple/libgrasm_rt_abi.poison.a") || exit 1; else RRTP[$i]="$(cd "$CARGO_OUT/elf-poison/$triple/release" \&\& pwd -P)/libgrasm_rt_abi.a"; fi
         fi
         for f in "${RRT[$i]}" "${RRTP[$i]}"; do
             [ -f "$f" ] || { echo "error: $f is missing"; exit 1; }
@@ -164,7 +170,7 @@ if elf_produces; then
             t=${TG[$i]}
             d="$WORK/p/$t/$k"
             mkdir -p "$d"
-            if ! "$GRASM" build "$src" --native --target "${TRIPLE[$i]}" -o "$d/c.o" >"$d/c.log" 2>&1 || [ ! -f "$d/c.o" ]; then
+            if ! "$REF" build "$src" --native --target "${TRIPLE[$i]}" -o "$d/c.o" >"$d/c.log" 2>&1 || [ ! -f "$d/c.o" ]; then
                 FAILED+=("$t $src — the Cranelift build for ${TRIPLE[$i]} fails: $(head -1 "$d/c.log")")
                 continue
             fi

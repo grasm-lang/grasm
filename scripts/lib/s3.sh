@@ -55,7 +55,11 @@ s3_link() {
 # The runtime every native build links against; `S3_RT=` names another
 # build of the same sources.
 s3_runtime() {
-    S3_RT=${S3_RT:-./target/release/libgrasm_rt_abi.a}
+    # The Rust runtime, from the Rust reference (docs/self-hosting.md §6.36).
+    if [ -z "${S3_RT:-}" ]; then
+        . "$PWD/scripts/lib/rustfinal.sh"
+        S3_RT=$(rustfinal_file libgrasm_rt_abi.a) || exit 1
+    fi
     if [ ! -f "$S3_RT" ]; then
         echo "error: $S3_RT is missing"
         exit 1

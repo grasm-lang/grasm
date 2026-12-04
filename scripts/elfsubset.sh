@@ -58,6 +58,12 @@ GRASM=${GRASM:-./target/release/grasm}
 elf_phase_require
 . scripts/lib/fresh.sh
 elf_produces && fresh_or_stop "./target/release/grasm"
+# The Rust side -- the Cranelift build, the Rust runtime and its archives --
+# is the Rust reference, named and checked, never the command under test
+# (docs/self-hosting.md §6.36, decision (Q2)); GRASM builds the subject.
+. "$(dirname "$0")/lib/rustfinal.sh"
+rustfinal_ref
+NATIVE_GRASM=$REF
 . scripts/lib/trace.sh
 . scripts/lib/corpus.sh
 CORPUS_DIRS=${DIRS:-$CORPUS_DIRS}
@@ -92,7 +98,7 @@ if elf_produces; then
         esac
         TRIPLE[$i]=$triple
         if [ -z "${!var:-}" ]; then
-            if [ "${GRASM_NO_BUILD:-}" != 1 ] && ! cargo build --release -q -p grasm_rt_abi --target "$triple"; then
+            if [ "$(rustfinal_mode)" = checkout ] && [ "${GRASM_NO_BUILD:-}" != 1 ] && ! cargo build --release -q -p grasm_rt_abi --target "$triple"; then
                 echo "error: the runtime for $triple does not build (rustup target add $triple)"
                 exit 1
             fi
@@ -156,7 +162,7 @@ if elf_produces; then
                 FAILED+=("$t $src — in the subset, and the backend answered $code: $(head -3 "$d/s3.err" | tr '\n' ' ')")
                 continue
             fi
-            if ! "$GRASM" build "$src" --native --target "${TRIPLE[$i]}" -o "$d/c.o" >"$d/c.log" 2>&1 || [ ! -f "$d/c.o" ]; then
+            if ! "$REF" build "$src" --native --target "${TRIPLE[$i]}" -o "$d/c.o" >"$d/c.log" 2>&1 || [ ! -f "$d/c.o" ]; then
                 FAIL[$i]=$((FAIL[$i] + 1))
                 FAILED+=("$t $src — the Cranelift build for ${TRIPLE[$i]} fails: $(head -1 "$d/c.log")")
                 continue
@@ -179,7 +185,7 @@ if elf_produces; then
             want_run=1
         done
         if [ "$want_run" = 1 ]; then
-            $RUN_LIMIT "$GRASM" run "$src" >"$WORK/i/$k.out" 2>"$WORK/i/$k.err" </dev/null
+            $RUN_LIMIT "$REF" run "$src" >"$WORK/i/$k.out" 2>"$WORK/i/$k.err" </dev/null
             echo $? >"$WORK/i/$k.code"
         fi
         if [ -n "$STOP" ] && [ "${#FAILED[@]}" -gt 0 ]; then

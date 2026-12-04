@@ -77,6 +77,12 @@ cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}
 . "$(dirname "$0")/lib/fresh.sh"
 fresh_or_stop "./target/release/grasm"
+# The Rust side -- the Cranelift build, the Rust runtime and its archives --
+# is the Rust reference, named and checked, never the command under test
+# (docs/self-hosting.md §6.36, decision (Q2)); GRASM builds the subject.
+. "$(dirname "$0")/lib/rustfinal.sh"
+rustfinal_ref
+NATIVE_GRASM=$REF
 . "$(dirname "$0")/lib/corpus.sh"
 CORPUS_DIRS=${DIRS:-$CORPUS_DIRS}
 corpus_require

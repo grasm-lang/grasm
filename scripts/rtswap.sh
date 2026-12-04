@@ -37,6 +37,12 @@ cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}
 . "$(dirname "$0")/lib/fresh.sh"
 fresh_or_stop "./target/release/grasm"
+# The Rust side -- the Cranelift build, the Rust runtime and its archives --
+# is the Rust reference, named and checked, never the command under test
+# (docs/self-hosting.md §6.36, decision (Q2)); GRASM builds the subject.
+. "$(dirname "$0")/lib/rustfinal.sh"
+rustfinal_ref
+NATIVE_GRASM=$REF
 . "$(dirname "$0")/lib/corpus.sh"
 CORPUS_DIRS=${DIRS:-$CORPUS_DIRS}
 corpus_require
@@ -54,11 +60,11 @@ rtswap_runtime
 rtswap_families
 rtswap_linker
 if [ -z "${RT_POISON+x}" ]; then
-    if ! cargo build --release -q -p grasm_rt_abi --features grasm_rt/poison --target-dir target/s3rc-poison; then
+    if [ "$(rustfinal_mode)" = checkout ] && ! cargo build --release -q -p grasm_rt_abi --features grasm_rt/poison --target-dir target/s3rc-poison; then
         echo "error: the poisoned runtime does not build"
         exit 1
     fi
-    RT_POISON=target/s3rc-poison/release/libgrasm_rt_abi.a
+    RT_POISON=$(rustfinal_file libgrasm_rt_abi.poison.a) || exit 1
 fi
 if [ -n "${RT_POISON:-}" ]; then
     if [ ! -f "$RT_POISON" ]; then
@@ -157,7 +163,7 @@ for src in $(corpus_programs); do
     fi
     rm -rf "$WORK/b"
     mkdir -p "$WORK/b"
-    if ! "$GRASM" build "$src" --native -o "$WORK/b/p" >"$WORK/build.log" 2>&1 || [ ! -x "$WORK/b/p.swap" ]; then
+    if ! "$REF" build "$src" --native -o "$WORK/b/p" >"$WORK/build.log" 2>&1 || [ ! -x "$WORK/b/p.swap" ]; then
         note "the native build fails: $(head -1 "$WORK/build.log")" "$src" Cranelift
         continue
     fi

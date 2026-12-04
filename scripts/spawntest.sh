@@ -77,6 +77,12 @@ else
     GRASM=${GRASM:-./target/release/grasm}
     . "$(dirname "$0")/lib/fresh.sh"
     fresh_or_stop "./target/release/grasm"
+    # The Rust side -- the Cranelift build, the Rust runtime and its archives --
+    # is the Rust reference, named and checked, never the command under test
+    # (docs/self-hosting.md §6.36, decision (Q2)); GRASM builds the subject.
+    . "$(dirname "$0")/lib/rustfinal.sh"
+    rustfinal_ref
+    NATIVE_GRASM=$REF
     . "$(dirname "$0")/lib/corpus.sh"
     . "$(dirname "$0")/lib/s3.sh"
     . "$(dirname "$0")/lib/link.sh"
@@ -87,7 +93,7 @@ else
     rtswap_linker
     MODE="the Rust command, each program with the Rust runtime and the Grasm runtime"
     for p in atfork race script inherit; do
-        if ! "$GRASM" build "$FX/$p.gr" --native -o "$WORK/$p" >"$WORK/$p.log" 2>&1 || [ ! -x "$WORK/$p.swap" ]; then
+        if ! "$REF" build "$FX/$p.gr" --native -o "$WORK/$p" >"$WORK/$p.log" 2>&1 || [ ! -x "$WORK/$p.swap" ]; then
             echo "error: $FX/$p.gr does not build:"
             sed 's/^/  /' "$WORK/$p.log" | head -10
             exit 1
@@ -178,7 +184,7 @@ EOF
         exit 1
     fi
     for p in atfork race; do
-        if ! RTSWAP_RT="$WORK/planted.o" "$GRASM" build "$FX/$p.gr" --native -o "$WORK/$p.planted" >"$WORK/$p.planted.log" 2>&1 || [ ! -x "$WORK/$p.planted.swap" ]; then
+        if ! RTSWAP_RT="$WORK/planted.o" "$REF" build "$FX/$p.gr" --native -o "$WORK/$p.planted" >"$WORK/$p.planted.log" 2>&1 || [ ! -x "$WORK/$p.planted.swap" ]; then
             echo "error: $p does not build against the planted runtime"
             exit 1
         fi

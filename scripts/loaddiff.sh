@@ -20,6 +20,10 @@ cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}
 . "$(dirname "$0")/lib/fresh.sh"
 fresh_or_stop "./target/release/grasm"
+# The reference is the Rust command, named and checked, and never the command
+# under test (docs/self-hosting.md §6.36, decision (Q2)).
+. "$(dirname "$0")/lib/rustfinal.sh"
+rustfinal_ref
 . "$(dirname "$0")/lib/corpus.sh"
 corpus_require
 
@@ -51,7 +55,7 @@ modules=0
 packaged=0
 declare -a FAILED=()
 while IFS= read -r f; do
-    "$GRASM" tir "$f" >"$WORK/ref.tir" 2>"$WORK/ref.err"
+    "$REF" tir "$f" >"$WORK/ref.tir" 2>"$WORK/ref.err"
     rc=$?
     "$FRONT" files "$f" >"$WORK/got.txt" 2>"$WORK/got.err"
     gc=$?

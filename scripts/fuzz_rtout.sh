@@ -24,6 +24,12 @@ cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}
 . "$(dirname "$0")/lib/fresh.sh"
 fresh_or_stop "./target/release/grasm"
+# The Rust side -- the Cranelift build, the Rust runtime and its archives --
+# is the Rust reference, named and checked, never the command under test
+# (docs/self-hosting.md §6.36, decision (Q2)); GRASM builds the subject.
+. "$(dirname "$0")/lib/rustfinal.sh"
+rustfinal_ref
+NATIVE_GRASM=$REF
 . "$(dirname "$0")/lib/corpus.sh"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -39,7 +45,7 @@ rtswap_linker
 SEEDS=${RTOUT_SEEDS:-20}
 ROUNDS=${RTOUT_ROUNDS:-60}
 
-if ! "$GRASM" build compiler/rt/probe/outfuzz.gr --native -o "$WORK/f" >"$WORK/build.log" 2>&1 || [ ! -x "$WORK/f.swap" ]; then
+if ! "$REF" build compiler/rt/probe/outfuzz.gr --native -o "$WORK/f" >"$WORK/build.log" 2>&1 || [ ! -x "$WORK/f.swap" ]; then
     echo "error: compiler/rt/probe/outfuzz.gr does not build:"
     sed 's/^/  /' "$WORK/build.log" | head -10
     exit 1

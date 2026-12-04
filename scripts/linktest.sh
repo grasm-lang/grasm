@@ -42,6 +42,12 @@ cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}
 . "$(dirname "$0")/lib/fresh.sh"
 fresh_or_stop "./target/release/grasm"
+# The Rust side -- the Cranelift build, the Rust runtime and its archives --
+# is the Rust reference, named and checked, never the command under test
+# (docs/self-hosting.md §6.36, decision (Q2)); GRASM builds the subject.
+. "$(dirname "$0")/lib/rustfinal.sh"
+rustfinal_ref
+NATIVE_GRASM=$REF
 . "$(dirname "$0")/lib/corpus.sh"
 CORPUS_DIRS=${DIRS:-$CORPUS_DIRS}
 corpus_require
@@ -234,7 +240,7 @@ for name in "${GRASM_FIXTURES[@]}"; do
     src="scripts/fixtures/link/$name.gr"
     rm -rf "$WORK/gx"
     mkdir -p "$WORK/gx"
-    if ! "$GRASM" build "$src" --native -o "$WORK/gx/ref" >"$WORK/gx.log" 2>&1 ||
+    if ! "$REF" build "$src" --native -o "$WORK/gx/ref" >"$WORK/gx.log" 2>&1 ||
         ! "$GRASM" tir "$src" >"$WORK/gx/p.tir" 2>>"$WORK/gx.log" ||
         ! "$S3" "$WORK/gx/p.tir" -o "$WORK/gx/p.o" >>"$WORK/gx.log" 2>&1; then
         FAILED+=("fixture $name — does not build: $(head -2 "$WORK/gx.log" | tr '\n' ' ')")

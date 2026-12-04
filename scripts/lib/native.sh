@@ -19,11 +19,13 @@
 # did, and leaves no binary behind when the build failed -- so the `[ -x ]`
 # test every caller already makes cannot read the previous program's binary as
 # this one's.
+# NATIVE_GRASM, when a gate sets it, is the command that builds (the Rust
+# reference's, for the gates that hold the Grasm toolchain to it); else GRASM.
 grasm_build_native() { # SRC OUT [extra grasm build args...]
     local src=$1 out=$2
     shift 2
     local stage="$out.stage" log rc
-    log=$("$GRASM" build "$src" --native "$@" -o "$stage" 2>&1)
+    log=$("${NATIVE_GRASM:-$GRASM}" build "$src" --native "$@" -o "$stage" 2>&1)
     rc=$?
     if [ ! -x "$stage" ]; then
         rm -f "$out" "$stage"

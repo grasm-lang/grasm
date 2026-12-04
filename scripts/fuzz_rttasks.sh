@@ -28,6 +28,12 @@ cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}
 . "$(dirname "$0")/lib/fresh.sh"
 fresh_or_stop "./target/release/grasm"
+# The Rust side -- the Cranelift build, the Rust runtime and its archives --
+# is the Rust reference, named and checked, never the command under test
+# (docs/self-hosting.md §6.36, decision (Q2)); GRASM builds the subject.
+. "$(dirname "$0")/lib/rustfinal.sh"
+rustfinal_ref
+NATIVE_GRASM=$REF
 . "$(dirname "$0")/lib/corpus.sh"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -44,7 +50,7 @@ SEEDS=${RTTASKS_SEEDS:-20}
 ROUNDS=${RTTASKS_ROUNDS:-40}
 PROBE=compiler/rttasks/taskfuzz.gr
 
-if ! "$GRASM" build "$PROBE" --native -o "$WORK/f" >"$WORK/build.log" 2>&1 || [ ! -x "$WORK/f.swap" ]; then
+if ! "$REF" build "$PROBE" --native -o "$WORK/f" >"$WORK/build.log" 2>&1 || [ ! -x "$WORK/f.swap" ]; then
     echo "error: $PROBE does not build:"
     sed 's/^/  /' "$WORK/build.log" | head -10
     exit 1
@@ -73,7 +79,7 @@ both() {
 
 # The interpreter on `$@`, against what the Rust build just printed.
 model() {
-    "$GRASM" run "$PROBE" -- "$@" >"$WORK/i.out" 2>"$WORK/i.err" </dev/null
+    "$REF" run "$PROBE" -- "$@" >"$WORK/i.out" 2>"$WORK/i.err" </dev/null
     ic=$?
     "$WORK/f" "$@" >"$WORK/m.out" 2>"$WORK/m.err" </dev/null
     mc=$?

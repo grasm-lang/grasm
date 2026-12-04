@@ -1,0 +1,142 @@
+# The Rust reference, named and checked (docs/self-hosting.md §6.36,
+# decisions (Q1), (Q2)). A gate that holds the Grasm toolchain to the Rust
+# one reads the Rust side from here, never from `GRASM`.
+#
+#   RUST_FINAL=<dir>   a directory `scripts/rustfinal.sh` made: each file a
+#                      gate reads must have the SHA-256 that
+#                      `scripts/lib/rust-final.sha256` records for this host,
+#                      and the gate names it in its log.
+#   unset, GRASM unset or the checkout's own ./target/release/grasm:
+#                      today's behaviour (decision (11)): the reference is
+#                      the checkout's own build, which `fresh_or_stop` keeps
+#                      fresh, and the log says it is not checked.
+#   unset, GRASM anything else:
+#                      exit 1. A gate given a command and no reference would
+#                      otherwise compare that command with itself -- which
+#                      is how every A1 gate passed with GRASM= the stage-2
+#                      command (§6.36).
+#
+# And the two roles must be two programs: with RUST_FINAL set, its `grasm`
+# and GRASM (the command that builds the subject, or is it) must differ by
+# path and by SHA-256, or the gate exits 1 (`rustfinal_roles`).
+#
+# Sourced from the checkout's root, after the gate has set GRASM; bash 3.2.
+
+RF_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+RF_MANIFEST="$RF_ROOT/scripts/lib/rust-final.sha256"
+
+rustfinal_host() {
+    local m
+    m=$(uname -m)
+    case "$m" in arm64) m=aarch64 ;; esac
+    case "$(uname -s)" in
+    Darwin) echo "$m-apple-darwin" ;;
+    Linux) echo "$m-unknown-linux-gnu" ;;
+    *) echo "$m-unknown" ;;
+    esac
+}
+
+# The runtimes for other triples the kit carries on HOST.
+rustfinal_triples() {
+    case "$1" in
+    *-apple-darwin) echo "x86_64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu" ;;
+    *) echo "" ;;
+    esac
+}
+
+rf_sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
+rf_abs() { (cd "$(dirname "$1")" 2>/dev/null && echo "$(pwd -P)/$(basename "$1")"); }
+
+# Which mode: kit, checkout or refused.
+rustfinal_mode() {
+    if [ -n "${RUST_FINAL:-}" ]; then
+        echo kit
+    elif [ -z "${GRASM:-}" ] || [ "$(rf_abs "$GRASM")" = "$RF_ROOT/target/release/grasm" ]; then
+        echo checkout
+    else
+        echo refused
+    fi
+}
+
+# The checkout's own path for a kit file, as the gates have always read it.
+rf_checkout_path() {
+    case "$1" in
+    grasm | libgrasm_rt_abi.a | grasm-link) echo "$RF_ROOT/target/release/$1" ;;
+    libgrasm_rt_abi.poison.a) echo "$RF_ROOT/target/s3rc-poison/release/libgrasm_rt_abi.a" ;;
+    grasm_wasm.wasm) echo "$RF_ROOT/target/wasm32-unknown-unknown/release/grasm_wasm.wasm" ;;
+    */libgrasm_rt_abi.a) echo "$RF_ROOT/target/${1%%/*}/release/libgrasm_rt_abi.a" ;;
+    *) echo "$RF_ROOT/target/release/$1" ;;
+    esac
+}
+
+# The path of one kit file, checked; exits the gate on a mismatch.
+#   rustfinal_file grasm
+rustfinal_file() {
+    local name=$1 p want have
+    case "$(rustfinal_mode)" in
+    kit)
+        p="$RUST_FINAL/$name"
+        want=$(awk -v h="$(rustfinal_host)" -v f="$name" '!/^#/ && $1 == h && $3 == f {print $2}' "$RF_MANIFEST")
+        if [ -z "$want" ]; then
+            echo "error: scripts/lib/rust-final.sha256 records no $name for $(rustfinal_host): no reference to check RUST_FINAL against" >&2
+            exit 1
+        fi
+        if [ ! -f "$p" ]; then
+            echo "error: RUST_FINAL has no $name ($p)" >&2
+            exit 1
+        fi
+        have=$(rf_sha "$p")
+        if [ "$have" != "$want" ]; then
+            echo "error: RUST_FINAL's $name is $have; the recorded rust-final is $want -- not the reference" >&2
+            exit 1
+        fi
+        echo "rust-final: $name sha256 $have (the manifest's)" >&2
+        echo "$p"
+        ;;
+    checkout)
+        p=$(rf_checkout_path "$name")
+        echo "rust-final: $name the checkout's own build ($p), not checked against the manifest" >&2
+        echo "$p"
+        ;;
+    *)
+        echo "error: GRASM=$GRASM names the command under test and RUST_FINAL is unset: this gate compares with the Rust command; name it with RUST_FINAL (scripts/rustfinal.sh)" >&2
+        exit 1
+        ;;
+    esac
+}
+
+# The two roles are two programs: RUST_FINAL's grasm against each command
+# given (GRASM by default). Kit mode only: in the checkout's mode the Rust
+# command is both the reference and the builder of the subject, as it always
+# was.
+rustfinal_roles() {
+    [ "$(rustfinal_mode)" = kit ] || return 0
+    local ref c
+    ref="$RUST_FINAL/grasm"
+    [ $# -eq 0 ] && set -- "$GRASM"
+    for c in "$@"; do
+        [ -n "$c" ] && [ -e "$c" ] || continue
+        if [ "$(rf_abs "$c")" = "$(rf_abs "$ref")" ] || [ "$(rf_sha "$c")" = "$(rf_sha "$ref")" ]; then
+            echo "error: the reference and the command under test are one program ($c, sha256 $(rf_sha "$c")): a comparison of a program with itself checks nothing" >&2
+            exit 1
+        fi
+    done
+    return 0
+}
+
+# The reference command, checked, its roles held apart: REF.
+rustfinal_ref() {
+    REF=$(rustfinal_file grasm) || exit 1
+    rustfinal_roles "$@"
+}
+
+# Every file the manifest records for this host (scripts/rustfinal.sh).
+rustfinal_check_all() {
+    local f n=0
+    for f in $(awk -v h="$(rustfinal_host)" '!/^#/ && $1 == h {print $3}' "$RF_MANIFEST"); do
+        rustfinal_file "$f" >/dev/null || return 1
+        n=$((n + 1))
+    done
+    [ "$n" -gt 0 ] || { echo "error: no file recorded for $(rustfinal_host)" >&2; return 1; }
+    echo "rust-final files checked: $n" >&2
+}

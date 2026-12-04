@@ -35,6 +35,12 @@ cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}
 . "$(dirname "$0")/lib/fresh.sh"
 fresh_or_stop "./target/release/grasm"
+# The Rust side -- the Cranelift build, the Rust runtime and its archives --
+# is the Rust reference, named and checked, never the command under test
+# (docs/self-hosting.md §6.36, decision (Q2)); GRASM builds the subject.
+. "$(dirname "$0")/lib/rustfinal.sh"
+rustfinal_ref
+NATIVE_GRASM=$REF
 . "$(dirname "$0")/lib/corpus.sh"
 CORPUS_DIRS=${DIRS:-$CORPUS_DIRS}
 corpus_require
@@ -51,11 +57,11 @@ stopped=0
 
 POISON_RT=${S3_POISON_RT:-${RT_POISON:-}}
 if [ -z "$POISON_RT" ]; then
-    if ! cargo build --release -q -p grasm_rt_abi --features grasm_rt/poison --target-dir target/s3rc-poison; then
+    if [ "$(rustfinal_mode)" = checkout ] && ! cargo build --release -q -p grasm_rt_abi --features grasm_rt/poison --target-dir target/s3rc-poison; then
         echo "error: the poisoned runtime does not build"
         exit 1
     fi
-    POISON_RT=target/s3rc-poison/release/libgrasm_rt_abi.a
+    POISON_RT=$(rustfinal_file libgrasm_rt_abi.poison.a) || exit 1
 fi
 if [ ! -f "$POISON_RT" ]; then
     echo "error: $POISON_RT is missing"

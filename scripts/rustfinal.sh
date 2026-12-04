@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# The reference the gates hold the Grasm toolchain to until part six makes
+# the tag `rust-final` (docs/self-hosting.md §6.36, decisions (Q1), (Q2)):
+# every file of the Rust tree's build a gate reads, built by
+# `scripts/stage0.sh`'s recipe, into DIR -- the one script besides
+# `stage0.sh` that runs cargo.
+#
+#   scripts/rustfinal.sh DIR
+#
+# DIR then holds
+#
+#   grasm                                 the Rust command
+#   libgrasm_rt_abi.a                     the Rust runtime
+#   libgrasm_rt_abi.poison.a              its poisoned build (--features grasm_rt/poison)
+#   x86_64-apple-darwin/libgrasm_rt_abi.a the runtime for x86-64 macOS (on a Mac)
+#   x86_64-unknown-linux-gnu/...,
+#   aarch64-unknown-linux-gnu/...         the runtime for Linux
+#   grasm_wasm.wasm                       the Rust playground module
+#   grasm-link                            compiler/link built by the Rust command (arm64 macOS)
+#   SHA256SUMS                            the SHA-256 of each
+#
+# and every file is checked against `scripts/lib/rust-final.sha256` for this
+# host before the script says it is done: a build that differs from the
+# manifest is an error, not a new reference. The recipe gives the same bytes
+# from any directory (§6.36, measured: two directories, nine files). The
+# bytes depend on `crates/`, `Cargo.toml`, `Cargo.lock`, the rustc and the
+# flags, not on the commit.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+TREE=$(pwd -P)
+[ $# -eq 1 ] || { echo "usage: $0 DIR"; exit 2; }
+mkdir -p "$1" || exit 1
+D=$(cd "$1" && pwd -P)
+if [ "$(uname -s)" = Darwin ] && [ -n "${SDKROOT:-}" ] && [ ! -f "$SDKROOT/SDKSettings.plist" ]; then
+    echo "error: SDKROOT=$SDKROOT is not a whole SDK (no SDKSettings.plist)"
+    exit 1
+fi
+. scripts/lib/rustfinal.sh
+HOST=$(rustfinal_host)
+CH=${CARGO_HOME:-$HOME/.cargo}
+BASE="--remap-path-prefix=$TREE=/grasm --remap-path-prefix=$D/target=/target --remap-path-prefix=$CH=/cargo"
+HOSTFLAGS=$BASE
+[ "$(uname -s)" = Darwin ] && HOSTFLAGS="$BASE -C link-arg=-Wl,-S"
+build() { # name, RUSTFLAGS, cargo arguments...
+    local name=$1 flags=$2 t=$SECONDS
+    shift 2
+    if ! CARGO_TARGET_DIR="$D/target" RUSTFLAGS="$flags" cargo build --release --locked -q "$@" >"$D/$name.log" 2>&1; then
+        echo "error: $name does not build (cargo build $*)"
+        tail -20 "$D/$name.log" | sed 's/^/  /'
+        exit 1
+    fi
+    echo "$name: $((SECONDS - t)) s"
+}
+build host "$HOSTFLAGS" -p grasm -p grasm_rt_abi
+cp "$D/target/release/grasm" "$D/grasm" && cp "$D/target/release/libgrasm_rt_abi.a" "$D/libgrasm_rt_abi.a" || exit 1
+build poison "$BASE" -p grasm_rt_abi --features grasm_rt/poison --target-dir "$D/target/poison"
+cp "$D/target/poison/release/libgrasm_rt_abi.a" "$D/libgrasm_rt_abi.poison.a" || exit 1
+for tr in $(rustfinal_triples "$HOST"); do
+    build "rt-$tr" "$BASE" -p grasm_rt_abi --target "$tr"
+    mkdir -p "$D/$tr" && cp "$D/target/$tr/release/libgrasm_rt_abi.a" "$D/$tr/" || exit 1
+done
+build wasm "$BASE" --target wasm32-unknown-unknown -p grasm_wasm
+cp "$D/target/wasm32-unknown-unknown/release/grasm_wasm.wasm" "$D/" || exit 1
+if [ "$HOST" = aarch64-apple-darwin ]; then
+    t=$SECONDS
+    GRASM_LINKER=cc "$D/grasm" build compiler/link/src/main.gr --native -o "$D/grasm-link.stage" >"$D/link.log" 2>&1 &&
+        GRASM_LINKER="$D/grasm-link.stage" "$D/grasm" build compiler/link/src/main.gr --native -o "$D/grasm-link" >>"$D/link.log" 2>&1 ||
+        { echo "error: grasm-link does not build"; tail -5 "$D/link.log"; exit 1; }
+    rm -f "$D/grasm-link.stage"
+    rm -rf "$D/.grasm-cache"
+    echo "grasm-link: $((SECONDS - t)) s"
+fi
+rm -rf "$D/target"
+(cd "$D" && find . -type f ! -name '*.log' ! -name SHA256SUMS | sed 's#^\./##' | LC_ALL=C sort | xargs shasum -a 256 >SHA256SUMS) || exit 1
+cat "$D/SHA256SUMS"
+RUST_FINAL=$D rustfinal_check_all || exit 1
+echo "rust-final: $D matches scripts/lib/rust-final.sha256 for $HOST ($(rustc -V 2>/dev/null))"

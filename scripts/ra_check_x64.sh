@@ -22,6 +22,12 @@ cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}
 . "$(dirname "$0")/lib/fresh.sh"
 fresh_or_stop "./target/release/grasm"
+# The Rust side -- the Cranelift build, the Rust runtime and its archives --
+# is the Rust reference, named and checked, never the command under test
+# (docs/self-hosting.md §6.36, decision (Q2)); GRASM builds the subject.
+. "$(dirname "$0")/lib/rustfinal.sh"
+rustfinal_ref
+NATIVE_GRASM=$REF
 . "$(dirname "$0")/lib/corpus.sh"
 CORPUS_DIRS=${DIRS:-$CORPUS_DIRS}
 corpus_require
@@ -33,11 +39,11 @@ trap 'rm -rf "$WORK"' EXIT
 s3_driver
 TARGET=x86_64-apple-darwin
 if [ -z "${S3_RT_X64:-}" ]; then
-    if [ "${GRASM_NO_BUILD:-}" != 1 ] && ! cargo build --release -q -p grasm_rt_abi --target "$TARGET"; then
+    if [ "$(rustfinal_mode)" = checkout ] && [ "${GRASM_NO_BUILD:-}" != 1 ] && ! cargo build --release -q -p grasm_rt_abi --target "$TARGET"; then
         echo "error: the runtime for $TARGET does not build"
         exit 1
     fi
-    S3_RT_X64=./target/$TARGET/release/libgrasm_rt_abi.a
+    S3_RT_X64=$(rustfinal_file "$TARGET/libgrasm_rt_abi.a") || exit 1
 fi
 [ -f "$S3_RT_X64" ] || { echo "error: $S3_RT_X64 is missing"; exit 1; }
 s3_collect
@@ -96,7 +102,7 @@ for k in "${!S3_SRC[@]}"; do
     programs=$((programs + 1))
     prog_fp=0
     rm -f "$WORK/cl.o" "$WORK/p.cl"
-    if ! "$GRASM" build "$src" --native --target "$TARGET" -o "$WORK/cl" >"$WORK/cl.log" 2>&1 ||
+    if ! "$REF" build "$src" --native --target "$TARGET" -o "$WORK/cl" >"$WORK/cl.log" 2>&1 ||
         ! cc -arch x86_64 "$WORK/cl.o" "$S3_RT_X64" -o "$WORK/p.cl" >>"$WORK/cl.log" 2>&1; then
         fail=$((fail + 1))
         FAILED+=("$src — the Cranelift x86-64 build fails: $(head -1 "$WORK/cl.log")")

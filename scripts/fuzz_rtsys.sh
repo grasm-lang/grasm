@@ -38,6 +38,12 @@ cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}
 . "$(dirname "$0")/lib/fresh.sh"
 fresh_or_stop "./target/release/grasm"
+# The Rust side -- the Cranelift build, the Rust runtime and its archives --
+# is the Rust reference, named and checked, never the command under test
+# (docs/self-hosting.md §6.36, decision (Q2)); GRASM builds the subject.
+. "$(dirname "$0")/lib/rustfinal.sh"
+rustfinal_ref
+NATIVE_GRASM=$REF
 . "$(dirname "$0")/lib/corpus.sh"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -58,7 +64,7 @@ PY=${PYTHON:-python3}
 
 for p in sysfuzz netfuzz jfuzz; do
     mkdir -p "$WORK/$p"
-    if ! "$GRASM" build "compiler/rtsys/$p.gr" --native -o "$WORK/$p/f" >"$WORK/build.log" 2>&1 || [ ! -x "$WORK/$p/f.swap" ]; then
+    if ! "$REF" build "compiler/rtsys/$p.gr" --native -o "$WORK/$p/f" >"$WORK/build.log" 2>&1 || [ ! -x "$WORK/$p/f.swap" ]; then
         echo "error: compiler/rtsys/$p.gr does not build:"
         sed 's/^/  /' "$WORK/build.log" | head -10
         exit 1

@@ -43,6 +43,10 @@ cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}
 . "$(dirname "$0")/lib/fresh.sh"
 fresh_or_stop "./target/release/grasm"
+# The reference is the Rust command, named and checked, and never the command
+# under test (docs/self-hosting.md §6.36, decision (Q2)).
+. "$(dirname "$0")/lib/rustfinal.sh"
+rustfinal_ref
 . "$(dirname "$0")/lib/corpus.sh"
 corpus_require
 
@@ -113,7 +117,7 @@ declare -a PANICS=()
 i=0
 while IFS= read -r f; do
     i=$((i + 1))
-    "$GRASM" check "$f" >"$WORK/ref.out" 2>"$WORK/ref.err"
+    "$REF" check "$f" >"$WORK/ref.out" 2>"$WORK/ref.err"
     rc=$?
     "$FRONT" check "$f" >"$WORK/got.out" 2>"$WORK/got.err"
     gc=$?
@@ -177,7 +181,7 @@ tir_chains=0
 for n in pow2000 elseif6000; do
     [ -f "$WORK/chains/$n.gr" ] || continue
     tir_chains=$((tir_chains + 1))
-    want=$("$GRASM" tir "$WORK/chains/$n.gr" 2>&1 | shasum -a 256)
+    want=$("$REF" tir "$WORK/chains/$n.gr" 2>&1 | shasum -a 256)
     got=$("$FRONT" tir "$WORK/chains/$n.gr" 2>&1 | shasum -a 256)
     if [ "$want" = "$got" ]; then
         tir_same=$((tir_same + 1))

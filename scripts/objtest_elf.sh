@@ -51,6 +51,12 @@ GRASM=${GRASM:-./target/release/grasm}
 elf_phase_require
 . scripts/lib/fresh.sh
 elf_produces && fresh_or_stop "./target/release/grasm"
+# The Rust side -- the Cranelift build, the Rust runtime and its archives --
+# is the Rust reference, named and checked, never the command under test
+# (docs/self-hosting.md §6.36, decision (Q2)); GRASM builds the subject.
+. "$(dirname "$0")/lib/rustfinal.sh"
+rustfinal_ref
+NATIVE_GRASM=$REF
 . scripts/lib/corpus.sh
 CORPUS_DIRS=${DIRS:-$CORPUS_DIRS}
 elf_produces && corpus_require
@@ -78,7 +84,7 @@ if elf_produces; then
         *) echo "error: ELF_TARGETS names $t"; exit 1 ;;
         esac
         if [ -z "${!var:-}" ]; then
-            if [ "${GRASM_NO_BUILD:-}" != 1 ] && ! cargo build --release -q -p grasm_rt_abi --target "$triple"; then
+            if [ "$(rustfinal_mode)" = checkout ] && [ "${GRASM_NO_BUILD:-}" != 1 ] && ! cargo build --release -q -p grasm_rt_abi --target "$triple"; then
                 echo "error: the runtime for $triple does not build (rustup target add $triple)"
                 exit 1
             fi

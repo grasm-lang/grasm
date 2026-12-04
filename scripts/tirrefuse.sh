@@ -21,6 +21,10 @@ cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}
 . "$(dirname "$0")/lib/fresh.sh"
 fresh_or_stop "./target/release/grasm"
+# The reference is the Rust command, named and checked, and never the command
+# under test (docs/self-hosting.md §6.36, decision (Q2)).
+. "$(dirname "$0")/lib/rustfinal.sh"
+rustfinal_ref
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -52,7 +56,7 @@ differ=0
 panics=0
 declare -a FAILED=()
 while IFS= read -r f; do
-    "$GRASM" tir "$f" >"$WORK/ref.tir" 2>"$WORK/ref.err"
+    "$REF" tir "$f" >"$WORK/ref.tir" 2>"$WORK/ref.err"
     rc=$?
     "$FRONT" tir "$f" >"$WORK/got.tir" 2>"$WORK/got.err"
     gc=$?

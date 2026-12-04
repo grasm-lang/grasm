@@ -78,6 +78,12 @@ GRASM=${GRASM:-./target/release/grasm}
 elf_phase_require
 . scripts/lib/fresh.sh
 elf_produces && fresh_or_stop "./target/release/grasm"
+# The Rust side -- the Cranelift build, the Rust runtime and its archives --
+# is the Rust reference, named and checked, never the command under test
+# (docs/self-hosting.md §6.36, decision (Q2)); GRASM builds the subject.
+. "$(dirname "$0")/lib/rustfinal.sh"
+rustfinal_ref
+NATIVE_GRASM=$REF
 . scripts/lib/corpus.sh
 CORPUS_DIRS=${DIRS:-$CORPUS_DIRS}
 elf_produces && corpus_require
@@ -110,7 +116,7 @@ if elf_produces; then
         esac
         TRIPLE[$i]=$triple
         if [ -z "${!var:-}" ]; then
-            if [ "${GRASM_NO_BUILD:-}" != 1 ] && ! cargo build --release -q -p grasm_rt_abi --target "$triple"; then
+            if [ "$(rustfinal_mode)" = checkout ] && [ "${GRASM_NO_BUILD:-}" != 1 ] && ! cargo build --release -q -p grasm_rt_abi --target "$triple"; then
                 echo "error: the runtime for $triple does not build (rustup target add $triple)"
                 exit 1
             fi
@@ -165,7 +171,7 @@ if elf_produces; then
                 FAILED+=("$t $src — the Grasm backend does not compile it: $(head -1 "$d/s3.log")")
                 continue
             fi
-            if ! "$GRASM" build "$src" --native --target "${TRIPLE[$i]}" -o "$d/c.o" >"$d/c.log" 2>&1 || [ ! -f "$d/c.o" ]; then
+            if ! "$REF" build "$src" --native --target "${TRIPLE[$i]}" -o "$d/c.o" >"$d/c.log" 2>&1 || [ ! -f "$d/c.o" ]; then
                 FAILED+=("$t $src — the Cranelift build for ${TRIPLE[$i]} fails: $(head -1 "$d/c.log")")
                 continue
             fi

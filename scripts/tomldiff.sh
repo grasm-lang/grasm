@@ -32,12 +32,16 @@ cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}
 . "$(dirname "$0")/lib/fresh.sh"
 fresh_or_stop "./target/release/grasm"
+# The reference is the Rust command, named and checked, and never the command
+# under test (docs/self-hosting.md §6.36, decision (Q2)).
+. "$(dirname "$0")/lib/rustfinal.sh"
+rustfinal_ref
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
-if ! "$GRASM" toml /dev/null >/dev/null 2>&1; then
-    echo "error: $GRASM has no \`toml\` command, so there is nothing to compare against"
+if ! "$REF" toml /dev/null >/dev/null 2>&1; then
+    echo "error: $REF has no \`toml\` command, so there is nothing to compare against"
     exit 1
 fi
 FRONT=${FRONT:-}
@@ -70,7 +74,7 @@ keys=0
 differ=0
 declare -a FAILED=()
 while IFS= read -r f; do
-    "$GRASM" toml "$f" >"$WORK/r.out" 2>&1
+    "$REF" toml "$f" >"$WORK/r.out" 2>&1
     "$FRONT" toml "$f" >"$WORK/g.out" 2>&1
     python3 scripts/lib/tomldump.py "$f" >"$WORK/p.out" 2>&1
     norm "$WORK/r.out" >"$WORK/r.txt"
@@ -107,7 +111,7 @@ if [ "$FUZZ" -gt 0 ]; then
     python3 scripts/lib/tomlfuzz.py "$WORK/fuzz" "$FUZZ" "$FUZZ_SEED"
     for f in "$WORK"/fuzz/*.toml; do
         fuzzed=$((fuzzed + 1))
-        "$GRASM" toml "$f" >"$WORK/r.out" 2>&1
+        "$REF" toml "$f" >"$WORK/r.out" 2>&1
         "$FRONT" toml "$f" >"$WORK/g.out" 2>&1
         python3 scripts/lib/tomldump.py "$f" >"$WORK/p.out" 2>&1
         if ! cmp -s "$WORK/r.out" "$WORK/g.out"; then

@@ -40,10 +40,16 @@ cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}
 . "$(dirname "$0")/lib/fresh.sh"
 fresh_or_stop "./target/release/grasm"
+# The Rust side -- the Cranelift build, the Rust runtime and its archives --
+# is the Rust reference, named and checked, never the command under test
+# (docs/self-hosting.md §6.36, decision (Q2)); GRASM builds the subject.
+. "$(dirname "$0")/lib/rustfinal.sh"
+rustfinal_ref
+NATIVE_GRASM=$REF
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
-if ! "$GRASM" build compiler/rt/probe/layout.gr --native -o "$WORK/probe" >"$WORK/build.log" 2>&1; then
+if ! "$REF" build compiler/rt/probe/layout.gr --native -o "$WORK/probe" >"$WORK/build.log" 2>&1; then
     echo "error: the layout probe does not build:"
     sed 's/^/  /' "$WORK/build.log"
     exit 1
@@ -57,14 +63,14 @@ fi
 # the same directory, so the suite builds it once; set and empty, it is not
 # used.
 if [ -z "${RT_POISON+x}" ]; then
-    if ! cargo build --release -q -p grasm_rt_abi --features grasm_rt/poison --target-dir target/s3rc-poison; then
+    if [ "$(rustfinal_mode)" = checkout ] && ! cargo build --release -q -p grasm_rt_abi --features grasm_rt/poison --target-dir target/s3rc-poison; then
         echo "error: the poisoned runtime does not build"
         exit 1
     fi
-    RT_POISON=target/s3rc-poison/release/libgrasm_rt_abi.a
+    RT_POISON=$(rustfinal_file libgrasm_rt_abi.poison.a) || exit 1
 fi
 if [ -n "${RT_POISON:-}" ]; then
-    if ! GRASM_RUNTIME="$RT_POISON" "$GRASM" build compiler/rt/probe/layout.gr --native -o "$WORK/probe_p" >"$WORK/build_p.log" 2>&1; then
+    if ! GRASM_RUNTIME="$RT_POISON" "$REF" build compiler/rt/probe/layout.gr --native -o "$WORK/probe_p" >"$WORK/build_p.log" 2>&1; then
         echo "error: the layout probe does not build against $RT_POISON"
         exit 1
     fi

@@ -21,13 +21,19 @@ GRASM=${GRASM:-./target/release/grasm}
 export GRASM
 . "$(dirname "$0")/lib/fresh.sh"
 fresh_or_stop "./target/release/grasm"
+# The Rust side -- the Cranelift build, the Rust runtime and its archives --
+# is the Rust reference, named and checked, never the command under test
+# (docs/self-hosting.md §6.36, decision (Q2)); GRASM builds the subject.
+. "$(dirname "$0")/lib/rustfinal.sh"
+rustfinal_ref
+NATIVE_GRASM=$REF
 TARGET=x86_64-apple-darwin
 if [ -z "${S3_RT_X64:-}" ]; then
-    if [ "${GRASM_NO_BUILD:-}" != 1 ] && ! cargo build --release -q -p grasm_rt_abi --target "$TARGET"; then
+    if [ "$(rustfinal_mode)" = checkout ] && [ "${GRASM_NO_BUILD:-}" != 1 ] && ! cargo build --release -q -p grasm_rt_abi --target "$TARGET"; then
         echo "error: the runtime for $TARGET does not build"
         exit 1
     fi
-    S3_RT_X64=./target/$TARGET/release/libgrasm_rt_abi.a
+    S3_RT_X64=$(rustfinal_file "$TARGET/libgrasm_rt_abi.a") || exit 1
 fi
 [ -f "$S3_RT_X64" ] || { echo "error: $S3_RT_X64 is missing"; exit 1; }
 export S3_RT_X64

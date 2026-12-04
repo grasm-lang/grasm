@@ -31,6 +31,12 @@ cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}
 . "$(dirname "$0")/lib/fresh.sh"
 fresh_or_stop "./target/release/grasm"
+# The Rust side -- the Cranelift build, the Rust runtime and its archives --
+# is the Rust reference, named and checked, never the command under test
+# (docs/self-hosting.md §6.36, decision (Q2)); GRASM builds the subject.
+. "$(dirname "$0")/lib/rustfinal.sh"
+rustfinal_ref
+NATIVE_GRASM=$REF
 . "$(dirname "$0")/lib/trace.sh"
 . "$(dirname "$0")/lib/corpus.sh"
 CORPUS_DIRS=${DIRS:-$CORPUS_DIRS}
@@ -43,11 +49,11 @@ s3_driver
 
 TARGET=x86_64-apple-darwin
 if [ -z "${S3_RT_X64:-}" ]; then
-    if [ "${GRASM_NO_BUILD:-}" != 1 ] && ! cargo build --release -q -p grasm_rt_abi --target "$TARGET"; then
+    if [ "$(rustfinal_mode)" = checkout ] && [ "${GRASM_NO_BUILD:-}" != 1 ] && ! cargo build --release -q -p grasm_rt_abi --target "$TARGET"; then
         echo "error: the runtime for $TARGET does not build (rustup target add $TARGET?)"
         exit 1
     fi
-    S3_RT_X64=./target/$TARGET/release/libgrasm_rt_abi.a
+    S3_RT_X64=$(rustfinal_file "$TARGET/libgrasm_rt_abi.a") || exit 1
 fi
 if [ ! -f "$S3_RT_X64" ]; then
     echo "error: $S3_RT_X64 is missing"
@@ -111,7 +117,7 @@ for k in "${!S3_SRC[@]}"; do
         FAILED+=("$src — the object does not link: $(head -2 "$WORK/link.log" | tr '\n' ' ')")
         continue
     fi
-    if ! "$GRASM" build "$src" --native --target "$TARGET" -o "$WORK/cl" >"$WORK/cl.log" 2>&1 ||
+    if ! "$REF" build "$src" --native --target "$TARGET" -o "$WORK/cl" >"$WORK/cl.log" 2>&1 ||
         ! cc -arch x86_64 "$WORK/cl.o" "$S3_RT_X64" -o "$WORK/p.clx" >>"$WORK/cl.log" 2>&1; then
         fail=$((fail + 1))
         FAILED+=("$src — the Cranelift x86-64 build fails: $(head -1 "$WORK/cl.log")")
@@ -124,7 +130,7 @@ for k in "${!S3_SRC[@]}"; do
     # The interpreter runs under the corpus's limit (`corpus.sh`), as in
     # `crosstest`: a compiled program's 20 s is far too little for it (a
     # parallel map or a password hash, interpreted, takes minutes).
-    $RUN_LIMIT "$GRASM" run "$src" >"$WORK/i.out" 2>"$WORK/i.err" </dev/null
+    $RUN_LIMIT "$REF" run "$src" >"$WORK/i.out" 2>"$WORK/i.err" </dev/null
     i_code=$?
     if [ "$cl_code" = 124 ] || [ "$x_code" = 124 ] || [ "$i_code" = 124 ]; then
         timedout=$((timedout + 1))

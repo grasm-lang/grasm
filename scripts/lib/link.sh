@@ -29,7 +29,7 @@ link_capture() {
     local src=$1 out=$2
     rm -rf "$out.cap" "$out"
     PATH="$PWD/scripts/lib/linkcc:$PATH" LINKCC_DIR="$out.cap" GRASM_LINKER=cc \
-        "$GRASM" build "$src" --native -o "$out" >"$out.log" 2>&1 && [ -x "$out" ] && [ -f "$out.cap/args" ]
+        "${REF:-$GRASM}" build "$src" --native -o "$out" >"$out.log" 2>&1 && [ -x "$out" ] && [ -f "$out.cap/args" ]
 }
 
 # The arguments for `$LINK` that reproduce a captured link line `$1/args`:

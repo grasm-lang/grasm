@@ -22,12 +22,16 @@ cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}
 . "$(dirname "$0")/lib/fresh.sh"
 fresh_or_stop "./target/release/grasm"
+# The reference is the Rust command, named and checked, and never the command
+# under test (docs/self-hosting.md §6.36, decision (Q2)).
+. "$(dirname "$0")/lib/rustfinal.sh"
+rustfinal_ref
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
-if ! "$GRASM" ast /dev/null >/dev/null 2>&1; then
-    echo "error: $GRASM has no \`ast\` command, so there is nothing to compare against"
+if ! "$REF" ast /dev/null >/dev/null 2>&1; then
+    echo "error: $REF has no \`ast\` command, so there is nothing to compare against"
     exit 1
 fi
 
@@ -57,7 +61,7 @@ diags=0
 bytes=0
 declare -a FAILED=()
 while IFS= read -r f; do
-    "$GRASM" ast "$f" >"$WORK/ref.out" 2>"$WORK/ref.err"
+    "$REF" ast "$f" >"$WORK/ref.out" 2>"$WORK/ref.err"
     rc=$?
     "$FRONT" ast "$f" >"$WORK/got.out" 2>"$WORK/got.err"
     gc=$?
