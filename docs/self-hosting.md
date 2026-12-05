@@ -15457,6 +15457,26 @@ accepted by the coordinator, and its lost per-run variety is an open S4 in
 
 #### Part four's changes, as made
 
+**A control that was caught by the wrong thing: `rtcontrols`' str-cow.**
+str-cow plants an append made in place on a string something else holds;
+under it `fuzz_rtstrings`' probe doubles shared text round after round and
+grows without end -- the Grasm runtime has no heap bound of its own short of
+the system refusing memory. Every earlier run recorded the control as caught,
+"the two runtimes differ (exit 0 and 137)": the 137 was the system killing
+the swapped build under memory pressure, so the control passed because
+something outside the gate stopped the program, not because the gate saw the
+fault. In step 3's first full run the gate runner's swap pause stopped the
+process first, at a 2.5 GB footprint, and the run could not go on. Fixed in
+the gate: `fuzz_rtstrings` runs both builds under `scripts/lib/memcap.py`,
+which reads each one's physical footprint every 50 ms and stops it past
+1,024 MB with its own line ("memcap: stopped at N MB, past the bound of
+1024 MB") and exit 137; str-cow is now caught by that line, for the planted
+reason, at a fixed bound, and the control now requires that line, so an
+outside kill can no longer count as its catch. Measured: the probe's normal
+runs peak at 3.0 MB resident (52 runs of both builds, `fuzz_rtstrings` whole,
+20 of 20 seeds identical), far under the bound; str-cow alone is caught in 19
+s, "memcap: stopped at 1033 MB, past the bound of 1024 MB".
+
 - **The reference** (Q1, Q2): `scripts/rustfinal.sh` builds the kit (eight
   files; the wasm probe is no longer one of them, below) and checks it
   against `scripts/lib/rust-final.sha256`; `scripts/lib/rustfinal.sh` and

@@ -565,7 +565,10 @@ if control str-cow; then
     plant str-cow src/strings.gr '    if rc(a) == 1 {
         push_text(a, p, n)' '    if rc(a) >= 1 {
         push_text(a, p, n)' || { echo "error: str-cow does not build"; exit 1; }
-    expect str-cow 'the two runtimes differ' env RTSTRINGS_SEEDS=3 RTSTRINGS_ROUNDS=30 bash scripts/fuzz_rtstrings.sh
+    # Its strings grow without end: caught only when the gate's own memory
+    # bound stopped the build, never by the system killing it
+    # (docs/self-hosting.md §6.36).
+    expect str-cow 'memcap: stopped at [0-9]+ MB, past the bound' env RTSTRINGS_SEEDS=3 RTSTRINGS_ROUNDS=30 bash scripts/fuzz_rtstrings.sh
 fi
 
 if control str-white; then

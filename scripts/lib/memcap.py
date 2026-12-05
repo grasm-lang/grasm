@@ -67,6 +67,17 @@ def main():
             sys.exit(137)
         time.sleep(0.05)
     rc = p.returncode
+    # MEMCAP_PEAKS=<file> appends each run's peak there (not to stderr, which
+    # the generators compare), so a gate's normal footprint can be measured.
+    # The sampled footprint misses a run shorter than one sample; the
+    # kernel's own maximum resident size of the finished child does not.
+    if os.environ.get("MEMCAP_PEAKS"):
+        import resource
+        rss = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+        rss = rss if platform.system() == "Darwin" else rss * 1024
+        with open(os.environ["MEMCAP_PEAKS"], "a") as f:
+            f.write(f"{rss / (1024 * 1024):.1f} MB max resident, {peak // (1024 * 1024)} MB footprint sampled, "
+                    f"exit {rc}: {' '.join(a[2:])[:120]}\n")
     sys.exit(rc if rc >= 0 else 128 - rc)
 
 
