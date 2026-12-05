@@ -57,13 +57,23 @@ for need in str_build str_build_end str_build_end_inline str_build_discard str_l
 done
 taken=$(grep -cE '^grasm (str_|i64_to_|u64_to_)' "$WORK/f.swaplog")
 
+# Each build runs under a bound on its memory (scripts/lib/memcap.py): a
+# fault that makes the strings grow without end -- rtcontrols' str-cow, an
+# append made in place on a string something else holds -- is then stopped
+# here at the bound and reported as the two runtimes differing, as before,
+# where it used to run until the system killed it (exit 137 either way), or,
+# with the gate runner pausing the suite on swap, held the machine's swap
+# with no end (docs/self-hosting.md §6.36). The probes' own runs take far
+# less; RTSTRINGS_MEMCAP_MB names another bound.
+MEMCAP=${RTSTRINGS_MEMCAP_MB:-1024}
+
 # Runs `$@` after the seed on both builds; fails saying how they differ.
 both() {
     local k=$1
     shift
-    GRASM_LEAK_CHECK=1 "$WORK/f" "$k" "$@" >"$WORK/a.out" 2>"$WORK/a.err" </dev/null
+    GRASM_LEAK_CHECK=1 python3 scripts/lib/memcap.py "$MEMCAP" -- "$WORK/f" "$k" "$@" >"$WORK/a.out" 2>"$WORK/a.err" </dev/null
     ac=$?
-    GRASM_LEAK_CHECK=1 "$WORK/f.swap" "$k" "$@" >"$WORK/b.out" 2>"$WORK/b.err" </dev/null
+    GRASM_LEAK_CHECK=1 python3 scripts/lib/memcap.py "$MEMCAP" -- "$WORK/f.swap" "$k" "$@" >"$WORK/b.out" 2>"$WORK/b.err" </dev/null
     bc=$?
     if [ "$ac" != "$bc" ] || ! cmp -s "$WORK/a.out" "$WORK/b.out" || ! cmp -s "$WORK/a.err" "$WORK/b.err"; then
         echo "FAIL: seed $k ($*): the two runtimes differ (exit $ac and $bc)"
