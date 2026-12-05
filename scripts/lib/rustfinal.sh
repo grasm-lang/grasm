@@ -77,7 +77,7 @@ rf_abs() { (cd "$(dirname "$1")" 2>/dev/null && echo "$(pwd -P)/$(basename "$1")
 rustfinal_mode() {
     if [ -n "${RUST_FINAL:-}" ]; then
         echo kit
-    elif [ -z "${GRASM:-}" ] || [ "$(rf_abs "$GRASM")" = "$RF_ROOT/target/release/grasm" ]; then
+    elif [ -z "${GRASM:-}" ] || [ "$(rf_abs "$GRASM")" = "$(rf_abs "$RF_ROOT/target/release/grasm")" ]; then
         echo checkout
     else
         echo refused

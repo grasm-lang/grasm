@@ -48,8 +48,10 @@ build() {
 build FRONT compiler/front/src/main.gr
 build TIRINTERP tools/tirinterp/src/main.gr
 build S3 compiler/s3/src/main.gr
-S3_RT=${S3_RT:-./target/release/libgrasm_rt_abi.a}
-LINKER=${LINKER:-./target/release/grasm-link}
+# The runtime archive and grasm-link from the Rust reference (rustfinal_ref
+# above), as the checkout's own build gave them before (§6.36).
+S3_RT=${S3_RT:-$(rustfinal_file libgrasm_rt_abi.a)} || exit 1
+LINKER=${LINKER:-$(rustfinal_file grasm-link)} || exit 1
 for f in "$S3_RT" "$LINKER"; do
     if [ ! -e "$f" ]; then
         echo "error: $f is missing"

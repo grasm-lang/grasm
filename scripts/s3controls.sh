@@ -409,7 +409,7 @@ script_control() {
     fi
     local grasm_abs rt_abs log="$WORK/$name.log"
     grasm_abs=$(cd "$(dirname "$GRASM")" && pwd)/$(basename "$GRASM")
-    rt_abs=${S3_RT:-$PWD/target/release/libgrasm_rt_abi.a}
+    rt_abs=${S3_RT:-$(. scripts/lib/rustfinal.sh && rustfinal_file libgrasm_rt_abi.a)}
     case "$rt_abs" in /*) ;; *) rt_abs="$PWD/$rt_abs" ;; esac
     GRASM="$grasm_abs" S3_RT="$rt_abs" python3 "$WORK/src/$gate" >"$log" 2>&1
     local code=$?
