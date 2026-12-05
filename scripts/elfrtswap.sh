@@ -56,8 +56,12 @@ elf_produces && fresh_or_stop "./target/release/grasm"
 # is the Rust reference, named and checked, never the command under test
 # (docs/self-hosting.md §6.36, decision (Q2)); GRASM builds the subject.
 . "$(dirname "$0")/lib/rustfinal.sh"
-rustfinal_ref
-NATIVE_GRASM=$REF
+# Only the produce phase builds anything; the check phase, on a Linux host
+# with no Rust build, runs what was produced and needs no reference.
+if elf_produces; then
+    rustfinal_ref
+    NATIVE_GRASM=$REF
+fi
 . scripts/lib/corpus.sh
 CORPUS_DIRS=${DIRS:-$CORPUS_DIRS}
 elf_produces && corpus_require
