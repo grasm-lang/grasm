@@ -42,6 +42,20 @@
 #               reproducible). Not linkdiff: its own links take the same
 #               archive, and its capture runs the real cc
 #
+# These four reach reprotest through the Rust command, which runs the linker
+# GRASM_LINKER names, or cc and strip, with the archive GRASM_RUNTIME names; a
+# Grasm command links in its own process and reads neither. With RUST_FINAL
+# named, reprotest here runs with the reference -- the kit's grasm and its
+# archive (docs/self-hosting.md §6.36, decision (Q2)) -- and else with GRASM.
+#
+# The relocated install (§6.36): reprotest copies a Grasm command and its
+# rt.o to two other installs, whose builds must be the first's bytes. The
+# fault is built into a Grasm command -- compiler/grasm, its linker inside
+# it -- beside the rt.o the unmutated one makes:
+#   rtpathuuid  the UUID hashes the linker's input paths too, the runtime's
+#               among them, which is where the command is installed
+#               -> reprotest (relocated: not reproducible)
+#
 # Text stubs (§6.29):
 #   tbdnoarm64e a document listing arm64e-macos and not arm64-macos read for
 #               arm64-macos, as before §6.29
@@ -61,8 +75,9 @@
 #               shows it -> linkdiff (text stubs: the inlined copy's symbol
 #               binds)
 #
-# First the unmutated linker passes the three gates on the same programs, so
-# a failure below is the fault's and not the corner's.
+# First the unmutated linker passes the three gates on the same programs, and
+# the unmutated Grasm command reprotest, so a failure below is the fault's and
+# not the corner's.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}
@@ -87,6 +102,18 @@ if ! "$GRASM" build compiler/s3/src/main.gr --native -o "$S3" >"$WORK/s3-build.l
 fi
 export S3
 
+# reprotest's command for the linker controls: the reference with RUST_FINAL
+# named, else GRASM.
+. "$(dirname "$0")/lib/rustfinal.sh"
+REPRO_GRASM=$GRASM
+REPRO_RT=
+if [ "$(rustfinal_mode)" = kit ]; then
+    rustfinal_ref
+    REPRO_GRASM=$REF
+    REPRO_RT=$(rustfinal_file libgrasm_rt_abi.a) || exit 1
+    echo "reprotest runs with the reference $REPRO_GRASM and $REPRO_RT"
+fi
+
 controls=0
 caught=0
 baseline=0
@@ -103,6 +130,10 @@ copy_source() {
 # run_gate NAME LINKER GATE: the gate's exit status; its log at $WORK/NAME-GATE.log.
 run_gate() {
     local name=$1 linker=$2 gate=$3
+    if [ "$(basename "$gate")" = reprotest.sh ]; then
+        env LINK="$linker" GRASM="$REPRO_GRASM" ${REPRO_RT:+"GRASM_RUNTIME=$REPRO_RT"} "$gate" >"$WORK/$name-$(basename "$gate" .sh).log" 2>&1
+        return
+    fi
     LINK="$linker" "$gate" >"$WORK/$name-$(basename "$gate" .sh).log" 2>&1
 }
 
@@ -258,12 +289,66 @@ shim ccnouuid strip 'exec /usr/bin/strip -no_uuid "$@"' -- \
 shim ccdebugmap cc 'a=(); for x in "$@"; do [ "$x" = -Wl,-S ] || a+=("$x"); done; exec /usr/bin/cc "${a[@]}"' -- \
     scripts/reprotest.sh "NOT REPRODUCIBLE (cc)"
 
+# The relocated install. grasm_cmd NAME: compiler/grasm from $WORK/src into
+# $WORK/cmd-NAME/grasm, beside the rt.o the unmutated one made.
+grasm_cmd() {
+    local d="$WORK/cmd-$1"
+    mkdir -p "$d"
+    if ! "$GRASM" build "$WORK/src/compiler/grasm/src/main.gr" --native --no-incremental -o "$d/grasm" >"$WORK/build-cmd-$1.log" 2>&1; then
+        return 1
+    fi
+    if [ "$1" = clean ]; then
+        "$d/grasm" build compiler/rt/src/main.gr --native -o "$d/rt.o" >>"$WORK/build-cmd-$1.log" 2>&1 && [ -f "$d/rt.o" ]
+    else
+        cp "$WORK/cmd-clean/rt.o" "$d/rt.o"
+    fi
+}
+# relocated NAME: reprotest with $WORK/cmd-NAME/grasm; its status, its log at
+# $WORK/NAME-relocated.log.
+relocated() {
+    env -u LINK -u GRASM_RUNTIME GRASM="$WORK/cmd-$1/grasm" scripts/reprotest.sh >"$WORK/$1-relocated.log" 2>&1
+}
+rm -rf "$WORK/src"
+pkg_copy "$WORK/src" compiler/grasm
+if ! grasm_cmd clean; then
+    echo "baseline: compiler/grasm and its rt.o do not build; the relocated control would prove nothing"
+    sed 's/^/    /' "$WORK/build-cmd-clean.log" | tail -5
+elif relocated clean && grep -cE 'relocated \(two other installs\): [1-9][0-9]*   differ: 0' "$WORK/clean-relocated.log" >/dev/null; then
+    baseline=$((baseline + 1))
+    echo "baseline: reprotest passes the unmutated Grasm command, relocated"
+else
+    echo "baseline: reprotest FAILS the unmutated Grasm command, or did not relocate it; the control below would prove nothing"
+    tail -8 "$WORK/clean-relocated.log" | sed 's/^/    /'
+fi
+controls=$((controls + 1))
+if ! python3 scripts/s3_mutate.py "$WORK/src/compiler/link/src/image.gr" \
+    "crypto_hash.sha256_of(file.slice(0, sig_off))" \
+    "crypto_hash.sha256_of(file.slice(0, sig_off).concat(l.in_arg.join(\" \").to_bytes()))"; then
+    MISSED+=("rtpathuuid: the mutation does not apply")
+elif ! grasm_cmd rtpathuuid; then
+    MISSED+=("rtpathuuid: the mutated Grasm command does not build")
+    sed 's/^/    /' "$WORK/build-cmd-rtpathuuid.log" | head -5
+else
+    relocated rtpathuuid
+    code=$?
+    if [ "$code" != 0 ] && grep -cF "NOT REPRODUCIBLE (relocated" "$WORK/rtpathuuid-relocated.log" >/dev/null &&
+        ! grep -cF "NOT REPRODUCIBLE (build)" "$WORK/rtpathuuid-relocated.log" >/dev/null; then
+        caught=$((caught + 1))
+        echo "caught: rtpathuuid by reprotest (exit $code; \"NOT REPRODUCIBLE (relocated\", and not by the build pair)"
+    elif [ "$code" != 0 ]; then
+        MISSED+=("rtpathuuid: reprotest failed (exit $code) but not with \"NOT REPRODUCIBLE (relocated\" alone")
+        tail -5 "$WORK/rtpathuuid-relocated.log" | sed 's/^/    /'
+    else
+        MISSED+=("rtpathuuid: reprotest passed with the fault in place")
+    fi
+fi
+
 echo
-echo "baseline: $baseline of 3   controls: $controls   caught: $caught"
+echo "baseline: $baseline of 4   controls: $controls   caught: $caught"
 if [ ${#MISSED[@]} -gt 0 ]; then
     echo
     echo "NOT CAUGHT:"
     printf '  %s\n' "${MISSED[@]}"
     exit 1
 fi
-[ "$baseline" = 3 ] && [ "$controls" -gt 0 ] && [ "$caught" = "$controls" ]
+[ "$baseline" = 4 ] && [ "$controls" -gt 0 ] && [ "$caught" = "$controls" ]

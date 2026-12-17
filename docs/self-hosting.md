@@ -15494,6 +15494,44 @@ s, "memcap: stopped at 1033 MB, past the bound of 1024 MB".
   is refused. No other script reads the engine's line (searched: only
   `fuzz_x64.sh`). `x64controls` plants faults in the backend, not in this
   parse, so no control was added; the sample lines are the check.
+- **The runtime a reproducibility check moves, per caller.** `linkcontrols`
+  failed without cargo: its four reprotest controls stopped on "no runtime
+  archive" beside the stage-2 command, which keeps `rt.o` and no archive. A
+  Grasm command reads neither `GRASM_RUNTIME` nor `GRASM_LINKER`: it finds
+  `rt.o` beside itself or in `../lib/grasm` and links in its own process
+  (`compiler/grasm/src/build.gr`). So, by the coordinator's decision of
+  2026-12-17:
+  - `reprotest` on a Grasm command builds each program twice as before, and
+    again from two other installs of the command and its `rt.o` -- beside
+    each other in another directory, and as `bin/grasm` with
+    `lib/grasm/rt.o` -- which must give the first build's bytes. That is the
+    archive-moved check's property for the way a Grasm command finds its
+    runtime, counted apart ("relocated (two other installs): N   differ:
+    N"), with its own asserts (every pair relocated; four executables per
+    pair looked at for an LC_UUID). The legs with `cc` have nothing to test
+    there and are not run, and the line says so ("with ld: not run"); the
+    symbol-keeping leg stays. A Rust command is checked as before.
+  - `linkcontrols` runs reprotest for its four controls (nouuid, pathuuid,
+    ccnouuid, ccdebugmap) with the reference's `grasm` and archive when
+    `RUST_FINAL` is named, by (Q2): each plants a fault the Rust command
+    reaches through `GRASM_LINKER`, `cc` or `strip`, which a Grasm command
+    never runs. It gains a control for the relocated check, `rtpathuuid`:
+    the UUID also hashes the linker's input paths, the runtime's among them,
+    built into a Grasm command (compiler/grasm, its linker inside it) beside
+    the `rt.o` the unmutated one makes; reprotest must fail it as
+    "relocated" and not as the plain pair. The unmutated command, built the
+    same way, must pass first, a fourth baseline: "baseline: 4 of 4
+    controls: 22", both ways.
+  - `withstage.sh`'s canary links the reference's archive when `RUST_FINAL`
+    is named. `verify_release.sh` ignores `GRASM_RUNTIME` by design and is
+    unchanged.
+  Checked before the gates (light, the machine busy with the run): reprotest
+  with stand-in commands -- one whose output depends on nothing passes with
+  "relocated (two other installs): 2   differ: 0"; one that writes its
+  install directory into its output fails with four "NOT REPRODUCIBLE
+  (relocated, ...)" lines and no plain-pair failure; one with an archive
+  beside it takes the Rust path, eight executables as before -- and the
+  rtpathuuid mutation applies and type-checks.
 
 - **The reference** (Q1, Q2): `scripts/rustfinal.sh` builds the kit (eight
   files; the wasm probe is no longer one of them, below) and checks it

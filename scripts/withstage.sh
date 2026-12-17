@@ -61,6 +61,16 @@ export RT_OBJ="$STAGE/rt.o" RT_OBJ_POISON="$STAGE/rt.poison.o"
 export STAGE_LINK="$STAGE/link" STAGE_RT="$STAGE/rt.o"
 export S3_LINKER="$PWD/scripts/lib/stage_link" LINKER="$PWD/scripts/lib/stage_link"
 
+# The archive the canary links: the reference's with RUST_FINAL named, as a
+# Grasm command keeps none beside it (docs/self-hosting.md §6.36, decision
+# (Q2)); else the one beside GRASM. The stage's runtime is interposed over it.
+. "$(dirname "$0")/lib/rustfinal.sh"
+if [ "$(rustfinal_mode)" = kit ]; then
+    CANARY_RT=$(rustfinal_file libgrasm_rt_abi.a) || exit 1
+else
+    CANARY_RT=$(dirname "$GRASM")/libgrasm_rt_abi.a
+fi
+
 # That the stage is in effect: a program through its front, s3 and link, on
 # its runtime alone, runs as `grasm run` runs it, and took its runtime names
 # from that runtime and from nothing else.
@@ -68,7 +78,7 @@ canary=examples/hello.gr
 "$GRASM" run "$canary" >"$WORK/want.out" 2>&1
 if ! "$FRONT" tir "$canary" >"$WORK/c.tir" 2>"$WORK/c.log" ||
     ! "$S3" "$WORK/c.tir" -o "$WORK/c.o" >>"$WORK/c.log" 2>&1 ||
-    ! STAGE_LINK_LOG="$WORK/c.names" "$S3_LINKER" "$WORK/c.o" "$(dirname "$GRASM")/libgrasm_rt_abi.a" -dead_strip -o "$WORK/c" >>"$WORK/c.log" 2>&1 ||
+    ! STAGE_LINK_LOG="$WORK/c.names" "$S3_LINKER" "$WORK/c.o" "$CANARY_RT" -dead_strip -o "$WORK/c" >>"$WORK/c.log" 2>&1 ||
     ! "$WORK/c" >"$WORK/got.out" 2>&1 || ! cmp -s "$WORK/want.out" "$WORK/got.out"; then
     echo "error: $canary does not go through the stage in $STAGE as grasm run runs it:"
     sed 's/^/  /' "$WORK/c.log" | head -10
