@@ -336,9 +336,13 @@ test suite its own specification publishes.
 `tlsclient` completes a TLS 1.3 handshake over a socket and refuses to
 return a connection it has not verified. `tlshandshake` builds and reads the
 messages; `tlsverify` does the three checks — chain, name, signature over
-the transcript — in that order. The `tlsdiff` gate runs five handshakes
-against OpenSSL's own server on every gate run: one RSA, one ECDSA, and
-three that must be refused.
+the transcript — in that order. The `tlsdiff` gate runs seven handshakes
+against OpenSSL's own server on every gate run: one RSA, one ECDSA, one
+through a root, and four that must be refused, one of them a certificate a
+forger signed under a trusted root's name. Until 2026-12-17 that one was
+accepted: the chain was built by name and no link's signature was checked
+(docs/self-hosting.md §6.37). `tlschaindiff` now puts 29 chains to the
+same check offline, 19 of which must be refused.
 
 The five pieces it is assembled from, each checked against certificates and
 signatures produced by an outside implementation:
@@ -348,9 +352,11 @@ signatures produced by an outside implementation:
   verification is the half a certificate chain needs.
 - `certchain` — path building from a leaf through intermediates to a trust
   store, validity windows across the whole path, basic constraints, path
-  length and key usage. The signature check is a function the caller passes
-  in, so this package contains no cryptography and the caller decides which
-  algorithms it will accept.
+  length, key usage and unknown critical extensions. The signature check is
+  a function the caller passes in, so this package contains no cryptography
+  and the caller decides which algorithms it will accept; `tlsverify`'s
+  accepts RSA PKCS#1 v1.5 and PSS, ECDSA on P-256, P-384 and P-521, and
+  Ed25519.
 - `hostmatch` — RFC 6125. The Common Name is taken and ignored; a wildcard
   covers one leftmost label and nothing else; an address is matched against
   address entries and never against names.

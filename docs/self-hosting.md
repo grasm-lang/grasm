@@ -15589,6 +15589,136 @@ s, "memcap: stopped at 1033 MB, past the bound of 1024 MB".
   `scripts/oracle_record.sh` makes the record, and with `--check`, in
   `ci.yml`'s Rust job, makes it again and fails on any difference.
 
+### 6.37 The TLS client checked no link of a certificate chain
+
+Written 2026-12-17. Not part of the self-hosting work: a defect in the
+package set, recorded here because this is where fixes are written down.
+
+**What was wrong.** `tlsverify.verify`, which `tlsclient.connect` calls for
+every handshake (and so `https_client`, `http2client` and `hosted-demo`
+through it), built a path from the leaf to the trust store with
+`certchain.build_path` -- by matching each issuer's name to the next
+subject's -- then checked that the path ended at a root, the validity
+windows, the host name and the signature over the transcript. It never
+verified a certificate's signature by its issuer's key, and never called
+`certchain.check_path`, so an issuer's CA flag, its key usage and its path
+length were not read either. Anyone could write a certificate for any host,
+name a trusted root as its issuer, sign it with a key of their own, and the
+client completed the handshake: built from `s9p4-fixes` as it stood, the
+`tlsdiff` client given such a certificate by `openssl s_server`, with the
+real root in its store, printed `verified|localhost|2052|http/1.1|true|pong`.
+The module's own header said every link's signature was checked.
+
+**Since when.** `git log -S` on the `build_path` call in `verify` finds
+25e3357c (2026-09-09, "P1: a TLS 1.3 client that refuses what it cannot
+verify"), the commit that added `tlsverify`; the call has not changed since.
+`certchain.verify_chain`, which does check each link with a verifier the
+caller passes in, came the day before (f8ce2c86) and was used only by
+`tlsverify-demo`. Every tag from v0.9.0 on carries the hole.
+
+**What else was wrong in `certchain`**, found while wiring it in:
+
+- `serial` was the first INTEGER in the certificate, which in a v3
+  certificate is the version, so every serial read `02`, and
+  `ends_at_root`'s "same subject and serial" was "same subject": a
+  self-signed certificate copying a root's name was taken for the root.
+- The extensions were found by looking for their OIDs anywhere in the
+  certificate, and the signature algorithm was the first RSA or ECDSA OID
+  anywhere; an unknown critical extension was ignored; the algorithm inside
+  the signed part was never compared with the unsigned one outside it.
+- A key-usage extension whose bits read zero was taken for an absent one,
+  which allows every usage.
+
+**What is checked now.** `verify` calls `verify_certificates`, which calls
+`certchain.verify_chain_checked` with `tlsverify.check_link` as the link
+verifier; `check_path` runs first. For every certificate on the path: the
+validity window; no critical extension other than basic constraints, key
+usage, subject alternative name and extended key usage; the signed and
+unsigned signature algorithms byte for byte equal. For every issuer above
+the leaf: `cA` true, `keyCertSign` when a key usage is present, and
+`pathLenConstraint`. For every link, the issuer's signature over the
+subject's TBSCertificate bytes by the issuer's key, by the existing
+verifiers: `rsa.verify_by_oid` (PKCS#1 v1.5 with SHA-256, -384, -512),
+`rsa.verify_pss` with the hash and salt read from the signed
+AlgorithmIdentifier by the new `rsa.pss_parameters` (SHA-256, -384, -512,
+MGF1 with the same hash), `ecdsa.verify` on P-256, P-384 and P-521, and
+`ed25519.verify`. An algorithm with none of these behind it -- SHA-1,
+ECDSA with SHA-224 -- is `UnsupportedAlgorithm`, never a pass; a key of the
+wrong type for the algorithm is a bad signature. The trust anchor is
+matched by its DER, not by name and serial, and its own signature is not
+checked: the store is what makes it trusted. A certificate on the path,
+other than a trust anchor that is not the leaf, that lists extended key
+usages must list `serverAuth` or `anyExtendedKeyUsage`. `certchain.parse`
+now reads the TBSCertificate by position -- serial, algorithm, names,
+validity and each extension -- and refuses an extension that appears twice
+and bytes after the certificate.
+
+**The gates that prove it.**
+
+- `tls_chain_diff.sh` (new, in `allgates.sh` after `tlsdiff`): 29 chains in
+  `scripts/fixtures/tlschain/`, DER written by `make.py` there from fixed
+  seeds (running it again writes the same bytes) and put to
+  `openssl verify` when made, which agreed on all 29 but the two the policy
+  refuses (SHA-1 and ECDSA with SHA-224 links, which OpenSSL 4.1 accepts).
+  10 valid chains across the algorithms -- RSA PKCS#1, PSS, P-256, P-384,
+  Ed25519, a mixed chain, two intermediates sent out of order with an
+  extra, a leaf the root issued, a self-signed leaf in the store, an
+  intermediate with no key usage -- and 19 refusals, each with its own
+  error and the subject it names: forged leaves naming a trusted root, one
+  per algorithm family (5), a tampered byte in an intermediate's and in a
+  leaf's signed part, a link whose algorithm does not fit the issuer's key
+  (`BadChainSignature`, 8), an intermediate with `cA` false and one with no
+  basic constraints (`NotACa`, 2), a path longer than `pathLen` 0
+  (`PathTooLong`), an issuer whose key usage lacks `keyCertSign`
+  (`NoCertSign`), an unknown critical extension, SHA-1 and SHA-224 links
+  (`UnsupportedAlgorithm`, 2), the two algorithm fields disagreeing, the
+  copied root (`UntrustedChain`), a client-only leaf (`WrongPurpose`) and a
+  wrong host. Result: `chains: 29   valid accepted: 10 of 10   refused as
+  expected: 19 of 19   wrong: 0   fixtures: 47`. The gate derives its
+  counts: every case listed must be run, every fixture read, and each of
+  ten refusal kinds asked at least once. Against the code as it was, 18
+  of the 19 refusals passed the chain and name checks; only the wrong host
+  was refused.
+- `tlscontrols.sh` (new, after it): 15 planted faults, each of which the
+  chain gate must fail on for its own case -- the hole itself (`verify`
+  building the path by name again), each verifier answering yes (PKCS#1,
+  PSS, ECDSA, Ed25519), links unchecked, an unsupported algorithm passing,
+  each of the CA, `keyCertSign`, path-length, critical-extension,
+  algorithm-agreement and purpose checks removed, the root matched by
+  subject, and two cases taken out of `expect.txt`. Result: `controls: 15
+  caught: 15   missed: 0`.
+- `tls_diff.sh`: two handshakes added against `openssl s_server`, a leaf
+  the store's root issued (verified) and the same leaf signed by a forger
+  under the root's name (refused: "the signature on localhost does not
+  check under its issuer's key"), and the count of cases asserted.
+  `handshakes: 7   as expected: 7   wrong: 0`.
+- Unchanged and still passing: `certdiff` (`certificates: 30 ... forgeries
+  accepted: 0`), `httpsdiff` (`requests: 6   as expected: 6`),
+  `tlsverify-demo` and `tls-demo` ("every claim held"), each the same
+  natively and in the interpreter.
+
+**Other callers.** `tlsclient` is the only caller of `tlsverify`;
+`https_client`, `http2client` and `hosted-demo` reach it through
+`tlsclient`, so the fix covers them. `x509.verify_with` and
+`verify_self_signed` check one signature against one key and say so.
+`websocket` is `ws://` only. Nothing reads an `x5c` chain: `jwt` and
+`oauth2` take keys from the caller. `crl.verify_ed25519` checks a CRL
+against the issuer key it is handed; `ocsp` and `pkcs7` parse and do not
+verify signatures at all, and say nothing that claims they do.
+`sshcert.verify` checks an SSH certificate against the CA key inside it,
+and trusting that key is the caller's.
+
+**Left for a decision.** SHA-1 links are refused, as `tlsverify-demo`
+already did. Every certificate on the path, the trust anchor included,
+must be in its window and carry no unknown critical extension, and the
+anchor must be a CA with `keyCertSign` if it has a key usage -- stricter
+than RFC 5280 asks of an anchor, and an old v1 root without basic
+constraints is refused. A critical extension this does not read is
+refused, name constraints among them. `build_path` takes the first
+certificate whose subject matches an issuer's name and does not try
+another when a signature fails, so a store holding two roots of one name
+with different keys can refuse a chain the second would accept.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
