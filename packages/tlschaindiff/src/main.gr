@@ -1,0 +1,63 @@
+// One certificate chain, checked the way a TLS client checks the one a
+// server sends, so a shell script can put a set of chains to it and compare
+// each answer with the one the chain was made to get.
+//
+// Arguments: the host name, the moment of the check in seconds, the chain as
+// comma-separated DER files leaf first, and the trust store the same way. It
+// prints one line: `ok` and the length of the path found, or the name of the
+// error the chain was refused with and what the error carries, separated by
+// `|`. Given no arguments it says how to call it and stops, so the corpus
+// gates that run every program find it ending normally.
+import tlsverify
+
+fn main() / {io} {
+    let all = args()
+    if all.len() < 4 {
+        print("usage: tlschaindiff HOST NOW CHAIN.der,... ROOT.der,...")
+        return
+    }
+    let host = all[0]
+    let now = all[1].parse_int() ?? 0
+    let chain = read_all(all[2])
+    let roots = read_all(all[3])
+    match tlsverify.verify_certificates(chain, roots, host, now) {
+        Ok(path) -> print("ok|{path.len()}")
+        Err(why) -> print(describe(why))
+    }
+}
+
+fn read_all(list: str) -> [bytes] / {io} {
+    var out: [bytes] = []
+    for path in list.split(",") {
+        if path != "" {
+            out.push(read_bytes(path) ?? bytes_of([]))
+        }
+    }
+    return out
+}
+
+fn describe(why: TlsError) -> str {
+    match why {
+        NoCertificates() -> return "NoCertificates"
+        BadCertificate(text) -> return "BadCertificate|" + text
+        UntrustedChain(text) -> return "UntrustedChain|" + text
+        WrongHost(name) -> return "WrongHost|" + name
+        BadSignature(s) -> return "BadSignature|{s}"
+        UnsupportedScheme(s) -> return "UnsupportedScheme|{s}"
+        Expired(subject) -> return "Expired|" + subject
+        BadChainSignature(subject) -> return "BadChainSignature|" + subject
+        NotACa(subject) -> return "NotACa|" + subject
+        NoCertSign(subject) -> return "NoCertSign|" + subject
+        PathTooLong(subject, n) -> return "PathTooLong|" + subject + "|{n}"
+        UnsupportedAlgorithm(subject, oid) -> return join3("UnsupportedAlgorithm",
+            subject, oid)
+        UnknownCriticalExtension(subject, oid) -> return join3(
+            "UnknownCriticalExtension", subject, oid)
+        AlgorithmMismatch(subject) -> return "AlgorithmMismatch|" + subject
+        WrongPurpose(subject) -> return "WrongPurpose|" + subject
+    }
+}
+
+fn join3(a: str, b: str, c: str) -> str {
+    return a + "|" + b + "|" + c
+}

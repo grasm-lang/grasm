@@ -373,6 +373,8 @@ run_gate grasmwire     scripts/grasmwire_e2e.sh
 run_gate cryptodiff    scripts/crypto_diff.sh
 run_gate certdiff      scripts/cert_diff.sh
 run_gate tlsdiff       scripts/tls_diff.sh
+run_gate tlschaindiff  scripts/tls_chain_diff.sh
+run_gate tlscontrols   scripts/tlscontrols.sh
 run_gate httpsdiff     scripts/https_diff.sh
 run_gate h2diff        scripts/h2_diff.sh
 run_gate uritdiff      scripts/urit_diff.sh

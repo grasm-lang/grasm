@@ -1,0 +1,8 @@
+[package]
+name = "tlschaindiff"
+version = "0.1.0"
+capabilities = ["io"]
+
+[dependencies.tlsverify]
+path = "../tlsverify"
+version = "^1.0.0"

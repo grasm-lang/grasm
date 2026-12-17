@@ -1,0 +1,41 @@
+# The chains `scripts/tls_chain_diff.sh` puts to tlsverify.verify_certificates,
+# written by make.py (which says how; do not edit by hand).
+#
+# name | host | chain, leaf first | trust store | openssl | expected | detail...
+#
+# `openssl` is `openssl verify`'s verdict at make time, for the record; the
+# gate does not read it. Everything after it is the line the gate's driver
+# must print: `ok` and the length of the path found, or the TlsError the
+# chain must be refused with and what the error carries -- the subject
+# tlsverify names (certchain's rendering: the name's strings, lower-cased,
+# joined by commas), then any further field. The moment of every check is
+# 1780000000 (2026-05-28).
+rsa-pkcs1|rsa.chain.test|rsa-leaf.der,rsa-int.der|rsa-root.der|OK|ok|3
+rsa-pss|pss.chain.test|pss-leaf.der,pss-int.der|rsa-root.der|OK|ok|3
+ecdsa-p256|p256.chain.test|p256-leaf.der,p256-int.der|p256-root.der|OK|ok|3
+ecdsa-p384|p384.chain.test|p384-leaf.der,p384-int.der|p384-root.der|OK|ok|3
+ed25519|ed25519.chain.test|ed-leaf.der,ed-int.der|ed-root.der|OK|ok|3
+mixed|mixed.chain.test|mixed-leaf.der,mixed-int.der|rsa-root.der|OK|ok|3
+two-intermediates|two.chain.test|two-leaf.der,two-b.der,p256-int.der,two-a.der|p256-root.der,rsa-root.der|OK|ok|4
+root-issued|direct.chain.test|direct-leaf.der|rsa-root.der|OK|ok|2
+self-signed-trusted|self.chain.test|self-leaf.der|self-leaf.der|OK|ok|1
+no-key-usage|noku.chain.test|noku-leaf.der,noku-int.der|rsa-root.der|OK|ok|3
+forged-rsa|forged-rsa.chain.test|forged-rsa.der|rsa-root.der|error 7: certificate signature failure|BadChainSignature|forged-rsa.chain.test,grasm chain test
+forged-pss|forged-pss.chain.test|forged-pss.der|rsa-root.der|error 7: certificate signature failure|BadChainSignature|forged-pss.chain.test,grasm chain test
+forged-p256|forged-p256.chain.test|forged-p256.der|p256-root.der|error 7: certificate signature failure|BadChainSignature|forged-p256.chain.test,grasm chain test
+forged-p384|forged-p384.chain.test|forged-p384.der|p384-root.der|error 7: certificate signature failure|BadChainSignature|forged-p384.chain.test,grasm chain test
+forged-ed25519|forged-ed25519.chain.test|forged-ed25519.der|ed-root.der|error 7: certificate signature failure|BadChainSignature|forged-ed25519.chain.test,grasm chain test
+tampered-intermediate|rsa.chain.test|rsa-leaf.der,tampered-int.der|rsa-root.der|error 7: certificate signature failure|BadChainSignature|grasm chain rsa intermediate,grasm chain test
+tampered-leaf|rsa.chain.tesu|tampered-leaf.der,rsa-int.der|rsa-root.der|error 7: certificate signature failure|BadChainSignature|rsa.chain.test,grasm chain test
+key-type|keytype.chain.test|keytype-leaf.der,p256-int.der|p256-root.der|error 20: unable to get local issuer certificate|BadChainSignature|keytype.chain.test,grasm chain test
+not-ca|notca.chain.test|notca-leaf.der,notca-int.der|rsa-root.der|error 79: invalid CA certificate|NotACa|grasm chain not-ca intermediate,grasm chain test
+no-basic-constraints|nobc.chain.test|nobc-leaf.der,nobc-int.der|rsa-root.der|error 79: invalid CA certificate|NotACa|grasm chain no-constraints intermediate,grasm chain test
+path-length|pathlen.chain.test|pathlen-leaf.der,pathlen-b.der,pathlen-a.der|rsa-root.der|error 25: path length constraint exceeded|PathTooLong|grasm chain path-zero intermediate,grasm chain test|0
+no-cert-sign|nosign.chain.test|nosign-leaf.der,nosign-int.der|rsa-root.der|error 79: invalid CA certificate|NoCertSign|grasm chain no-certsign intermediate,grasm chain test
+unknown-critical|critical.chain.test|critical-leaf.der,critical-int.der|rsa-root.der|error 34: unhandled critical extension|UnknownCriticalExtension|grasm chain critical intermediate,grasm chain test|1.3.6.1.4.1.55555.1
+unsupported-sha1|sha1.chain.test|sha1-leaf.der,rsa-int.der|rsa-root.der|OK (refused here by policy)|UnsupportedAlgorithm|sha1.chain.test,grasm chain test|1.2.840.113549.1.1.5
+unsupported-sha224|sha224.chain.test|sha224-leaf.der,p256-int.der|p256-root.der|OK (refused here by policy)|UnsupportedAlgorithm|sha224.chain.test,grasm chain test|1.2.840.10045.4.3.1
+algorithm-mismatch|mismatch.chain.test|mismatch-leaf.der,rsa-int.der|rsa-root.der|error 7: certificate signature failure|AlgorithmMismatch|mismatch.chain.test,grasm chain test
+copied-root|copy.chain.test|copy-root.der|rsa-root.der|error 18: self-signed certificate|UntrustedChain|the path does not end at a trusted root
+client-only|client.chain.test|client-leaf.der,rsa-int.der|rsa-root.der|error 26: unsuitable certificate purpose|WrongPurpose|client.chain.test,grasm chain test
+wrong-host|other.chain.test|rsa-leaf.der,rsa-int.der|rsa-root.der|error 62: hostname mismatch|WrongHost|other.chain.test
