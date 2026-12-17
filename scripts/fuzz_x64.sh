@@ -95,10 +95,19 @@ one() { # SCRIPT
             FAILED+=("$name: passed without the x86-64 engine's line")
             return
         fi
+        # Each count read where the engine's line puts it, after the field
+        # before it: a later field with the same word (as "rust-final
+        # agreed:" was) must not be read in its place.
         local n f0
-        n=$(echo "$line" | sed -E 's/.*agreed: ([0-9]+).*/\1/')
-        f0=$(echo "$line" | sed -E 's/.*failed: ([0-9]+).*/\1/')
-        if [ "$n" -lt 1 ] || [ "$f0" != 0 ]; then
+        n=$(echo "$line" | sed -nE 's/.*offered: [0-9]+   agreed: ([0-9]+)   .*/\1/p')
+        f0=$(echo "$line" | sed -nE 's/.*declined: [0-9]+   failed: ([0-9]+)   .*/\1/p')
+        case "$n$f0" in
+            '' | *[!0-9]*)
+                FAILED+=("$name: the engine's line has no 'offered: N   agreed: N' and 'declined: N   failed: N': $line")
+                return
+                ;;
+        esac
+        if [ -z "$n" ] || [ -z "$f0" ] || [ "$n" -lt 1 ] || [ "$f0" != 0 ]; then
             FAILED+=("$name: $line")
             return
         fi

@@ -15477,6 +15477,24 @@ runs peak at 3.0 MB resident (52 runs of both builds, `fuzz_rtstrings` whole,
 20 of 20 seeds identical), far under the bound; str-cow alone is caught in 19
 s, "memcap: stopped at 1033 MB, past the bound of 1024 MB".
 
+**Defects the full run without cargo found, each mended in its own commit.**
+
+- **`fuzz_x64` read the wrong count** (a defect of this part's). The s3
+  engine's line gained "rust-final agreed: N" with the reference's engines,
+  and printed it on the x86-64 engine's line too, where those engines do not
+  run, so it read "rust-final agreed: 0". `fuzz_x64` took its count with a
+  greedy `sed` (`.*agreed: ([0-9]+)`), which matched that last field: every
+  generator "agreed: 0", and the gate failed with every program agreeing.
+  Mended both ways: `s3engine.py` prints the field only where it compares
+  (arm64, the reference named), and `fuzz_x64.sh` reads each count after the
+  field that precedes it ("offered: N   agreed: N", "declined: N   failed:
+  N") and fails, naming the line, when either is not there. Checked on four
+  sample lines: the x86-64 line with the old field gives 117 where the old
+  read gave 0, a line with "failed: 2" gives 2, and a line with neither count
+  is refused. No other script reads the engine's line (searched: only
+  `fuzz_x64.sh`). `x64controls` plants faults in the backend, not in this
+  parse, so no control was added; the sample lines are the check.
+
 - **The reference** (Q1, Q2): `scripts/rustfinal.sh` builds the kit (eight
   files; the wasm probe is no longer one of them, below) and checks it
   against `scripts/lib/rust-final.sha256`; `scripts/lib/rustfinal.sh` and

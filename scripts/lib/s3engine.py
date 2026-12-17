@@ -389,7 +389,11 @@ class Engine:
 
     def summary(self):
         name = "s3 engine (x86_64, under Rosetta)" if self.target == "x86_64" else "s3 engine"
-        rf = f"   rust-final agreed: {self.rf_agreed}" if self.rf else ""
+        # rust-final's engines run beside the arm64 engine only (the x86-64
+        # engine has no Rust twin here), so the field is printed only where it
+        # compares: a "rust-final agreed: 0" on the x86-64 line read as the
+        # engine's own count (docs/self-hosting.md section 6.36).
+        rf = f"   rust-final agreed: {self.rf_agreed}" if self.rf and self.target != "x86_64" else ""
         return (f"{name}: offered: {self.offered}   agreed: {self.agreed}   "
                 f"declined: {self.declined}   failed: {self.failed}   "
                 f"leak-checked: {self.leak_checked}{rf}")
