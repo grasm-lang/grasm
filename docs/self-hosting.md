@@ -15610,11 +15610,14 @@ real root in its store, printed `verified|localhost|2052|http/1.1|true|pong`.
 The module's own header said every link's signature was checked.
 
 **Since when.** `git log -S` on the `build_path` call in `verify` finds
-25e3357c (2026-09-09, "P1: a TLS 1.3 client that refuses what it cannot
-verify"), the commit that added `tlsverify`; the call has not changed since.
-`certchain.verify_chain`, which does check each link with a verifier the
-caller passes in, came the day before (f8ce2c86) and was used only by
-`tlsverify-demo`. Every tag from v0.9.0 on carries the hole.
+25e3357c (28bf9c39 in the published repository; 2026-09-09, "P1: a TLS
+1.3 client that refuses what it cannot verify"), the commit that added
+`tlsverify`; the call has not changed since. `certchain.verify_chain`,
+which does check each link with a verifier the caller passes in, came the
+day before (f8ce2c86, published 57b1f2a8) and was used only by
+`tlsverify-demo`. The releases that carry the hole are v1.1.0 (2026-10-20)
+and v1.1.1 (2026-11-27); v0.9.0 and v1.0.0 predate `tlsverify`. The fix
+is 744e2099 (5269e1f4 in the published repository).
 
 **What else was wrong in `certchain`**, found while wiring it in:
 
