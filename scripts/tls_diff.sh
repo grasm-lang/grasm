@@ -7,7 +7,7 @@
 # `verified` unconditionally would pass every positive case here, so every
 # positive case is paired with a negative built from the same server.
 #
-# The five cases:
+# The seven cases:
 #
 #   1. a correct handshake with an RSA server, ALPN negotiated, data both
 #      ways
@@ -16,9 +16,18 @@
 #   3. the same certificate, connected to by an address it does not carry
 #   4. the same certificate, checked at a moment outside its validity window
 #   5. the same server, with a trust store that does not contain its root
+#   6. a server whose certificate a root in the store issued: a chain of
+#      two, the link's signature checked
+#   7. the same key and name, in a certificate that names that root as its
+#      issuer but was signed by another key with the root's name -- which
+#      this client accepted until 2026-12-17 (docs/self-hosting.md section
+#      6.37), because it matched the issuer by name and checked no link
 #
 # One through five all reach the same server; only the client's inputs
-# differ, which is what makes the refusals attributable.
+# differ, which is what makes the refusals attributable. Six and seven
+# differ only in who signed the server's certificate.
+# scripts/tls_chain_diff.sh checks chains in depth, offline; these two are
+# there to show that the handshake goes through the same check.
 set -uo pipefail
 # Job control off: killing a backgrounded server otherwise prints a
 # "Terminated" line per case, which reads as a gate failure and is not one.
@@ -55,6 +64,24 @@ openssl req -x509 -newkey rsa:2048 -keyout "$WORK/other.key" \
     -out "$WORK/other.pem" -days 30 -nodes -subj "/CN=elsewhere" \
     -addext "subjectAltName=DNS:elsewhere" >/dev/null 2>&1
 openssl x509 -in "$WORK/other.pem" -outform DER -out "$WORK/other.der"
+
+# A root, a server certificate it issued, and one with the same subject and
+# key that a forger signed with a key of its own under the root's name.
+openssl req -x509 -newkey rsa:2048 -keyout "$WORK/ca.key" -out "$WORK/ca.pem" \
+    -days 30 -nodes -subj "/CN=Grasm Handshake Root" >/dev/null 2>&1
+openssl x509 -in "$WORK/ca.pem" -outform DER -out "$WORK/ca.der"
+openssl req -x509 -newkey rsa:2048 -keyout "$WORK/fake.key" \
+    -out "$WORK/fake.pem" -days 30 -nodes -subj "/CN=Grasm Handshake Root" \
+    >/dev/null 2>&1
+openssl req -new -newkey rsa:2048 -keyout "$WORK/leaf.key" \
+    -out "$WORK/leaf.csr" -nodes -subj "/CN=localhost" >/dev/null 2>&1
+printf 'subjectAltName=DNS:localhost\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\n' \
+    >"$WORK/leaf.ext"
+openssl x509 -req -in "$WORK/leaf.csr" -CA "$WORK/ca.pem" -CAkey "$WORK/ca.key" \
+    -days 30 -extfile "$WORK/leaf.ext" -out "$WORK/issued.pem" >/dev/null 2>&1
+openssl x509 -req -in "$WORK/leaf.csr" -CA "$WORK/fake.pem" \
+    -CAkey "$WORK/fake.key" -days 30 -extfile "$WORK/leaf.ext" \
+    -out "$WORK/forged.pem" >/dev/null 2>&1
 
 NOW=$(date +%s)
 LONG_AGO=1000000000
@@ -116,5 +143,23 @@ got=$("$CLIENT" "$PORT" "$WORK/other.der" localhost "$NOW" 2>&1)
 expect "untrusted root" 'unverified|*trusted root*' "$got"
 stop
 
+serve "$WORK/issued.pem" "$WORK/leaf.key"
+got=$("$CLIENT" "$PORT" "$WORK/ca.der" localhost "$NOW" 2>&1)
+expect "issued by the root" 'verified|localhost|2052|http/1.1|true|pong' "$got"
+stop
+
+serve "$WORK/forged.pem" "$WORK/leaf.key"
+got=$("$CLIENT" "$PORT" "$WORK/ca.der" localhost "$NOW" 2>&1)
+expect "forged under the root's name" \
+    "unverified|the signature on localhost does not check under its issuer's key*" "$got"
+stop
+
+# Seven cases, counted rather than assumed: a case that stopped running
+# would otherwise leave the line reading "as expected" with one fewer.
+counted=0
+if [ $((passed + failed)) -ne 7 ]; then
+    echo "  $((passed + failed)) handshakes ran, and there are seven cases"
+    counted=1
+fi
 echo "handshakes: $((passed + failed))   as expected: $passed   wrong: $failed"
-[ "$failed" -eq 0 ]
+[ "$failed" -eq 0 ] && [ "$counted" -eq 0 ]
