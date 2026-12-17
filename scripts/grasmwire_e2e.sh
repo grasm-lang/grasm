@@ -84,12 +84,6 @@ if [ -n "$lr" ] && [ "$lr" == "$cr" ]; then
 else
     note no "the two sides disagreed on the replacement session"
 fi
-# And the replacement is a different session from the first one.
-if [ -n "$lr" ] && [ "${lr#rekeyed, new }" != "${lh#}" ]; then
-    note yes
-else
-    note no "the replacement session is the same as the one it replaced"
-fi
 grep -q "replayed handshake, refused" <<<"$L" && note yes || note no "a recorded first message was not refused"
 
 # Both sides must have derived the same session hash without either sending it.
@@ -99,6 +93,15 @@ if [ -n "$lh" ] && [ "$lh" == "$ch" ]; then
     note yes
 else
     note no "the two sides disagreed on the session: '$lh' against '$ch'"
+fi
+# And the replacement is a different session from the first one, compared
+# once the first one's hash is read: before, this ran ahead of it, so bash
+# 3.2 compared the replacement with an empty string and passed whatever it
+# was, and bash 5 stopped on the unset name.
+if [ -n "$lr" ] && [ -n "$lh" ] && [ "${lr#rekeyed, new }" != "$lh" ]; then
+    note yes
+else
+    note no "the replacement session is the same as the one it replaced"
 fi
 
 # A handshake that authenticates but comes from a key nobody allowed.

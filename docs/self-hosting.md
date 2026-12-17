@@ -15532,6 +15532,17 @@ s, "memcap: stopped at 1033 MB, past the bound of 1024 MB".
   (relocated, ...)" lines and no plain-pair failure; one with an archive
   beside it takes the Rust path, eight executables as before -- and the
   rtpathuuid mutation applies and type-checks.
+- **`grasmwire` compared with a name not yet set** (a defect since the
+  gate was written, not this part's). Its check that the rekeyed session
+  differs from the first compared the replacement's hash with `${lh#}`
+  eight lines before `lh`, the first session's hash, is read. Under macOS
+  `/bin/bash` 3.2 that expansion of an unset name passes `set -u` as an
+  empty string, so the check compared with nothing and passed whatever the
+  hashes were; the full runs here took Homebrew's bash 5.3 first on the
+  `PATH` (`#!/usr/bin/env bash`), which stops on it: "line 88: lh: unbound
+  variable", both ways. The check now runs after `lh` is read and requires
+  it. Checked on sample output under both shells: two different hashes pass,
+  the same hash twice fails, no rekey fails.
 
 - **The reference** (Q1, Q2): `scripts/rustfinal.sh` builds the kit (eight
   files; the wasm probe is no longer one of them, below) and checks it
