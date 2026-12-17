@@ -32,3 +32,15 @@ version = "^1.0.0"
 [dependencies.crypto_hash]
 path = "../crypto_hash"
 version = "^1.0.0"
+
+[dependencies.ecdsa]
+path = "../ecdsa"
+version = "^1.0.0"
+
+[dependencies.ed25519]
+path = "../ed25519"
+version = "^1.0.0"
+
+[dependencies.asn1]
+path = "../asn1"
+version = "^1.0.0"
