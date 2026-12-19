@@ -55,6 +55,18 @@ mkdir -p "$SHIM"
 ln -sf /usr/bin/perl "$SHIM/perl"
 ln -sf /usr/bin/ruby "$SHIM/ruby"
 ln -sf /usr/bin/tclsh "$SHIM/tclsh"
+# GNU coreutils by their plain names, as this Mac has them in
+# /opt/homebrew/bin (only these; sed, date and the rest stay BSD): clidiff's
+# dap and lsp sections, mixer_test, walkdirtest and lib/linux.sh call
+# `timeout`, and the first whole run's clidiffH shard failed every dap
+# session with "timeout: command not found" -- the runner has coreutils only
+# under their g names, if at all.
+brewget coreutils
+CU="$(brew --prefix coreutils)/bin"
+for t in timeout nproc shuf tac stdbuf b2sum base32 basenc numfmt factor ptx shred; do
+    if [ -x "$CU/g$t" ]; then ln -sf "$CU/g$t" "$SHIM/$t"; fi
+done
+"$SHIM/timeout" --version | head -1
 echo "$SHIM" >>"$PATHF"
 echo "GRASM_PYTHON3=$(command -v python3.14)" >>"$ENVF"
 echo "GRASM_PYTHON313=$(command -v python3.13)" >>"$ENVF"
