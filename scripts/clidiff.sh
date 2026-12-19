@@ -109,7 +109,13 @@
 # built here: by `$GRASM build --native`, and its `rt.o` by itself.
 # `ONLY=<section>[,<section>]` runs those sections, `FILES=<list>` takes the
 # corpus programs from a file, `PACKAGES=<list>` the package directories of
-# `deps`, `add` and `publish`; the floors hold only on a whole run.
+# `deps`, `add` and `publish`. A section's floors hold whenever it runs on
+# the whole corpus and every package (no FILES=, no PACKAGES=), whatever
+# other sections run beside it: so the suite can be split into slices of
+# sections -- CI runs it so, `CLIDIFF_SECTIONS=<section>[,<section>]` naming
+# each slice (docs/self-hosting.md §6.36, the decision of 2026-12-19) -- and
+# the slices together check what one whole run checks. Each group of
+# sections prints its time, `clidiff time: <sections> <seconds> s`.
 # `CLI_SRC=<dir>` is the command's source to count `proc_run` in (a
 # control's planted copy); `CLIDIFF_FAULT=nogrep` skips the count, for a
 # control.
@@ -144,8 +150,28 @@ corpus_require
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 ALL=lines,corpus,toml,run,fmt,lint,test,schedules,stack,bench,doc,api,bundle,source,build,target,registry,deps,add,publish,journal,dap,lsp,lspedit
-ONLY=${ONLY:-$ALL}
+ONLY=${ONLY:-${CLIDIFF_SECTIONS:-$ALL}}
 want() { [[ ",$ONLY," == *",$1,"* ]]; }
+# Every section named must be one of ALL's: a misspelt slice would run
+# nothing and pass.
+for sec in ${ONLY//,/ }; do
+    [[ ",$ALL," == *",$sec,"* ]] || { echo "error: no section $sec (the sections: $ALL)"; exit 1; }
+done
+echo "sections: $ONLY"
+# The time each group of sections takes, for splitting the suite.
+TICK_NAME=
+TICK_T=$SECONDS
+tick() { # the sections of the group that starts here, comma-separated
+    if [ -n "$TICK_NAME" ]; then
+        echo "clidiff time: $TICK_NAME $((SECONDS - TICK_T)) s"
+    fi
+    TICK_NAME=
+    TICK_T=$SECONDS
+    local sec
+    for sec in ${1//,/ }; do
+        if want "$sec"; then TICK_NAME=$1; fi
+    done
+}
 
 if ! command -v sandbox-exec >/dev/null 2>&1; then
     echo "error: sandbox-exec is missing, so whether the Grasm command starts another program cannot be checked"
@@ -264,6 +290,7 @@ lines_same=0
 lines_elsewhere=0
 lines_runtime=0
 lines_target=0
+tick lines
 if want lines; then
     while IFS= read -r line; do
         case "$line" in
@@ -355,6 +382,7 @@ listed=$(grep -c . "$WORK/programs")
 corpus_runs=0
 corpus_same=0
 corpus_refused=0
+tick corpus
 if want corpus; then
     while IFS= read -r src; do
         for cmd in tokens ast check tir links; do
@@ -382,6 +410,7 @@ fi
 tomls=0
 toml_same=0
 toml_refused=0
+tick toml
 if want toml; then
     while IFS= read -r f; do
         tomls=$((tomls + 1))
@@ -415,6 +444,7 @@ mains=$(grep -c . "$WORK/mains")
 runs=0
 run_same=0
 run_timed_out=0
+tick run
 if want run; then
     while IFS= read -r src; do
         runs=$((runs + 1))
@@ -470,6 +500,7 @@ fmt_runs=0
 fmt_same=0
 fmt_rewritten=0
 fmt_refused=0
+tick fmt
 if want fmt; then
     while IFS= read -r f; do
         fmt_files=$((fmt_files + 1))
@@ -517,6 +548,7 @@ lint_runs=0
 lint_same=0
 lint_findings=0
 lint_only=0
+tick lint
 if want lint; then
     k=0
     while IFS= read -r f; do
@@ -566,6 +598,7 @@ test_timed_out=0
 tm_runs=0
 tm_same=0
 tm_failed=0
+tick test
 if want test; then
     k=0
     while IFS= read -r src; do
@@ -686,6 +719,7 @@ sched_cmp() { # dir args...
     show3
     return 1
 }
+tick schedules
 if want schedules; then
     mkdir -p "$WORK/sch"
     while IFS= read -r src; do
@@ -749,6 +783,7 @@ st_window=0
 st_task=0
 st_files=0
 DEEP_MSG="stack overflow: recursion too deep"
+tick stack
 if want stack; then
     mkdir -p "$WORK/stk"
     python3 - "$WORK/stk" <<'PY'
@@ -813,6 +848,7 @@ bench_runs=0
 bench_same=0
 bench_timed=0
 bench_files=0
+tick bench
 if want bench; then
     while IFS= read -r src; do
         lines_of=("$src")
@@ -857,6 +893,7 @@ doc_same=0
 doc_refused=0
 doc_written=0
 doc_items=0
+tick doc
 if want doc; then
     mkdir -p "$WORK/d/r" "$WORK/d/g"
     k=0
@@ -915,6 +952,7 @@ api_baselines=0
 api_added=0
 api_removed=0
 api_changed=0
+tick api
 if want api; then
     : >"$WORK/with_surface"
     while IFS= read -r src; do
@@ -1013,6 +1051,7 @@ bundle_refused=0
 bundle_payload=0
 bundle_ran=0
 bundle_repro=0
+tick bundle
 if want bundle; then
     mkdir -p "$WORK/u/r" "$WORK/u/g" "$WORK/u/g2"
     r_exe=$(wc -c <"$GRASM" | tr -d ' ')
@@ -1101,6 +1140,7 @@ source_beside=0
 source_same=0
 source_refused=0
 source_ran=0
+tick source
 if want source; then
     mkdir -p "$WORK/s/r" "$WORK/s/g"
     # Without `-o` the file is the source's stem, here; with an empty one it
@@ -1181,6 +1221,7 @@ repro=0
 external=0
 targets=0
 target_same=0
+tick build,target
 if want build || want target; then
     mkdir -p "$WORK/b/r" "$WORK/b/g" "$WORK/b/g2" "$WORK/t/r" "$WORK/t/g" "$WORK/t/g2"
     k=0
@@ -1279,6 +1320,7 @@ fi
 # -------------------------------------------------------------------------
 unset GRASM_REGISTRY
 PK="$(cd "$WORK" && pwd -P)/pk"
+tick registry,deps,add,publish
 if want registry || want deps || want add || want publish; then
     up=$(dirname "$PK")
     while [ "$up" != / ]; do
@@ -1537,6 +1579,7 @@ j_native=0
 j_native_same=0
 mkdir -p "$WORK/jrec"
 : >"$WORK/jrich"
+tick journal
 if want journal; then
     n=0
     while IFS= read -r src; do
@@ -1842,6 +1885,7 @@ ran_as_run() { # adapter program
     echo "exit $?" >>"$WORK/plain.run"
     cmp -s "$WORK/plain.dap" "$WORK/plain.run"
 }
+tick dap
 if want dap; then
     n=0
     while IFS= read -r src; do
@@ -1907,6 +1951,7 @@ fi
 l_runs=0
 l_same=0
 l_fixed=0
+tick lsp
 if want lsp; then
     while IFS= read -r f; do
         l_runs=$((l_runs + 1))
@@ -1964,6 +2009,7 @@ e_steps=0
 e_diag=0
 e_reused=0
 e_unordered=0
+tick lspedit
 if want lspedit; then
     mkdir -p "$WORK/lspedit"
     if [ -n "${FILES:-}" ]; then
@@ -2030,8 +2076,13 @@ if [ ${#FAILED[@]} -gt 0 ]; then
     exit 1
 fi
 
-# The counts add up, and a whole run compared enough to mean something.
-whole=$([ -z "${FILES:-}" ] && [ -z "${PACKAGES:-}" ] && [ "$ONLY" = "$ALL" ] && echo 1)
+tick ""
+
+# The counts add up, and a section run on the whole corpus compared enough
+# to mean something. Its floors are its own: they hold whenever the section
+# runs with no FILES= and no PACKAGES=, alone or beside others, so a slice
+# of sections checks what a whole run checks of them.
+whole=$([ -z "${FILES:-}" ] && [ -z "${PACKAGES:-}" ] && echo 1)
 if want lines && [ $((lines_same + lines_elsewhere + lines_runtime + lines_target)) -ne "$lines" ]; then
     echo "lines: the counts do not add up to $lines"
     exit 1
@@ -2134,8 +2185,15 @@ if want lsp && [ "$l_same" -ne "$l_runs" ]; then
     exit 1
 fi
 if [ -n "$whole" ]; then
-    if [ "$listed" -lt 1700 ] || [ "$corpus_refused" -lt 120 ] || [ "$tomls" -lt 600 ] ||
-        [ "$run_same" -lt 640 ] || [ "$ran_same" -lt 640 ] || [ "$targets" -lt 60 ] || [ "$target_same" -ne $((3 * targets)) ]; then
+    # The corpus every section but lines, toml and the package ones reads.
+    if { want corpus || want run || want test || want bench || want doc || want api || want bundle ||
+        want source || want build || want target || want journal || want dap || want lsp; } && [ "$listed" -lt 1700 ]; then
+        echo "too little compared for this to mean anything: $listed programs"
+        exit 1
+    fi
+    if { want corpus && [ "$corpus_refused" -lt 120 ]; } || { want toml && [ "$tomls" -lt 600 ]; } ||
+        { want run && [ "$run_same" -lt 640 ]; } || { want build && [ "$ran_same" -lt 640 ]; } ||
+        { want target && { [ "$targets" -lt 60 ] || [ "$target_same" -ne $((3 * targets)) ]; }; }; then
         echo "too little compared for this to mean anything: $listed programs, $corpus_refused refusals, $tomls manifests, $run_same runs, $ran_same builds run, $target_same of $targets targets"
         exit 1
     fi
@@ -2146,11 +2204,11 @@ if [ -n "$whole" ]; then
     # as tests, 13 failing (2 of them ended by the host's panic then,
     # E-CHANNEL and E-DEADLOCK, reported as Rust reports them since §6.23);
     # 3 programs with a benchmark, 6 timing lines.
-    if [ "$fmt_files" -lt 1900 ] || [ "$fmt_rewritten" -lt 7000 ] || [ "$fmt_refused" -lt 300 ] ||
-        [ "$lint_files" -lt 1900 ] || [ "$lint_findings" -lt 900 ] ||
-        [ "$test_props" -lt 6 ] || [ "$test_contracts" -lt 3 ] || [ "$test_cov" -lt 200 ] || [ "$test_failed" -lt 10 ] ||
-        [ "$tm_runs" -lt 640 ] || [ "$tm_failed" -lt 11 ] ||
-        [ "$bench_files" -lt 3 ] || [ "$bench_timed" -lt 6 ]; then
+    if { want fmt && { [ "$fmt_files" -lt 1900 ] || [ "$fmt_rewritten" -lt 7000 ] || [ "$fmt_refused" -lt 300 ]; }; } ||
+        { want lint && { [ "$lint_files" -lt 1900 ] || [ "$lint_findings" -lt 900 ]; }; } ||
+        { want test && { [ "$test_props" -lt 6 ] || [ "$test_contracts" -lt 3 ] || [ "$test_cov" -lt 200 ] || [ "$test_failed" -lt 10 ] ||
+            [ "$tm_runs" -lt 640 ] || [ "$tm_failed" -lt 11 ]; }; } ||
+        { want bench && { [ "$bench_files" -lt 3 ] || [ "$bench_timed" -lt 6 ]; }; }; then
         echo "too little compared in fmt, lint, test or bench: $fmt_files files, $fmt_rewritten rewritten, $fmt_refused refused; $lint_files linted, $lint_findings findings; $test_props, $test_contracts, $test_cov, $test_failed failing; $tm_runs mains as tests, $tm_failed failing; $bench_files with a benchmark, $bench_timed timing lines"
         exit 1
     fi
@@ -2159,9 +2217,9 @@ if [ -n "$whole" ]; then
     # programs, 115 commands, 24 with a failing test, 16 with a test held
     # under every schedule tried, 1 failing schedule replayed; `stack` 13
     # programs, and its two allowed differences twice each, run and test.
-    if [ "$sch_programs" -lt 19 ] || [ "$sch_runs" -lt 110 ] || [ "$sch_failed" -lt 20 ] ||
-        [ "$sch_tried" -lt 12 ] || [ "$sch_replayed" -lt 1 ] ||
-        [ "$st_files" -lt 13 ] || [ "$st_window" -ne 2 ] || [ "$st_task" -ne 2 ]; then
+    if { want schedules && { [ "$sch_programs" -lt 19 ] || [ "$sch_runs" -lt 110 ] || [ "$sch_failed" -lt 20 ] ||
+        [ "$sch_tried" -lt 12 ] || [ "$sch_replayed" -lt 1 ]; }; } ||
+        { want stack && { [ "$st_files" -lt 13 ] || [ "$st_window" -ne 2 ] || [ "$st_task" -ne 2 ]; }; }; then
         echo "too little compared in schedules or stack: $sch_programs programs, $sch_runs commands, $sch_failed failing, $sch_tried held, $sch_replayed replayed; $st_files programs, $st_window past Rust's stack, $st_task past a task's spares"
         exit 1
     fi
@@ -2171,11 +2229,11 @@ if [ -n "$whole" ]; then
     # with a surface, each an item added, removed and changed, 66 refusals;
     # `bundle` 651 run alike;
     # `source` 1,086 refusals (no `main`) and 66 run from the file.
-    if [ "$doc_written" -lt 1300 ] || [ "$doc_items" -lt 60000 ] || [ "$doc_refused" -lt 60 ] ||
-        [ "$api_surfaces" -lt 1050 ] || [ "$api_added" -lt 1050 ] || [ "$api_removed" -lt 1050 ] ||
-        [ "$api_changed" -lt 1050 ] || [ "$api_refused" -lt 55 ] ||
-        [ "$bundle_ran" -lt 640 ] ||
-        [ "$source_refused" -lt 1000 ] || [ "$source_ran" -lt 60 ]; then
+    if { want doc && { [ "$doc_written" -lt 1300 ] || [ "$doc_items" -lt 60000 ] || [ "$doc_refused" -lt 60 ]; }; } ||
+        { want api && { [ "$api_surfaces" -lt 1050 ] || [ "$api_added" -lt 1050 ] || [ "$api_removed" -lt 1050 ] ||
+            [ "$api_changed" -lt 1050 ] || [ "$api_refused" -lt 55 ]; }; } ||
+        { want bundle && [ "$bundle_ran" -lt 640 ]; } ||
+        { want source && { [ "$source_refused" -lt 1000 ] || [ "$source_ran" -lt 60 ]; }; }; then
         echo "too little compared in doc, api, bundle or source: $doc_written documents, $doc_items items, $doc_refused refused; $api_surfaces surfaces, $api_added added, $api_removed removed, $api_changed changed, $api_refused refused; $bundle_ran bundles run alike; $source_refused refused, $source_ran run"
         exit 1
     fi
@@ -2184,9 +2242,10 @@ if [ -n "$whole" ]; then
     # refusals; `deps` 1,448 packages, 1,448 lockfiles written, 1,447
     # refusals (the first `--locked`, where no lockfile was); `add` 1,448;
     # `publish` 635 published.
-    if [ "$reg_runs" -lt 120 ] || [ "$reg_refused" -lt 60 ] ||
-        [ "$packages" -lt 1400 ] || [ "$deps_written" -lt 1400 ] || [ "$deps_refused" -lt 1400 ] ||
-        [ "$add_same" -lt 1400 ] || [ "$pub_done" -lt 600 ]; then
+    if { want registry && { [ "$reg_runs" -lt 120 ] || [ "$reg_refused" -lt 60 ]; }; } ||
+        { { want deps || want add || want publish; } && [ "$packages" -lt 1400 ]; } ||
+        { want deps && { [ "$deps_written" -lt 1400 ] || [ "$deps_refused" -lt 1400 ]; }; } ||
+        { want add && [ "$add_same" -lt 1400 ]; } || { want publish && [ "$pub_done" -lt 600 ]; }; then
         echo "too little compared in registry, deps, add or publish: $reg_runs registry commands, $reg_refused refused; $packages packages, $deps_written lockfiles written, $deps_refused refused; $add_same added; $pub_done published"
         exit 1
     fi
@@ -2200,11 +2259,11 @@ if [ -n "$whole" ]; then
     # since §6.23, which also took the IoFailed wording to the one failed
     # lookup, held to at most 1 below), none in the variables pane alone;
     # `lsp` 2,036 sessions, 17 fixed. The exceptions are held from above.
-    if [ "$j_runs" -lt 640 ] || [ "$j_files" -lt 170 ] || [ "$j_replayed" -lt 340 ] || [ "$j_shown" -lt 340 ] ||
-        [ "$j_mangled" -lt 300 ] || [ "$j_native" -lt 40 ] || [ "$j_handles" -gt 2 ] ||
-        [ "$d_runs" -lt 950 ] || [ "$d_fixed" -lt 45 ] || [ "$d_rust_otherwise" -gt 30 ] || [ "$d_replayed" -gt 20 ] ||
-        [ "$d_pane_only" -gt 2 ] ||
-        [ "$l_runs" -lt 1900 ] || [ "$l_fixed" -lt 15 ]; then
+    if { want journal && { [ "$j_runs" -lt 640 ] || [ "$j_files" -lt 170 ] || [ "$j_replayed" -lt 340 ] || [ "$j_shown" -lt 340 ] ||
+        [ "$j_mangled" -lt 300 ] || [ "$j_native" -lt 40 ] || [ "$j_handles" -gt 2 ]; }; } ||
+        { want dap && { [ "$d_runs" -lt 950 ] || [ "$d_fixed" -lt 45 ] || [ "$d_rust_otherwise" -gt 30 ] || [ "$d_replayed" -gt 20 ] ||
+            [ "$d_pane_only" -gt 2 ]; }; } ||
+        { want lsp && { [ "$l_runs" -lt 1900 ] || [ "$l_fixed" -lt 15 ]; }; }; then
         echo "too little compared in journal, dap or lsp, or too many exceptions: $j_runs recorded, $j_files with a journal, $j_replayed replays, $j_shown printed, $j_mangled mangled, $j_native native, $j_handles socket handles; $d_runs sessions, $d_fixed fixed, $d_rust_otherwise run otherwise by Rust, $d_replayed under one recording, $d_pane_only pane only; $l_runs lsp sessions, $l_fixed fixed"
         exit 1
     fi

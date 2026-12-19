@@ -1,0 +1,18 @@
+# The gates of `scripts/allgates.sh --list` that no shard of
+# scripts/ci/shards.txt runs, or that a shard runs and that may say NOT RUN
+# (exit 77) there, each with where it does run and why (docs/self-hosting.md
+# §6.36, the decision of 2026-12-19). One line a gate:
+#
+#   <gate> <where> <why>
+#
+# <where> is `elf.yml` for a gate the Linux ELF workflow runs, called by
+# allgates.yml in the same run, whose summary job must pass; or `none` for a
+# gate CI cannot run at all -- then it must say NOT RUN in its shard, and a
+# PASS there is a failure of the run, so the line cannot outlive its reason.
+# Nothing joins this list without the reason written here and in §6.36.
+objtest_elf elf.yml Linux: its check phase runs on the Linux runners (scripts/elfci.sh, docs/self-hosting.md §6.30)
+elfsubset elf.yml Linux: its check phase runs on the Linux runners (scripts/elfci.sh, docs/self-hosting.md §6.30)
+elfrtswap elf.yml Linux: its check phase runs on the Linux runners (scripts/elfci.sh, docs/self-hosting.md §6.30)
+linkdiff_elf elf.yml Linux: its check phase runs on the Linux runners (scripts/elfci.sh, docs/self-hosting.md §6.30)
+elfcontrols elf.yml Linux: its check phase runs on the Linux runners (scripts/elfci.sh, docs/self-hosting.md §6.30)
+bigio none needs 6,800 MiB of free memory (scripts/bigio.sh); a macos-latest runner has 7 GB in all, so it says NOT RUN there

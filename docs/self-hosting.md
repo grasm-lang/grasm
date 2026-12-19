@@ -15589,6 +15589,106 @@ s, "memcap: stopped at 1033 MB, past the bound of 1024 MB".
   `scripts/oracle_record.sh` makes the record, and with `--check`, in
   `ci.yml`'s Rust job, makes it again and fails on any difference.
 
+**The whole suite on CI: the owner's decision of 2026-12-19** ("Preview +
+gates on CI"). It replaces (Q11)'s local-only suite. The local full run
+without the toolchain was killed three times by this Mac's disk filling
+(macOS update staging under the run), and part four's evidence was resting
+on it; now every gate `allgates.sh` runs is run on GitHub's runners, split
+across them, with `GRASM=` the stage-2 command and no `cargo` or `rustc` on
+the `PATH`, and none is dropped: a gate no shard runs is named, with where
+it runs and why. The design, `.github/workflows/allgates.yml`:
+
+- **kit** and **stage2**, once a run: the reference built by
+  `scripts/rustfinal.sh` and checked against the manifest, as `nocargo.yml`
+  builds it; stage 2 from the kit's command, its `grasm`, `rt.o` and
+  `STAGE0` uploaded and their SHA-256s printed. Every shard downloads both,
+  so the run tests one command, named by one hash.
+- **plan**, on Linux before a Mac is spent: `scripts/ci/coverage.py plan`
+  holds `scripts/ci/shards.txt` to `scripts/allgates.sh --list` (new: the
+  suite's 267 names, in order, from the runner itself, the fifteen of the
+  `fuzz_*.py` loop among them) -- every gate in exactly one shard or in
+  `scripts/ci/notrun.txt`, clidiff's slices its 24 sections exactly once --
+  and gives the shard matrix.
+- **shard**, one `macos-latest` job each of the 27: the oracles its profile
+  names (`scripts/ci/oracles.sh`, below), cargo and rustc dropped from the
+  `PATH` as `nocargo.yml` drops them, then `scripts/ci/shard.sh`, which runs
+  its gates through `allgates.sh` itself -- the same runner, the same logs,
+  the same exit-status rule -- each named `=gate`. A pattern starting with
+  `=` now matches that one gate (`allgates.sh`): a bare name matches by
+  substring, so `gitdiff` also runs `gitfilediff` and `b28diff` would run
+  `b28bdiff` too; the shards never rely on a substring. Every shard runs
+  `litter` after its gates. Results and logs are uploaded whatever happens;
+  a shard that fails, or whose runner never came, is run again alone with
+  `gh run rerun <run> --failed`.
+- **elf**: `elf.yml`, called with `stage2: true` (it now takes
+  `workflow_call`): its produce phases run with the same stage-2 command and
+  kit, cargo off the `PATH`, and its summary's result counts for the five
+  Linux gates. Nothing is run twice: they are in no shard.
+- **collect**, on Linux: `sitefacts` and `site` on the logs of the six gates
+  they read, from whichever shards ran them, then
+  `scripts/ci/coverage.py collect`, which counts from the results, never
+  from the plan: every gate exactly one result line and PASS -- `litter` one
+  in every shard, `clidiff` one in every slice, each slice's log naming the
+  sections the plan gave it -- or `selfperf`, allgates' `EXPECTED_FAIL`, and
+  failed; or in `notrun.txt`: an `elf.yml` gate with that workflow's summary
+  green, or a `none` gate that said NOT RUN in its shard, a PASS there being
+  a failure of the run so that no line outlives its reason. A shard that
+  left no results fails it. Its last line names every gate not run and why.
+
+The not-run list, as committed: the five ELF gates (`elf.yml`), and
+`bigio`, which needs 6,800 MiB of free memory and says NOT RUN on a runner
+with 7 GB in all. Anything else a runner cannot have is added there, with
+its reason, only when a run shows it.
+
+**clidiff, split.** It is one gate of about fifteen hours on this Mac (the
+Rust way, 2026-12-14 and 15, in two runs), past a job's six, so it runs in
+eight slices of its sections (`CLIDIFF_SECTIONS`, a new name for what `ONLY`
+does, which allgates' own `ONLY` would shadow): lines, corpus, toml and run;
+fmt; lint, test, schedules and stack; bench, doc and api; bundle, source and
+the four package sections; build and target; journal; dap, lsp and lspedit.
+So that a slice checks what a whole run checks of its sections, each
+section's floors now hold whenever it runs on the whole corpus and every
+package (no `FILES=`, no `PACKAGES=`), alone or beside others -- before,
+they held only when all 24 ran -- and a misspelt section is an error, not
+a slice that runs nothing. A whole run checks exactly what it did. Each
+group of sections prints its time, so the next split is measured, not
+guessed. The partition is checked twice: by the plan, and from each slice's
+log.
+
+**The shards** are balanced by the local runs' times (`ss9p4/full`: the
+Rust way of 2026-12-05 to 17, the stage-2 way as far as it had got on
+2026-12-17 and 18, the disk guard's pauses taken out), a runner taken as
+1.3 times this Mac (`nocargo`'s `difftest`, 3,932 s against 3,071 here)
+and, where the stage-2 way had not been timed, twice the Rust way: every
+shard meant to stay under four hours. The long gates run alone or nearly
+(`clicontrols`, `fixpointcontrols`, `playtest`, `tirdiff`, `diagdiff`), and
+the leaf `*diff` gates, minutes each, share two shards that install every
+oracle. GitHub gives this account five macOS jobs at once (the runs of
+2026-12-18 never had a sixth), so the suite, about a hundred runner-hours,
+is a day of wall-clock time; `elf.yml`, `stage2.yml` and `ci.yml` queue for
+the same five.
+
+**The oracles**, pinned to what the local run has (its first line, and
+`brew list`): Python 3.13.17 with pip 26.2.2 and 3.14.0 with Pillow 12.2.0,
+fontTools 4.63.0 and scapy 2.7.0; Node 25.2.1; the system's perl 5.34,
+ruby 2.6 (Psych 3.1) and tclsh, put first on the `PATH` over the image's
+newer ones; and for the leaf gates Java 17 (Temurin), Go 1.26 with the
+modules of `scripts/lib/gomods`, `b47/gob` and `b58/tools` downloaded into
+the cache before the gates build with `GOPROXY=off`, OpenSSL 3 (libcrypto)
+and 4 (the command), SQLite (`GRASM_SQLITE_ORACLE`), Lua, xz, zstd, ffmpeg,
+tshark, llvm@21, and a venv with mcp 2.3.0 and xxhash 4.0.1 (`MCP_PYTHON`).
+Homebrew's are its current bottles, printed with their versions in each
+shard's log. Two of these this Mac does not have today -- Java and Go's
+module cache (both gone since November) -- so some leaf gates that fail
+here for want of an oracle run on CI. `reproarchive` and `ddc` are given
+both Linux runners' sysroots, as `stage2.yml` gives its jobs, so their
+releases carry four archives where the local run's carry three.
+
+`scripts/cigates.sh` and `nocargo.yml` stay as they were, the check that
+comes back in hours on every push; `allgates.yml` runs on `ci-s9p4` while
+part four is tried there (removed before the merge, as the other temporary
+triggers are) and by hand.
+
 ### 6.37 The TLS client checked no link of a certificate chain
 
 Written 2026-12-17. Not part of the self-hosting work: a defect in the

@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# The gates CI runs without the Rust toolchain (docs/self-hosting.md §6.36,
-# decision (Q11)): the whole suite is local-only, since it takes this Mac
-# more than nine hours with the stage-2 command, and a runner has six. The
-# subset, by rule, not by choice:
+# The quick subset of the gates CI runs without the Rust toolchain
+# (docs/self-hosting.md §6.36, decision (Q11)), on every push by
+# nocargo.yml. The whole suite runs on CI too since the owner's decision of
+# 2026-12-19, in the shards of scripts/ci/shards.txt
+# (.github/workflows/allgates.yml); this is the check that comes back in
+# hours, not a day. The subset, by rule, not by choice:
 #
 #   1. every gate ci.yml ran before part four, as it ran them: difftest,
 #      agreetest, nativegaps, northstar, gold, leakcheck, and the generators
@@ -85,6 +87,6 @@ gate rtswap env DIRS=examples scripts/rtswap.sh
 gate wasmsubset env DIRS=examples scripts/wasmsubset.sh
 total=$((passed + failed + notrun))
 echo "cigates: $total gates   passed: $passed   failed: $failed   not run: $notrun"
-echo "the full suite is local-only (scripts/allgates.sh); this is the subset of docs/self-hosting.md §6.36 (Q11)"
+echo "the subset of docs/self-hosting.md §6.36 (Q11); the whole suite is allgates.yml's, in the shards of scripts/ci/shards.txt"
 [ "$total" = 23 ] || { echo "error: $total gates ran, not the 23 the rule names"; exit 1; }
 [ "$failed" = 0 ] || { echo "failed: ${FAILED[*]}"; exit 1; }

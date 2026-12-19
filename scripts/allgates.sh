@@ -25,6 +25,12 @@ cd "$(dirname "$0")/.."
 # because a partial green quoted as a full one is the mistake this whole
 # script exists to prevent.
 #
+# A pattern that starts with `=` matches the one gate of that name and no
+# other: `=gitdiff` runs gitdiff, where `gitdiff` would run gitfilediff too.
+# CI's shards name their gates so (scripts/ci/shards.txt), and
+# `./scripts/allgates.sh --list` prints every gate's name, in order, and
+# runs nothing -- the list scripts/ci/coverage.py holds CI's results to.
+#
 # `sitefacts` reads other gates' logs to record their figures, and each run
 # writes to a fresh `mktemp -d` unless `LOGS` is set. So splitting the suite
 # across runs leaves it unable to find them -- it failed with "the crosstest
@@ -32,18 +38,25 @@ cd "$(dirname "$0")/.."
 # being right. Set `LOGS` to one directory across the slices, or run
 # `sitefacts` in the same slice as the gates it reads: difftest, wasmsubset,
 # xs3subset, gold, fuzz_laws and depth.
+LISTING=
+if [ "${1:-}" = --list ]; then
+    LISTING=1
+    shift
+fi
 ONLY=("$@")
 matches() {
     [ ${#ONLY[@]} -eq 0 ] && return 0
     local pat
     for pat in "${ONLY[@]}"; do
-        case "$1" in
-            *"$pat"*) return 0 ;;
+        case "$pat" in
+            =*) [ "$1" = "${pat#=}" ] && return 0 ;;
+            *) case "$1" in *"$pat"*) return 0 ;; esac ;;
         esac
     done
     return 1
 }
 
+if [ -z "$LISTING" ]; then
 LOGS=${LOGS:-$(mktemp -d)}
 mkdir -p "$LOGS"
 # The oracles are pinned for the run. Several gates hold ports to CPython's
@@ -116,6 +129,7 @@ git ls-files --others --exclude-standard | sort > "$LOGS/untracked-before.txt"
 # And what sits at the top of the checkout: git lists no empty directory,
 # and two conformance programs left two empty ones at the root for weeks.
 ls -A | sort > "$LOGS/top-before.txt"
+fi
 failed=0
 ran=0
 skipped=0
@@ -143,6 +157,10 @@ expected() {
 # Runs one gate and reports it. `$1` is the label, the rest is the command.
 run_gate() {
     local name="$1"; shift
+    if [ -n "$LISTING" ]; then
+        echo "$name"
+        return 0
+    fi
     if ! matches "$name"; then
         skipped=$((skipped + 1))
         return 0
@@ -527,6 +545,7 @@ if [ "$failed" -eq 0 ]; then
     run_gate sitefacts site_facts
     run_gate site      python3 scripts/site.py
 fi
+[ -n "$LISTING" ] && exit 0
 
 echo
 # The gates' in-place reruns: a native program written over an old file's
@@ -537,9 +556,14 @@ echo
 # investigation.
 reruns=$(cat "$LOGS"/*.log 2>/dev/null | grep -c '^inplace: ')
 echo "in-place reruns across the gates' logs: $reruns"
-# The whole suite runs here, on a developer's machine; CI runs a named subset
-# of it (docs/self-hosting.md §6.36, decision (Q11)).
-echo "the full suite is local-only: CI runs the subset scripts/cigates.sh names"
+# The whole suite runs on CI too, in shards (.github/workflows/allgates.yml,
+# docs/self-hosting.md §6.36, the decision of 2026-12-19); scripts/cigates.sh
+# is the quick subset.
+if [ ${#ONLY[@]} -gt 0 ]; then
+    echo "a subset of the suite: CI runs the whole of it in the shards scripts/ci/shards.txt names"
+else
+    echo "the whole suite; CI runs it in the shards scripts/ci/shards.txt names"
+fi
 if [ -n "$TOOLCHAIN" ]; then
     echo "on the PATH for this run: $TOOLCHAIN-- not the no-toolchain run of S9 part four"
 else

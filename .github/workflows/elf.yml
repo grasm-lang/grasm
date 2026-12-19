@@ -17,10 +17,21 @@ name: Linux ELF gates
 # installed with apt on them (decision 4): gcc, binutils, libc6-dev and
 # libgcc-s1 come with the image, and the check requires the glibc files
 # compiler/link read on the Mac to be the ones the runner links with.
+#
+# Called by allgates.yml (the whole suite on CI, docs/self-hosting.md §6.36,
+# the decision of 2026-12-19) with `stage2: true`: the produce phases then
+# run with GRASM= the stage-2 command that run built and RUST_FINAL= its
+# kit, cargo and rustc off the PATH, as every other gate of that run --
+# not with cargo's build.
 on:
   push:
     branches: [main, master]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      stage2:
+        type: boolean
+        default: false
 
 env:
   # Decision 2 of §6.30: when set (an image pinned by digest), the sysroot
@@ -67,12 +78,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
+        if: ${{ !inputs.stage2 }}
         with:
           toolchain: "1.99.1"
           targets: aarch64-unknown-linux-gnu,x86_64-unknown-linux-gnu
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.stage2 }}
+        with:
+          name: rust-final
+          path: ${{ runner.temp }}/rf
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.stage2 }}
+        with:
+          name: stage2-cmd
+          path: ${{ runner.temp }}/st
       - name: LLVM 21's readers
         # The image has llvm@20; the gates are held to llvm@21 (decision 3),
         # and a bundle made with another version is refused.
@@ -85,13 +107,34 @@ jobs:
           pattern: sysroot-*
           path: ${{ runner.temp }}/sysroot
       - name: Build
+        if: ${{ !inputs.stage2 }}
         run: cargo build --release --workspace
       - name: Produce
         env:
           GRASM_A64_ROOT: ${{ runner.temp }}/sysroot/sysroot-aarch64-linux
           GRASM_X64_ROOT: ${{ runner.temp }}/sysroot/sysroot-x86_64-linux
+          STAGE2: ${{ inputs.stage2 }}
         run: |
           sw_vers
+          if [ "$STAGE2" = true ]; then
+            # The stage-2 way: GRASM the stage-2 command, RUST_FINAL the
+            # kit, and every directory of the PATH holding a cargo or a
+            # rustc dropped, each named, as allgates.yml's shards do.
+            chmod +x "$RUNNER_TEMP/rf/grasm" "$RUNNER_TEMP/rf/grasm-link" "$RUNNER_TEMP/st/grasm"
+            shasum -a 256 "$RUNNER_TEMP/rf/grasm" "$RUNNER_TEMP/st/grasm" "$RUNNER_TEMP/st/rt.o"
+            kept=
+            IFS=: read -ra dirs <<<"$PATH"
+            for d in "${dirs[@]}"; do
+              if [ -x "$d/cargo" ] || [ -x "$d/rustc" ]; then
+                echo "dropped from the PATH: $d"
+              else
+                kept="$kept${kept:+:}$d"
+              fi
+            done
+            export PATH="$kept"
+            if command -v cargo || command -v rustc; then echo "the Rust toolchain is still on the PATH"; exit 1; fi
+            export GRASM="$RUNNER_TEMP/st/grasm" RUST_FINAL="$RUNNER_TEMP/rf"
+          fi
           scripts/elfci.sh produce ${{ matrix.group }} "$RUNNER_TEMP/bundles"
       - name: Pack, one archive per target
         run: |

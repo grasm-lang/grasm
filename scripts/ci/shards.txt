@@ -1,0 +1,44 @@
+# The shards of CI's whole-suite run (.github/workflows/allgates.yml,
+# docs/self-hosting.md §6.36, the owner's decision of 2026-12-19). One line a
+# shard: its name, the oracle profiles it installs (scripts/ci/oracles.sh),
+# and its gates, each the exact name `scripts/allgates.sh --list` prints, run
+# as `=name` so that no name matches another gate. `clidiff:<sections>` is
+# one slice of clidiff (CLIDIFF_SECTIONS); the slices partition clidiff's
+# sections. Every shard runs `litter` after its gates; `sitefacts` and `site`
+# run in the collect job, on the logs of the gates they read. A gate in no
+# shard is in scripts/ci/notrun.txt with where it runs and why, and
+# scripts/ci/coverage.py fails the plan otherwise.
+#
+# Balanced by the times of the local runs of 2026-12-05 to 19 (the Rust
+# way, and the stage-2 way as far as it had got), CI's runners taken as 1.3
+# times the Mac and the stage-2 way as twice the Rust one where it had not
+# been timed; each shard is meant to stay under four hours of the six a job
+# may take.
+
+fixpointctl base fixpointcontrols
+clictl base clicontrols
+playtest base playtest
+tirdiff base tirdiff tirrefuse frontsmoke tircontrols tokentest asttest parsediag frontcontrols loaddiff tomldiff
+diagdiff base diagdiff diagcontrols tirtest tirccall agreetest nativegaps fuzz_tir fuzz_front fuzz_diag
+hostx64 base,llvm hostx64 linkdiff_x64 encodetest encodetest_x64 encodetest_wasm objtest_x64 linkdiff linkcontrols
+reproarchive base,sysroot reproarchive rtlayout elfrtlayout rustfinal conformance kernel gatecheck grammar
+ddc base,sysroot ddc reprotest fmttest linttest findings
+hostarm64 base hostarm64 querytest
+s3controls base s3controls s3rc s3subset objtest
+wasm base wasmsubset wasmcontrols fuzz_wasmmath replaytest
+stagediff base stagediff fixpoint leakcheck
+x64controls base x64controls fuzz_x64
+xs3 base ra_check_x64 xrtswap xs3subset
+tirinterp base tirinterp rtcontrols difftest
+racheck base ra_check selfperf deepshape
+rtswap base usecheck linktest rtswap fuzz_rtfmt fuzz_rtmath fuzz_rtrelease fuzz_rtmaps fuzz_rteq fuzz_rtshow fuzz_rtstructs fuzz_rtrefs fuzz_rtbytes fuzz_rtlists fuzz_rtstrings fuzz_rtcase fuzz_rtparse fuzz_rttasks fuzz_rtout fuzz_rtsys spawntest fuzz_rtpar rtdialect rtdialectcontrols rtlint fuzz_differential fuzz_fallible fuzz_generics fuzz_handlers
+oraclesA base,oracles brokertest audiodiff mixertest langdiff lang2diff sdltest jpegtest fonttest tifftest blake3test imagetest zstdtest rontest webptest rmcptest pngwrite xxhashtest tiffwrite multisearch walkdirtest tempdirtest gostddiff pubkeydiff pqcdiff gostd2diff packetdiff graphdiff dsdiff ds2diff b28diff numdiff b18diff gitdiff caldiff sigdiff cjkdiff packet4diff b28bdiff b28cdiff b29diff b30diff b31diff b32diff b33diff b34diff b35diff b36diff b37diff b38diff b39diff b40diff b41diff b42diff b43diff b44diff b45diff
+oraclesB base,oracles b46diff b47diff b48diff b49diff b50diff b51diff b52diff b53diff b54diff b55diff b56diff b57diff b58diff b59diff b60diff b61diff b62diff grasmwire cryptodiff certdiff tlsdiff tlschaindiff tlscontrols httpsdiff h2diff uritdiff patchdiff segmentdiff normdiff bip39diff sfdiff linebreakdiff gitconfigdiff netrcdiff knownhostsdiff ipv6diff purldiff rpmvercmpdiff gemdiff sniffdiff cpiodiff checksumdiff mimeworddiff addressdiff mboxdiff wsserverdiff respdiff structdiff encodingdiff md5diff enc4diff closematchdiff compressdiff unixcryptdiff sshkeydiff japanesediff iso3166diff mersennediff gettextdiff picklediff formatspecdiff xmlrpcdiff difftextdiff floatreprdiff idnadiff encoding5diff gitfilediff prepdiff paramdiff gitsigndiff signingdiff repodiff dbcsdiff text2diff net3diff pydatadiff gitwirediff unixdiff kvcrash zlibdiff casefolddiff wasmdiff asminterop gitinterop northstar depth bigio panics gold fuzz_builder fuzz_captures fuzz_exits fuzz_extern fuzz_fnaddr fuzz_fusions fuzz_intwidth fuzz_laws fuzz_mapkeys fuzz_methods fuzz_modules fuzz_operators fuzz_panics fuzz_places fuzz_rawmem fuzz_rows fuzz_s3 fuzz_tls
+clidiffA base clidiff:lines,corpus,toml,run
+clidiffB base clidiff:fmt
+clidiffC base clidiff:lint,test,schedules,stack
+clidiffD base clidiff:bench,doc,api
+clidiffE base clidiff:bundle,source,registry,deps,add,publish
+clidiffF base clidiff:build,target
+clidiffG base clidiff:journal
+clidiffH base clidiff:dap,lsp,lspedit

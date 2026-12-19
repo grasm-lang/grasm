@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# One shard of CI's whole-suite run (.github/workflows/allgates.yml,
+# docs/self-hosting.md §6.36, the decision of 2026-12-19): the gates
+# scripts/ci/shards.txt gives it, through scripts/allgates.sh as the local
+# run runs them, each named `=gate` so it matches that gate alone, then
+# `litter`.
+#
+#   GRASM=<stage-2 grasm> RUST_FINAL=<kit> scripts/ci/shard.sh <shard> <out>
+#
+# <out> gets results.txt -- the shard's name, its clidiff slice if it has
+# one, and allgates' own output, every gate's line -- and logs/, the gates'
+# logs. The exit status is allgates'. With cargo or rustc on the PATH this
+# refuses to start: it is the run without them.
+set -uo pipefail
+cd "$(dirname "$0")/../.."
+[ $# -eq 2 ] || { echo "usage: scripts/ci/shard.sh <shard> <out>"; exit 2; }
+SHARD=$1
+OUT=$2
+for t in cargo rustc; do
+    if command -v "$t" >/dev/null 2>&1; then
+        echo "error: $t is on the PATH ($(command -v "$t")): this is the run without the Rust toolchain"
+        exit 1
+    fi
+done
+[ -n "${GRASM:-}" ] && [ -n "${RUST_FINAL:-}" ] || { echo "error: GRASM and RUST_FINAL must both be named"; exit 1; }
+line=$(awk -v s="$SHARD" '$1 == s' scripts/ci/shards.txt)
+[ -n "$line" ] || { echo "error: no shard $SHARD in scripts/ci/shards.txt"; exit 1; }
+read -r -a words <<<"$line"
+declare -a pats=()
+sections=
+for w in "${words[@]:2}"; do
+    case "$w" in
+    clidiff:*)
+        sections=${w#clidiff:}
+        pats+=("=clidiff")
+        ;;
+    *) pats+=("=$w") ;;
+    esac
+done
+pats+=("=litter")
+mkdir -p "$OUT/logs"
+{
+    echo "shard: $SHARD"
+    [ -n "$sections" ] && echo "clidiff sections: $sections"
+    echo "gates: ${pats[*]}"
+} >"$OUT/results.txt"
+# CLIDIFF_SECTIONS names the slice to clidiff alone; no other gate reads it.
+CLIDIFF_SECTIONS=$sections LOGS="$OUT/logs" scripts/allgates.sh "${pats[@]}" 2>&1 | tee -a "$OUT/results.txt"
+rc=${PIPESTATUS[0]}
+echo "exit: $rc" >>"$OUT/results.txt"
+exit "$rc"
