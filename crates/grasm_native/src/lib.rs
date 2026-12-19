@@ -5643,6 +5643,28 @@ fn concat_chain(e: &Expr) -> (&Expr, Vec<&Expr>) {
     (cur, pieces)
 }
 
+/// Whether any piece of an interpolation mentions `name`.
+///
+/// An interpolation appended to a string a piece at a time changes the string
+/// as it goes, so a piece that reads the string sees what the pieces before
+/// it already wrote: `w = w + "-{w.len()}"` gave `xxx-4` for `xxx-3`, and
+/// `w = w + "-{w}"` gave `xxx-xxx-`. And when an earlier piece read the
+/// string too, the append had to copy, the copy released the box the name
+/// still pointed at, and the later piece read a freed box. Read by name, as
+/// the chain check reads a chain: a mention anywhere -- a closure's body, a
+/// call's argument -- keeps the interpolation off that path. `s += "..."`
+/// then builds it whole and appends it once; `s = s + "..."` is left to the
+/// ordinary path (`try_self_append`).
+fn pieces_mention(pieces: &[StrPiece], name: &str) -> bool {
+    let mut names = Vec::new();
+    for p in pieces {
+        if let StrPiece::Expr(e) = p {
+            collect_idents(e, &mut names);
+        }
+    }
+    names.iter().any(|n| n == name)
+}
+
 fn str_appended_only(block: &grasm_syntax::ast::Block) -> Vec<String> {
     let mut appended: Vec<String> = Vec::new();
     let mut other: Vec<String> = Vec::new();
@@ -10658,16 +10680,19 @@ impl FnCx<'_, '_> {
                             // Appending in place changes the name as it goes,
                             // so a later piece that reads it would see what
                             // earlier pieces already wrote: `s = s + "-" + s`
-                            // gave `ab-ab-` for `ab-ab`. One piece is safe --
-                            // it is read before the append -- and a chain that
+                            // gave `ab-ab-` for `ab-ab`. So a chain that
                             // mentions the name again is left to the ordinary
-                            // path, which builds the whole value first.
-                            let reads_target = pieces.len() > 1
-                                && pieces.iter().any(|p| {
-                                    let mut names = Vec::new();
-                                    collect_idents(p, &mut names);
-                                    names.contains(&id.name)
-                                });
+                            // path, which builds the whole value first,
+                            // reading the name before the pieces
+                            // ([E-ORDER-LTR]). One piece is no exception: an
+                            // interpolation goes on a piece at a time, and a
+                            // call taking the name `inout` would be appended
+                            // to after its write (see `try_self_append`).
+                            let reads_target = pieces.iter().any(|p| {
+                                let mut names = Vec::new();
+                                collect_idents(p, &mut names);
+                                names.contains(&id.name)
+                            });
                             if !reads_target && matches!(head, Expr::Ident(l) if l.name == id.name)
                             {
                                 Some(pieces)
@@ -10681,7 +10706,16 @@ impl FnCx<'_, '_> {
                         for piece in parts {
                             // As in `try_self_append`: an interpolation's pieces
                             // go onto the buffer one at a time, so the string it
-                            // would have built is never a value.
+                            // would have built is never a value -- unless one
+                            // of them reads the name, which would see the
+                            // pieces before it already written. Only `s +=`
+                            // gets here with one (the `=` form went to the
+                            // ordinary path above), and it is built whole and
+                            // appended once, below: the right side first, then
+                            // the name, the order `grasm run` gives a compound
+                            // assignment. A pinned name is never mentioned
+                            // here: the loop that pinned it refuses a right
+                            // side that mentions it (`scan_str_appends_block`).
                             if let Expr::Str(pieces, _) = piece {
                                 let mut done = false;
                                 if let Some(pin) = self.str_append_state(&id.name) {
@@ -10692,14 +10726,17 @@ impl FnCx<'_, '_> {
                                         done = true;
                                     }
                                 }
-                                if !done {
+                                if !done && !pieces_mention(pieces, &id.name) {
                                     let mut cur = self.b.use_var(var);
                                     for p in pieces {
                                         cur = self.append_piece(cur, p)?;
                                     }
                                     self.b.def_var(var, cur);
+                                    done = true;
                                 }
-                                continue;
+                                if done {
+                                    continue;
+                                }
                             }
                             let (rv, rt) = self.eval_expr_val(piece)?;
                             if rt != VType::Str {
@@ -13482,6 +13519,22 @@ this case",
                     return Ok(Some(()));
                 }
             }
+        }
+        // A right side that mentions `dest` is not appended at all: it is left
+        // to the ordinary path, which reads `dest` and then the right side,
+        // left to right ([E-ORDER-LTR]), and builds a new string. Appended,
+        // an interpolation's later piece saw the earlier pieces already
+        // written onto `dest`, or the box an earlier piece's copy had freed
+        // (`pieces_mention`); and the append below reads `dest` only after
+        // the right side has run, so a call in it that takes `dest` `inout`
+        // had its write appended to, where `grasm run` appends to the string
+        // as it was. Such a right side cannot be pinned -- the loop that
+        // pinned the name refuses one that mentions it -- so the branch above
+        // never meets one.
+        let mut mentioned = Vec::new();
+        collect_idents(rhs, &mut mentioned);
+        if mentioned.contains(&dest.name) {
+            return Ok(None);
         }
         // An interpolation appends its pieces straight onto the buffer. The
         // string it would otherwise build is a value nobody keeps: `acc = acc

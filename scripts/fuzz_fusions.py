@@ -10,11 +10,23 @@ Two shapes are compiled into a loop rather than through the general path:
     default must stay **lazy**: an eager one broke `??`'s laziness and was
     caught only by a conformance program whose default diverged.
 
+And one writes into its destination as it goes: `s = s + "..."` and
+`s += "..."` append an interpolation's pieces onto `s` one at a time, in
+place when nothing else holds it (`try_self_append`, the chain path beside
+it, and the buffer a loop holds open). A piece that reads `s` must see `s`
+as it was before the statement: every published native build, 1.0.0's
+macOS ones to 1.1.1, gave `xxx-4` for `w = w + "-{w.len()}"` where `grasm
+run` gives `xxx-3`, and read a freed box when an earlier piece had read `s`
+too (docs/self-hosting.md §6.38). Literal strings are immortal and always
+copied, so the grid below grows each destination at run time, short and
+past the inline buffer.
+
 An optimisation is a promise that two paths give the same answer, and the
 interpreter has neither of these, so it is the oracle by construction. What
 this adds over the existing gates is breadth: empty and single-element ranges,
 negative bounds, every scalar map value type, present and absent keys, a
-default with a side effect, and a closure that diverges part-way through.
+default with a side effect, a closure that diverges part-way through, and
+every way of reading an appended string from inside its own interpolation.
 
     scripts/fuzz_fusions.py [--keep]
 """
@@ -198,6 +210,108 @@ def diverging_program():
     )
 
 
+# The self-append grid. `S` is the destination's name in each template.
+#
+# Where the destination comes from: a literal (immortal, so always copied --
+# the control), a string grown at run time short enough for the inline
+# buffer, one grown past it onto the heap, and one `repeat` made.
+SELF_ORIGINS = [
+    ("literal", '"abc"'),
+    ("short", "grown(3)"),
+    ("long", "grown(40)"),
+    ("repeat", '"q".repeat(5)'),
+]
+
+# Every way a piece can read the destination: its text, its length, a
+# slice, through a function, nested in another interpolation, compared,
+# searched, in a branch, in a closure called on the spot, in a list.
+SELF_READS = [
+    "{S}",
+    "{S.len()}",
+    "{S.substr(1, 2)}",
+    "{size(S)}",
+    "{both(S)}",
+    '{"<{S}>"}',
+    '{S == "abc"}',
+    '{S.contains("-")}',
+    '{if S.len() > 4 { "long" } else { "short" }}',
+    "{(|| S.len())()}",
+    "{[S, S][1]}",
+]
+
+# Where the reading piece sits: alone, after a piece that is appended first,
+# before one, and twice with another piece between.
+SELF_SEQS = [
+    lambda r: r,
+    lambda r: "-" + r,
+    lambda r: r + "-",
+    lambda r: r + "{k}" + r,
+]
+
+# The statement: the plain append, the compound one, and the chains whose
+# interpolation comes last, first, or after another name.
+SELF_FORMS = [
+    'S = S + "X"',
+    'S += "X"',
+    'S = S + "a" + "X"',
+    'S = S + "X" + "b"',
+    'S = S + u + "X"',
+]
+
+# Straight-line, in a `for` and a `while` (where the loop cannot hold the
+# buffer open, since the body reads the name), and just after a loop that did
+# hold it open.
+SELF_CONTEXTS = {
+    "once": "    var S = O\n    STMT\n    print(S)\n",
+    "for": "    var S = O\n    for i in 0..2 {\n        STMT\n    }\n    print(S)\n",
+    "while": "    var S = O\n    var nS = 0\n    while nS < 2 {\n        STMT\n        nS += 1\n    }\n    print(S)\n",
+    "pinned": "    var S = O\n    for i in 0..4 {\n        S += \"{i}\"\n    }\n    STMT\n    print(S)\n",
+}
+
+SELF_PRELUDE = """fn grown(n: i64) -> str {
+    var t = ""
+    for i in 0..n {
+        t = t + "x"
+    }
+    t
+}
+
+fn size(t: str) -> i64 {
+    t.len()
+}
+
+fn both(t: str) -> str {
+    t + t
+}
+
+"""
+
+
+def self_append_program(context, origin):
+    """One context and one origin, every form and read in it.
+
+    Each case has a destination of its own, so one case's answer cannot hide
+    in another's. The pieces that read nothing are there too, so the fast
+    path is checked alongside the guarded one.
+    """
+    interps = [seq(r) for r in SELF_READS for seq in SELF_SEQS] + ["-{k}", "{u}{k}"]
+    body = []
+    n = 0
+    for form in SELF_FORMS:
+        for x in interps:
+            name = f"s{n}"
+            n += 1
+            stmt = form.replace("X", x).replace("S", name)
+            case = SELF_CONTEXTS[context].replace("STMT", stmt).replace("O", origin)
+            body.append(case.replace("S", name))
+    return (
+        SELF_PRELUDE
+        + "fn main() / {io} {\n    let k = 7\n    let u = grown(2)\n"
+        + "".join(body)
+        + "}\n"
+    )
+
+
 def run(cmd, timeout=240):
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     return p.returncode, p.stdout, p.stderr
@@ -217,6 +331,9 @@ def main():
              ("counter-bump", counter_program())]
     for ty, lit, key, default in MAP_KINDS:
         cases.append((f"map-get-or/{ty}", map_program(ty, lit, key, default)))
+    for context in SELF_CONTEXTS:
+        for origin, expr in SELF_ORIGINS:
+            cases.append((f"self-append/{context}/{origin}", self_append_program(context, expr)))
 
     checked, bad = 0, []
     s3 = S3Engine(GRASM, work)

@@ -19,6 +19,10 @@
 //! 0a1b2c
 //! q-0-q-1-
 //! xya zwb
+//! xxx-3 xxx-xxx xxxxxx3q
+//! xxx-3-<xxx>-3 xxx-true-short
+//! xxx-3-xxx xx-40 aaaaaa|zz|aaa
+//! 0:0,1:4,2:8,3:12, 01234-5
 // A string built by appending to itself is the same string however the
 // backend chooses to build it. `s = s + rest` and `s += rest` are compiled
 // as an append rather than a rebuild — in place when nothing else holds the
@@ -26,6 +30,22 @@
 // rather than being built into a string of their own first. So each of the
 // shapes where the left and right sides can be the *same* value has to come
 // out the way a rebuild would.
+
+// A string made at run time, held by nothing but the caller. A literal is
+// immortal and never appended to in place, so it cannot show what the
+// in-place path does; this can.
+fn grown(n: i64) -> str {
+    var t = ""
+    for i in 0..n {
+        t = t + "x"
+    }
+    t
+}
+
+fn size(t: str) -> i64 {
+    t.len()
+}
+
 fn main() {
     print("hello, " + "world")
 
@@ -136,7 +156,8 @@ fn main() {
     d = d + "-" + d
     print(d)
 
-    // One piece is safe either way, because it is read before the append.
+    // The name alone as the one piece is the same: read before anything is
+    // written.
     var twice = "xy"
     twice = twice + twice
     print(twice)
@@ -168,4 +189,49 @@ fn main() {
     var sh = "zw"
     sh = sh + "b"
     print("{first} {sh}")
+
+    // An interpolation that reads the string it is appended to reads it as
+    // it was before the statement, whichever piece reads it and however.
+    // Appended a piece at a time, a later piece saw what the earlier ones
+    // had written -- `xxx-4` for `xxx-3`, `xxx-xxx-` for `xxx-xxx` -- and
+    // when an earlier piece had read the string too, the append copied it
+    // and the later piece read the box the copy released. The Rust
+    // command's native builds only, 1.0.0's published macOS binaries to
+    // 1.1.1; the literals above are immortal, always copied, and never
+    // showed it.
+    var w1 = grown(3)
+    w1 = w1 + "-{w1.len()}"
+    var w2 = grown(3)
+    w2 = w2 + "-{w2}"
+    var w3 = grown(3)
+    w3 = w3 + "{w3}{w3.len()}q"
+    print("{w1} {w2} {w3}")
+    // Through a call, a nested interpolation, a closure called on the spot,
+    // a comparison and a branch.
+    var w4 = grown(3)
+    w4 = w4 + "-{size(w4)}-{"<{w4}>"}-{(|| w4.len())()}"
+    var w5 = grown(3)
+    w5 = w5 + "-{w5 == "xxx"}-{if w5.len() > 3 { "long" } else { "short" }}"
+    print("{w4} {w5}")
+    // The compound form, a string past the inline buffer, and one `repeat`
+    // made.
+    var w6 = grown(3)
+    w6 += "-{w6.len()}-{w6}"
+    var w7 = grown(40)
+    w7 = w7 + "-{w7.len()}"
+    var w8 = "a".repeat(3)
+    w8 = w8 + "{w8}|{"z".repeat(2)}|{w8}"
+    print("{w6} {w7.substr(38, 5)} {w8}")
+    // In a loop, which cannot hold the buffer open while its body reads the
+    // name, and just after a loop that did.
+    var w9 = ""
+    for i in 0..4 {
+        w9 += "{i}:{w9.len()},"
+    }
+    var w10 = ""
+    for i in 0..5 {
+        w10 += "{i}"
+    }
+    w10 = w10 + "-{w10.len()}"
+    print("{w9} {w10}")
 }

@@ -3205,6 +3205,54 @@ fn native_run(name: &str, src: &str) -> (i32, String, String) {
     )
 }
 
+/// `s = s + ...` reads `s` as it was before the statement, however the right
+/// side reads it, and then the right side ([E-ORDER-LTR]); `s += ...` runs
+/// the right side first, as `grasm run` does. The append a native build
+/// makes of these went onto `s` a piece at a time and read it after the
+/// right side: `xxx-4` for `xxx-3`, a freed box read when two pieces read
+/// `s`, and `abc!<4>` for `abc<4>` when a call took `s` `inout`
+/// (docs/self-hosting.md §6.38). The stage-2 command's native build still
+/// has the `inout` order, so this shape is held here and not in the corpus.
+#[test]
+fn a_self_append_reads_its_string_as_it_was() {
+    let src = r#"fn grown(n: i64) -> str {
+    var t = ""
+    for i in 0..n {
+        t = t + "x"
+    }
+    t
+}
+
+fn tick(inout s: str) -> str {
+    s = s + "!"
+    "<{s.len()}>"
+}
+
+fn main() {
+    var a = grown(3)
+    a = a + "-{a.len()}"
+    var b = grown(30)
+    b = b + "{b}|{grown(2)}|{b.len()}"
+    var c = grown(3)
+    c += "-{c}-{c.len()}"
+    print("{a} {b.len()} {b.substr(60, 6)} {c}")
+    var d = "abc"
+    d = d + tick(d)
+    var e = grown(3)
+    e = e + "-{tick(e)}"
+    var f = grown(3)
+    f += tick(f)
+    print("{d} {e} {f}")
+}
+"#;
+    let (code, out, err) = native_run("selfappend", src);
+    assert_eq!(
+        (code, out.trim()),
+        (0, "xxx-3 66 |xx|30 xxx-xxx-3\nabc<4> xxx-<4> xxx!<4>"),
+        "{err}"
+    );
+}
+
 /// A `bytes` window written to a socket sends the window: the Rust runtime
 /// sent the whole buffer every window of it shares, six bytes for a value
 /// two long, by TCP and by UDP alike.
