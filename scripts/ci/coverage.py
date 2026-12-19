@@ -79,11 +79,20 @@ def notrun():
     return out
 
 
+# The scripts the workflows start by path: one committed without its
+# executable bit stopped all 27 shards of the first run at their first step.
+EXECUTED = ["scripts/ci/oracles.sh", "scripts/ci/shard.sh", "scripts/ci/coverage.py", "scripts/allgates.sh",
+            "scripts/rustfinal.sh", "scripts/stage2_build.sh", "scripts/elfci.sh"]
+
+
 def plan():
     names = gates()
     known = set(names)
     nr = notrun()
     errors = []
+    for f in EXECUTED:
+        if not os.access(os.path.join(ROOT, f), os.X_OK):
+            errors.append(f"{f} is not executable, and a workflow runs it by path")
     seen = {}
     slices = []
     for shard, profiles, gs in shards():

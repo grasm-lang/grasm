@@ -41,6 +41,12 @@ brewget() {
 }
 
 # base
+# Rosetta, which the x86-64 gates run their programs under (hostx64,
+# xrtswap, fuzz_x64, x64controls): installed if the image lacks it, so
+# that hostgate's "no Rosetta" is never the runner's doing.
+if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+    sudo softwareupdate --install-rosetta --agree-to-license
+fi
 python3.14 -m pip install --quiet --disable-pip-version-check pillow==12.2.0 fonttools==4.63.0 scapy==2.7.0
 python3.13 -m pip install --quiet --disable-pip-version-check pip==26.2.2
 brewget sdl2
@@ -75,6 +81,7 @@ export PATH="$SHIM:$PATH"
 has oracles && export PATH="$(brew --prefix openssl@4)/bin:$PATH"
 v() { printf '%-12s %s\n' "$1" "$("${@:2}" 2>&1 | head -1)"; }
 v macos sw_vers -productVersion
+v rosetta sh -c 'arch -x86_64 /usr/bin/true && echo "runs x86-64 programs"'
 v python3.14 python3.14 --version
 v python3.13 python3.13 --version
 v pip3.13 python3.13 -m pip --version

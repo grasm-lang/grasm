@@ -15689,6 +15689,43 @@ comes back in hours on every push; `allgates.yml` runs on `ci-s9p4` while
 part four is tried there (removed before the merge, as the other temporary
 triggers are) and by hand.
 
+**The first whole run** (50479530933, on c205c5aa) found two faults of its
+own, both mended before any gate result was read:
+
+- `scripts/ci/oracles.sh` was committed without its executable bit, so all
+  27 shards stopped at their first step ("Permission denied"). The plan job now
+  fails when a script the workflows start by path is not executable.
+- `elf.yml`'s `produce swap`, with the stage-2 command, stopped in
+  `elfrtswap`: "scripts/lib/rust-final.sha256 records no
+  aarch64-unknown-linux-gnu/libgrasm_rt_abi.poison.a". Not a host the
+  manifest lacked: the kit had no such file on any host. `elfrtswap` links
+  each Linux triple's poisoned Rust runtime, which it builds with cargo
+  from a checkout and reads from `RUST_FINAL` the stage-2 way, and
+  `scripts/rustfinal.sh` never built it -- the local runs never reached the
+  ELF gates the stage-2 way, there being no Linux machine here since the
+  OrbStack VM went. The kit now builds both (`--features grasm_rt/poison
+  --target <triple>`, the recipe's flags), ten files where it had eight,
+  and the manifest records them under the plain triple, as every archive
+  is: `0f5f9b3c...` (aarch64) and `6dffd27f...` (x86-64), built here with
+  rustc 1.99.1; the other eight files of that build were the manifest's
+  bytes, and CI's kit job checks all ten. The check is unchanged: a kit
+  file with no entry, or with other bytes, still stops the gate.
+
+**`spawntest`'s second half, the coordinator's call of 2026-12-19.** The
+row above says `spawntest` takes RUST_FINAL's runtime and build "or
+`SPAWN_GRASM=` GRASM for the stage-2 half", and `allgates.sh` never set
+`SPAWN_GRASM`: the stage-2 way ran only the reference's half, the kit's
+command with the Rust and the Grasm runtimes, and the command under test
+building the four spawn programs with its own `rt.o` was gated only inside
+`hostarm64`'s archive check and `stage2.yml`. Now, with RUST_FINAL naming
+the reference, `spawntest` runs both: the reference's two builds and the
+control as before, then GRASM's build of each program, and its last line
+gives the second half's count ("the command under test's half: 4 of 4
+right"); a half that checked nothing fails. A gap in what was gated,
+closed; no behaviour of either runtime changes. Run here with the stage-2
+command of `ss9p4` and the kit: three builds, every check right, the
+control caught.
+
 ### 6.37 The TLS client checked no link of a certificate chain
 
 Written 2026-12-17. Not part of the self-hosting work: a defect in the

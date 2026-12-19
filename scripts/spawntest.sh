@@ -40,6 +40,14 @@
 #                               scripts/hostcheck.sh), each program built by
 #                               it with its own runtime; no control
 #
+# With RUST_FINAL naming the reference (the stage-2 way, docs/self-hosting.md
+# §6.36), the first way runs with the kit's command, and then the command
+# under test, GRASM, builds each program too, with the rt.o beside it -- the
+# second way's half, so that allgates' run gates the stage-2 command's own
+# children as well (the coordinator's call of 2026-12-19: before, only the
+# reference's half ran there). Each half's counts are on the last line, and
+# a half that checked nothing fails.
+#
 # The last line starts "spawntest" and gives every count; each is asserted.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -106,6 +114,18 @@ else
         fi
     done
     BINS=("" ".swap")
+    # The command under test's half, when it is not the reference.
+    if [ "$(rustfinal_mode)" = kit ]; then
+        for p in atfork race script inherit; do
+            if ! "$GRASM" build "$FX/$p.gr" --native -o "$WORK/$p.s2" >"$WORK/$p.s2.log" 2>&1 || [ ! -x "$WORK/$p.s2" ]; then
+                echo "error: $FX/$p.gr does not build with $GRASM:"
+                sed 's/^/  /' "$WORK/$p.s2.log" | head -10
+                exit 1
+            fi
+        done
+        BINS+=(".s2")
+        MODE="$MODE; then the command under test ($GRASM), each program with its own runtime"
+    fi
 fi
 
 # Each check on build suffix $1 ("" or ".swap"); a line of its result in
@@ -144,11 +164,14 @@ script_right() { # suffix -> lines right, of 4
 }
 
 n_bins=0; atfork_ok=0; race_ok=0; race_bad=0; script_ok=0; inherit_ok=0
+s2_ok=0; s2_cases=0
 for s in "${BINS[@]}"; do
     n_bins=$((n_bins + 1))
     which="the Rust runtime"
     [ "$s" = .swap ] && which="the Grasm runtime"
+    [ "$s" = .s2 ] && which="the command under test, its runtime"
     [ -n "${SPAWN_GRASM:-}" ] && which="its runtime"
+    before=$((atfork_ok + race_ok + script_ok + inherit_ok))
     h=$(atfork_heard "$s")
     if [ "$h" = 0 ]; then atfork_ok=$((atfork_ok + 1)); else FAILED+=("atfork, $which: fork handler bytes heard: $h"); fi
     w=$(race_wrong "$s" "$RUNS")
@@ -158,6 +181,10 @@ for s in "${BINS[@]}"; do
     if [ "$r" = 4 ]; then script_ok=$((script_ok + 1)); else FAILED+=("script, $which: $r of 4 lines right: $(tr '\n' ' ' <"$WORK/script$s.out")"); fi
     i=$("$WORK/inherit$s" 2>&1)
     if [ "$i" = "descriptor 200 in the child: $WANT_INHERIT" ]; then inherit_ok=$((inherit_ok + 1)); else FAILED+=("inherit, $which: $i (want $WANT_INHERIT on $OS)"); fi
+    if [ "$s" = .s2 ]; then
+        s2_cases=4
+        s2_ok=$((atfork_ok + race_ok + script_ok + inherit_ok - before))
+    fi
 done
 
 # ----- the control: `fork` and `exec` planted back in the Grasm runtime.
@@ -196,7 +223,9 @@ EOF
     [ "$ctl_caught" = yes ] || FAILED+=("the control was not caught: $h")
 fi
 
-echo "spawntest ($MODE, on $OS $(uname -m)): builds: $n_bins   atfork right: $atfork_ok   race right: $race_ok (runs: $RUNS each, wrong: $race_bad)   script right: $script_ok   inherit right: $inherit_ok ($WANT_INHERIT)   control: $control"
+half=
+case " ${BINS[*]} " in *" .s2 "*) half="   the command under test's half: $s2_ok of $s2_cases right (atfork, race, script, inherit)" ;; esac
+echo "spawntest ($MODE, on $OS $(uname -m)): builds: $n_bins   atfork right: $atfork_ok   race right: $race_ok (runs: $RUNS each, wrong: $race_bad)   script right: $script_ok   inherit right: $inherit_ok ($WANT_INHERIT)   control: $control$half"
 if [ ${#FAILED[@]} -gt 0 ]; then
     echo
     echo "FAILED:"
@@ -208,4 +237,8 @@ want=${#BINS[@]}
 if [ -z "${SPAWN_GRASM:-}" ] && [ "$ctl_caught" != yes ]; then
     exit 1
 fi
+# Each half checked something: the reference's two builds, and the command
+# under test's when it has one.
+[ "$want" -gt 0 ] || exit 1
+case " ${BINS[*]} " in *" .s2 "*) [ "$s2_cases" = 4 ] && [ "$s2_ok" = 4 ] || exit 1 ;; esac
 exit 0

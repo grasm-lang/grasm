@@ -14,7 +14,10 @@
 #   libgrasm_rt_abi.poison.a              its poisoned build (--features grasm_rt/poison)
 #   x86_64-apple-darwin/libgrasm_rt_abi.a the runtime for x86-64 macOS (on a Mac)
 #   x86_64-unknown-linux-gnu/...,
-#   aarch64-unknown-linux-gnu/...         the runtime for Linux
+#   aarch64-unknown-linux-gnu/...         the runtime for Linux, and its
+#                                         poisoned build beside it
+#                                         (libgrasm_rt_abi.poison.a), which
+#                                         elfrtswap links (§6.18)
 #   grasm_wasm.wasm                       the Rust playground module
 #   grasm-link                            compiler/link built by the Rust command (arm64 macOS)
 #   SHA256SUMS                            the SHA-256 of each
@@ -58,6 +61,17 @@ cp "$D/target/poison/release/libgrasm_rt_abi.a" "$D/libgrasm_rt_abi.poison.a" ||
 for tr in $(rustfinal_triples "$HOST"); do
     build "rt-$tr" "$BASE" -p grasm_rt_abi --target "$tr"
     mkdir -p "$D/$tr" && cp "$D/target/$tr/release/libgrasm_rt_abi.a" "$D/$tr/" || exit 1
+    # The Linux gates' poisoned runtime: elfrtswap links each Linux
+    # triple's, built with grasm_rt/poison as it builds it from a checkout
+    # (`--target-dir .../elf-poison`), so the kit carries it too -- without
+    # it the gate, run with RUST_FINAL, has nothing to hold the Grasm
+    # runtime's poisoned build to (2026-12-19, CI's first whole run).
+    case "$tr" in
+    *-linux-gnu)
+        build "rt-$tr-poison" "$BASE" -p grasm_rt_abi --features grasm_rt/poison --target "$tr" --target-dir "$D/target/elf-poison"
+        cp "$D/target/elf-poison/$tr/release/libgrasm_rt_abi.a" "$D/$tr/libgrasm_rt_abi.poison.a" || exit 1
+        ;;
+    esac
 done
 build wasm "$BASE" --target wasm32-unknown-unknown -p grasm_wasm
 cp "$D/target/wasm32-unknown-unknown/release/grasm_wasm.wasm" "$D/" || exit 1
