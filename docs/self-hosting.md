@@ -16045,6 +16045,172 @@ certificate whose subject matches an issuer's name and does not try
 another when a signature fails, so a store holding two roots of one name
 with different keys can refuse a chain the second would accept.
 
+### 6.38 A native build appended an interpolation onto the string it read
+
+Written 2026-12-19. Not part of the self-hosting work: a defect in the Rust
+command's Cranelift backend, recorded here because this is where fixes are
+written down, and because the fix changes `crates/` and with it the Rust
+reference's `grasm` (§6.36).
+
+**What was wrong.** `s = s + "..."` and `s += "..."` on a string are
+compiled as an append: the variable's own reference goes to the runtime,
+which writes in place when it is the only holder. An interpolation on the
+right is not built into a string first; its pieces go onto `s` one at a
+time (`try_self_append`, and the chain path beside it in the assignment's
+lowering, for `+=` and `s = s + a + b`). Nothing asked whether a piece read
+`s`. One that did saw the pieces before it already written:
+`w = w + "-{w.len()}"` gave `xxx-4` where `grasm run` gives `xxx-3`, and
+`w = w + "-{w}"` gave `xxx-xxx-`. When an earlier piece had read `s` as
+well, that piece held a second reference, so the append copied, released
+the box the variable still named, and the later piece read the freed box:
+`w = w + "{w}{"y".repeat(5)}{"z".repeat(2)}{w}"` printed `xxxxxxyyyyyzzzz`,
+the freed box reused by `"zz"`, and a 30-character `w` ended in SIGTRAP;
+under the poisoned runtime (§6.36's `libgrasm_rt_abi.poison.a`) each such
+shape stops with "len on non-string" or "use after free". Only a string
+made at run time and held once: a literal is immortal and always copied,
+which is why [E-STR-CONCAT], whose self-append cases were all literals,
+passed. `grasm run`, the bundle and the stage-2 command's native build were
+right.
+
+**Since when.** 228142c8 (b5598cbd in the local repository; 2026-09-18,
+"One string built in one buffer, and the runtime called directly") routed
+`acc = acc + "{i}"` to the piece append. The v0.9.0 and v1.0.0 tags'
+sources predate it; their path evaluated the right side whole and then
+appended. Every published binary has it: 1.0.0's macOS assets were uploaded
+on 2026-10-15 from a later tree (the arm64 one calls
+`grasm_str_append_text`, which 1.0.0's runtime does not define, and links
+and runs with the runtime of 199fb9fd, the tree of that hour), 1.1.0
+(2026-10-20) and 1.1.1 (2026-11-27, Linux only, the same code). Shown with
+the published 1.0.0 arm64 binary and 1.1.0's arm64 archive: `xxx-4`,
+`xxx-xxx-`, `aaa-4` and the reused box, as above.
+
+**Every fused write, surveyed.** Each path that writes into a destination
+before its operands are all evaluated, held to `grasm run` by 66 small
+programs -- each shape in its own, with short strings and strings past the
+inline buffer, outside loops, in `for` and `while`, just after a pinned
+loop, through a parameter's copy -- with the ordinary runtime and the
+poisoned one. Before the fix 35 of the 66 printed otherwise than `grasm
+run` (39 with the poisoned runtime, six of those stopped by its checks);
+after it, none, with either runtime. The stage-2 command's native build
+agrees with `grasm run` on 65 (the 66th is the `inout` one below):
+
+| path | what it writes | before |
+|---|---|---|
+| `try_self_append`, an interpolation on the right | its pieces onto `s`, one at a time | wrong: 34 programs |
+| the chain path, `s += "..."` | the same | wrong (in the 34) |
+| the chain path, `s = s + a + b`, a later operand naming `s` | -- | right: refused since the chain was added (`reads_target`) |
+| a loop's open buffer (`str_pin_*`, `str_append_rhs`, `str_appended_only`) | pieces into a buffer held in registers | right: a body that names the string anywhere but in an append whose pieces do not name it is never pinned (`scan_str_appends_block`) |
+| keys kept in a builder (`built_key_lets`) | the key's text, at its `let` | right: the text is taken where the `let` is, and the name is read only as a key |
+| a `+` tree built in one buffer (`is_fusible_concat`) | a fresh buffer | right: no destination; `s = s + ...` is excluded by `leftmost_is_name` |
+| a field or element (`p.f = p.f + ...`) | -- | right: the ordinary path |
+
+Wrong among the 34: a piece reading `s` by `.len()`, by its text, by
+`substr`, by `chars()`, through a function, a nested interpolation, a
+closure called on the spot, a comparison, `contains`, `index_of`, an `if`,
+a list or struct literal holding it, a float computed from it; in a loop
+(not pinned, since the body reads the name), and just after a pinned loop.
+
+**And one the survey found beside it.** The append reads `s` after the right
+side has run. [E-ORDER-LTR] reads the left `s` first, and the difference
+shows when the right side changes `s`: a call taking it `inout`.
+`b = b + tick(b)`, `tick` appending `"!"` to its `inout` parameter and
+answering `"<4>"`, prints `abc<4>` under `grasm run` and the bundle, and
+printed `abc!<4>` natively -- a literal shows it too, and every Rust release
+from 1.0.0's tag on has it. `s += f(s)` is not affected: `grasm run` runs
+the right side first there, as the native build does. **The stage-2
+command's native build has it too** (`compiler/mir/src/lower.gr`,
+`lower_assign`: "The right side is computed first"), while its `run` and
+bundle are right; it is open in docs/known-issues.md, the owner's to
+schedule with a stage-2 rebuild. No corpus program and no generator writes
+the shape, so no gate sets the two commands apart until then.
+
+**The fix** (`crates/grasm_native/src/lib.rs`), by name, as the chain check
+already worked: a right side of `s = s + ...` that mentions `s` anywhere --
+a closure's body, a call's argument -- is not appended to `s` at all, but
+left to the ordinary path, which reads `s`, then the right side, and builds
+a new string (`try_self_append` answers `None`, and the chain check now
+refuses one operand as it refused two). `s += "..."` with an interpolation
+that mentions `s` builds it whole and appends it once, after the right side
+has run, the order `grasm run` gives a compound assignment
+(`pieces_mention`). A loop's buffer needed nothing: it already refuses a
+body that reads the name. Nothing else moves -- no program in the
+repository writes one of these shapes but [E-STR-CONCAT] and two chains,
+in `E-PAR-MAP-ORDER` and `packages/goflag`, which the chain check already
+refused.
+
+**What it costs.** Nothing measurable: `bench.sh`'s eight programs build to
+the same bytes before and after (built in one directory by each command,
+`cmp`), `wordfreq` and `parwords` among them, so their fast paths are the
+ones they had. Interleaved, 25 runs each: `wordfreq` 1.004 and 0.997,
+`parwords` 1.009 and 0.988 (min and median, after over before) -- noise,
+from the same bytes.
+
+**The gates that prove it.**
+
+- [E-STR-CONCAT] gains the shapes, each from a string grown at run time: a
+  later piece reading the length, the text, the text and then the length
+  (the freed box), through a call, a nested interpolation, a closure, a
+  comparison and an `if`, `+=`, a string past the inline buffer, a `repeat`,
+  a loop that reads the name, and just after a pinned loop. Before the fix
+  the native build printed `xxx-4 xxx-xxx- xxxxxx3q`, `xxx-4-<xxx-4->-15
+  xxx-false-long`, `xxx-4-xxx-4- xx-41 aaaaaa|zz|zz` and, for the loop line,
+  `01234-6 01234-6` -- the first string printed as the second -- and stopped
+  at "len on non-string" with the poisoned runtime. The conformance runner
+  holds `grasm run` to it, `difftest` the native build, `s3subset` the Grasm
+  backend.
+- `fuzz_fusions` gains the self-append grid: 16 programs (four contexts --
+  once, `for`, `while`, after a pinned loop -- by four origins -- a literal,
+  short and long strings grown at run time, a `repeat`), each 230
+  statements: five forms (`s = s + X`, `s += X`, `s = s + "a" + X`,
+  `s = s + X + "b"`, `s = s + u + X`) by eleven ways a piece reads `s` by
+  four places for the reading piece, and two that read nothing. Result `programs: 24
+  disagreed: 0`, the Grasm backend agreeing on all 24; and the same the
+  stage-2 way, `GRASM=` the stage-2 command and the kit as the reference
+  (`rust-final agreed: 24`). Run with the command before the fix it fails:
+  15 of the 16 self-append programs crash natively (SIGTRAP or SIGSEGV)
+  where `grasm run` finishes, the straight-line one from a literal the only
+  exception, and the Grasm backend agrees with `grasm run` on all 16.
+- `cli_tests`' `a_self_append_reads_its_string_as_it_was` (ci.yml's Rust
+  job) holds the Rust command's native build to the read shapes, with the
+  leak check on, and to the `inout` order, which the corpus cannot hold
+  while the stage-2 command has it.
+- Run as `allgates.sh` runs them, on this tree: `difftest` `identical: 649
+  mismatched: 0   unsupported: 0   external: 3   timed out: 0`; `leakcheck`
+  `leak-free: 624   leaking: 0`; `usecheck` `clean: 649   use-after-free:
+  0`; `agreetest` `agreeing: 29   disagreeing: 0`; `nativegaps` `ok`;
+  `s3subset` `identical: 649   mismatched: 0` (649 in the subset, the
+  program among them); `conformance` `output: 189 ... test-output: 4`;
+  `fmttest` `formatted: 2085   unformatted: 0`; `fuzz_fusions` as above.
+  Those ran before one change clippy asked for (`contains` for an
+  `iter().any`, the same test); on the final build `agreetest`,
+  `nativegaps`, `tirtest` (`holes: 0`), `tokentest`, `asttest`, `loaddiff`
+  (`disagree: 0`), `gatecheck`, `fuzz_differential` (`programs: 500
+  mismatched: 0`), `fuzz_laws` (`broken: 0`), `fuzz_mapkeys` (`disagreed:
+  0`), `fuzz_s3` (`identical: 60   failed: 0`), `fuzz_fusions` both ways,
+  the 66 programs with both runtimes, and the eight benchmarks' bytes, and,
+  for the program alone (`DIRS=`, `FILES=`), `difftest`, `s3subset`,
+  `usecheck`, `xs3subset` and `tirdiff` (identical, each) and `wasmsubset`
+  (the same as `grasm run` and as the native build). `rustfinal` with the
+  new kit: `controls: 7   caught: 7   missed: 0`. clippy with `-D warnings`
+  on `grasm` and `grasm_native`, all targets: clean.
+
+**The reference.** The kit built by `scripts/rustfinal.sh` from this tree
+differs from §6.36's in one file, `grasm`: `beb5ca2b...c6eb13b5` before,
+`892279c3...37e0a9fa` now. `grasm-link`, built by it, is the same bytes
+(`5d934156...b62d4a75`), and so are the seven archives and the playground
+module, which do not contain the backend.
+`scripts/lib/rust-final.sha256` records the new `grasm` for this Mac
+(`aarch64-apple-darwin@sdk15.2-ld1115.7.3`) and names the tree. **The line
+for CI's macos-latest (`@sdk26.5-ld1267`) still holds the old `grasm`**: its
+bytes are its SDK's and linker's, which this Mac cannot make, so CI's kit
+job will refuse the kit until that line is taken from its log, where the
+kit prints its files in the manifest's form.
+
+**Left for the owner.** The stage-2 command's `inout` order (above), a
+change to `lower_assign` and the stage-2 rebuild that follows it; and CI's
+`grasm` line in the manifest. The patch release itself, its notes and its
+tag are not part of this.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names

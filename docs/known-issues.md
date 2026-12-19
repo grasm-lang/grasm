@@ -13,7 +13,9 @@ programs they build -- and a defect that is in both commands counts here;
 toolchain alone, which go with the crates at part six unless their fix is
 shared.
 
-**The Grasm toolchain.** **Open S1: none. Open S2: none.** Open S3:
+**The Grasm toolchain.** **Open S1: one, its native build appending to a
+string after a call in the right side changed it through `inout`
+(`s = s + f(s)`, found 2026-12-19, below). Open S2: none.** Open S3:
 fifteen -- one in `compiler/wasm32`, which no release ships yet, run by an
 engine without JS promise integration, a module refusing a recursion at
 3,117 to 9,359 calls, by shape, below the 10,000 [E-RECURSION-DEPTH]
@@ -76,6 +78,12 @@ Latent: one, the Rust runtime's region sweep, which no compiled program
 reaches. Excluded from an oracle, not copied: one, Ruby 2.6's `Date` giving
 one day two dates in the reform's gap.
 
+**Closed on 2026-12-19** (docs/self-hosting.md §6.38), in the Rust
+command's native builds, for the next patch release: an interpolation
+appended onto the string one of its pieces reads -- a wrong string, or a
+read of a freed box -- in every published binary, 1.0.0's macOS ones, 1.1.0
+and 1.1.1; and `s = s + f(s)` appending to what `f` wrote through `inout`.
+
 **Closed on 2026-12-03** (docs/self-hosting.md §6.35): a child killed
 inside `fork`, its status -1, in both runtimes.
 
@@ -89,6 +97,78 @@ load, investigated since 2026-10-26, closed as not the toolchain's.
 other than the four release triples (CI's `cross-emit` writes riscv64 and
 s390x Linux objects with the Rust command), lost at the cutover unless it is
 ported -- the owner's to decide.**
+
+## Found on 2026-12-19 on the Rust reference kit
+
+**An interpolation appended onto the string one of its pieces reads --
+*closed, was S1, the Rust command's native builds only*.** `s = s + "..."`
+and `s += "..."` are compiled as an append, and an interpolation on the
+right was appended a piece at a time onto `s` itself, in place when nothing
+else held it. A piece that read `s` -- its length, its text, a slice, a call
+taking it, a nested interpolation, a closure -- saw the pieces before it
+already written:
+
+```
+fn main() {
+    var w = ""
+    for i in 0..3 {
+        w = w + "x"
+    }
+    w = w + "-{w.len()}"
+    print(w)
+    var v = "a".repeat(3)
+    v = v + "-{v}"
+    print(v)
+}
+```
+
+`grasm run` prints `xxx-3` and `aaa-aaa`; the Cranelift build printed
+`xxx-4` and `aaa-aaa-`. When an earlier piece read `s` too
+(`s = s + "{s}|{s}"`), the append copied, the copy released the box `s`
+still named, and the later piece read freed memory: another string's text,
+or SIGSEGV or SIGTRAP. Only a string made at run time and held once; a
+literal is immortal and always copied, which is why [E-STR-CONCAT]'s cases,
+all literals, never showed it. `grasm run`, the bundle and the stage-2
+command's native build were right. It came with 228142c8 (2026-09-18), so
+the v0.9.0 and v1.0.0 tags' sources do not have it, but every published
+binary does: 1.0.0's macOS binaries, uploaded on 2026-10-15 from a later
+tree (they call `grasm_str_append_text`, which 1.0.0's runtime does not
+have), 1.1.0 and 1.1.1. Shown with the published 1.0.0 arm64 binary and the
+2026-10-15 tree's runtime, and with 1.1.0's arm64 archive; 1.1.1 is Linux
+only and has the same code. Fixed for the next patch release: an
+interpolation that mentions the name it is appended to is never appended a
+piece at a time; [E-STR-CONCAT] and `fuzz_fusions` hold every engine to it.
+
+**`s = s + f(s)` built natively appends to what `f` wrote through `inout`
+-- *open, S1, in the Grasm toolchain's native build (`compiler/mir`); closed
+in the Rust command*.** [E-ORDER-LTR] reads the left `s` before the call, so
+the sum is the string as it was and what the call wrote is overwritten;
+both native backends read `s` after the right side, for the append:
+
+```
+fn tick(inout s: str) -> str {
+    s = s + "!"
+    "<{s.len()}>"
+}
+
+fn main() {
+    var b = "abc"
+    b = b + tick(b)
+    print(b)
+}
+```
+
+`grasm run` and the bundle, of either command, print `abc<4>`; both
+native builds printed `abc!<4>`. A literal shows it too. `s += f(s)` is not
+affected: `grasm run` runs the right side first there, as the native builds
+do. The Rust command had it in every release (1.0.0's tag source appends
+after evaluating the right side); its fix is the same rule as above -- a
+right side of `s = s + ...` that mentions `s` is not appended to `s` but
+built left to right. The Grasm toolchain's is the same rule in
+`lower_assign` (`compiler/mir/src/lower.gr`, "The right side is computed
+first"), and the stage-2 rebuild it needs is the owner's to schedule; no
+corpus program or generator writes the shape, so no gate holds the two
+commands apart until then.
 
 ## Found on 2026-12-05 by S9 part four (the gates off the Rust tree)
 

@@ -19,6 +19,20 @@ migration note here; anything `experimental` may change in any release. See
 
 ### Fixed
 
+- **A native build appended an interpolation onto the string it read.**
+  `w = w + "-{w.len()}"` gave `xxx-4` where `grasm run` gives `xxx-3`, and
+  `w = w + "-{w}"` gave `xxx-xxx-`, whenever `w` was made at run time and
+  held once: the pieces went onto `w` one at a time, in place, and a later
+  piece read what the earlier ones had written. With an earlier piece
+  reading `w` as well, the later one read a freed string -- other text, or
+  a crash. And `s = s + f(s)`, with `f` taking `s` `inout`, appended to
+  what `f` wrote where `grasm run` appends to `s` as it was. A right side
+  of `s = s + ...` that mentions `s` is now built left to right rather than
+  appended, and `s += "..."` builds such an interpolation whole before
+  appending it; the loops that build text keep their fast path
+  (`docs/self-hosting.md` §6.38). Affects native builds by every published
+  binary -- 1.0.0's macOS ones, 1.1.0 and 1.1.1; `grasm run` and the bundle
+  were right.
 - **arm64 macOS 26.7 refused to start a native build.** dyld there stops a
   program with no `LC_UUID` load command, and every native build took the
   UUID out for reproducibility. Every macOS native build now carries one
