@@ -361,6 +361,15 @@ pub fn cases() -> EncCases ! str {
                 let rm = reg_for(g, k, 2, mach.R_ZR)
                 try add(c, m, rd, rn, rm, -1, 0, 0, -1, 0, "")
             }
+        } else if m == mach.A_CSNEG {
+            // Every register in every field, and every condition but the
+            // two that always and never hold.
+            for k in 0..n {
+                let rd = reg_for(g, k, 0, mach.R_ZR)
+                let rn = reg_for(g, k, 1, mach.R_ZR)
+                let rm = reg_for(g, k, 2, mach.R_ZR)
+                try add(c, m, rd, rn, rm, -1, 0, 0, k % 14, 0, "")
+            }
         } else {
             fail("no test cases for opcode {m}")
         }

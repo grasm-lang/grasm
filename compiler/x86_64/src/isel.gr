@@ -46,6 +46,10 @@ fn b_guard(g: i64, k: i64) -> bool {
         k >= 0 and k <= 63
     } else if g == rules.G_B_POW2 {
         k != 0 and k.bit_and(k - 1) == 0
+    } else if g == rules.G_B_SPOW2 {
+        rules.spow2(k)
+    } else if g == rules.G_B_NPOW2 {
+        rules.npow2(k)
     } else {
         false
     }
@@ -74,7 +78,7 @@ fn guard_holds(f: MirFn, s: XSel, g: i64, i: i64, j: i64) -> bool {
         let (isk, k) = const_of(f, s, f.b[d])
         return isk and rules.simm32(k)
     }
-    if g == rules.G_B_SIMM32 or g == rules.G_B_SHIFT or g == rules.G_B_POW2 {
+    if g == rules.G_B_SIMM32 or g == rules.G_B_SHIFT or g == rules.G_B_POW2 or g == rules.G_B_SPOW2 or g == rules.G_B_NPOW2 {
         if i < 0 or ir.nreads(f.op[i]) != 2 {
             return false
         }
@@ -389,6 +393,12 @@ fn expand(inout vc: VCode, f: MirFn, s: XSel, ru: XRule, ccm: [i64], fccm: [i64]
                 fail("a rule took operand b as an immediate, and it is not a constant")
             }
             imm = if k == rules.K_B { cv } else { log2(cv) }
+        } else if k == rules.K_B_ALOG2 or k == rules.K_B_RLOG2 {
+            let (isk, cv) = const_of(f, s, b)
+            if not isk {
+                fail("a rule took operand b as an immediate, and it is not a constant")
+            }
+            imm = rules.pow2_imm(k, cv)
         } else if k == rules.K_IB {
             let (isk, cv) = const_of(f, s, ib)
             if not isk {

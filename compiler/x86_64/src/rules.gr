@@ -70,6 +70,10 @@ pub let K_AOFF = -9
 pub let K_ASLOT = -10
 /// The template's own `lit`, which may be negative or past 63 bits.
 pub let K_LIT = -11
+/// Under `G_B_SPOW2` or `G_B_NPOW2`, where b is `2^k` or `-2^k`: k, and
+/// 64 - k (`pow2_imm`).
+pub let K_B_ALOG2 = -12
+pub let K_B_RLOG2 = -13
 
 // Conditions: through the integer map, from the instruction itself or from
 // the comparison its branch absorbed; through the map of doubles; or a fixed
@@ -121,6 +125,11 @@ pub let G_ASLOT = 11
 pub let G_FCC_SWAP = 12
 pub let G_FCC_EQ = 13
 pub let G_FCC_NE = 14
+/// Operand b is a constant `2^k` with k in 1..62: a positive power of two
+/// past 1, which a signed division can take as shifts.
+pub let G_B_SPOW2 = 15
+/// Operand b is a constant `-2^k` with k in 1..62.
+pub let G_B_NPOW2 = 16
 
 pub fn guard_name(g: i64) -> str {
     match g {
@@ -139,6 +148,8 @@ pub fn guard_name(g: i64) -> str {
         12 -> "fcmp swapped"
         13 -> "fcmp eq"
         14 -> "fcmp ne"
+        15 -> "b:2^k"
+        16 -> "b:-2^k"
         _ -> "?"
     }
 }
@@ -157,6 +168,25 @@ pub fn subsumes(g1: i64, g2: i64) -> bool {
 /// Whether `k` is a constant a sign-extended 32-bit field holds.
 pub fn simm32(k: i64) -> bool {
     k >= -2147483648 and k <= 2147483647
+}
+
+/// Whether `b` is `2^k` with k in 1..62 (`G_B_SPOW2`).
+pub fn spow2(b: i64) -> bool {
+    b > 1 and b.bit_and(b - 1) == 0
+}
+
+/// Whether `b` is `-2^k` with k in 1..62 (`G_B_NPOW2`); `MIN`, `-2^63`, is
+/// past k's range and has no negation.
+pub fn npow2(b: i64) -> bool {
+    let mn = -9223372036854775807 - 1
+    b < -1 and b != mn and (0 - b).bit_and(-1 - b) == 0
+}
+
+/// The immediate `K_B_ALOG2` or `K_B_RLOG2` (`sel`) takes from a constant b
+/// that is `2^k` or `-2^k`: k, or 64 - k.
+pub fn pow2_imm(sel: i64, b: i64) -> i64 {
+    let k = log2(if b < 0 { 0 - b } else { b })
+    if sel == K_B_ALOG2 { k } else { 64 - k }
 }
 
 // ----- the conditions ------------------------------------------------------------
@@ -308,6 +338,35 @@ fn swap_step(k: i64, mask: i64) -> [XTmpl] {
     ]
 }
 
+/// The bias of a negative dividend by `2^k`, added to it, in T0.
+fn pow2_biased() -> [XTmpl] {
+    [
+        tm(mach.X_MOV, S_T0, S_NONE, S_A),
+        ti(mach.X_SARI, S_T0, 63),
+        ti(mach.X_SHRI, S_T0, K_B_RLOG2),
+        tm(mach.X_ADD, S_T0, S_NONE, S_A),
+    ]
+}
+
+/// `x / 2^k` (or `x / -2^k`, `neg`): the biased dividend shifted, negated.
+fn sdiv_pow2(neg: bool) -> [XTmpl] {
+    var out = cat(pow2_biased(), [tm(mach.X_MOV, S_RES, S_NONE, S_T0), ti(mach.X_SARI, S_RES, K_B_ALOG2)])
+    if neg {
+        out.push(ti(mach.X_NEG, S_RES, 0))
+    }
+    out
+}
+
+/// `x % 2^k` (or `x % -2^k`): x less the quotient times `2^k`.
+fn srem_pow2() -> [XTmpl] {
+    cat(pow2_biased(), [
+        ti(mach.X_SARI, S_T0, K_B_ALOG2),
+        ti(mach.X_SHLI, S_T0, K_B_ALOG2),
+        tm(mach.X_MOV, S_RES, S_NONE, S_A),
+        tm(mach.X_SUB, S_RES, S_NONE, S_T0),
+    ])
+}
+
 /// The table.
 pub fn rules() -> [XRule] {
     var rs: [XRule] = []
@@ -321,8 +380,25 @@ pub fn rules() -> [XRule] {
     imuli.imm = K_B
     rs.push(r("mul-imm", ir.M_MUL, G_B_SIMM32, [imuli]))
     arith(rs, "mul", ir.M_MUL, mach.X_IMUL, 0)
-    // Signed division and remainder: `idiv` faults on `MIN / -1`, which
-    // [E-ARITH-INT] answers MIN (and the remainder 0), so the division is a
+    // Signed division and remainder by a constant `2^k`, k in 1..62, need
+    // no `idiv` (the Cranelift build's `div_by_const` and
+    // `rem_by_const`): `sar` by k is the floor, and `/` truncates toward
+    // zero ([E-ARITH-INT]), which is the ceiling for a negative dividend --
+    // floor((x + 2^k - 1) / 2^k) -- so `2^k - 1` is added first when x is
+    // negative: x's sign spread across the word by `sar $63`, shifted right
+    // by 64 - k, is that bias or 0. The sum cannot overflow, being added
+    // only below zero. The remainder is x less the quotient times `2^k`, the
+    // quotient's low k bits cleared by shifting back, and so takes the
+    // dividend's sign. By `-2^k` the quotient is negated, since truncation
+    // is symmetric -- its size is at most 2^62, so that cannot overflow --
+    // and the remainder is the same, being of the dividend's sign whatever
+    // the divisor's. `check_pow2_forms` runs each rule against `/` and `%`.
+    rs.push(r("sdiv-pow2", ir.M_SDIV, G_B_SPOW2, sdiv_pow2(false)))
+    rs.push(r("sdiv-npow2", ir.M_SDIV, G_B_NPOW2, sdiv_pow2(true)))
+    rs.push(r("srem-pow2", ir.M_SREM, G_B_SPOW2, srem_pow2()))
+    rs.push(r("srem-npow2", ir.M_SREM, G_B_NPOW2, srem_pow2()))
+    // Otherwise `idiv`, which faults on `MIN / -1`, which [E-ARITH-INT]
+    // answers MIN (and the remainder 0), so the division is a
     // pseudo-instruction that tests for -1 first (`emit.gr`).
     var sdr = tm(mach.P_SDIVREM, S_RAX, S_NONE, S_B)
     sdr.a = S_RDX
@@ -509,7 +585,7 @@ fn binary_op(op: i64) -> bool {
 }
 
 fn guard_reads_b(g: i64) -> bool {
-    g == G_B_SIMM32 or g == G_B_SHIFT or g == G_B_POW2
+    g == G_B_SIMM32 or g == G_B_SHIFT or g == G_B_POW2 or g == G_B_SPOW2 or g == G_B_NPOW2
 }
 
 pub fn guard_fuses(g: i64) -> bool {
@@ -761,6 +837,12 @@ pub fn check(rs: [XRule]) -> [str] {
             if k == K_B_LOG2 and ri.guard != G_B_POW2 {
                 problems.push("rule {ri.name}: K_B_LOG2 needs the b:pow2 guard")
             }
+            if (k == K_B_ALOG2 or k == K_B_RLOG2) and not (ri.guard == G_B_SPOW2 or ri.guard == G_B_NPOW2) {
+                problems.push("rule {ri.name}: K_B_ALOG2 and K_B_RLOG2 need the b:2^k or b:-2^k guard")
+            }
+            if (k == K_B_ALOG2 or k == K_B_RLOG2) and not (m >= mach.X_SHLI and m <= mach.X_RORI) {
+                problems.push("rule {ri.name}: a power's logarithm is the count of a shift")
+            }
             if k == K_AOFF and ri.guard != G_AOFF {
                 problems.push("rule {ri.name}: K_AOFF needs the a:base+offset guard")
             }
@@ -817,6 +899,9 @@ pub fn check(rs: [XRule]) -> [str] {
         problems.push(p)
     }
     for p in check_imm_forms(rs) {
+        problems.push(p)
+    }
+    for p in check_pow2_forms(rs) {
         problems.push(p)
     }
     problems
@@ -1169,8 +1254,9 @@ fn check_imm_forms(rs: [XRule]) -> [str] {
     var checked = 0
     for ru in rs {
         // A comparison's immediate is checked with the condition map
-        // (`check_ccs`), against the same words.
-        if not guard_reads_b(ru.guard) or ru.op == ir.M_ICMP {
+        // (`check_ccs`), against the same words; a signed division by a
+        // power of two is several instructions, run by `check_pow2_forms`.
+        if not guard_reads_b(ru.guard) or ru.op == ir.M_ICMP or ru.guard == G_B_SPOW2 or ru.guard == G_B_NPOW2 {
             continue
         }
         // The instruction that takes the immediate, and whether the
@@ -1217,6 +1303,104 @@ fn check_imm_forms(rs: [XRule]) -> [str] {
         problems.push("no immediate rule was checked against its operation")
     }
     problems
+}
+
+/// The rules of a signed division by a power of two, run rather than read:
+/// every rule for `sdiv` or `srem` under `b:2^k` or `b:-2^k` is evaluated
+/// instruction by instruction (`sim_rule`), each as the Intel SDM defines
+/// it, for every k in 1..62 and dividends at the edges: zero and one, the
+/// ends of the word, and either side of a multiple of the divisor. Each
+/// must leave what Grasm's own `/` and `%` compute ([E-ARITH-INT]: toward
+/// zero, the remainder with the dividend's sign), so a bias left out is
+/// found here, before any program is compiled.
+fn check_pow2_forms(rs: [XRule]) -> [str] {
+    var problems: [str] = []
+    let mn = -9223372036854775807 - 1
+    let mx = 9223372036854775807
+    var checked = 0
+    var held = 0
+    for ru in rs {
+        if not (ru.guard == G_B_SPOW2 or ru.guard == G_B_NPOW2) {
+            continue
+        }
+        held += 1
+        if not (ru.op == ir.M_SDIV or ru.op == ir.M_SREM) {
+            problems.push("rule {ru.name}: guard {guard_name(ru.guard)} on `{ir.op_name(ru.op)}`, which is not a signed division")
+            continue
+        }
+        var wrong = 0
+        var example = ""
+        for k in 1..63 {
+            let p = 1.shl(k)
+            let b = if ru.guard == G_B_SPOW2 { p } else { 0 - p }
+            if not (if ru.guard == G_B_SPOW2 { spow2(b) } else { npow2(b) }) {
+                problems.push("rule {ru.name}: guard {guard_name(ru.guard)} refuses {b}")
+                continue
+            }
+            for x in [0, 1, -1, 2, -2, p, 0 - p, p - 1, 1 - p, p + 1, -1 - p, 2 * p - 1, 1 - 2 * p, 3 * p + 1, -1 - 3 * p, mn, mn + 1, mx, mx - 1, 81985529216486895, -81985529216486895] {
+                let (ok, got) = sim_rule(ru, x, b)
+                if not ok {
+                    problems.push("rule {ru.name}: holds an instruction `sim_rule` does not model")
+                    return problems
+                }
+                let want = if ru.op == ir.M_SDIV { x / b } else { x % b }
+                checked += 1
+                if got != want {
+                    if wrong == 0 {
+                        example = "{x} by {b}: {got}, not {want}"
+                    }
+                    wrong += 1
+                }
+            }
+        }
+        if wrong > 0 {
+            problems.push("rule {ru.name} disagrees with `{ir.op_name(ru.op)}` on {wrong} cases, first {example}")
+        }
+    }
+    if held < 4 or checked == 0 {
+        problems.push("{held} rules divide by a signed power of two, {checked} cases run: expected four rules, run")
+    }
+    problems
+}
+
+/// What rule `ru` leaves in its result, run on operand a = `x` and the
+/// constant b = `b`, two-address as x86-64 is; `ok` false when it holds an
+/// instruction this does not model.
+fn sim_rule(ru: XRule, x: i64, b: i64) -> (bool, i64) {
+    // By selector: none, the result, a, b, the two temporaries.
+    var regs = [0, 0, x, b, 0, 0]
+    for tm in ru.emit {
+        let m = tm.mop
+        var k = tm.imm
+        if k == K_B_ALOG2 or k == K_B_RLOG2 {
+            k = pow2_imm(k, b)
+        } else if k == K_B_LOG2 {
+            k = log2(b)
+        } else if k == K_B {
+            k = b
+        } else if k < 0 {
+            return (false, 0)
+        }
+        if tm.d < S_RES or tm.d > S_T1 or tm.n != S_NONE or tm.m > S_T1 or tm.a != S_NONE {
+            return (false, 0)
+        }
+        let vd = regs[tm.d]
+        let vm = regs[tm.m]
+        if m == mach.X_MOV {
+            regs[tm.d] = vm
+        } else if m == mach.X_ADD {
+            regs[tm.d] = vd + vm
+        } else if m == mach.X_SUB {
+            regs[tm.d] = vd - vm
+        } else if m == mach.X_NEG {
+            regs[tm.d] = 0 - vd
+        } else if m == mach.X_ADDI or m == mach.X_SUBI or m == mach.X_ANDI or m == mach.X_SHLI or m == mach.X_SHRI or m == mach.X_SARI {
+            regs[tm.d] = mop_value(m, vd, k)
+        } else {
+            return (false, 0)
+        }
+    }
+    (true, regs[S_RES])
 }
 
 /// Every opcode a rule can emit, `P_MOVIMM` as the three it becomes and the

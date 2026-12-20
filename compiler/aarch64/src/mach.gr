@@ -207,6 +207,10 @@ pub let A_PACIASP = 113
 pub let A_AUTIASP = 114
 /// `mrs xd, tpidr_el0`: the thread pointer.
 pub let A_MRS_TP = 115
+/// `csneg xd, xn, xm, cond`: xn when the condition holds of the flags, else
+/// the negation of xm -- the select of a signed remainder by a power of two
+/// (`rules.gr`, `srem-pow2`). `cc` is the condition.
+pub let A_CSNEG = 116
 /// Not an instruction: the function's return, which becomes the epilogue.
 /// `imm` 1 when it returns x0, 2 when it returns d0.
 pub let P_RETURN = 150
@@ -219,7 +223,7 @@ pub let NMOPS = 160
 /// The opcodes that are real instructions, for whoever wants all of them.
 pub fn all_mops() -> [i64] {
     var out: [i64] = []
-    for m in 1..A_MRS_TP + 1 {
+    for m in 1..A_CSNEG + 1 {
         out.push(m)
     }
     out
@@ -363,6 +367,7 @@ pub fn mop_name(m: i64) -> str {
         113 -> "paciasp"
         114 -> "autiasp"
         115 -> "mrs"
+        116 -> "csneg"
         150 -> "<return>"
         151 -> "<movimm>"
         _ -> "<?>"
@@ -487,6 +492,7 @@ pub fn form_name(m: i64) -> str {
         113 -> "paciasp"
         114 -> "autiasp"
         115 -> "mrs-tpidr"
+        116 -> "csneg"
         _ -> "?"
     }
 }
@@ -527,6 +533,8 @@ let F_SHIFTI = 25
 let F_LOGI = 26
 /// A read of the thread pointer: Rd.
 let F_MRS = 27
+/// A conditional select: Rd, Rn, Rm, cond.
+let F_CSEL = 28
 
 fn mop_fmt(m: i64) -> i64 {
     if m >= A_FADD {
@@ -620,6 +628,8 @@ fn fp_fmt(m: i64) -> i64 {
         F_FIXED
     } else if m == A_MRS_TP {
         F_MRS
+    } else if m == A_CSNEG {
+        F_CSEL
     } else {
         0
     }
@@ -765,6 +775,7 @@ fn mop_base(m: i64) -> i64 {
         113 -> 0xD503233F
         114 -> 0xD50323BF
         115 -> 0xD53BD040
+        116 -> 0xDA800400
         _ -> 0
     }
 }
@@ -791,7 +802,7 @@ pub fn role_d(m: i64) -> i64 {
 
 pub fn role_n(m: i64) -> i64 {
     let f = mop_fmt(m)
-    if f == 1 or f == 2 or f == 3 or f == 5 or f == 7 or f == 8 or f == 10 or f == 11 or f == 14 or f == 18 or f == 19 or (f >= F_LDSTN and f <= F_LOGI) {
+    if f == 1 or f == 2 or f == 3 or f == 5 or f == 7 or f == 8 or f == 10 or f == 11 or f == 14 or f == 18 or f == 19 or (f >= F_LDSTN and f <= F_LOGI) or f == F_CSEL {
         2
     } else {
         0
@@ -800,7 +811,7 @@ pub fn role_n(m: i64) -> i64 {
 
 pub fn role_m(m: i64) -> i64 {
     let f = mop_fmt(m)
-    if f == 1 or f == 2 or f == 3 or f == 4 or f == F_CAS or f == F_LDADD {
+    if f == 1 or f == 2 or f == 3 or f == 4 or f == F_CAS or f == F_LDADD or f == F_CSEL {
         2
     } else if m == A_STP_PRE or m == A_FSTP_PRE or m == A_STP_OFF or m == A_FSTP_OFF {
         2
@@ -1129,6 +1140,16 @@ pub fn encode(m: i64, rd: i64, rn: i64, rm: i64, ra: i64, imm: i64, imm2: i64, c
         let d = try reg_field(m, 0, rd)
         return base.bit_or(d)
     }
+    if f == F_CSEL {
+        let d = try reg_field(m, 0, rd)
+        let n = try reg_field(m, 1, rn)
+        let mm = try reg_field(m, 2, rm)
+        let c = try uimm(m, "condition", cc, 4)
+        if c >= 14 {
+            fail("{form_name(m)}: condition {c} is always or never")
+        }
+        return base.bit_or(mm.shl(16)).bit_or(c.shl(12)).bit_or(n.shl(5)).bit_or(d)
+    }
     fail("opcode {m} has no encoding")
 }
 
@@ -1406,6 +1427,9 @@ pub fn asm_text(m: i64, rd: i64, rn: i64, rm: i64, ra: i64, imm: i64, imm2: i64,
     }
     if f == F_MRS {
         return "{name} {d}, tpidr_el0"
+    }
+    if f == F_CSEL {
+        return "{name} {d}, {n}, {mm}, {cond_name(cc)}"
     }
     if m == P_RETURN {
         return "<return>"

@@ -16659,6 +16659,157 @@ path drops the lists, so what the old `grasm-link` linked was right. The seven
 archives and the playground module are the same bytes, and so is the stage-2
 command's `rt.o` (`9191c088`).
 
+### 6.39 S9 part five, H5: a signed division by a power of two is shifts
+
+Written 2026-12-20. The first item of part five's order of work, hypothesis
+H5, its power-of-two half only, in the Grasm backend (`compiler/aarch64`,
+`compiler/x86_64`); no crate is changed. (Numbered provisionally: the
+eco-tooling branch uses §6.37 to §6.41, and the numbers are reconciled when
+the branches meet.)
+
+**Why.** `parmap`'s loop is an LCG whose every step ends in
+`% 2147483648`. The stage-2 command compiled that as `sdiv` and `msub`, the
+divisor made in a register each time, and was 1.73 times the Cranelift
+build on the row, the backend all of it (s2rr/cl 1.73, §6.31 Step 3). The
+Cranelift build's `div_by_const` and `rem_by_const` take a constant power of
+two as shifts and a select; switched off in a scratch build of the Rust
+command, `parmap` became 1.61 times itself (part five's first measurements,
+M1, 2026-12-20). The other half of those two functions, a multiply by a
+magic reciprocal for any other constant, bought nothing on any row there
+(0.91 to 1.04 times without it) and is not built.
+
+**What changed.** Four rules on each target, before the general `sdiv` and
+`srem`, for a constant divisor `2^k` or `-2^k`, k in 1..62 (guards `b:2^k`
+and `b:-2^k`); 1, -1 and `MIN` stay with the divide:
+
+| rule | AArch64 | x86-64 |
+|---|---|---|
+| `sdiv-pow2` | `asr t, x, #63`; `lsr t, t, #64-k`; `add t, x, t`; `asr r, t, #k` | `mov t, x`; `sar t, 63`; `shr t, 64-k`; `add t, x`; `mov r, t`; `sar r, k` |
+| `sdiv-npow2` | the same, then `neg r, r` | the same, then `neg r` |
+| `srem-pow2`, `srem-npow2` | `and r, x, #2^k-1`; `neg t, x`; `and t, t, #2^k-1`; `cmp x, #0`; `csneg r, r, t, ge` | `t` biased as above, then `sar t, k`; `shl t, k`; `mov r, x`; `sub r, t` |
+
+Why each is exact is written beside the rules: `asr` by k is the floor, and
+`/` truncates toward zero ([E-ARITH-INT]), which for a negative dividend is
+the ceiling, floor((x + 2^k - 1) / 2^k), so the bias `2^k - 1` -- x's sign
+spread by `asr #63` and shifted right by 64 - k -- is added only below zero,
+where the sum cannot overflow; truncation is symmetric, so by `-2^k` the
+quotient is negated, and it is at most 2^62 in size; the remainder takes
+the dividend's sign whatever the divisor's, `x & (2^k - 1)` or
+`-((-x) & (2^k - 1))`, and `MIN`, its own negation, has its low 62 bits
+zero. AArch64 gains one instruction, `csneg` (`Rd, Rn, Rm, cond`), and its
+rule templates a fixed condition; the select keeps the chain through x at
+three instructions (`neg`, `and`, `csneg`) where biasing and masking is five,
+and the Cranelift build's `neg`, `and`, `neg`, `csel` four. x86-64 needs no
+new instruction: shifts only, since the gates run it under Rosetta for its
+answers and nothing times it. `parmap`'s step is now `mul`, `add`, the two
+masks, `cmp`, `csneg`, with no divide; `sort`'s list build and `wordfreq`'s
+`i % 8` take the same rule, and so does the Grasm runtime, whose `rt.o`
+holds 29 `sdiv` where it held 57 -- so every program the stage-2 command
+links changes, and every row of the bench is to be timed again.
+
+**The tables check it, on every compilation.** `check` in each `rules.gr`
+gains `check_pow2_forms`, which runs each rule under the two guards
+instruction by instruction (`sim_rule`: each shift and mask as the
+architecture defines it, AArch64's mask decoded from the bits its encoder
+writes, `csneg` read off the flags `cmp` set) for every k in 1..62 and 21
+dividends -- zero and one, the ends of the word, each side of a multiple of
+the divisor -- against Grasm's own `/` and `%`: 1,302 cases a rule, four
+rules asserted. `s3` and `grasm build --native` check the rule table before
+compiling anything (under 10 ms), so a wrong rule refuses every
+compilation, the runtime's first; `encodetest` holds `csneg` to clang (64
+cases: every register in every field, every condition that can fail; 7,089
+cases in all, identical).
+
+**Coverage added.** [E-ARITH-INT] gains six lines: `MIN`, `MIN + 1`,
+`-2^62 - 1`, `-2^62`, `2^62 - 1` and `MAX`, each by `2^62`, `-2^62`, `2^31`
+and `-2^31`, quotient and remainder (the conformance runner holds `grasm
+run` to them, `difftest` the native build, `s3subset` and `xs3subset` the
+Grasm backend on both targets). `fuzz_intwidth` gains one program run on
+every run before the random ones: i8, i16, i32 and i64 each divided by
+every power of two it holds, both signs, as a constant -- 228 divisors,
+each over a list of dividends made for it (the ends of the range, each
+side of the divisor and of its negation, `±(3p + 1)`) -- 3,356 lines,
+against the generator's own oracle, by `grasm run`, the native build and the
+Grasm backend, and on x86-64 through `fuzz_x64`.
+
+**The control.** The two shortcuts planted in AArch64's rules, in a copy of
+this tree: the quotient without its bias (`asr r, x, #k`) and the remainder
+without its select (`and r, x, #2^k-1`). As planted, the stage-2 build
+stops at its first compilation: stage 1's `s3` refuses the runtime, "rule
+sdiv-pow2 disagrees with `sdiv` on 495 cases, first -1 by 2: -1, not 0" and
+the same for the other three rules; `encodetest` fails on the same check.
+With `check_pow2_forms` blinded as well -- a wrong rule the check does not
+model -- the stage-2 command builds, and:
+
+| gate | with the plant | what saw it |
+|---|---|---|
+| `difftest` | FAIL, `identical: 648   mismatched: 1` | [E-ARITH-INT], its first lines (`-17: -9,1 -5,3 ...` for `-8,-1 -4,-1 ...`) and the new ones |
+| `s3subset` | FAIL, the same program | the Grasm backend against the Cranelift build |
+| `fuzz_intwidth` | FAIL, `disagreed: 2` | the powers-of-two program, natively against the oracle (`p2.i8.2 -127 -64 1` for `-63 -1`) and the Grasm backend against the Cranelift build; its 40 random programs agreed |
+| `fuzz_differential` | FAIL, `mismatched: 2` of 500 | two random programs, natively against `grasm run` and against the Cranelift build |
+| `conformance` | FAIL, `failures: 2` | [E-TEST-SEED] and [E-TEST-SHRINK]: `grasm test`'s own integer shrinker (`compiler/grasm/src/testing.gr`) halves a negative `delta` until it is 0, which a floor never reaches from -1 -- the command, compiled by itself, hung until the runner's 300 s killed it |
+| `fuzz_s3` | PASS, `identical: 60` | none of its programs divides a negative value by a constant power of two |
+| `encodetest` | PASS | blinded |
+| `fixpoint` | PASS, `identical: 54   differ: 0` | stage 3 is stage 2: the compiler's own output does not go through the planted path |
+
+The one corpus program that divides a negative value by a constant power
+of two is [E-ARITH-INT]; the generators see it by the new program, and
+`fuzz_differential` by chance, two programs of 500 on that seed. `fixpoint` cannot see a fault of
+this kind, and `conformance` saw it only because the command runs `grasm
+test`'s harness on itself. The plant was in a copy of the tree, built into
+a stage-2 command of its own, and never in this one.
+
+**The gates**, run as `allgates.sh` runs them (`=name`), the stage-2 way
+(`GRASM=` the new stage-2 command, `RUST_FINAL=` the kit, no `cargo` or
+`rustc` on the PATH):
+
+`difftest` `identical: 649   mismatched: 0   unsupported: 0   external: 3
+timed out: 0`; `leakcheck` `leak-free: 624   leaking: 0`; `usecheck` `clean:
+649   use-after-free: 0`; `nativegaps` `ok`; `s3subset` `identical: 649
+mismatched: 0`; `xs3subset` `identical: 649   mismatched: 0`; `encodetest`
+`emittable forms: 116   with no cases: 0` (`csneg` the new one);
+`encodetest_x64` `emittable forms: 104   with no cases: 0`; `ra_check`
+`stressed runs: 3245   identical: 3245`, 182,300 functions checked, `control:
+planted: 35161   caught: 35161`, and `ra_check_x64` the same runs, `planted:
+35057   caught: 35057` -- the allocator limited to 0, 2 and 5 registers, so
+the `cmp` and `csneg` pair and the result written twice meet spills and
+reloads; `objtest` and `objtest_x64` `objects: 649   reproducible: 649 ...
+with problems: 0`; `s3rc` `use-after-free: 0   clean under poison: 649`;
+`fixpoint` `compared: 54 ... identical: 54   differ: 0`, stage 3's command
+this `grasm`; `stagediff` `executables the same: 804   differ: 0`;
+`conformance` `error: 66   output: 189   output-failing: 2   panic: 14
+test-output: 4`; `fuzz_operators` `cells: 176   disagreed: 0   drifted: 0`;
+`fuzz_intwidth` `programs: 41   checked lines: 26652   disagreed: 0`, the
+Grasm backend and the kit agreeing on all 41; `fuzz_differential` `programs:
+500   mismatched: 0`; `fuzz_s3` `identical: 60   failed: 0`; `fuzz_x64`
+20 of its 21 fuzzers passing with 2,987 programs agreed on x86-64 under
+Rosetta (`fuzz_intwidth`'s 41 among them), the 21st, `fuzz_generics`,
+stopped by "No space left on device" while the disk was full for a moment,
+and passing alone afterwards (`FUZZ_X64_ONLY`, `offered: 500   agreed:
+500`). Run one at a time, from 15:07 on 2026-12-20 to 01:32 the next
+morning, each started only with 6 GB of disk free and a load under 12: at
+17:02 macOS's storage services took the swap to 21.5 GB and the disk to
+3.7 GB free, and the harness stopped the runs; the gates already through
+were not run again.
+
+**Not measured yet.** The eight benchmarks are built three ways
+(the Cranelift build, the stage-2 command before the change and after it;
+each printed what `grasm run` prints), but no timing was taken: the batch
+waits for a one-minute load of 2.8, `bench.sh`'s, and from 02:07 to 03:07
+on 2026-12-21 the load ran from 6.6 to 40.3, macOS's storage services
+holding it there, so the timer gave up rather than time under load. What
+is known without a clock: on `parmap` the bound is M1's -- the Cranelift
+build without this path, 1.61 times itself, where stage 2 was 1.73 -- and
+the loop now has no divide on its chain; the other rows' code changes only
+where a constant power of two is divided (`sort`, `wordfreq`) and in the
+runtime they link. The before-and-after ratios, interleaved, are left for a
+quiet machine.
+
+**The new stage-2 command.** `scripts/stage2_build.sh` with the kit's
+`grasm` (`892279c3`): `grasm` `705b2cab...` (5,146,328 bytes), its `rt.o`
+`fb01b3d3...` (565,808 bytes). The same script on this tree before the
+change gives `0f5c4112...` and §6.38's `rt.o`, `9191c088...e9309f44`.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names

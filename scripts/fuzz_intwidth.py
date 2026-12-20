@@ -33,6 +33,12 @@ wraps it by the rule as written:
 `i64` is one of the kinds as well, so its own answers are held to the oracle
 rather than only to the other engine.
 
+One program besides the random ones, the same on every run: each signed width
+divided by every power of two it holds, of both signs, the divisor a constant
+-- what the backends compile as shifts and masks rather than a divide -- with
+the dividends at the ends of the range and on each side of the divisor and of
+its negation, where a bias off by one or a remainder of the wrong sign shows.
+
 A `u64` literal past 2^63 is written in hex or in decimal at random, since
 both reach the checker by different roads.
 
@@ -232,6 +238,36 @@ def program(rng, idx):
     return src, "\n".join(want) + "\n"
 
 
+def pow2_program():
+    """Every signed width by every power of two it holds, `2^k` and `-2^k`,
+    as a constant (`let d: T = ...`, which the backends see as one): the
+    quotient and the remainder of each dividend in a list made for that
+    divisor."""
+    lines, want = [], []
+    n = 0
+    for k in ("i8", "i16", "i32", "i64"):
+        for e in range(1, KINDS[k][0]):
+            p = 1 << e
+            for d in (p, -p):
+                if not lo(k) <= d <= hi(k):
+                    continue
+                xs = []
+                for x in (lo(k), lo(k) + 1, hi(k), hi(k) - 1, 0, 1, -1, p - 1, p, p + 1,
+                          1 - p, -p, -1 - p, 3 * p + 1, -3 * p - 1):
+                    if lo(k) <= x <= hi(k) and x not in xs:
+                        xs.append(x)
+                lines.append(f"    let d{n}: {k} = {lit(d)}")
+                lines.append(f"    let xs{n}: [{k}] = [{', '.join(lit(x) for x in xs)}]")
+                lines.append(f"    for x in xs{n} {{")
+                lines.append(f'        print("p2.{k}.{d} {{x}} {{x / d{n}}} {{x % d{n}}}")')
+                lines.append("    }")
+                for x in xs:
+                    q = tdiv(x, d)
+                    want.append(f"p2.{k}.{d} {x} {wrap(k, q)} {wrap(k, x - d * q)}")
+                n += 1
+    return "fn main() {\n" + "\n".join(lines) + "\n}\n", "\n".join(want) + "\n"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--programs", type=int, default=int(os.environ.get("INTWIDTH_PROGRAMS", "40")))
@@ -244,8 +280,11 @@ def main():
     checked = 0
     s3 = S3Engine(GRASM, work)
     try:
-        for idx in range(o.programs):
-            src, want = program(rng, idx)
+        # The powers of two first (index -1), then the random programs, whose
+        # draws from `rng` are what they were before it.
+        for idx in range(-1, o.programs):
+            src, want = pow2_program() if idx < 0 else program(rng, idx)
+            name = "the powers-of-two program" if idx < 0 else f"program {idx}"
             checked += 2 * len(want.splitlines())
             path = os.path.join(work, "p.gr")
             exe = os.path.join(work, "p.bin")
@@ -254,15 +293,15 @@ def main():
             r = subprocess.run([GRASM, "run", path], capture_output=True, text=True, timeout=600)
             bp = build_native(GRASM, path, exe, "--native")
             if bp.returncode != 0:
-                print(f"program {idx}: the native build failed:\n{(bp.stdout + bp.stderr)[:2000]}")
+                print(f"{name}: the native build failed:\n{(bp.stdout + bp.stderr)[:2000]}")
                 bad += 1
                 continue
             n = subprocess.run([exe], capture_output=True, text=True, timeout=600)
-            s3.check(path, exe, f"program {idx} (SEED={o.seed})", interp=(r.returncode, r.stdout))
+            s3.check(path, exe, f"{name} (SEED={o.seed})", interp=(r.returncode, r.stdout))
             for engine, got in (("interpreter", r), ("native", n)):
                 if got.returncode != 0 or got.stdout != want:
                     bad += 1
-                    print(f"program {idx}: {engine} disagrees with the oracle (exit {got.returncode})")
+                    print(f"{name}: {engine} disagrees with the oracle (exit {got.returncode})")
                     wl, gl = want.splitlines(), got.stdout.splitlines()
                     shown = 0
                     for w, g in zip(wl, gl + [""] * len(wl)):
@@ -276,10 +315,10 @@ def main():
             held = leaked(exe)
             if held:
                 bad += 1
-                print(f"program {idx}: LEAKS {held}")
+                print(f"{name}: LEAKS {held}")
         if not s3.report():
             bad += 1
-        print(f"programs: {o.programs}   checked lines: {checked}   disagreed: {bad}   (SEED={o.seed})")
+        print(f"programs: {o.programs + 1}   checked lines: {checked}   disagreed: {bad}   (SEED={o.seed})")
     finally:
         if not o.keep:
             shutil.rmtree(work, ignore_errors=True)
