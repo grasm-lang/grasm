@@ -15984,6 +15984,15 @@ passed after those changes, found one more of the suite's own:
   as classified: gostddiff, caldiff, b40 to b43 and b45; b46, b47, b49 to
   b53, b56 to b58, b60 and b61.
 
+- **`rust-literals.jsonl` one program short.** parsediag stopped at "the
+  Rust test files no longer give scripts/lib/rust-literals.jsonl", and
+  frontcontrols lost its diag-span control with it: 46057b9e's CLI test
+  `a_self_append_reads_its_string_as_it_was` holds a Grasm program as a
+  literal, and the file of those programs (§6.36, (Q5)) was not written
+  again. It is now, 830 programs where there were 829, the new one the
+  test's; here parsediag passes (accepted by both: 790) and frontcontrols
+  catches 8 of 8.
+
 ### 6.37 The TLS client checked no link of a certificate chain
 
 Written 2026-12-17. Not part of the self-hosting work: a defect in the
