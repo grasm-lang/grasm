@@ -27,13 +27,17 @@ name: The whole suite without the Rust toolchain
 #             (scripts/ci/oracles.sh, Homebrew's bash among them), that
 #             toolchain's kit and stage 2, cargo and rustc dropped from the
 #             PATH, then scripts/ci/shard.sh: its gates through allgates.sh by
-#             exact name, then litter; its results and logs uploaded whatever
-#             happens
+#             exact name, then litter, then in an oracles shard each failing
+#             leaf oracle gate again with the kit's grasm (oracle drift); its
+#             results and logs uploaded whatever happens
 #   elf       elf.yml, called with stage2: the five Linux gates, their
 #             produce phase on macOS with the same stage-2 command
 #   collect   (ubuntu) sitefacts and site on the shards' logs, then
 #             scripts/ci/coverage.py collect: every gate exactly once and
-#             PASS, or expected to fail, or in notrun.txt for its reason
+#             PASS, or expected to fail, or in notrun.txt for its reason; a
+#             leaf oracle gate that failed the same with the kit's grasm is
+#             listed apart as oracle drift, and fails the run unless the
+#             dispatch's accept_drift says otherwise
 #
 # A shard that fails, or whose runner never came, is run again alone with
 # `gh run rerun <run> --failed`; collect runs again after it.
@@ -46,6 +50,13 @@ on:
     # of runners.
     paths-ignore: ["docs/**", "site/**", "*.md"]
   workflow_dispatch:
+    inputs:
+      accept_drift:
+        # The owner's rule of 2026-12-10 names oracle drift; whether it may
+        # pass a run is the owner's call, so by default it fails one.
+        description: "Pass the run when its only failures are oracle drift (each still listed by name)"
+        type: boolean
+        default: false
 
 # A newer push makes the older run's answer moot; its runners go to the new.
 concurrency:
@@ -286,4 +297,5 @@ jobs:
         if: always()
         run: |
           ls "$RUNNER_TEMP/res"
-          python3 scripts/ci/coverage.py collect "$RUNNER_TEMP/res" --elf "${{ needs.elf.result }}"
+          python3 scripts/ci/coverage.py collect "$RUNNER_TEMP/res" --elf "${{ needs.elf.result }}" \
+            ${{ inputs.accept_drift && '--accept-drift' || '' }}

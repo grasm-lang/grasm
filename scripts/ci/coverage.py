@@ -13,7 +13,16 @@ owner's decision of 2026-12-19).
         kit and stage-2 artifacts its profiles give it (RUNNERS), and
         `toolchains: ` and the kits and stage-2 commands to build, as JSON.
 
-    scripts/ci/coverage.py collect <dir> [--elf <result>]
+    scripts/ci/coverage.py leaves <shard>
+        The leaf oracle gates of one shard, one a line: in a shard with the
+        `oracles` profile, every gate but the fuzzers and NOT_ORACLE.
+
+    scripts/ci/coverage.py samefail <log> <log> [<path>...]
+        Exit 0 when two logs of one gate say the same, temporary paths and
+        the <path>s given (the two commands) taken out; else exit 1, with
+        the first line that differs. scripts/ci/shard.sh's drift reruns.
+
+    scripts/ci/coverage.py collect <dir> [--elf <result>] [--accept-drift]
         <dir> holds each shard's results.txt (and logs/clidiff.log for a
         clidiff slice) in a directory of its own, and collect/results.txt,
         the collect job's sitefacts and site. Fails unless every gate appears
@@ -21,9 +30,13 @@ owner's decision of 2026-12-19).
         every slice, each slice's log naming the sections the plan gave it --
         or is allgates' EXPECTED_FAIL and failed, or is in notrun.txt: a
         `none` gate saying NOT RUN, an `elf.yml` gate covered by that
-        workflow's summary, whose result --elf gives. A shard whose profile
-        pins the linker must say in its header that it ran with that ld and
-        SDK.
+        workflow's summary, whose result --elf gives. A leaf oracle gate
+        that failed, and failed the same with GRASM= the Rust reference's
+        grasm on the same runner (its shard's `drift:` line), is oracle
+        drift (the owner's rule of 2026-12-10): listed by name, apart, never
+        counted as passed -- and the run still fails on it unless
+        --accept-drift says otherwise. A shard whose profile pins the linker
+        must say in its header that it ran with that ld and SDK.
 
 Counted from the results, never from the plan: a shard that left no results
 is a failure, and a run that checked nothing cannot pass.
@@ -39,6 +52,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 RESULT = re.compile(r"^(\S+)\s+(PASS|FAIL|NOT RUN|EXPECTED FAIL|UNEXPECTED PASS)\b(.*)$")
 PER_SHARD = {"litter"}          # every shard runs it
 IN_COLLECT = {"sitefacts", "site"}  # the collect job runs them
+DRIFT = re.compile(r"^(not drift|drift): (\S+)\s*(.*)$")
 HEADER = re.compile(r"^(shard|clidiff sections|ld|sdk): (.*)$")
 
 # The profiles of scripts/ci/shards.txt; scripts/ci/oracles.sh installs
@@ -82,6 +96,13 @@ NEEDS = {
     "x64controls": ("ld1115",),
 }
 
+# The gates of the `oracles` shards that are not leaf oracle gates: they
+# hold the toolchain to itself or to a figure, not a Grasm program to an
+# outside program, so a failure of theirs is never oracle drift. The
+# fuzzers (fuzz_*) are not either.
+NOT_ORACLE = {"brokertest", "mixertest", "grasmwire", "tlscontrols", "kvcrash", "northstar", "depth", "bigio",
+              "panics", "gold"}
+
 
 def gates():
     out = subprocess.run([os.path.join(ROOT, "scripts/allgates.sh"), "--list"], capture_output=True, text=True, cwd=ROOT)
@@ -119,6 +140,12 @@ def runner(profiles):
     if len(pinned) > 1:
         sys.exit(f"error: profiles {pinned} each name a runner")
     return dict(RUNNERS[pinned[0]], name=pinned[0]) if pinned else dict(DEFAULT_RUNNER, name="default")
+
+
+def leaves(shard_profiles, gs):
+    if "oracles" not in shard_profiles:
+        return []
+    return [g for g in gs if not g.startswith("fuzz_") and not g.startswith("clidiff:") and g not in NOT_ORACLE]
 
 
 def notrun():
@@ -199,6 +226,9 @@ def plan():
     for g in NEEDS:
         if g not in known:
             errors.append(f"NEEDS names {g}, which is not a gate allgates runs")
+    for g in NOT_ORACLE:
+        if g not in known:
+            errors.append(f"NOT_ORACLE names {g}, which is not a gate allgates runs")
     if errors:
         print("\n".join("error: " + e for e in errors))
         sys.exit(1)
@@ -225,19 +255,49 @@ def plan():
 def read_results(path):
     out = []
     header = {}
+    drift = {}
     for line in open(path, errors="replace"):
         line = line.rstrip("\n")
         m = HEADER.match(line)
         if m and m.group(1) not in header:
             header["sections" if m.group(1) == "clidiff sections" else m.group(1)] = m.group(2).strip()
+        m = DRIFT.match(line)
+        if m:
+            drift[m.group(2)] = (m.group(1) == "drift", m.group(3))
+            continue
         m = RESULT.match(line)
         if m:
             out.append((m.group(1), m.group(2), m.group(3).strip()))
-    return header, out
+    return header, out, drift
 
 
+# What a temporary path, a run's own, looks like in a gate's log.
+TEMP = re.compile(r"(/private)?/var/folders/[^\s'\"):,]+|(/private)?/tmp/[^\s'\"):,]+|/Users/runner/work/_temp/[^\s'\"):,]+")
 
-def collect(base, elf_result):
+
+def samefail(a, b, paths):
+    def norm(f):
+        text = open(f, errors="replace").read()
+        for p in sorted(paths, key=len, reverse=True):
+            if p:
+                text = text.replace(p, "<grasm>")
+        return [TEMP.sub("<tmp>", line) for line in text.splitlines()]
+    la, lb = norm(a), norm(b)
+    if not la:
+        print(f"{a} is empty")
+        return 1
+    for i, (x, y) in enumerate(zip(la, lb)):
+        if x != y:
+            print(f"line {i + 1} differs: {x[:160]!r} and {y[:160]!r}")
+            return 1
+    if len(la) != len(lb):
+        print(f"{len(la)} lines and {len(lb)}")
+        return 1
+    print(f"the same {len(la)} lines")
+    return 0
+
+
+def collect(base, elf_result, accept_drift):
     names = gates()
     nr = notrun()
     xfail = expected_fail()
@@ -245,9 +305,10 @@ def collect(base, elf_result):
     plan_profiles = {s: p for s, p, _ in shards()}
     errors = []
     results = {}        # gate -> [(shard, status, note)]
+    drifts = {}         # gate -> (the same both ways, why)
     shard_seen = set()
     for path in sorted(glob.glob(os.path.join(base, "*", "results.txt"))):
-        header, rows = read_results(path)
+        header, rows, drift = read_results(path)
         shard = header.get("shard")
         if shard == "collect":
             pass
@@ -263,6 +324,12 @@ def collect(base, elf_result):
         if shard == "collect":
             continue
         planned = plan_shards[shard]
+        lv = leaves(plan_profiles[shard], planned)
+        for g, d in drift.items():
+            if g not in lv:
+                errors.append(f"shard {shard}: a drift line for {g}, which is not one of its leaf oracle gates")
+            else:
+                drifts[g] = d
         # The pinned linker: the shard's own header, read from the runner.
         r = runner(plan_profiles[shard])
         if r["ld"]:
@@ -301,6 +368,7 @@ def collect(base, elf_result):
     xfailed = []
     notran = []
     elsewhere = []
+    drifted = []
     nslices = len([1 for gs in plan_shards.values() for g in gs if g.startswith("clidiff:")])
     for g in names:
         rows = results.get(g, [])
@@ -333,14 +401,18 @@ def collect(base, elf_result):
                 errors.append(f"{g}: {', '.join(f'{r[1]} in {r[0]}' for r in bad)}")
         elif g in xfail and all(r[1] == "EXPECTED FAIL" for r in rows):
             xfailed.append(g)
+        elif bad and len(rows) == 1 and rows[0][1] == "FAIL" and drifts.get(g, (False,))[0]:
+            drifted.append((g, rows[0][0], drifts[g][1]))
         elif bad:
-            errors.append(f"{g}: {', '.join(f'{r[1]} in {r[0]} {r[2][:120]}' for r in bad)}")
+            why = f" -- not oracle drift: {drifts[g][1][:160]}" if g in drifts and not drifts[g][0] else ""
+            errors.append(f"{g}: {', '.join(f'{r[1]} in {r[0]} {r[2][:120]}' for r in bad)}{why}")
         else:
             passed.append(g)
     for g in results:
         if g not in names:
             errors.append(f"{g}: a result line for no gate allgates runs")
     print(f"coverage: {len(names)} gates   passed: {len(passed)}   expected to fail: {len(xfailed)}"
+          f"   oracle drift: {len(drifted)}"
           f"   not run on CI: {len(notran)}   run by elf.yml: {len(elsewhere)}   shards: {len(shard_seen & set(plan_shards))} of {len(plan_shards)}")
     for g in xfailed:
         print(f"  expected to fail, and failed: {g}")
@@ -348,22 +420,45 @@ def collect(base, elf_result):
         print(f"  not run on CI: {g} -- {nr[g][1]}")
     for g in elsewhere:
         print(f"  run by elf.yml: {g}")
+    if drifted:
+        print(f"DRIFT: {len(drifted)} leaf oracle gate(s) failed, and failed the same with GRASM= the Rust"
+              f" reference's grasm on the same runner -- the oracle, not the command (the owner's rule of"
+              f" 2026-12-10); not passed:")
+        for g, shard, why in drifted:
+            print(f"  oracle drift: {g} (shard {shard}) {why}")
     if errors:
         print(f"{len(errors)} error(s):")
         print("\n".join("  " + e for e in errors))
         sys.exit(1)
-    if len(passed) + len(xfailed) + len(notran) + len(elsewhere) != len(names):
+    if len(passed) + len(xfailed) + len(notran) + len(elsewhere) + len(drifted) != len(names):
         sys.exit("error: the counts do not add up to the suite")
+    if drifted and not accept_drift:
+        print(f"every gate of the suite is accounted for, and {len(drifted)} of them are oracle drift, which fails"
+              f" the run unless it is accepted (--accept-drift; allgates.yml's input accept_drift)")
+        sys.exit(1)
+    if drifted:
+        print(f"every gate of the suite is accounted for; {len(drifted)} oracle drift, accepted by --accept-drift")
+        return
     print("every gate of the suite is accounted for")
 
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["plan"]:
         plan()
+    elif sys.argv[1:2] == ["leaves"] and len(sys.argv) == 3:
+        for s, p, gs in shards():
+            if s == sys.argv[2]:
+                for g in leaves(p, gs):
+                    print(g)
+                break
+        else:
+            sys.exit(f"error: no shard {sys.argv[2]} in scripts/ci/shards.txt")
+    elif sys.argv[1:2] == ["samefail"] and len(sys.argv) >= 4:
+        sys.exit(samefail(sys.argv[2], sys.argv[3], sys.argv[4:]))
     elif sys.argv[1:2] == ["collect"] and len(sys.argv) >= 3:
         elf = None
         if "--elf" in sys.argv:
             elf = sys.argv[sys.argv.index("--elf") + 1]
-        collect(sys.argv[2], elf)
+        collect(sys.argv[2], elf, "--accept-drift" in sys.argv)
     else:
         sys.exit(__doc__)

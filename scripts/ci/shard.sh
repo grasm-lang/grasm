@@ -12,6 +12,18 @@
 # gate's line -- and logs/, the gates' logs. The exit status is allgates'.
 # With cargo or rustc on the PATH this refuses to start: it is the run
 # without them.
+#
+# In a shard with the `oracles` profile, each leaf oracle gate that failed
+# (scripts/ci/coverage.py leaves) then runs again here with GRASM= the Rust
+# reference's grasm, the seed its log names given back to it: the owner's
+# rule of 2026-12-10 is that a gate failing the same both ways is reported
+# by name as oracle drift. The same failure -- the same log, but for
+# temporary paths and the two commands' own -- gives results.txt a line
+# `drift: <gate> ...`; a pass with the Rust grasm, or another failure, a line
+# `not drift: <gate> ...`, which is the command under test failing where the
+# Rust one does not. The reruns' output and logs go to <out>/drift/, never
+# to results.txt's gate lines, so each gate keeps its one result there, and
+# scripts/ci/coverage.py collect reads the drift lines.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 [ $# -eq 2 ] || { echo "usage: scripts/ci/shard.sh <shard> <out>"; exit 2; }
@@ -58,5 +70,21 @@ mkdir -p "$OUT/logs"
 # CLIDIFF_SECTIONS names the slice to clidiff alone; no other gate reads it.
 CLIDIFF_SECTIONS=$sections LOGS="$OUT/logs" scripts/allgates.sh "${pats[@]}" 2>&1 | tee -a "$OUT/results.txt"
 rc=${PIPESTATUS[0]}
+for g in $(python3 scripts/ci/coverage.py leaves "$SHARD"); do
+    grep -qE "^$g +FAIL " "$OUT/results.txt" || continue
+    seed=$(sed -n 's/.*SEED=\([0-9][0-9]*\).*/\1/p' "$OUT/logs/$g.log" | tail -1)
+    mkdir -p "$OUT/drift/logs"
+    # shellcheck disable=SC2086
+    env ${seed:+SEED=$seed} GRASM="$RUST_FINAL/grasm" LOGS="$OUT/drift/logs" scripts/allgates.sh "=$g" >"$OUT/drift/$g.txt" 2>&1
+    with="with GRASM= the Rust reference's grasm${seed:+ (SEED=$seed)}"
+    if ! grep -qE "^$g +FAIL " "$OUT/drift/$g.txt"; then
+        line=$(grep -E "^$g " "$OUT/drift/$g.txt" | head -1 | cut -c1-200)
+        echo "not drift: $g $with: ${line:-no result line}" | tee -a "$OUT/results.txt"
+    elif why=$(python3 scripts/ci/coverage.py samefail "$OUT/logs/$g.log" "$OUT/drift/logs/$g.log" "$GRASM" "$RUST_FINAL/grasm"); then
+        echo "drift: $g the same failure $with: $why" | tee -a "$OUT/results.txt"
+    else
+        echo "not drift: $g failed otherwise $with: $why" | tee -a "$OUT/results.txt"
+    fi
+done
 echo "exit: $rc" >>"$OUT/results.txt"
 exit "$rc"

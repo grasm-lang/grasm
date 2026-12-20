@@ -15814,6 +15814,49 @@ from pushing until the run had named them, and the next run is the check:
   wasm shard's profile has `llvm` now, and the plan fails when either gate
   is in a shard without `llvm` or `oracles` (`NEEDS`).
 
+- **Oracle drift.** In oraclesB 13 leaf gates failed: b46 on pip 26's
+  internals (`ParsedLine.is_requirement`, which pip 24.3.1, the version the
+  port follows, has); b56, b60 and b61 for want of SBCL; and b47, b49 to
+  b53, b55, b57 and b58 in a few cases of their families each -- b47 10 of
+  684, b50 97 of 54,000 (Python's datetime), b53 136 of 70,000 (Python's
+  cookies), b55 829 of 84,000 (jq's formats), b58 1,163 of 124,000 (Go's
+  net/mail and cookies). The owner's rule of 2026-12-10: a gate that fails
+  the same both ways, with GRASM= the stage-2 command and with GRASM= the
+  Rust reference's grasm, is reported by name as oracle drift. Now each
+  oracles shard, after its gates, runs every leaf oracle gate that failed
+  again on the same runner with GRASM= the kit's grasm, the seed its log
+  names given back to it (the leaf gates draw their cases from `SEED`), and
+  compares the two logs with temporary paths and the two commands' own taken
+  out (`coverage.py samefail`): the same gives results.txt a `drift:` line;
+  a pass with the Rust grasm, or another failure, a `not drift:` line -- the
+  command under test failing where the Rust one does not. The leaf gates are
+  every gate of an oracles shard but the fuzzers and ten that hold the
+  toolchain to itself or to a figure (`coverage.py`'s `NOT_ORACLE`:
+  brokertest, mixertest, grasmwire, tlscontrols, kvcrash, northstar, depth,
+  bigio, panics, gold). collect lists drift apart, under DRIFT, by name and
+  shard: never counted as passed, never hidden. It fails the run on any
+  failure that is not drift, and on drift too unless the dispatch's
+  `accept_drift` input (`--accept-drift`) says otherwise: by default nothing
+  passes on drift, until the owner decides whether it may. Tried here with a
+  shard of b50diff, b48diff and b53diff through `shard.sh`: b50 failed in 96
+  of 54,000 lines on Python 3.13.17's datetime and the rerun with the kit's
+  grasm and the same seed gave the same 22 lines; b48 and b53, which need a
+  Java this Mac does not have, gave the same 11 lines each -- three `drift:`
+  lines; and collect, on results made up for every case (drift alone, drift
+  beside a real failure, `not drift:`, a failure with no drift line, a drift
+  line for a gate that is no leaf, a pinned shard on the wrong ld), passes
+  only drift alone with `--accept-drift`. `allgates.sh`'s oracles line now
+  names Java, Go and Node beside Python, pip, SQLite and OpenSSL.
+
+Not mended here, and for the owner: the leaf gates' oracles on the runner
+are not all the versions the ports follow, and pinning them would turn drift
+back into passes. pip 24.3.1 is the wheel CPython 3.13.1 bundles, which
+`GRASM_PIP_ORACLE` can name on a runner as `allgates.sh` names it here --
+and this Mac has lost its 3.13.1 too, and with it that pin. Python 3.13.17's
+datetime and cookies are newer than the 3.13.1 the ports follow. The Go
+ports name Go 1.25, the workflow installs 1.26.x, and
+`scripts/lib/gomods/go.mod` asks for 1.26.0 (this Mac has 1.25.5).
+
 ### 6.37 The TLS client checked no link of a certificate chain
 
 Written 2026-12-17. Not part of the self-hosting work: a defect in the

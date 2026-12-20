@@ -102,6 +102,9 @@ echo "oracles: python3 $(python3 -c 'import sys; print(sys.version.split()[0])' 
     "python3.13 $(python3.13 -c 'import sys; print(sys.version.split()[0])' 2>/dev/null)," \
     "pip $(python3.13 -c 'import pip; print(pip.__version__)' 2>/dev/null)," \
     "sqlite $(DYLD_LIBRARY_PATH=${GRASM_SQLITE_ORACLE:-} python3.13 -c 'import sqlite3; print(sqlite3.sqlite_version)' 2>/dev/null)," \
+    "java $(java -version 2>&1 | sed -n 's/.*version "\([^"]*\)".*/\1/p' | head -1 | grep . || echo none)," \
+    "go $(go version 2>/dev/null | awk '{print $3}' | grep . || echo none)," \
+    "node $(node --version 2>/dev/null || echo none)," \
     "$(openssl version 2>/dev/null)"
 # The commands the suite holds (docs/self-hosting.md §6.36, decisions (Q2)
 # and (Q10)): GRASM the command under test; RUST_FINAL the Rust reference
