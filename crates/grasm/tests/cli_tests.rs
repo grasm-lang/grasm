@@ -3211,8 +3211,10 @@ fn native_run(name: &str, src: &str) -> (i32, String, String) {
 /// makes of these went onto `s` a piece at a time and read it after the
 /// right side: `xxx-4` for `xxx-3`, a freed box read when two pieces read
 /// `s`, and `abc!<4>` for `abc<4>` when a call took `s` `inout`
-/// (docs/self-hosting.md §6.38). The stage-2 command's native build still
-/// has the `inout` order, so this shape is held here and not in the corpus.
+/// (docs/self-hosting.md §6.38). The stage-2 command's native build had the
+/// `inout` order too until 330d2994; since then the corpus holds these shapes
+/// as well (spec/conformance/E-STR-CONCAT.gr, scripts/fuzz_fusions.py), and
+/// this test holds the Rust command to them on its own.
 #[test]
 fn a_self_append_reads_its_string_as_it_was() {
     let src = r#"fn grown(n: i64) -> str {
