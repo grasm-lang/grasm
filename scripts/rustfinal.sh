@@ -27,7 +27,8 @@
 # manifest is an error, not a new reference. The recipe gives the same bytes
 # from any directory (§6.36, measured: two directories, nine files). The
 # bytes depend on `crates/`, `Cargo.toml`, `Cargo.lock`, the rustc and the
-# flags, not on the commit.
+# flags, not on the commit -- and grasm-link's on `compiler/link` (and the
+# packages it names) too, so a change there is a new manifest line.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 TREE=$(pwd -P)
@@ -77,8 +78,16 @@ build wasm "$BASE" --target wasm32-unknown-unknown -p grasm_wasm
 cp "$D/target/wasm32-unknown-unknown/release/grasm_wasm.wasm" "$D/" || exit 1
 if [ "$HOST" = aarch64-apple-darwin ]; then
     t=$SECONDS
-    GRASM_LINKER=cc "$D/grasm" build compiler/link/src/main.gr --native -o "$D/grasm-link.stage" >"$D/link.log" 2>&1 &&
-        GRASM_LINKER="$D/grasm-link.stage" "$D/grasm" build compiler/link/src/main.gr --native -o "$D/grasm-link" >>"$D/link.log" 2>&1 ||
+    # The minimum macOS named, as the SDK's version: given none, cc and
+    # compiler/link take it from the host's Darwin release, held to the
+    # SDK's (compiler/link's default_minos), so without it grasm-link's
+    # bytes would follow the host's macOS as well as its linker and SDK --
+    # 15.0 on CI's macos-15 (darwin24) and 15.2 here, with the same ld and
+    # SDK (docs/self-hosting.md §6.36, the third whole run). The SDK's
+    # version is what compiler/link wrote before it followed cc.
+    MIN=$(xcrun --show-sdk-version)
+    MACOSX_DEPLOYMENT_TARGET=$MIN GRASM_LINKER=cc "$D/grasm" build compiler/link/src/main.gr --native -o "$D/grasm-link.stage" >"$D/link.log" 2>&1 &&
+        MACOSX_DEPLOYMENT_TARGET=$MIN GRASM_LINKER="$D/grasm-link.stage" "$D/grasm" build compiler/link/src/main.gr --native -o "$D/grasm-link" >>"$D/link.log" 2>&1 ||
         { echo "error: grasm-link does not build"; tail -5 "$D/link.log"; exit 1; }
     rm -f "$D/grasm-link.stage"
     rm -rf "$D/.grasm-cache"

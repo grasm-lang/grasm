@@ -10,6 +10,11 @@
 # The fix changed `grasm` alone; the `sdk26.5-ld1267` `grasm` line below is
 # 4b9e3209's as CI's kit job printed it (run 50575916670), and the ld1115
 # kit CI built under Xcode 16.2 matched this Mac's lines in that run.
+# `grasm-link` is compiler/link built by the Rust command, so its bytes
+# follow compiler/link too: its line here is 7b373c78's compiler/link (the
+# minimum macOS as cc gives it, §6.36), built with the minimum named as the
+# SDK's version (scripts/rustfinal.sh), which gives a60855f7's compiler/link
+# its old bytes, 5d934156, again.
 #
 # The two executables, `grasm` and `grasm-link`, are linked, so their bytes
 # also depend on the linker and the SDK (which they name in LC_BUILD_VERSION):
@@ -26,7 +31,7 @@
 aarch64-apple-darwin  7fc270234cb33f161a8da97ddebc185fe7a54e0894fbf23e057f6b2775ffd7f1  aarch64-unknown-linux-gnu/libgrasm_rt_abi.a
 aarch64-apple-darwin  0f5f9b3c0be7b531c57fcb566db494b90202a3d3ffff8b903237c2652bbcd3f0  aarch64-unknown-linux-gnu/libgrasm_rt_abi.poison.a
 aarch64-apple-darwin@sdk15.2-ld1115.7.3  892279c358bf11aca002e343e27629f1e6f44a25ee7dd15b84b45c7537e0a9fa  grasm
-aarch64-apple-darwin@sdk15.2-ld1115.7.3  5d934156fccfaf72821e88b995a37073e432d2fe4bc1de75d4adc2dfb62d4a75  grasm-link
+aarch64-apple-darwin@sdk15.2-ld1115.7.3  8309d4043339c1cb4dbcfe0a9a62279bc12ac1b7b79c72a544304823138065c4  grasm-link
 aarch64-apple-darwin  5c1d7c2ac74c5629d1dccbdaf0359d3dd88ff43dc8dd80bb084bc68cc322bab2  grasm_wasm.wasm
 aarch64-apple-darwin  c28e27c194455db224551a9714aecaf04051acb0bc0103efcfbf106f981e8e31  libgrasm_rt_abi.a
 aarch64-apple-darwin  b9c0d15b335b23345f7ff23e67c1bdad12cde01442c204252577158d5f6f2da7  libgrasm_rt_abi.poison.a

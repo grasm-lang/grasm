@@ -15938,7 +15938,15 @@ beside it (50577798586), found two faults by 2026-12-20 09:00 UTC:
   15.0, 25.1.0 gives 15.2 (26.0 with SDK 26.5), 23.0.0 14.0, 20.1.0 11.0, an
   empty or unreadable release the SDK's; and linkdiff on hello and fib with
   the new linker, 2 of 2 the same bytes, as before. The darwin24 case itself
-  is held by the next run's `linkld`.
+  is held by the next run's `linkld`. The kit's `grasm-link` is compiler/link
+  built by the Rust command, so the change is a new manifest line -- and, the
+  next run showed, a new dependence: built as before, its bytes would follow
+  the host's macOS (CI's ld1115 kit printed 46fe13d3 on darwin24, this Mac
+  makes another with the same ld and SDK). `scripts/rustfinal.sh` now names
+  the minimum, the SDK's version, for both builds of it; with a60855f7's
+  compiler/link that gives the recorded 5d934156 again (checked here), and
+  with this one 8309d404, this Mac's line. CI's macos-latest line is read
+  off its kit job.
 
 - **`wasmsubset`'s floors on a slice.** In `nocargo.yml`, the first time
   `cigates.sh` ran it under bash 5, wasmsubset compared all 26 of
