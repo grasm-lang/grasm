@@ -13,9 +13,7 @@ programs they build -- and a defect that is in both commands counts here;
 toolchain alone, which go with the crates at part six unless their fix is
 shared.
 
-**The Grasm toolchain.** **Open S1: one, its native build appending to a
-string after a call in the right side changed it through `inout`
-(`s = s + f(s)`, found 2026-12-19, below). Open S2: none.** Open S3:
+**The Grasm toolchain.** **Open S1: none. Open S2: none.** Open S3:
 fifteen -- one in `compiler/wasm32`, which no release ships yet, run by an
 engine without JS promise integration, a module refusing a recursion at
 3,117 to 9,359 calls, by shape, below the 10,000 [E-RECURSION-DEPTH]
@@ -82,7 +80,9 @@ one day two dates in the reform's gap.
 command's native builds, for the next patch release: an interpolation
 appended onto the string one of its pieces reads -- a wrong string, or a
 read of a freed box -- in every published binary, 1.0.0's macOS ones, 1.1.0
-and 1.1.1; and `s = s + f(s)` appending to what `f` wrote through `inout`.
+and 1.1.1; and `s = s + f(s)` appending to what `f` wrote through `inout`,
+which the Grasm toolchain's native build had too (`compiler/mir`), closed
+there by the same rule on 2026-12-20.
 
 **Closed on 2026-12-03** (docs/self-hosting.md §6.35): a child killed
 inside `fork`, its status -1, in both runtimes.
@@ -139,11 +139,11 @@ only and has the same code. Fixed for the next patch release: an
 interpolation that mentions the name it is appended to is never appended a
 piece at a time; [E-STR-CONCAT] and `fuzz_fusions` hold every engine to it.
 
-**`s = s + f(s)` built natively appends to what `f` wrote through `inout`
--- *open, S1, in the Grasm toolchain's native build (`compiler/mir`); closed
-in the Rust command*.** [E-ORDER-LTR] reads the left `s` before the call, so
-the sum is the string as it was and what the call wrote is overwritten;
-both native backends read `s` after the right side, for the append:
+**`s = s + f(s)` built natively appended to what `f` wrote through `inout`
+-- *closed, was S1, in both commands' native builds*.** [E-ORDER-LTR] reads
+the left `s` before the call, so the sum is the string as it was and what
+the call wrote is overwritten; both native backends read `s` after the
+right side, for the append:
 
 ```
 fn tick(inout s: str) -> str {
@@ -158,17 +158,20 @@ fn main() {
 }
 ```
 
-`grasm run` and the bundle, of either command, print `abc<4>`; both
-native builds printed `abc!<4>`. A literal shows it too. `s += f(s)` is not
+`grasm run` and the bundle, of either command, print `abc<4>`; both native
+builds printed `abc!<4>`. A literal shows it too, and so does a block on the
+right that assigns `s` (`s = s + { s = "zz"; "q" }`). `s += f(s)` is not
 affected: `grasm run` runs the right side first there, as the native builds
 do. The Rust command had it in every release (1.0.0's tag source appends
 after evaluating the right side); its fix is the same rule as above -- a
 right side of `s = s + ...` that mentions `s` is not appended to `s` but
 built left to right. The Grasm toolchain's is the same rule in
-`lower_assign` (`compiler/mir/src/lower.gr`, "The right side is computed
-first"), and the stage-2 rebuild it needs is the owner's to schedule; no
-corpus program or generator writes the shape, so no gate holds the two
-commands apart until then.
+`lower_assign` (`compiler/mir/src/lower.gr`): a right side that names `s`
+anywhere -- reads it, passes it `inout`, assigns it -- takes the ordinary
+path, which reads `s` first (docs/self-hosting.md §6.38). It was the only
+such path in `compiler/mir`; a field's or an element's assignment, and every
+other operator, already read the left side first. [E-STR-CONCAT] and
+`fuzz_fusions`' self-append grid now hold both commands to the shape.
 
 ## Found on 2026-12-05 by S9 part four (the gates off the Rust tree)
 

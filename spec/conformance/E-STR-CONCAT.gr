@@ -23,6 +23,8 @@
 //! xxx-3-<xxx>-3 xxx-true-short
 //! xxx-3-xxx xx-40 aaaaaa|zz|aaa
 //! 0:0,1:4,2:8,3:12, 01234-5
+//! xxx<4> abc-3-<4> xxx!<4>
+//! xxq xxx<4> x<2><5><8>
 // A string built by appending to itself is the same string however the
 // backend chooses to build it. `s = s + rest` and `s += rest` are compiled
 // as an append rather than a rebuild — in place when nothing else holds the
@@ -44,6 +46,12 @@ fn grown(n: i64) -> str {
 
 fn size(t: str) -> i64 {
     t.len()
+}
+
+// Changes its argument, through `inout`, and answers the new length.
+fn tick(inout t: str) -> str {
+    t = t + "!"
+    "<{t.len()}>"
 }
 
 fn main() {
@@ -234,4 +242,31 @@ fn main() {
     }
     w10 = w10 + "-{w10.len()}"
     print("{w9} {w10}")
+
+    // A right side that changes the string, through `inout` or by assigning
+    // it in a block, runs after the left side is read ([E-ORDER-LTR]): the
+    // sum is the string as it was, and what the right side wrote is lost.
+    // `s += x` runs `x` first, so there it is what `x` left that is appended
+    // to. Both commands' native builds appended to what the call wrote
+    // (`xxx!<4>`), the Rust command's in every release to 1.1.1.
+    var w11 = grown(3)
+    w11 = w11 + tick(w11)
+    var w12 = "abc"
+    w12 = w12 + "-{size(w12)}-{tick(w12)}"
+    var w13 = grown(3)
+    w13 += tick(w13)
+    print("{w11} {w12} {w13}")
+    // A block that assigns it, the call written as a method, and a loop.
+    var w14 = grown(2)
+    w14 = w14 + {
+        w14 = "zz"
+        "q"
+    }
+    var w15 = grown(3)
+    w15 = w15 + w15.tick()
+    var w16 = grown(1)
+    for i in 0..3 {
+        w16 = w16 + tick(w16)
+    }
+    print("{w14} {w15} {w16}")
 }

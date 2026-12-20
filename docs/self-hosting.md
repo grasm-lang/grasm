@@ -16118,11 +16118,10 @@ answering `"<4>"`, prints `abc<4>` under `grasm run` and the bundle, and
 printed `abc!<4>` natively -- a literal shows it too, and every Rust release
 from 1.0.0's tag on has it. `s += f(s)` is not affected: `grasm run` runs
 the right side first there, as the native build does. **The stage-2
-command's native build has it too** (`compiler/mir/src/lower.gr`,
+command's native build had it too** (`compiler/mir/src/lower.gr`,
 `lower_assign`: "The right side is computed first"), while its `run` and
-bundle are right; it is open in docs/known-issues.md, the owner's to
-schedule with a stage-2 rebuild. No corpus program and no generator writes
-the shape, so no gate sets the two commands apart until then.
+bundle were right. Fixed there on 2026-12-20, below (*The stage-2
+command's fix*), and held by the corpus and a generator since.
 
 **The fix** (`crates/grasm_native/src/lib.rs`), by name, as the chain check
 already worked: a right side of `s = s + ...` that mentions `s` anywhere --
@@ -16172,8 +16171,8 @@ from the same bytes.
   exception, and the Grasm backend agrees with `grasm run` on all 16.
 - `cli_tests`' `a_self_append_reads_its_string_as_it_was` (ci.yml's Rust
   job) holds the Rust command's native build to the read shapes, with the
-  leak check on, and to the `inout` order, which the corpus cannot hold
-  while the stage-2 command has it.
+  leak check on, and to the `inout` order, which the corpus could not hold
+  while the stage-2 command had it (it does now: below).
 - Run as `allgates.sh` runs them, on this tree: `difftest` `identical: 649
   mismatched: 0   unsupported: 0   external: 3   timed out: 0`; `leakcheck`
   `leak-free: 624   leaking: 0`; `usecheck` `clean: 649   use-after-free:
@@ -16206,10 +16205,93 @@ bytes are its SDK's and linker's, which this Mac cannot make, so CI's kit
 job will refuse the kit until that line is taken from its log, where the
 kit prints its files in the manifest's form.
 
-**Left for the owner.** The stage-2 command's `inout` order (above), a
-change to `lower_assign` and the stage-2 rebuild that follows it; and CI's
-`grasm` line in the manifest. The patch release itself, its notes and its
-tag are not part of this.
+**The stage-2 command's fix** (2026-12-20). `lower_assign` compiled
+`s = s + x` on a string local as `grasm_str_append(s, x)` with `x` computed
+first: right for `s += x`, whose right side both engines run first, and
+right for every `x` that only reads `s`, since a read holds a reference of
+its own and the append then copies; but whatever `x` *wrote* to `s` was what
+the append went onto. With `b` `"abc"` and `tick` as above,
+`b = b + tick(b)` printed `abc!<4>` where `grasm run` prints `abc<4>`, the
+same call written `b.tick()` the same, and a block on the right assigning
+`b` (`b = b + { b = "zz"; "q" }`) `zzq` where `grasm run` prints `abcq`.
+Shown with the stage-2 command built at 4f13ab59 by the kit before this
+section's (`78ebe970`), and with one built from this tree before the change
+by the new kit -- the same bytes, as they should be: stage 0 changes nothing
+of stage 2. The fix is the Rust command's rule: the append is taken only
+when the right operand names `s` nowhere (`mentions_local`, which counts a
+read -- a typed `local` -- and an assignment's root -- an untyped one -- so
+an `inout` argument, an assignment in a block and a capture all count); any
+other `s = s + x` takes the ordinary path, which reads `s` (its own
+reference), then `x`, and appends to the string as it was. `s += x` is
+unchanged.
+
+Every other path in `compiler/mir` that writes a destination, surveyed the
+way the table above surveys the Rust command, each against `grasm run`:
+
+| path | | before |
+|---|---|---|
+| `lower_assign`, `s = s + x` on a string | appends to `s` after `x` | wrong when `x` writes `s`; fixed |
+| `lower_assign`, `s += x` on a string | the same | right: `x` and then `s`, as `grasm run` |
+| `lower_assign`, any other local (`n = n + f(n)`, `f64`, `u8`, `ok = ok and { .. }`) | the ordinary path | right: a local's read is a copy (`lower_local`) |
+| `lower_place_assign`, a field or element (`p.s = p.s + f(p.s)`, `p.s = p.s + g(p)`, `xs[0] = xs[0] + h(xs)`, `ps[0].n = ps[0].n + k(ps[0])`) and the compound forms (`scalar_update`, `struct_scalar_update`, `combine`) | keys, value, then the write | right: the value reads the place first; a compound form runs the value and then reads the place, as `grasm run` |
+| a list (`xs = xs + f(xs)`) | `grasm_list_concat` | right: both operands owned, the left taken first |
+| a mutating method (`ws.push(f(ws))`) | the receiver's place after the arguments | right: as `grasm run` and the Rust build |
+| a borrowed read (`borrow_shape`: `xs.len()`, `xs[i]`, `f.xs[i]`) | no reference of its own | right: only where the index changes no local (`changes_no_local` refuses a call) |
+| an `inout` place moved out of its container (`inout_place`) | a hole until the write-back | right: copied where a later argument reads the variable (`later_reads`) |
+| `for` over a list | the list held for the loop | right: its own reference |
+| `tidy.gr`'s `cancel_rc` | an `inc` and `dec` removed | right: only across instructions that call nothing |
+
+Held by 74 programs -- the 66 above, four more of these paths (string,
+scalar and place targets, lists and methods), [E-STR-CONCAT] and three of
+the generator's -- with the leak check on: the stage-2 command before the
+change printed otherwise than `grasm run` on six, the new one on none.
+
+**What it costs.** Nothing: `bench.sh`'s eight programs build to the same
+bytes with the stage-2 command before and after (built in one directory by
+each, `cmp`). The only corpus program whose code moves is [E-STR-CONCAT],
+whose read shapes (`u = u + "{u}{u.len()}q"` and the like) now take the
+ordinary path; the append copied there anyway.
+
+**The gates.** [E-STR-CONCAT] gains the shape: `w11 = w11 + tick(w11)`, an
+interpolation with a read and an `inout` call, `+=` (the other order), a
+block assigning the string, the call as a method, and a loop -- two more
+lines, `xxx<4> abc-3-<4> xxx!<4>` and `xxq xxx<4> x<2><5><8>`; the stage-2
+command before the change printed `xxx!<4> abc!-3-<4> xxx!<4>` and
+`zzq xxx!<4> x!<2>!<6>!<10>`. `fuzz_fusions`' grid gains `{tick(S)}` among
+the reads and five statements whose right side is a call taking `S`
+`inout` (alone, as a method, after `+=`, after a literal, on the left of
+the sum): 255 statements a program where it had 230. Run the stage-2 way
+with the stage-2 command before the change, it fails, all 16 self-append
+programs disagreeing natively, and `difftest` on [E-STR-CONCAT] fails; so
+does `s3subset` with that command's `s3` (`S3=`). `cli_tests`' comment
+still says the corpus cannot hold the shape: `crates/` is left as it was.
+
+Run as `allgates.sh` runs them (`=name`), in checkout mode and the
+stage-2 way (`GRASM=` the new stage-2 command, `RUST_FINAL=` the kit, no
+`cargo` or `rustc` on the PATH), with the same line both ways: `difftest`
+`identical: 649   mismatched: 0   unsupported: 0   external: 3   timed out:
+0`; `leakcheck` `leak-free: 624   leaking: 0`; `usecheck` `clean: 649
+use-after-free: 0`; `nativegaps` `ok`; `s3subset` `identical: 649
+mismatched: 0`; `s3rc` `use-after-free: 0   clean under poison: 649`;
+`fixpoint` `compared: 54 ... identical: 54   differ: 0`; `stagediff`
+`executables the same: 804   differ: 0`; `conformance` `error: 66   output:
+189   output-failing: 2   panic: 14   test-output: 4`; `fuzz_fusions`
+`programs: 24   disagreed: 0` (the Grasm backend agreeing on 24, and the
+kit too the stage-2 way); `fuzz_s3` `identical: 60   failed: 0`. For
+[E-STR-CONCAT] alone, both ways (`FILES=`, or `DIRS=` a directory holding
+only it): `tirdiff` and `xs3subset` identical, `clidiff`'s `corpus`,
+`run`, `test`, `bundle`, `build` and `journal` the same, and `wasmsubset`
+the same as `grasm run` and as the native build -- the gate itself exits 1
+there, on its floor of 508 programs, which `DIRS=` does not lift.
+
+**The new stage-2 command.** `scripts/stage2_build.sh` with the kit's
+`grasm` (`892279c3`): `grasm` `37cb2aa3...c2f4fd29` (5,113,272 bytes), its
+`rt.o` `9191c088...e9309f44`, the bytes it was. `fixpoint` reaches its fixed
+point both ways, stage 3 the same bytes as stage 2 (54 of 54) and stage 3's
+command this `grasm`.
+
+**Left for the owner.** CI's `grasm` line in the manifest. The patch release
+itself, its notes and its tag are not part of this.
 
 ## 7. Bootstrap and trust
 

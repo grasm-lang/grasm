@@ -32,7 +32,8 @@ migration note here; anything `experimental` may change in any release. See
   appending it; the loops that build text keep their fast path
   (`docs/self-hosting.md` §6.38). Affects native builds by every published
   binary -- 1.0.0's macOS ones, 1.1.0 and 1.1.1; `grasm run` and the bundle
-  were right.
+  were right. The native build of the command Grasm builds itself had the
+  `inout` order too, and is fixed the same way.
 - **arm64 macOS 26.7 refused to start a native build.** dyld there stops a
   program with no `LC_UUID` load command, and every native build took the
   UUID out for reproducibility. Every macOS native build now carries one

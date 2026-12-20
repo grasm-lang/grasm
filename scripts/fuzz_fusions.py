@@ -17,9 +17,11 @@ it, and the buffer a loop holds open). A piece that reads `s` must see `s`
 as it was before the statement: every published native build, 1.0.0's
 macOS ones to 1.1.1, gave `xxx-4` for `w = w + "-{w.len()}"` where `grasm
 run` gives `xxx-3`, and read a freed box when an earlier piece had read `s`
-too (docs/self-hosting.md §6.38). Literal strings are immortal and always
-copied, so the grid below grows each destination at run time, short and
-past the inline buffer.
+too (docs/self-hosting.md §6.38). And `s = s + f(s)`, `f` taking `s`
+`inout`, reads `s` before the call ([E-ORDER-LTR]), where both commands'
+native builds appended to what `f` wrote. Literal strings are immortal and
+always copied, so the grid below grows each destination at run time, short
+and past the inline buffer.
 
 An optimisation is a promise that two paths give the same answer, and the
 interpreter has neither of these, so it is the oracle by construction. What
@@ -224,7 +226,9 @@ SELF_ORIGINS = [
 
 # Every way a piece can read the destination: its text, its length, a
 # slice, through a function, nested in another interpolation, compared,
-# searched, in a branch, in a closure called on the spot, in a list.
+# searched, in a branch, in a closure called on the spot, in a list -- and
+# one that writes it, a call taking it `inout`, which `s = s + ...` runs
+# after reading `s` ([E-ORDER-LTR]) and `s += ...` before.
 SELF_READS = [
     "{S}",
     "{S.len()}",
@@ -237,6 +241,7 @@ SELF_READS = [
     '{if S.len() > 4 { "long" } else { "short" }}',
     "{(|| S.len())()}",
     "{[S, S][1]}",
+    "{tick(S)}",
 ]
 
 # Where the reading piece sits: alone, after a piece that is appended first,
@@ -256,6 +261,17 @@ SELF_FORMS = [
     'S = S + "a" + "X"',
     'S = S + "X" + "b"',
     'S = S + u + "X"',
+]
+
+# And with no interpolation: the right side a call that writes the
+# destination through `inout`, alone, as a method, after a literal, and on
+# the left of the sum.
+SELF_CALLS = [
+    "S = S + tick_s(S)",
+    "S = S + S.tick_s()",
+    "S += tick_s(S)",
+    'S = S + "a" + tick_s(S)',
+    "S = tick_s(S) + S",
 ]
 
 # Straight-line, in a `for` and a `while` (where the loop cannot hold the
@@ -284,6 +300,16 @@ fn both(t: str) -> str {
     t + t
 }
 
+fn tick(inout t: str) -> i64 {
+    t = t + "!"
+    t.len()
+}
+
+fn tick_s(inout t: str) -> str {
+    t = t + "!"
+    "<{t.len()}>"
+}
+
 """
 
 
@@ -295,15 +321,12 @@ def self_append_program(context, origin):
     path is checked alongside the guarded one.
     """
     interps = [seq(r) for r in SELF_READS for seq in SELF_SEQS] + ["-{k}", "{u}{k}"]
+    stmts = [form.replace("X", x) for form in SELF_FORMS for x in interps] + SELF_CALLS
     body = []
-    n = 0
-    for form in SELF_FORMS:
-        for x in interps:
-            name = f"s{n}"
-            n += 1
-            stmt = form.replace("X", x).replace("S", name)
-            case = SELF_CONTEXTS[context].replace("STMT", stmt).replace("O", origin)
-            body.append(case.replace("S", name))
+    for n, stmt in enumerate(stmts):
+        name = f"s{n}"
+        case = SELF_CONTEXTS[context].replace("STMT", stmt.replace("S", name)).replace("O", origin)
+        body.append(case.replace("S", name))
     return (
         SELF_PRELUDE
         + "fn main() / {io} {\n    let k = 7\n    let u = grown(2)\n"

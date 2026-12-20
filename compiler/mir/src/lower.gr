@@ -4784,6 +4784,33 @@ fn reads_local(t: TirTree, e: i64, id: i64) -> bool {
     sexp.kw(t, e) == "local" and (sexp.word(t, e, 3).parse_int() ?? -2) == id
 }
 
+/// Whether TIR local `id` is named anywhere in node `e`: read, as an
+/// expression (`local`, typed, its number the fourth word), or written, as
+/// the root of an assignment's place (`local`, untyped, the second) -- so
+/// also passed `inout`, assigned in a block, or captured.
+fn mentions_local(t: TirTree, e: i64, id: i64) -> bool {
+    var stack: [i64] = [e]
+    while not stack.is_empty() {
+        let x = stack.pop() ?? 0
+        if t.kind[x] != 2 {
+            continue
+        }
+        if sexp.kw(t, x) == "local" {
+            let w = if t.count[x] >= 4 { 3 } else { 1 }
+            if (sexp.word(t, x, w).parse_int() ?? -2) == id {
+                return true
+            }
+        }
+        for j in 0..t.count[x] {
+            let y = sexp.at(t, x, j)
+            if t.kind[y] == 2 {
+                stack.push(y)
+            }
+        }
+    }
+    false
+}
+
 fn lower_assign(info: TirInfo, inout v: Vir, e: i64) -> i64 {
     let t = info.t
     let op = sexp.word(t, e, 1)
@@ -4805,11 +4832,16 @@ fn lower_assign(info: TirInfo, inout v: Vir, e: i64) -> i64 {
         // is the only one, so a string built in a loop is built in linear
         // time, as the Cranelift build's is. The right side is computed
         // first; anything it read of `s` it holds a reference of its own to,
-        // and then the append copies rather than writing in place.
+        // and then the append copies rather than writing in place. That is
+        // the order both engines give `s += x`, `x` and then `s`; but
+        // `s = s + x` reads `s` before `x` ([E-ORDER-LTR]), so where `x`
+        // names `s` at all -- passes it `inout`, assigns it in a block -- it
+        // takes the ordinary path, which does. `b = b + tick(b)`, `tick`
+        // taking `b` inout, appended to what `tick` wrote.
         var addend = -1
         if op == "add" and sexp.word(t, e, 2) == "str" {
             addend = rhs
-        } else if op == "set" and sexp.kw(t, rhs) == "binary" and sexp.word(t, rhs, 3) == "add" and sexp.word(t, rhs, 4) == "str" and reads_local(t, sexp.kids(t, rhs)[0], id) {
+        } else if op == "set" and sexp.kw(t, rhs) == "binary" and sexp.word(t, rhs, 3) == "add" and sexp.word(t, rhs, 4) == "str" and reads_local(t, sexp.kids(t, rhs)[0], id) and not mentions_local(t, sexp.kids(t, rhs)[1], id) {
             addend = sexp.kids(t, rhs)[1]
         }
         if addend >= 0 {
