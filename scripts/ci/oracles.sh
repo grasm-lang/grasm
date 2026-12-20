@@ -10,10 +10,10 @@
 #            for python3.13 as the local run has it, SDL2 (the corpus's
 #            three programs that link a system library, and clidiff's
 #            journal section), and a directory first on the PATH that names
-#            the system's perl 5.34, ruby 2.6 and tclsh -- the versions the
-#            oracles were written against -- over the image's newer ones,
-#            GNU coreutils' timeout and its kin by their plain names, and
-#            Homebrew's bash 5 (the image's only bash is 3.2)
+#            the system's perl 5.34, ruby 2.6, tclsh and jq 1.7.1 -- the
+#            versions the oracles were written against -- over the image's
+#            newer ones, GNU coreutils' timeout and its kin by their plain
+#            names, and Homebrew's bash 5 (the image's only bash is 3.2)
 #   llvm     Homebrew's llvm@21, at the path encodetest_wasm and
 #            wasmcontrols read
 #   sysroot  nothing here: the workflow unpacks the Linux runners' sysroots
@@ -23,9 +23,9 @@
 #            compiler/link's layout follows (scripts/ci/coverage.py, RUNNERS)
 #   oracles  the rest of the leaf gates' references: llvm@21, OpenSSL 3 (its
 #            libcrypto, in process) and 4 (the command), SQLite, Lua, xz,
-#            zstd, ffmpeg, tshark, the Go modules the Go oracles build from
-#            (downloaded once here, then read with GOPROXY=off), and a venv
-#            with mcp and xxhash (MCP_PYTHON)
+#            zstd, ffmpeg, tshark, SBCL, lz4, the Go modules the Go oracles
+#            build from (downloaded once here, then read with GOPROXY=off),
+#            and a venv with mcp and xxhash (MCP_PYTHON)
 #
 #   scripts/ci/oracles.sh <profile>[,<profile>]
 #
@@ -60,6 +60,10 @@ mkdir -p "$SHIM"
 ln -sf /usr/bin/perl "$SHIM/perl"
 ln -sf /usr/bin/ruby "$SHIM/ruby"
 ln -sf /usr/bin/tclsh "$SHIM/tclsh"
+# And the system's jq, 1.7.1, which b55's jq formats and b61 follow: the
+# image puts Homebrew's jq 1.8.2 before /usr/bin, and in the second whole
+# run b55 disagreed with it in 829 of 84,000 lines.
+if [ -x /usr/bin/jq ]; then ln -sf /usr/bin/jq "$SHIM/jq"; fi
 # GNU coreutils by their plain names, as this Mac has them in
 # /opt/homebrew/bin (only these; sed, date and the rest stay BSD): clidiff's
 # dap and lsp sections, mixer_test, walkdirtest and lib/linux.sh call
@@ -92,7 +96,10 @@ if has llvm || has oracles; then
     brewget llvm@21
 fi
 if has oracles; then
-    brewget openssl@3 openssl@4 sqlite lua xz zstd ffmpeg wireshark
+    # SBCL, the Common Lisp b56, b60 and b61 compare with, which the image
+    # lacks ("sbcl is required" in the second whole run), and lz4, b47's,
+    # which the image's readme does not list.
+    brewget openssl@3 openssl@4 sqlite lua xz zstd ffmpeg wireshark sbcl lz4
     echo "$(brew --prefix openssl@4)/bin" >>"$PATHF"
     echo "GRASM_SQLITE_ORACLE=$(brew --prefix sqlite)/lib" >>"$ENVF"
     # The Go oracles' modules, into the module cache, so that the gates'
@@ -119,6 +126,7 @@ v node node --version
 v perl perl -e 'print "perl $^V\n"'
 v ruby ruby --version
 v tclsh sh -c 'echo "puts [info patchlevel]" | tclsh'
+v jq sh -c 'echo "$(command -v jq): $(jq --version)"'
 v sdl2 brew list --versions sdl2
 if has llvm || has oracles; then v llvm-mc "$(brew --prefix llvm@21)/bin/llvm-mc" --version; fi
 if has oracles; then
@@ -132,5 +140,7 @@ if has oracles; then
     v zstd zstd --version
     v ffprobe ffprobe -version
     v tshark tshark --version
+    v sbcl sbcl --version
+    v lz4 lz4 --version
     v mcp "$RUNNER_TEMP/mcpvenv/bin/python" -c 'import mcp, xxhash; print("mcp", __import__("importlib.metadata").metadata.version("mcp"), "xxhash", xxhash.VERSION)'
 fi

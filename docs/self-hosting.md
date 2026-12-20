@@ -15848,6 +15848,14 @@ from pushing until the run had named them, and the next run is the check:
   only drift alone with `--accept-drift`. `allgates.sh`'s oracles line now
   names Java, Go and Node beside Python, pip, SQLite and OpenSSL.
 
+- **Two oracles the runner lacked or had newer.** b56, b60 and b61 stopped
+  at "sbcl is required": the image has no SBCL, which this Mac has (2.6.8,
+  the version their ports name), so `oracles.sh` installs it, and lz4, which
+  b47 requires and the image's readme does not list. And b55's jq formats
+  follow jq 1.7.1, the system's `/usr/bin/jq`, where the image puts
+  Homebrew's jq 1.8.2 first; the shim directory names the system's, as it
+  names its perl, ruby and tclsh.
+
 Not mended here, and for the owner: the leaf gates' oracles on the runner
 are not all the versions the ports follow, and pinning them would turn drift
 back into passes. pip 24.3.1 is the wheel CPython 3.13.1 bundles, which
