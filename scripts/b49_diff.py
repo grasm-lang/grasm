@@ -42,6 +42,9 @@ LIB = os.environ.get("B49_LIB") or os.path.join(ROOT, "scripts/lib/b49")
 GRASM = os.environ.get("GRASM", os.path.join(ROOT, "target/release/grasm"))
 SEED = int(os.environ.get("SEED", random.randrange(1 << 30)))
 rng = random.Random(SEED)
+# Named first, on stderr, so that a run which stops before its summary can
+# be run again on the same cases (scripts/ci/shard.sh's drift check reads it).
+print(f"SEED={SEED}", file=sys.stderr, flush=True)
 work = tempfile.mkdtemp(prefix="b49")
 harness = os.path.join(work, "b49test")
 built = subprocess.run([GRASM, "build", os.path.join(PKG, "b49test/src/main.gr"), "--native", "-o", harness], cwd=ROOT, capture_output=True, text=True)

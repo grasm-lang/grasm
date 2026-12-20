@@ -30,6 +30,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GRASM = os.environ.get("GRASM", os.path.join(ROOT, "target/release/grasm"))
 SEED = int(os.environ.get("SEED", random.randrange(1 << 30)))
 rng = random.Random(SEED)
+# Named first, on stderr, so that a run which stops before its summary can
+# be run again on the same cases (scripts/ci/shard.sh's drift check reads it).
+print(f"SEED={SEED}", file=sys.stderr, flush=True)
 work = tempfile.mkdtemp(prefix="b42")
 harness = os.path.join(work, "b42test")
 built = subprocess.run([GRASM, "build", "packages/b42test/src/main.gr", "--native", "-o", harness], cwd=ROOT, capture_output=True, text=True)

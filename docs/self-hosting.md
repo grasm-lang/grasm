@@ -15971,6 +15971,19 @@ passed after those changes, found one more of the suite's own:
   taken the RUST_FINAL way, the kit's command checked against the manifest;
   any other STAGE0 still needs its STAGE0_SHA256 (tried here both ways).
 
+- **A drift check that could not see the seed.** In oraclesA, b39 stopped
+  before comparing anything: the runner's FFmpeg refused to encode one of
+  its random FLAC inputs at 100 Hz ("invalid block size: 8"; this Mac's
+  FFmpeg 8.1.1 encodes it), an oracle's refusal, before either command is
+  run. The drift rerun with the kit's grasm stopped at the same refusal, on
+  another input, and was called "not drift": b39, like every leaf gate,
+  printed its SEED only in its summary, which a run stopped early never
+  reaches, so the rerun drew new cases. Each of the 24 leaf gates that draw
+  from `SEED` now prints it on stderr first, and the rerun gets it back.
+  The other seven of oraclesA's failures, and oraclesB's twelve, were drift
+  as classified: gostddiff, caldiff, b40 to b43 and b45; b46, b47, b49 to
+  b53, b56 to b58, b60 and b61.
+
 ### 6.37 The TLS client checked no link of a certificate chain
 
 Written 2026-12-17. Not part of the self-hosting work: a defect in the

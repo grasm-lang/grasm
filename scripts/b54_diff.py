@@ -36,6 +36,9 @@ LIB = os.environ.get("B54_LIB") or os.path.join(ROOT, "scripts/lib/b54")
 GRASM = os.environ.get("GRASM", os.path.join(ROOT, "target/release/grasm"))
 SEED = int(os.environ.get("SEED", random.randrange(1 << 30)))
 rng = random.Random(SEED)
+# Named first, on stderr, so that a run which stops before its summary can
+# be run again on the same cases (scripts/ci/shard.sh's drift check reads it).
+print(f"SEED={SEED}", file=sys.stderr, flush=True)
 
 
 # Rust's answers are recorded, not computed here (docs/self-hosting.md §6.36,
