@@ -14,7 +14,9 @@
 # follow compiler/link too: its line here is 7b373c78's compiler/link (the
 # minimum macOS as cc gives it, §6.36), built with the minimum named as the
 # SDK's version (scripts/rustfinal.sh), which gives a60855f7's compiler/link
-# its old bytes, 5d934156, again.
+# its old bytes, 5d934156, again. Run 50605684902 checked both: its ld1115
+# kit, on macos-15 (darwin24), made this Mac's 8309d404; and the
+# `sdk26.5-ld1267` `grasm-link` line is its macos-latest kit's, 542fc178.
 #
 # The two executables, `grasm` and `grasm-link`, are linked, so their bytes
 # also depend on the linker and the SDK (which they name in LC_BUILD_VERSION):
@@ -39,4 +41,4 @@ aarch64-apple-darwin  272daca33db507f2cfd133b3278bce97b9c3cda8a527cc694874f3329a
 aarch64-apple-darwin  84327c322d72b60377744ab7947fdc47ff39a5eb67427a3f60a81d3ffb88955f  x86_64-unknown-linux-gnu/libgrasm_rt_abi.a
 aarch64-apple-darwin  6dffd27f08ef0e782298e8e04ff41c0db9bb967ec870cc7c8cae3827de320754  x86_64-unknown-linux-gnu/libgrasm_rt_abi.poison.a
 aarch64-apple-darwin@sdk26.5-ld1267  77bad4679d158343ced1d1f0e005e85c8ea2e93cefa04307734bd64db2410dc9  grasm
-aarch64-apple-darwin@sdk26.5-ld1267  8f621bd19b504984d95eb1a1e47c67e24059d6d1792f3900d2066d77c0b10255  grasm-link
+aarch64-apple-darwin@sdk26.5-ld1267  542fc1787a0abf4e58473692b3793e5d813c202aef86f01774db93a0003af22a  grasm-link
