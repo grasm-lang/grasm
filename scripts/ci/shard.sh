@@ -8,9 +8,9 @@
 #   GRASM=<stage-2 grasm> RUST_FINAL=<kit> scripts/ci/shard.sh <shard> <out>
 #
 # <out> gets results.txt -- the shard's name, its clidiff slice if it has
-# one, and allgates' own output, every gate's line -- and logs/, the gates'
-# logs. The exit status is allgates'. With cargo or rustc on the PATH this
-# refuses to start: it is the run without them.
+# one, the bash the gates meet, and allgates' own output, every gate's line
+# -- and logs/, the gates' logs. The exit status is allgates'. With cargo or
+# rustc on the PATH this refuses to start: it is the run without them.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 [ $# -eq 2 ] || { echo "usage: scripts/ci/shard.sh <shard> <out>"; exit 2; }
@@ -39,10 +39,14 @@ for w in "${words[@]:2}"; do
 done
 pats+=("=litter")
 mkdir -p "$OUT/logs"
+# The bash every `#!/usr/bin/env bash` reaches: scripts/ci/oracles.sh puts
+# Homebrew's first; the image's own is 3.2, under which the second whole
+# run's gates went wrong.
 {
     echo "shard: $SHARD"
     [ -n "$sections" ] && echo "clidiff sections: $sections"
     echo "gates: ${pats[*]}"
+    echo "bash: $(command -v bash) $(bash --version | head -1)"
 } >"$OUT/results.txt"
 # CLIDIFF_SECTIONS names the slice to clidiff alone; no other gate reads it.
 CLIDIFF_SECTIONS=$sections LOGS="$OUT/logs" scripts/allgates.sh "${pats[@]}" 2>&1 | tee -a "$OUT/results.txt"

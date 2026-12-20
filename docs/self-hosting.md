@@ -15726,6 +15726,45 @@ closed; no behaviour of either runtime changes. Run here with the stage-2
 command of `ss9p4` and the kit: three builds, every check right, the
 control caught.
 
+**The second whole run** (50531784015, on e8b21627) found faults of the
+runner's own in the shards that had finished by 2026-12-20 02:00 UTC, none a
+fault of the command under test. Each is mended below, in commits held back
+from pushing until the run had named them, and the next run is the check:
+
+- **`timeout`** (`5ac287b7`). clidiffH failed every dap session with
+  "timeout: command not found": the runner has GNU coreutils only by their g
+  names, if at all. `oracles.sh` puts `timeout`, `nproc` and the few others
+  this Mac has under their plain names in its shim directory, and only
+  those.
+
+- **bash 3.2, and two passes that were not.** The runner's only bash is
+  `/bin/bash` 3.2.57 (runner-images' macos-26-arm64 readme), and every
+  gate's `#!/usr/bin/env bash` found it. hostx64's `linkdiff` and
+  `linkdiff_x64` stopped on "keep[@]: unbound variable" and "our_uuids[@]:
+  unbound variable": before bash 4.4, `"${a[@]}"` of an empty array is an
+  unbound variable under `set -u`. Worse, two gates counted as passing had
+  stopped part way. Bash 3.2 refuses `declare -A` ("declare: -A: invalid
+  option"); the array is then an indexed one, a string subscript is read as
+  arithmetic, and an unbound word in it ends the script -- with exit 0. A
+  script of wasmsubset's own lines under `set -u`, `declare -A R=()`,
+  `why="sockets are refused"` and `R["$why"]=$(( ${R["$why"]:-0} + 1 ))`,
+  stops at the last with exit 0 under 3.2 here and runs on under 5.3.
+  `wasmsubset`'s log ends at "line 166: sockets: unbound variable", at the
+  first program it set aside, and `playtest`'s at "line 523: apps: unbound
+  variable", after 63 FAILED lines (every play run had failed for want of
+  `timeout`); both were PASS in results.txt. So `oracles.sh` installs
+  Homebrew's bash and links it into the shim directory, first on the `PATH`
+  of every later step; `allgates.sh` stops before its first gate when its
+  own bash or the `PATH`'s is older than 4.4, a run under it proving nothing
+  (`--list`, which the plan reads on Linux, is not stopped); and each
+  shard's results.txt names the bash in its header. The exposure, read from
+  every file under `scripts/` with a bash shebang (267 of them): `declare
+  -A` in `playtest.sh` and `wasmsubset.sh` only; no `mapfile`, case
+  conversion, nameref, negative subscript, `|&`, `coproc`, `globstar`, `wait
+  -n`, `${x@Q}` or `{fd}>`; and 205 `"${a[@]}"` expansions in 73 scripts
+  under `set -u`, each an error under 3.2 whenever its array is empty --
+  loud, an exit 1, unless it is inside a command substitution.
+
 ### 6.37 The TLS client checked no link of a certificate chain
 
 Written 2026-12-17. Not part of the self-hosting work: a defect in the

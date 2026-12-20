@@ -57,6 +57,22 @@ matches() {
 }
 
 if [ -z "$LISTING" ]; then
+# The bash the gates run under: each starts `#!/usr/bin/env bash`, so the
+# first bash on the PATH, and this script's own. Under bash 3.2 -- macOS's
+# /bin/bash, the only one a GitHub runner has -- `"${a[@]}"` of an empty
+# array is an unbound variable under `set -u`, and `declare -A` is refused,
+# after which a string subscript is read as arithmetic and an unbound word
+# in it ends the script with exit 0: the second whole run on CI counted
+# playtest and wasmsubset as passing when each had stopped part way
+# (docs/self-hosting.md §6.36). A run under it proves nothing, so it stops
+# here.
+for b in "$BASH" "$(command -v bash)"; do
+    v=$("$b" -c 'echo "${BASH_VERSINFO[0]} ${BASH_VERSINFO[1]}"' 2>/dev/null)
+    if [ -z "$v" ] || [ "${v% *}" -lt 4 ] || { [ "${v% *}" -eq 4 ] && [ "${v#* }" -lt 4 ]; }; then
+        echo "bash $b is $(echo "${v:-unknown}" | tr ' ' .): the gates need 4.4 or later (Homebrew's bash first on the PATH)"
+        exit 1
+    fi
+done
 LOGS=${LOGS:-$(mktemp -d)}
 mkdir -p "$LOGS"
 # The oracles are pinned for the run. Several gates hold ports to CPython's

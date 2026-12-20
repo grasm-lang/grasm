@@ -11,7 +11,9 @@
 #            three programs that link a system library, and clidiff's
 #            journal section), and a directory first on the PATH that names
 #            the system's perl 5.34, ruby 2.6 and tclsh -- the versions the
-#            oracles were written against -- over the image's newer ones
+#            oracles were written against -- over the image's newer ones,
+#            GNU coreutils' timeout and its kin by their plain names, and
+#            Homebrew's bash 5 (the image's only bash is 3.2)
 #   llvm     Homebrew's llvm@21, at the path encodetest_x64 and
 #            encodetest_wasm read
 #   sysroot  nothing here: the workflow unpacks the Linux runners' sysroots
@@ -58,7 +60,7 @@ ln -sf /usr/bin/tclsh "$SHIM/tclsh"
 # GNU coreutils by their plain names, as this Mac has them in
 # /opt/homebrew/bin (only these; sed, date and the rest stay BSD): clidiff's
 # dap and lsp sections, mixer_test, walkdirtest and lib/linux.sh call
-# `timeout`, and the first whole run's clidiffH shard failed every dap
+# `timeout`, and the second whole run's clidiffH shard failed every dap
 # session with "timeout: command not found" -- the runner has coreutils only
 # under their g names, if at all.
 brewget coreutils
@@ -67,6 +69,18 @@ for t in timeout nproc shuf tac stdbuf b2sum base32 basenc numfmt factor ptx shr
     if [ -x "$CU/g$t" ]; then ln -sf "$CU/g$t" "$SHIM/$t"; fi
 done
 "$SHIM/timeout" --version | head -1
+# Bash 5, as this Mac has it first on the PATH, for every gate's
+# `#!/usr/bin/env bash`: the image's only bash is /bin/bash 3.2, and the
+# second whole run's gates ran under it. There `"${a[@]}"` of an empty array
+# is an unbound variable under `set -u` (linkdiff and linkdiff_x64 stopped
+# on it), and `declare -A` is refused, after which a string subscript is
+# read as arithmetic and its unbound word ends the script with exit 0 --
+# playtest and wasmsubset stopped part way and were counted as passing. In
+# the shim directory, first on the PATH of every later step, so `bash` and
+# `env bash` are this one whatever else the image puts before /bin.
+brewget bash
+ln -sf "$(brew --prefix bash)/bin/bash" "$SHIM/bash"
+"$SHIM/bash" -c 'echo "bash $BASH_VERSION"'
 echo "$SHIM" >>"$PATHF"
 echo "GRASM_PYTHON3=$(command -v python3.14)" >>"$ENVF"
 echo "GRASM_PYTHON313=$(command -v python3.13)" >>"$ENVF"
@@ -93,6 +107,7 @@ export PATH="$SHIM:$PATH"
 has oracles && export PATH="$(brew --prefix openssl@4)/bin:$PATH"
 v() { printf '%-12s %s\n' "$1" "$("${@:2}" 2>&1 | head -1)"; }
 v macos sw_vers -productVersion
+v bash sh -c 'echo "$(command -v bash): $(bash -c '\''echo $BASH_VERSION'\'')"'
 v rosetta sh -c 'arch -x86_64 /usr/bin/true && echo "runs x86-64 programs"'
 v python3.14 python3.14 --version
 v python3.13 python3.13 --version
