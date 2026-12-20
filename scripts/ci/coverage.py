@@ -7,7 +7,11 @@ owner's decision of 2026-12-19).
         `scripts/allgates.sh --list` prints is in exactly one shard of
         scripts/ci/shards.txt, or in scripts/ci/notrun.txt with its reason,
         never both; clidiff's slices partition its sections; every name is a
-        gate's. Prints the shard matrix as JSON on its last line.
+        gate's, every profile one there is; and every gate that needs a
+        profile (NEEDS) is in a shard that has it. Prints `matrix: ` and the
+        shard matrix as JSON, each shard with the runner, the Xcode and the
+        kit and stage-2 artifacts its profiles give it (RUNNERS), and
+        `toolchains: ` and the kits and stage-2 commands to build, as JSON.
 
     scripts/ci/coverage.py collect <dir> [--elf <result>]
         <dir> holds each shard's results.txt (and logs/clidiff.log for a
@@ -17,7 +21,9 @@ owner's decision of 2026-12-19).
         every slice, each slice's log naming the sections the plan gave it --
         or is allgates' EXPECTED_FAIL and failed, or is in notrun.txt: a
         `none` gate saying NOT RUN, an `elf.yml` gate covered by that
-        workflow's summary, whose result --elf gives.
+        workflow's summary, whose result --elf gives. A shard whose profile
+        pins the linker must say in its header that it ran with that ld and
+        SDK.
 
 Counted from the results, never from the plan: a shard that left no results
 is a failure, and a run that checked nothing cannot pass.
@@ -33,6 +39,48 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 RESULT = re.compile(r"^(\S+)\s+(PASS|FAIL|NOT RUN|EXPECTED FAIL|UNEXPECTED PASS)\b(.*)$")
 PER_SHARD = {"litter"}          # every shard runs it
 IN_COLLECT = {"sitefacts", "site"}  # the collect job runs them
+HEADER = re.compile(r"^(shard|clidiff sections|ld|sdk): (.*)$")
+
+# The profiles of scripts/ci/shards.txt; scripts/ci/oracles.sh installs
+# what the first four name, and a misspelt one would install nothing.
+PROFILES = {"base", "llvm", "sysroot", "oracles", "ld1115"}
+
+# Where a shard runs. Every shard runs on macos-latest with its image's
+# Xcode, but for a profile here (docs/self-hosting.md §6.36):
+#
+#   ld1115  macos-15 with Xcode 16.2 selected: ld-1115.7.3 and SDK 15.2,
+#           the linker whose layout compiler/link follows byte for byte, and
+#           this repository's Mac's. macos-latest's Xcode 26.6 has ld-1267 and
+#           SDK 26.5, against which none of linkdiff_x64's 328 links were the
+#           same bytes in the second whole run (run 50531784015); no image of
+#           macOS 26 carries an Xcode 16 (runner-images' macos-26-arm64
+#           readme: 26.0.1 to 26.6), and macos-15's carries 16.0 to 16.4.
+#           Its kit and stage 2 are built there too: the kit's two
+#           executables are recorded per linker and SDK
+#           (scripts/lib/rust-final.sha256), so the macos-latest kit is not
+#           the reference under ld-1115.7.3, and a stage 2 linked against SDK
+#           26.5 asks for macOS 26.5 and does not start on macOS 15.
+DEFAULT_RUNNER = {"runs_on": "macos-latest", "xcode": "", "ld": "", "sdk": "",
+                  "kit": "rust-final", "stage2": "stage2-cmd"}
+RUNNERS = {
+    "ld1115": {"runs_on": "macos-15", "xcode": "/Applications/Xcode_16.2.app", "ld": "1115.7.3", "sdk": "15.2",
+               "kit": "rust-final-ld1115", "stage2": "stage2-cmd-ld1115"},
+}
+
+# The gates that need a profile, and the profiles that satisfy the need:
+# llvm@21's llvm-mc (encodetest_wasm, and wasmcontrols, which plants faults
+# in what encodetest_wasm reads -- the second whole run's wasm shard had no
+# llvm and wasmcontrols stopped on it); and the pinned linker, for the gates
+# that compare compiler/link's output with ld's byte for byte (linkdiff,
+# linkdiff_x64) and the controls that run them (linkcontrols, x64controls).
+NEEDS = {
+    "encodetest_wasm": ("llvm", "oracles"),
+    "wasmcontrols": ("llvm", "oracles"),
+    "linkdiff": ("ld1115",),
+    "linkdiff_x64": ("ld1115",),
+    "linkcontrols": ("ld1115",),
+    "x64controls": ("ld1115",),
+}
 
 
 def gates():
@@ -65,6 +113,14 @@ def shards():
     return out
 
 
+def runner(profiles):
+    """The runner, Xcode and artifacts a shard's profiles give it."""
+    pinned = [p for p in profiles if p in RUNNERS]
+    if len(pinned) > 1:
+        sys.exit(f"error: profiles {pinned} each name a runner")
+    return dict(RUNNERS[pinned[0]], name=pinned[0]) if pinned else dict(DEFAULT_RUNNER, name="default")
+
+
 def notrun():
     out = {}
     for line in open(os.path.join(ROOT, "scripts/ci/notrun.txt")):
@@ -81,8 +137,8 @@ def notrun():
 
 # The scripts the workflows start by path: one committed without its
 # executable bit stopped all 27 shards of the first run at their first step.
-EXECUTED = ["scripts/ci/oracles.sh", "scripts/ci/shard.sh", "scripts/ci/coverage.py", "scripts/allgates.sh",
-            "scripts/rustfinal.sh", "scripts/stage2_build.sh", "scripts/elfci.sh"]
+EXECUTED = ["scripts/ci/oracles.sh", "scripts/ci/shard.sh", "scripts/ci/coverage.py", "scripts/ci/xcode.sh",
+            "scripts/allgates.sh", "scripts/rustfinal.sh", "scripts/stage2_build.sh", "scripts/elfci.sh"]
 
 
 def plan():
@@ -98,7 +154,12 @@ def plan():
     for shard, profiles, gs in shards():
         if not gs:
             errors.append(f"shard {shard} runs no gate")
+        for p in profiles:
+            if p not in PROFILES:
+                errors.append(f"shard {shard}: no profile {p} (the profiles: {', '.join(sorted(PROFILES))})")
         for g in gs:
+            if g in NEEDS and not any(p in profiles for p in NEEDS[g]):
+                errors.append(f"shard {shard}: {g} needs the profile {' or '.join(NEEDS[g])}")
             if g.startswith("clidiff:"):
                 slices.append((shard, g[len("clidiff:"):].split(",")))
                 g = "clidiff"
@@ -135,16 +196,30 @@ def plan():
             continue
         if nr.get(g, ("", ""))[0] != "elf.yml":
             errors.append(f"{g} is in no shard and not in scripts/ci/notrun.txt")
+    for g in NEEDS:
+        if g not in known:
+            errors.append(f"NEEDS names {g}, which is not a gate allgates runs")
     if errors:
         print("\n".join("error: " + e for e in errors))
         sys.exit(1)
-    matrix = [{"shard": s, "profiles": ",".join(p)} for s, p, _ in shards()]
+    matrix = []
+    toolchains = {"default": dict(DEFAULT_RUNNER, name="default")}  # elf.yml reads the default's
+    for s, p, gs in shards():
+        r = runner(p)
+        toolchains[r["name"]] = r
+        matrix.append({"shard": s, "profiles": ",".join(p), "runs_on": r["runs_on"], "xcode": r["xcode"],
+                       "ld": r["ld"], "sdk": r["sdk"], "kit": r["kit"], "stage2": r["stage2"]})
     covered = len([g for g in names if g in seen]) + len(PER_SHARD) + len(IN_COLLECT)
     print(f"plan: {len(names)} gates; {len(seen) - 1} in one shard each, clidiff in {len(slices)} slices,"
           f" {len(PER_SHARD)} in every shard, {len(IN_COLLECT)} in the collect job,"
           f" {len([g for g, (w, _) in nr.items() if w == 'elf.yml'])} by elf.yml; {len(matrix)} shards")
+    for r in toolchains.values():
+        where = f"{r['runs_on']}, " + (f"{r['xcode']} (ld-{r['ld']}, SDK {r['sdk']})" if r["xcode"] else "its image's Xcode")
+        print(f"toolchain {r['name']}: {where}; shards: "
+              + " ".join(m["shard"] for m in matrix if m["kit"] == r["kit"]))
     assert covered + len([g for g, (w, _) in nr.items() if w == "elf.yml"]) == len(names), "the plan's count"
-    print(json.dumps(matrix))
+    print("toolchains: " + json.dumps(list(toolchains.values())))
+    print("matrix: " + json.dumps(matrix))
 
 
 def read_results(path):
@@ -152,14 +227,14 @@ def read_results(path):
     header = {}
     for line in open(path, errors="replace"):
         line = line.rstrip("\n")
-        if line.startswith("shard: "):
-            header["shard"] = line[len("shard: "):]
-        elif line.startswith("clidiff sections: "):
-            header["sections"] = line[len("clidiff sections: "):]
+        m = HEADER.match(line)
+        if m and m.group(1) not in header:
+            header["sections" if m.group(1) == "clidiff sections" else m.group(1)] = m.group(2).strip()
         m = RESULT.match(line)
         if m:
             out.append((m.group(1), m.group(2), m.group(3).strip()))
     return header, out
+
 
 
 def collect(base, elf_result):
@@ -167,6 +242,7 @@ def collect(base, elf_result):
     nr = notrun()
     xfail = expected_fail()
     plan_shards = {s: gs for s, _, gs in shards()}
+    plan_profiles = {s: p for s, p, _ in shards()}
     errors = []
     results = {}        # gate -> [(shard, status, note)]
     shard_seen = set()
@@ -187,6 +263,14 @@ def collect(base, elf_result):
         if shard == "collect":
             continue
         planned = plan_shards[shard]
+        # The pinned linker: the shard's own header, read from the runner.
+        r = runner(plan_profiles[shard])
+        if r["ld"]:
+            ld = re.sub(r"^ld-", "", header.get("ld", "").split()[0] if header.get("ld") else "")
+            sdk = header.get("sdk", "").split()[0] if header.get("sdk") else ""
+            if ld != r["ld"] or sdk != r["sdk"]:
+                errors.append(f"shard {shard}: ran with ld {ld or 'unknown'} and SDK {sdk or 'unknown'},"
+                              f" and its profile {r['name']} pins ld-{r['ld']} and SDK {r['sdk']}")
         sl = [g for g in planned if g.startswith("clidiff:")]
         if sl:
             want = sl[0][len("clidiff:"):]

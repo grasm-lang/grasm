@@ -6,21 +6,28 @@ name: The whole suite without the Rust toolchain
 # cargo or rustc on the PATH, split across runners, since the suite is days
 # of one runner's time and a job may take six hours.
 #
-#   kit       (macos-latest, with Rust 1.99.1) the Rust reference, built as
-#             scripts/rustfinal.sh builds it and checked against
-#             scripts/lib/rust-final.sha256, as nocargo.yml's kit
-#   stage2    (macos-latest, no Rust) stage 2 from the kit's command; the
-#             command, rt.o and STAGE0 uploaded, their SHA-256s printed
 #   plan      (ubuntu) scripts/ci/coverage.py plan: every gate in one shard
 #             of scripts/ci/shards.txt or in scripts/ci/notrun.txt, clidiff's
-#             slices its sections exactly once -- before a Mac is spent
+#             slices its sections exactly once -- before a Mac is spent; and
+#             the toolchains the shards' profiles name (coverage.py's
+#             RUNNERS): macos-latest with its Xcode, and for the shards that
+#             compare compiler/link with ld byte for byte, macos-15 with
+#             Xcode 16.2 (ld-1115.7.3, SDK 15.2), the linker compiler/link's
+#             layout follows
+#   kit       (each toolchain's runner and Xcode, with Rust 1.99.1) the Rust
+#             reference, built as scripts/rustfinal.sh builds it and checked
+#             against scripts/lib/rust-final.sha256 for that linker and SDK,
+#             as nocargo.yml's kit
+#   stage2    (each toolchain's, no Rust) stage 2 from that kit's command;
+#             the command, rt.o and STAGE0 uploaded, their SHA-256s printed
 #   sysroot   (each Linux runner) its glibc files, for the shards that build
 #             the Linux archives (reproarchive, ddc)
-#   shard     (macos-latest, one job a shard of scripts/ci/shards.txt) the
-#             oracles its gates need (scripts/ci/oracles.sh), the kit and
-#             stage 2, cargo and rustc dropped from the PATH, then
-#             scripts/ci/shard.sh: its gates through allgates.sh by exact
-#             name, then litter; its results and logs uploaded whatever
+#   shard     (its toolchain's runner and Xcode, one job a shard of
+#             scripts/ci/shards.txt) the oracles its gates need
+#             (scripts/ci/oracles.sh, Homebrew's bash among them), that
+#             toolchain's kit and stage 2, cargo and rustc dropped from the
+#             PATH, then scripts/ci/shard.sh: its gates through allgates.sh by
+#             exact name, then litter; its results and logs uploaded whatever
 #             happens
 #   elf       elf.yml, called with stage2: the five Linux gates, their
 #             produce phase on macOS with the same stage-2 command
@@ -47,10 +54,18 @@ concurrency:
 
 jobs:
   kit:
-    runs-on: macos-latest
-    name: the Rust reference
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.toolchains) }}
+    runs-on: ${{ matrix.runs_on }}
+    name: the Rust reference (${{ matrix.name }})
     steps:
       - uses: actions/checkout@v4
+      - name: The Xcode this toolchain names
+        if: matrix.xcode != ''
+        run: scripts/ci/xcode.sh "${{ matrix.xcode }}" "${{ matrix.ld }}" "${{ matrix.sdk }}"
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.99.1"
@@ -67,22 +82,32 @@ jobs:
         run: cat "$RUNNER_TEMP/rf/SHA256SUMS" 2>/dev/null || echo "no SHA256SUMS"
       - uses: actions/upload-artifact@v4
         with:
-          name: rust-final
+          name: ${{ matrix.kit }}
           path: ${{ runner.temp }}/rf
           retention-days: 3
 
   stage2:
-    needs: kit
-    runs-on: macos-latest
-    name: stage 2, from the kit's command
+    needs: [kit, plan]
+    # One toolchain's kit failing leaves the other's stage 2 to be built:
+    # each entry stops at its own kit's download if that kit is not there.
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.toolchains) }}
+    runs-on: ${{ matrix.runs_on }}
+    name: stage 2, from the kit's command (${{ matrix.name }})
     steps:
       - uses: actions/checkout@v4
+      - name: The Xcode this toolchain names
+        if: matrix.xcode != ''
+        run: scripts/ci/xcode.sh "${{ matrix.xcode }}" "${{ matrix.ld }}" "${{ matrix.sdk }}"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
       - uses: actions/download-artifact@v4
         with:
-          name: rust-final
+          name: ${{ matrix.kit }}
           path: ${{ runner.temp }}/rf
       - name: Stage 2
         run: |
@@ -92,7 +117,7 @@ jobs:
           cat "$RUNNER_TEMP/st/d2/STAGE0"
       - uses: actions/upload-artifact@v4
         with:
-          name: stage2-cmd
+          name: ${{ matrix.stage2 }}
           path: |
             ${{ runner.temp }}/st/d2/grasm
             ${{ runner.temp }}/st/d2/rt.o
@@ -104,6 +129,7 @@ jobs:
     name: the plan, against the suite
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      toolchains: ${{ steps.plan.outputs.toolchains }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -112,7 +138,8 @@ jobs:
       - id: plan
         run: |
           python3 scripts/ci/coverage.py plan | tee "$RUNNER_TEMP/plan.out"
-          echo "matrix=$(tail -1 "$RUNNER_TEMP/plan.out")" >>"$GITHUB_OUTPUT"
+          echo "matrix=$(sed -n 's/^matrix: //p' "$RUNNER_TEMP/plan.out")" >>"$GITHUB_OUTPUT"
+          echo "toolchains=$(sed -n 's/^toolchains: //p' "$RUNNER_TEMP/plan.out")" >>"$GITHUB_OUTPUT"
 
   sysroot:
     strategy:
@@ -136,15 +163,21 @@ jobs:
 
   shard:
     needs: [stage2, plan, sysroot]
+    # A toolchain whose kit or stage 2 failed fails its own shards, at the
+    # download; the rest still run.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.sysroot.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    runs-on: macos-latest
+    runs-on: ${{ matrix.runs_on }}
     timeout-minutes: 355
     name: shard ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v4
+      - name: The Xcode this shard's toolchain names
+        if: matrix.xcode != ''
+        run: scripts/ci/xcode.sh "${{ matrix.xcode }}" "${{ matrix.ld }}" "${{ matrix.sdk }}"
       - uses: actions/setup-python@v5
         with:
           # python3.13 the oracle of the CPython ports, at the version the
@@ -169,11 +202,11 @@ jobs:
         run: scripts/ci/oracles.sh "${{ matrix.profiles }}"
       - uses: actions/download-artifact@v4
         with:
-          name: rust-final
+          name: ${{ matrix.kit }}
           path: ${{ runner.temp }}/rf
       - uses: actions/download-artifact@v4
         with:
-          name: stage2-cmd
+          name: ${{ matrix.stage2 }}
           path: ${{ runner.temp }}/st
       - uses: actions/download-artifact@v4
         if: contains(matrix.profiles, 'sysroot')
@@ -216,6 +249,8 @@ jobs:
 
   elf:
     needs: stage2
+    # The default toolchain's stage 2 is the one elf.yml downloads.
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/elf.yml
     with:
       stage2: true

@@ -14,10 +14,13 @@
 #            oracles were written against -- over the image's newer ones,
 #            GNU coreutils' timeout and its kin by their plain names, and
 #            Homebrew's bash 5 (the image's only bash is 3.2)
-#   llvm     Homebrew's llvm@21, at the path encodetest_x64 and
-#            encodetest_wasm read
+#   llvm     Homebrew's llvm@21, at the path encodetest_wasm and
+#            wasmcontrols read
 #   sysroot  nothing here: the workflow unpacks the Linux runners' sysroots
 #            for reproarchive and ddc
+#   ld1115   nothing here: the workflow runs the shard on macos-15 with
+#            Xcode 16.2 selected, whose ld-1115.7.3 and SDK 15.2 are the ones
+#            compiler/link's layout follows (scripts/ci/coverage.py, RUNNERS)
 #   oracles  the rest of the leaf gates' references: llvm@21, OpenSSL 3 (its
 #            libcrypto, in process) and 4 (the command), SQLite, Lua, xz,
 #            zstd, ffmpeg, tshark, the Go modules the Go oracles build from

@@ -8,9 +8,10 @@
 #   GRASM=<stage-2 grasm> RUST_FINAL=<kit> scripts/ci/shard.sh <shard> <out>
 #
 # <out> gets results.txt -- the shard's name, its clidiff slice if it has
-# one, the bash the gates meet, and allgates' own output, every gate's line
-# -- and logs/, the gates' logs. The exit status is allgates'. With cargo or
-# rustc on the PATH this refuses to start: it is the run without them.
+# one, the bash, ld and SDK the gates meet, and allgates' own output, every
+# gate's line -- and logs/, the gates' logs. The exit status is allgates'.
+# With cargo or rustc on the PATH this refuses to start: it is the run
+# without them.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 [ $# -eq 2 ] || { echo "usage: scripts/ci/shard.sh <shard> <out>"; exit 2; }
@@ -39,14 +40,20 @@ for w in "${words[@]:2}"; do
 done
 pats+=("=litter")
 mkdir -p "$OUT/logs"
-# The bash every `#!/usr/bin/env bash` reaches: scripts/ci/oracles.sh puts
-# Homebrew's first; the image's own is 3.2, under which the second whole
-# run's gates went wrong.
+# What the gates meet that this Mac and the runner can differ in: the bash
+# every `#!/usr/bin/env bash` reaches (scripts/ci/oracles.sh puts Homebrew's
+# first; the image's own is 3.2, under which the second whole run's gates
+# went wrong), and the linker and SDK, which compiler/link's byte-for-byte
+# comparisons follow (scripts/ci/coverage.py, RUNNERS). collect holds a
+# shard whose profile pins them to its `ld:` and `sdk:` lines.
 {
     echo "shard: $SHARD"
     [ -n "$sections" ] && echo "clidiff sections: $sections"
     echo "gates: ${pats[*]}"
     echo "bash: $(command -v bash) $(bash --version | head -1)"
+    echo "ld: $(ld -v 2>&1 | sed -n 's/.*PROJECT:ld-\([0-9.]*\).*/\1/p' | head -1) ($(ld -v 2>&1 | head -1))"
+    echo "sdk: $(xcrun --show-sdk-version 2>/dev/null) $(xcrun --show-sdk-path 2>/dev/null)"
+    echo "xcode: $(xcode-select -p 2>/dev/null)${DEVELOPER_DIR:+ (DEVELOPER_DIR=$DEVELOPER_DIR)}; macOS $(sw_vers -productVersion 2>/dev/null)"
 } >"$OUT/results.txt"
 # CLIDIFF_SECTIONS names the slice to clidiff alone; no other gate reads it.
 CLIDIFF_SECTIONS=$sections LOGS="$OUT/logs" scripts/allgates.sh "${pats[@]}" 2>&1 | tee -a "$OUT/results.txt"

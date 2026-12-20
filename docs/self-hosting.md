@@ -15765,6 +15765,55 @@ from pushing until the run had named them, and the next run is the check:
   under `set -u`, each an error under 3.2 whenever its array is empty --
   loud, an exit 1, unless it is inside a command substitution.
 
+- **The linker.** `linkdiff` and `linkdiff_x64` hold compiler/link to
+  Apple's ld byte for byte, and compiler/link writes ld-1115.7.3's layout
+  (Xcode 16.2, or the Command Line Tools with SDK 15.2: this Mac's). The
+  runner's Xcode 26.6 has ld-1267 and SDK 26.5, and none of linkdiff_x64's
+  328 links was the same bytes; `dyld_info`, `nm` and `otool` differed too.
+  The comparison stays as it is. Read from the scripts, the gates that
+  depend on the linker's version are those two, which read it from `ld -v`
+  and write it with `-tool_version`, and the controls that run them with
+  faults planted, `linkcontrols` and `x64controls`; `reprotest` (ld against
+  itself), `hostcheck` (the archive against its own SDK), `ddc` and
+  `reproarchive` (built twice on one runner) are not, and pass or are
+  expected to on any. Which images carry Xcode 16.2, from runner-images'
+  readmes of 2026-12-07: macos-26 (arm64) has Xcode 26.0.1 to 26.6 only;
+  macos-15 (arm64, macOS 15.8.3) has 16.0 to 16.4 and 26.0.1 to 26.3,
+  `/Applications/Xcode_16.2.app` with SDK 15.2 among them. So the four gates
+  run in a shard of their own, `linkld`, on macos-15 with Xcode 16.2
+  selected (`scripts/ci/xcode.sh`: `xcode-select -s` and `DEVELOPER_DIR`;
+  the job stops unless `ld -v` says 1115.7.3 and the SDK 15.2), and
+  `hostx64` and a shard renamed `fuzzx64` keep the rest of theirs. That
+  shard needs its own kit and stage 2, built on the same image: the kit's
+  two executables are recorded per linker and SDK, so the macos-latest kit
+  is not the reference under ld-1115.7.3; and compiler/link writes the SDK's
+  version as the minimum OS, so the run's stage 2 says minos 26.5 and would
+  not start on macOS 15. That stage 2 differs from this Mac's in 53 bytes --
+  its UUID, those two versions and the signature's hashes -- and its `rt.o`
+  is this Mac's, byte for byte. `scripts/ci/coverage.py`'s `RUNNERS` maps
+  the new profile `ld1115` to that runner, Xcode and pair of artifacts; the
+  plan gives the kit and stage-2 jobs one entry a toolchain and the shard
+  matrix each shard's, fails when a gate that needs the pinned linker is in
+  a shard without it (`NEEDS`), and fails on a profile that is not one; and
+  collect fails when a pinned shard's header names another `ld` or SDK. One
+  toolchain's kit failing no longer skips the other's shards. The ld1115 kit
+  is checked against the manifest's
+  `aarch64-apple-darwin@sdk15.2-ld1115.7.3` lines, this Mac's bytes; whether
+  a runner with the same rustc, linker and SDK gives them is first measured
+  by the next run, and if not the kit job says so and prints its lines.
+  macos-15 is deprecated from 2027-08-02 and gone on 2027-11-29
+  (runner-images 15456): before then compiler/link must follow a newer ld,
+  or the ld-comparing gates leave CI -- the owner's choice, not made here.
+
+- **llvm@21 for wasmcontrols.** wasmcontrols' w-enc control runs
+  `encodetest_wasm`, which reads llvm@21's `llvm-mc`, and the wasm shard
+  installed no llvm: "llvm-mc is missing". Every shard was checked: the
+  gates that read llvm@21 on macOS are `encodetest_wasm` (hostx64, which has
+  it) and `wasmcontrols`; `objtest_elf`, `elfrtswap` and `elf_obj.py` run in
+  `elf.yml`, which installs it itself, and `encodetest_x64` reads `as`. The
+  wasm shard's profile has `llvm` now, and the plan fails when either gate
+  is in a shard without `llvm` or `oracles` (`NEEDS`).
+
 ### 6.37 The TLS client checked no link of a certificate chain
 
 Written 2026-12-17. Not part of the self-hosting work: a defect in the
