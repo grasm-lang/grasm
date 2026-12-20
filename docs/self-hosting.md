@@ -15958,6 +15958,19 @@ beside it (50577798586), found two faults by 2026-12-20 09:00 UTC:
   one), and asks for no program held for its depth -- as s3subset and rtswap
   keep their floors to the whole corpus.
 
+The run on 3244f323 (50608621883), the first whose kits and stage 2s all
+passed after those changes, found one more of the suite's own:
+
+- **`package.sh` and allgates' stage 0.** `reproarchive` stopped at once:
+  "STAGE0's SHA-256 is 77bad467..., not STAGE0_SHA256 (unset)". allgates.sh
+  names STAGE0 as RUST_FINAL's grasm when it is not given, and package.sh
+  held any STAGE0 to a STAGE0_SHA256 -- which nothing sets -- so the gate
+  had never run the stage-2 way (the local stage-2-way run was stood down
+  before it). `ddcgate`, which calls package.sh too, would have stopped the
+  same. Now a STAGE0 that is RUST_FINAL's grasm, with no STAGE0_SHA256, is
+  taken the RUST_FINAL way, the kit's command checked against the manifest;
+  any other STAGE0 still needs its STAGE0_SHA256 (tried here both ways).
+
 ### 6.37 The TLS client checked no link of a certificate chain
 
 Written 2026-12-17. Not part of the self-hosting work: a defect in the

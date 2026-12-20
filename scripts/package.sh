@@ -41,6 +41,14 @@ if [ ${#triples[@]} = 0 ]; then
     [ -n "${GRASM_A64_ROOT:-}" ] && triples+=(aarch64-unknown-linux-gnu)
 fi
 t=$SECONDS
+# allgates.sh names STAGE0 as RUST_FINAL's grasm when it is not given
+# (docs/self-hosting.md §6.36): that one is the kit's, checked against the
+# manifest below as the kit is, not against a STAGE0_SHA256 nobody set.
+# CI's whole run on 3244f323 found reproarchive stopping on it ("STAGE0_SHA256
+# (unset)"), and ddcgate would have.
+if [ -n "${STAGE0:-}" ] && [ -z "${STAGE0_SHA256:-}" ] && [ -n "${RUST_FINAL:-}" ] && [ "$STAGE0" -ef "$RUST_FINAL/grasm" ]; then
+    STAGE0=
+fi
 if [ -n "${STAGE0:-}" ]; then
     [ -x "$STAGE0" ] || { echo "error: STAGE0=$STAGE0 is not an executable"; exit 1; }
     have=$(shasum -a 256 "$STAGE0" | cut -d' ' -f1)
