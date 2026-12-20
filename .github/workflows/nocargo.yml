@@ -71,6 +71,15 @@ jobs:
           chmod +x "$RUNNER_TEMP/rf/grasm" "$RUNNER_TEMP/rf/grasm-link"
           GRASM="$RUNNER_TEMP/rf/grasm" scripts/stage2_build.sh "$RUNNER_TEMP/st"
           shasum -a 256 "$RUNNER_TEMP/rf/grasm" "$RUNNER_TEMP/st/d2/grasm" "$RUNNER_TEMP/st/d2/rt.o"
+      - name: Homebrew's bash
+        # The image's only bash is /bin/bash 3.2, under which wasmsubset
+        # stopped at its stack table with exit 0 and so passed on every run
+        # (docs/self-hosting.md §6.36); scripts/cigates.sh now refuses a bash
+        # older than 4.4, its own or the PATH's.
+        run: |
+          brew list --versions bash >/dev/null 2>&1 || brew install --quiet bash
+          echo "$(brew --prefix bash)/bin" >>"$GITHUB_PATH"
+          "$(brew --prefix bash)/bin/bash" --version | head -1
       - name: The subset, without the toolchain
         run: |
           # Every directory of the PATH that holds a cargo or a rustc goes,

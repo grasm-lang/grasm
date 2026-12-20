@@ -15856,6 +15856,19 @@ from pushing until the run had named them, and the next run is the check:
   Homebrew's jq 1.8.2 first; the shim directory names the system's, as it
   names its perl, ruby and tclsh.
 
+- **`nocargo.yml` under bash 3.2 too.** Its gates job runs
+  `scripts/cigates.sh` on macos-latest, where the same `/bin/bash` 3.2 ran
+  its gates. Measured here: `wasmsubset` on `examples` (cigates' slice)
+  under 3.2 runs its whole corpus loop and then stops at line 267, its stack
+  table ("closure: unbound variable"), with exit 0 -- its verdict, `exit
+  $status` at line 423, is never reached, so on CI it has passed whatever
+  the loop found since the table came (§6.26). The job now installs
+  Homebrew's bash first on its `PATH`, and `cigates.sh` stops, as
+  `allgates.sh` does, on a bash older than 4.4. `elf.yml`'s produce jobs run
+  on macos-latest under 3.2 as well; none of their gates uses `declare -A`,
+  so the stop with exit 0 cannot happen there, and they are left as they
+  are.
+
 Not mended here, and for the owner: the leaf gates' oracles on the runner
 are not all the versions the ports follow, and pinning them would turn drift
 back into passes. pip 24.3.1 is the wheel CPython 3.13.1 bundles, which
