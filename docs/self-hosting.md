@@ -15912,6 +15912,44 @@ datetime and cookies are newer than the 3.13.1 the ports follow. The Go
 ports name Go 1.25, the workflow installs 1.26.x, and
 `scripts/lib/gomods/go.mod` asks for 1.26.0 (this Mac has 1.25.5).
 
+**The third whole run** (50577798594, on a60855f7), and `nocargo.yml`
+beside it (50577798586), found two faults by 2026-12-20 09:00 UTC:
+
+- **compiler/link's default minimum OS.** All four gates of `linkld` --
+  the first time they ran under ld-1115.7.3 on CI -- failed on one
+  difference, in every link: `otool -l` read `minos 15.0` in ld's output and
+  `minos 15.2` in compiler/link's, and the bytes differed there alone (17 or
+  49 of them: the version, the UUID it feeds, the signature's hashes).
+  `linkcontrols` lost the baseline that needed linkdiff, and `x64controls`
+  two controls that looked for "first difference". The cause is compiler/
+  link's, and it is real, if small: given neither `-platform_version` nor
+  `MACOSX_DEPLOYMENT_TARGET`, it wrote the SDK's version, where cc -- which
+  passes ld the minimum it works out -- takes the host's macOS version from
+  the major of its Darwin release alone (darwin20 to darwin24 are macOS 11.0
+  to 15.0, darwin25 on are 26.0 on) and holds that to the SDK's. On this Mac
+  (darwin25.1, SDK 15.2) both give 15.2, which is why linkdiff never saw it;
+  on macos-15 (macOS 15.8.3, darwin24.6) cc gives 15.0. A program the
+  self-hosted command linked on a host older than its SDK -- macOS 15.1 with
+  Xcode 16.2's 15.2 SDK, say -- would have been refused by dyld on the very
+  host that built it; the Rust command links with cc and never had it. Now
+  compiler/link asks uname(3) for the release and does as cc does
+  (`default_minos`; `MACOSX_DEPLOYMENT_TARGET` and `-platform_version` win
+  as before). Checked here on fixed releases: 24.6.0 with SDK 15.2 gives
+  15.0, 25.1.0 gives 15.2 (26.0 with SDK 26.5), 23.0.0 14.0, 20.1.0 11.0, an
+  empty or unreadable release the SDK's; and linkdiff on hello and fib with
+  the new linker, 2 of 2 the same bytes, as before. The darwin24 case itself
+  is held by the next run's `linkld`.
+
+- **`wasmsubset`'s floors on a slice.** In `nocargo.yml`, the first time
+  `cigates.sh` ran it under bash 5, wasmsubset compared all 26 of
+  `examples`' programs alike and failed on "fewer than the floor of 508" and
+  "the programs set aside for their depth: 0 held, of 3": floors of the
+  whole corpus, applied to cigates' slice. Under bash 3.2 it had stopped
+  before them. With `DIRS` naming a part of the corpus it now holds that
+  part to every program it has with a main and does not set aside (at least
+  one), and asks for no program held for its depth -- as s3subset and rtswap
+  keep their floors to the whole corpus.
+
 ### 6.37 The TLS client checked no link of a certificate chain
 
 Written 2026-12-17. Not part of the self-hosting work: a defect in the

@@ -6,7 +6,8 @@ entry = "src/main.gr"
 # Links arm64 (and x86-64) Mach-O objects and archives into a signed executable
 # (docs/self-hosting.md, stage S4). It reads its inputs and the SDK's
 # text-based stubs and writes one file; it starts no process. `unsafe` is
-# for one C call, chmod(2), which makes the output executable.
+# for two C calls: chmod(2), which makes the output executable, and uname(3),
+# whose Darwin release sets the default macOS minimum as cc sets it.
 capabilities = ["io", "unsafe"]
 
 [dependencies.codesig]

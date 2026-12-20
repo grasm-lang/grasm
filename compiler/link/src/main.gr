@@ -167,6 +167,43 @@ fn sdk_path(l: Ld) -> str {
     "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk"
 }
 
+/// The macOS minimum cc gives a link that names none (no -platform_version
+/// and no MACOSX_DEPLOYMENT_TARGET), packed x.y.z, for the host's Darwin
+/// release `release` (uname's, "24.6.0") and the SDK's version `sdk`:
+/// clang takes the host's macOS version from the release's major alone --
+/// darwin20 to darwin24 are macOS 11.0 to 15.0, darwin25 on are macOS 26.0
+/// on -- and holds it to the SDK's. So on macOS 15.8 (darwin24.6) with the
+/// 15.2 SDK ld writes minos 15.0, where on a newer host it writes the SDK's
+/// 15.2; this wrote 15.2 on both, and CI's macos-15 runner showed it
+/// (docs/self-hosting.md §6.36). The SDK's version when the release is not
+/// one of these.
+fn default_minos(release: str, sdk: i64) -> i64 {
+    let major = release.split(".")[0].parse_int() ?? 0
+    let host = if major >= 25 {
+        (major + 1).shl(16)
+    } else if major >= 20 {
+        (major - 9).shl(16)
+    } else {
+        0
+    }
+    if host > 0 and host < sdk { host } else { sdk }
+}
+
+/// The host's Darwin release, as uname(3) gives it ("24.6.0"); "" when it
+/// fails. Darwin's struct utsname is five fields of 256 bytes, the release
+/// the third.
+fn host_release() -> str {
+    let buf = bytes_filled(1280, 0)
+    if unsafe { uname(buf) } != 0 {
+        return ""
+    }
+    var n = 512
+    while n < 768 and buf.at(n) != 0 {
+        n += 1
+    }
+    buf.slice(512, n).to_str()
+}
+
 /// The SDK's version, from its SDKSettings.json, as packed x.y.z.
 fn sdk_version(sdk: str) -> i64 {
     let text = match read_file(sdk + "/SDKSettings.json") {
@@ -256,7 +293,7 @@ pub fn run(inout l: Ld) -> () ! str {
     if l.sdk == 0 {
         l.sdk = sdk_version(sdk)
         let target = env("MACOSX_DEPLOYMENT_TARGET") ?? ""
-        l.minos = if target != "" { dylib.parse_version(target) } else { l.sdk }
+        l.minos = if target != "" { dylib.parse_version(target) } else { default_minos(host_release(), l.sdk) }
     }
     // Inputs, in order; libSystem last.
     var kinds = l.in_kind
@@ -419,9 +456,12 @@ pub fn run(inout l: Ld) -> () ! str {
     }
 }
 
-/// The one C function this program calls: the language has no way to set a
-/// file's permissions, and an executable has to be executable (0755).
+/// The two C functions this program calls. chmod(2): the language has no
+/// way to set a file's permissions, and an executable has to be executable
+/// (0755). uname(3): the host's Darwin release, which cc's default macOS
+/// minimum follows (`default_minos`).
 extern fn chmod(path: str, mode: i64) -> i64
+extern fn uname(buf: bytes) -> i64
 
 /// The command line `a` read into a link; or, when it cannot be, the lines
 /// that say why, the usage last.
