@@ -1579,6 +1579,67 @@ j_native=0
 j_native_same=0
 mkdir -p "$WORK/jrec"
 : >"$WORK/jrich"
+# Each side of a recording starts from the same files (docs/self-hosting.md
+# §6.36). The two run here one after the other, so what the first leaves
+# the second finds: on a fresh runner the Rust side met no scratch files and
+# the Grasm side met the Rust side's, and seven file-system programs'
+# journals differed in what `file_exists`, `remove_tree` and their kin
+# found, where this Mac, which keeps every run's leftovers, gave both sides
+# the same ones and all 653 agreed. So each side records with an empty
+# TMPDIR -- the same path both times, since the journal records what `env`
+# answers -- and the paths directly under /tmp that the program's sources
+# name ("/tmp/<name>", in its file, or in its package for one under src/)
+# are taken away before each side and after the second, leaving nothing.
+JTMP="$WORK/jtmp"
+JSCRATCH=
+j_scratch() { # SRC
+    local where=$1
+    case "$1" in */src/*) where=${1%%/src/*} ;; esac
+    grep -rhoE '"/tmp/[A-Za-z0-9._-]+' "$where" --include='*.gr' 2>/dev/null | sed 's/^"//' |
+        grep -E '^/tmp/[A-Za-z0-9._-]*[A-Za-z0-9][A-Za-z0-9._-]*$' | sort -u
+}
+j_clean() {
+    rm -rf "$JTMP"
+    mkdir -p "$JTMP"
+    local p
+    for p in $JSCRATCH; do rm -rf "$p"; done
+}
+# What a recording that differs leaves, so a run elsewhere -- a CI runner --
+# shows the difference itself: both journals as written, and as the Rust
+# command prints them with --full, and both sides' output and text, each
+# cut at 256 KiB, for the first 16 such programs, under
+# CLIDIFF_KEEP (by default clidiff-kept/ beside the gate's log, when
+# allgates names a LOGS); and the first 40 lines that differ between the two
+# printed journals, in this log, whatever is kept.
+JKEEP=${CLIDIFF_KEEP:-${LOGS:+$LOGS/clidiff-kept}}
+j_kept=0
+j_keep() { # SRC
+    local d="$WORK/jdiff" f
+    rm -rf "$d"
+    mkdir -p "$d"
+    for f in jr jg; do
+        if [ -f "$WORK/$f.jrnl" ]; then
+            "$GRASM" journal "$WORK/$f.jrnl" --full >"$d/$f.txt" 2>&1
+        else
+            echo "(no journal)" >"$d/$f.txt"
+        fi
+    done
+    echo "  the journals as the Rust command prints them, Rust's (<) and the Grasm command's (>):"
+    diff "$d/jr.txt" "$d/jg.txt" | head -40 | cut -c1-240 | sed 's/^/    /'
+    echo "  scratch paths: ${JSCRATCH:-none}"
+    [ -n "$JKEEP" ] && [ "$j_kept" -lt 16 ] || return 0
+    j_kept=$((j_kept + 1))
+    local k
+    k="$JKEEP/journal-$j_kept-$(echo "$1" | tr '/' '_')"
+    mkdir -p "$k"
+    echo "$1" >"$k/program.txt"
+    for f in jr.jrnl jg.jrnl r.out r.err g.out g.err; do
+        [ -f "$WORK/$f" ] && head -c 262144 "$WORK/$f" >"$k/$f"
+    done
+    head -c 262144 "$d/jr.txt" >"$k/jr.txt"
+    head -c 262144 "$d/jg.txt" >"$k/jg.txt"
+    echo "  kept: $k"
+}
 tick journal
 if want journal; then
     n=0
@@ -1586,18 +1647,24 @@ if want journal; then
         n=$((n + 1))
         j_runs=$((j_runs + 1))
         rm -f "$WORK/jr.jrnl" "$WORK/jg.jrnl"
-        GRASM_RECORD="$WORK/jr.jrnl" $RUN_LIMIT "$GRASM" run "$src" >"$WORK/r.out" 2>"$WORK/r.err" </dev/null
+        JSCRATCH=$(j_scratch "$src")
+        j_clean
+        GRASM_RECORD="$WORK/jr.jrnl" TMPDIR="$JTMP" $RUN_LIMIT "$GRASM" run "$src" >"$WORK/r.out" 2>"$WORK/r.err" </dev/null
         r_rc=$?
-        GRASM_RECORD="$WORK/jg.jrnl" $RUN_LIMIT sandbox-exec -p "$NORUST" "$GJ" run "$src" >"$WORK/g.out" 2>"$WORK/g.err" </dev/null
+        j_clean
+        GRASM_RECORD="$WORK/jg.jrnl" TMPDIR="$JTMP" $RUN_LIMIT sandbox-exec -p "$NORUST" "$GJ" run "$src" >"$WORK/g.out" 2>"$WORK/g.err" </dev/null
         g_rc=$?
+        j_clean
         if ! same_run "$r_rc" "$g_rc"; then
             fail "GRASM_RECORD grasm run $src -- exit $r_rc (Rust) and $g_rc (Grasm)"
             diff "$WORK/r.out" "$WORK/g.out" | head -4 | sed 's/^/  /'
             diff "$WORK/r.err" "$WORK/g.err" | head -4 | sed 's/^/  /'
+            j_keep "$src"
             continue
         fi
         if { [ -f "$WORK/jr.jrnl" ] && [ ! -f "$WORK/jg.jrnl" ]; } || { [ ! -f "$WORK/jr.jrnl" ] && [ -f "$WORK/jg.jrnl" ]; }; then
             fail "GRASM_RECORD grasm run $src -- a journal written by one command and not the other"
+            j_keep "$src"
             continue
         fi
         if [ ! -f "$WORK/jr.jrnl" ]; then
@@ -1627,6 +1694,7 @@ if want journal; then
             ;;
         *)
             fail "GRASM_RECORD grasm run $src -- the journals differ: $why"
+            j_keep "$src"
             continue
             ;;
         esac
@@ -1716,7 +1784,10 @@ if want journal; then
             fail "grasm build $src --native -- does not build, to record it"
             continue
         fi
-        GRASM_RECORD="$WORK/jn/p.jrnl" $RUN_LIMIT "$WORK/jn/p" >"$WORK/jn/live.out" 2>/dev/null </dev/null
+        JSCRATCH=$(j_scratch "$src")
+        j_clean
+        GRASM_RECORD="$WORK/jn/p.jrnl" TMPDIR="$JTMP" $RUN_LIMIT "$WORK/jn/p" >"$WORK/jn/live.out" 2>/dev/null </dev/null
+        j_clean
         GRASM_REPLAY="$WORK/jn/p.jrnl" $RUN_LIMIT "$GRASM" run "$src" >"$WORK/r.out" 2>"$WORK/r.err" </dev/null
         r_rc=$?
         GRASM_REPLAY="$WORK/jn/p.jrnl" $RUN_LIMIT sandbox-exec -p "$NORUST" "$GJ" run "$src" >"$WORK/g.out" 2>"$WORK/g.err" </dev/null

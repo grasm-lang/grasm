@@ -15805,6 +15805,40 @@ from pushing until the run had named them, and the next run is the check:
   (runner-images 15456): before then compiler/link must follow a newer ld,
   or the ld-comparing gates leave CI -- the owner's choice, not made here.
 
+- **clidiff's journal section, classified.** On the runner 7 of 653
+  programs' journals differed between the commands -- broker, fs-demo,
+  gitobj-demo, lsm-demo, tsdb-demo, minidb and kv_store, each a program that
+  writes files -- while here the whole section with the same tree, stage 2
+  and kit gave 653 of 653. The cause is the section's, not the command's:
+  the Rust side records first and the Grasm side second, in the same places,
+  and each of the seven keeps its files at a fixed path, in TMPDIR (broker,
+  fs-demo) or directly under /tmp (the other five). On a fresh runner the
+  Rust side found none and the Grasm side found the Rust side's; here both
+  found the leftovers of every earlier run. Shown: the section as it was,
+  run here on the seven with an empty TMPDIR, gave broker's "121 and 123
+  records" and fs-demo's "228 and 240 records", the runner's figures
+  exactly. Now each side records with an empty TMPDIR of its own -- the same
+  path both times, since the journal records what `env` answers -- and the
+  paths directly under /tmp that the program's sources name (twelve in the
+  corpus, each one program's) are taken away before each side and after the
+  second, so nothing is left behind either; the native recordings likewise.
+  A recording that differs keeps both journals, both as the Rust command
+  prints them with `--full`, and both sides' output and text, each cut at
+  256 KiB, for the first 16 programs, in `clidiff-kept/` beside the log
+  (`allgates.sh` now exports `LOGS`), and the first 40 differing lines of
+  the printed journals go in the log itself, so a difference on a runner
+  arrives with its evidence. Run here on the seven with an empty TMPDIR: 8
+  of 8 the same (the seven and the journal fixture), nothing left in TMPDIR
+  or under /tmp. With the clean between the two sides planted out again,
+  broker, fs-demo and tsdb-demo differed, and what they kept is the cause,
+  read: broker's `list_dir` of its self-test directory NotFound for Rust and
+  two segment logs for Grasm, fs-demo's tree NotFound against the Rust
+  side's tree, tsdb-demo's `remove_file` NotFound against Ok. The whole
+  section here with the change, through allgates.sh: 653 of 653 the same,
+  186 with a journal, 372 replays and 372 prints alike, 330 mangled
+  journals, 45 of 45 native recordings (4,922 s), the floors held, and
+  nothing left in TMPDIR or under /tmp.
+
 - **llvm@21 for wasmcontrols.** wasmcontrols' w-enc control runs
   `encodetest_wasm`, which reads llvm@21's `llvm-mc`, and the wasm shard
   installed no llvm: "llvm-mc is missing". Every shard was checked: the

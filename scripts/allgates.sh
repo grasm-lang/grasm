@@ -73,7 +73,10 @@ for b in "$BASH" "$(command -v bash)"; do
         exit 1
     fi
 done
+# Exported, so a gate can keep what a failure leaves beside its log
+# (clidiff's journal section does).
 LOGS=${LOGS:-$(mktemp -d)}
+export LOGS
 mkdir -p "$LOGS"
 # The oracles are pinned for the run. Several gates hold ports to CPython's
 # standard library, to pip, and to SQLite through Python's sqlite3 module, and
