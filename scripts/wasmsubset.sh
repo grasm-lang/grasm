@@ -398,16 +398,31 @@ if [ -z "$STOP" ]; then
         echo "the stack: $stack_ok of $stack_n shapes held, of at least 8"
         status=1
     fi
-    if [ "$depth_held" -lt 3 ]; then
-        echo "the programs set aside for their depth: $depth_held held, of 3"
+    # The floors are the whole corpus's. With DIRS naming a part of it
+    # (scripts/cigates.sh runs `examples`, 26 programs with a main), every
+    # program of that part with a main and not set aside is compared alike
+    # instead, at least one, and the three programs held for their depth
+    # (none of them in `examples`) are not asked for -- as s3subset and
+    # rtswap hold their floors to the whole corpus alone. Until 14b3b076
+    # nocargo.yml ran this under bash 3.2, which stopped it at its stack
+    # table with exit 0 before these lines were reached.
+    floor=$FLOOR
+    depth_floor=3
+    if [ -n "${DIRS:-}" ] && [ -z "${WASM_SUBSET_FLOOR:-}" ]; then
+        floor=$(( ${#S3_SRC[@]} - skipped ))
+        [ "$floor" -lt 1 ] && floor=1
+        depth_floor=0
+    fi
+    if [ "$depth_held" -lt "$depth_floor" ]; then
+        echo "the programs set aside for their depth: $depth_held held, of $depth_floor"
         status=1
     fi
     if [ "$refuse_n" -lt 4 ] || [ "$refuse_same" -ne "$refuse_n" ]; then
         echo "the refusals: $refuse_same of $refuse_n alike, of at least 4"
         status=1
     fi
-    if [ "$compared" -lt "$FLOOR" ] || [ "$same_run" -lt "$FLOOR" ]; then
-        echo "fewer than the floor of $FLOOR programs compared alike"
+    if [ "$compared" -lt "$floor" ] || [ "$same_run" -lt "$floor" ]; then
+        echo "fewer than the floor of $floor programs compared alike"
         status=1
     fi
     if [ "$nmods" -ne "${v8_ok:-0}" ] || [ "$nmods" -ne "$pv_ok" ] || [ "$pv_bodies" -lt "$nmods" ] || [ "$nmods" -ne "$reproducible" ]; then
