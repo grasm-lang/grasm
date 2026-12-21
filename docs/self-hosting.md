@@ -16006,6 +16006,18 @@ passed after those changes, found one more of the suite's own:
   is now 1,100, the comment says why, and the steps and diagnostics floors
   stand.
 
+- **dap's second limit.** On the run after (50708290287, d547226a) lspedit
+  passed its floor, and dap's step session over benchmarks/grasm/sieve.gr
+  ran out of the Grasm side's time: 240 s, then 240 s plus the program's own
+  run time, with 2.26 GB of its 2.38 GB of events written, alike so far. The
+  run before had given it, and the runner was slower by half this time
+  (gc-demo's step session 413 s, then 620 s); here the whole dap section on
+  sieve, both adapters, took 220 s. A stepping session's cost is its events,
+  not the program's run, so the second attempt's limit is now also at least
+  eight times what the Rust adapter took on the same session -- still a
+  finite limit, so a hang fails, and dap still fails when more than three
+  sessions need it.
+
 ### 6.37 The TLS client checked no link of a certificate chain
 
 Written 2026-12-17. Not part of the self-hosting work: a defect in the

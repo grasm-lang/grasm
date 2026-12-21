@@ -1861,13 +1861,22 @@ dap_compare() { # label input
     # end once the input stops, and the stage-2 interpreter runs parmap in
     # 157 s). Still a finite limit, so a hang fails; counted and printed, and
     # held to a ceiling below, so a general slowdown fails too.
+    # The limit is also at least eight times what the Rust adapter took on
+    # the same session: a stepping session's cost is its events, not the
+    # program's run (benchmarks/grasm/sieve.gr's step session streams
+    # 2.4 GB), and a runner's speed varies by half from one run to the next
+    # (gc-demo's step session 413 s on one CI run, 620 s on the next), so on
+    # CI's run on d547226a sieve's step session ran out of 240 s and run
+    # time with 2.26 of its 2.38 GB written, the same bytes so far.
     if [ "$g_rc" = 124 ] && [ -n "${3:-}" ]; then
-        local s0 s1 run_s took
+        local s0 s1 run_s took lim
         s0=$(date +%s)
         timeout $((DAP_LIMIT * 20)) sandbox-exec -p "$NORUST" "$G" run "$3" >/dev/null 2>&1 </dev/null
         s1=$(date +%s)
         run_s=$((s1 - s0))
-        timeout $((DAP_LIMIT * 4 + run_s)) sandbox-exec -p "$NORUST" "$G" dap <"$2" 2>"$WORK/g.err" | python3 scripts/lib/streamsum.py >"$WORK/g.sum"
+        lim=$((DAP_LIMIT * 4))
+        [ $((D_RUST_SECONDS * 8)) -gt "$lim" ] && lim=$((D_RUST_SECONDS * 8))
+        timeout $((lim + run_s)) sandbox-exec -p "$NORUST" "$G" dap <"$2" 2>"$WORK/g.err" | python3 scripts/lib/streamsum.py >"$WORK/g.sum"
         g_rc=${PIPESTATUS[0]}
         took=$(($(date +%s) - s1))
         if [ "$r_rc" = "$g_rc" ] && cmp -s "$WORK/r.sum" "$WORK/g.sum" && cmp -s "$WORK/r.err" "$WORK/g.err"; then
