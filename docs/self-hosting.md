@@ -15993,6 +15993,19 @@ passed after those changes, found one more of the suite's own:
   test's; here parsediag passes (accepted by both: 790) and frontcontrols
   catches 8 of 8.
 
+- **lspedit's reuse floor.** clidiffH's three sections compared every
+  session alike -- dap 1,004 (959 the same, the rest set aside as the
+  section allows), lsp 2,108 of 2,108, lspedit 88 of 88 -- and failed on
+  lspedit's floor: 1,218 modules reused where it asks for 1,300, set a
+  margin below stage 1's 1,417 on 2026-11-27. The reuse is decided by
+  `compiler/front/src/query.gr` alone, with no clock in it, so a build that
+  reused less for the same source would be a miscompile; run here on the
+  same tree, stage 1 and stage 2 gave 1,218 both, CI's figure, with the same
+  1,087 steps and 410 with a diagnostic. The sessions are every 25th tracked
+  .gr file, and nine files added since then moved 79 of the 84. The floor
+  is now 1,100, the comment says why, and the steps and diagnostics floors
+  stand.
+
 ### 6.37 The TLS client checked no link of a certificate chain
 
 Written 2026-12-17. Not part of the self-hosting work: a defect in the

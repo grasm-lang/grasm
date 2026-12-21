@@ -2129,8 +2129,14 @@ if want lspedit; then
         # 5d5a9e8d, stage 1, 16 minutes: 88 sessions, 1,094 steps, 412 with a
         # diagnostic, 1,417 modules reused; one step, a rename in
         # packages/regression, alike but for a hash-ordered "did you mean"),
-        # and the set-aside held to a few.
-        if [ "$e_runs" -lt 85 ] || [ "$e_steps" -lt 1000 ] || [ "$e_diag" -lt 370 ] || [ "$e_reused" -lt 1300 ] || [ "$e_unordered" -gt 5 ]; then
+        # and the set-aside held to a few. The sessions are every 25th
+        # tracked .gr file, so a file added shifts the sample: at 3244f323
+        # (2,082 files to 2,091, 79 of the 84 sampled files other ones) the
+        # section gave 1,087 steps, 410 with a diagnostic and 1,218 modules
+        # reused -- the same with stage 1 and stage 2 here and on CI, so the
+        # engine's, not either build's -- and the reuse floor is a margin
+        # below that (docs/self-hosting.md §6.36).
+        if [ "$e_runs" -lt 85 ] || [ "$e_steps" -lt 1000 ] || [ "$e_diag" -lt 370 ] || [ "$e_reused" -lt 1100 ] || [ "$e_unordered" -gt 5 ]; then
             fail "lspedit compared too little, or set too much aside: $e_runs sessions, $e_steps steps, $e_diag with a diagnostic, $e_reused modules reused, $e_unordered alike but for a hash-ordered \"did you mean\""
         fi
     fi
