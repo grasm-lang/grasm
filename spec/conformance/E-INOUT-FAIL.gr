@@ -2,6 +2,7 @@
 //! expect: output
 //! 1 -1 [1, 2]
 //! -1 [1, 2]
+//! [7, 0, 1] 2 [7, 0, 1, 2] -1 [7, 0, 1, 2] 2 [7, 0, 1] 1
 // A function that *fails* still returns, and the writes it made before
 // failing happened.
 //
@@ -35,6 +36,66 @@ fn outer(inout b: Box) -> i64 ! E {
     a + c
 }
 
+fn check(v: i64) -> i64 ! E {
+    if v > 1 {
+        fail(E{ m: "over" })
+    }
+    v
+}
+
+// A loop that only pushes, left from somewhere other than its own body's
+// statements: a loop inside it, an interpolation, an `unsafe` block, a loop
+// inside a `while`. The Rust command's native build holds such a list's
+// length in a register until the loop ends, and did not see these ways out,
+// so the caller's list came back without what was pushed.
+fn from_inner(inout xs: [i64], n: i64) -> i64 {
+    for i in 0..5 {
+        xs.push(i)
+        for j in 0..3 {
+            if i + j == n {
+                return j
+            }
+        }
+    }
+    9
+}
+
+fn from_text(inout xs: [i64]) -> i64 ! E {
+    for i in 0..5 {
+        xs.push(i)
+        let t = "<{try check(i)}>"
+    }
+    9
+}
+
+fn from_unsafe(inout xs: [i64], n: i64) -> i64 {
+    for i in 0..5 {
+        xs.push(i)
+        unsafe {
+            if i == n {
+                return i
+            }
+        }
+    }
+    9
+}
+
+fn from_while(inout xs: [i64], n: i64) -> i64 {
+    var i = 0
+    while i < 5 {
+        xs.push(i)
+        var j = 0
+        while j < 2 {
+            j += 1
+            if i == n {
+                return j
+            }
+        }
+        i += 1
+    }
+    9
+}
+
 fn main() {
     var xs: [i64] = []
     let a = push_then_fail(xs, 1) ?? 0 - 1
@@ -43,4 +104,14 @@ fn main() {
 
     var box = Box{ xs: [] }
     print("{outer(box) ?? 0 - 1} {box.xs}")
+
+    var c1 = [7]
+    let d1 = from_inner(c1, 3)
+    var c2 = [7]
+    let d2 = from_text(c2) ?? 0 - 1
+    var c3 = [7]
+    let d3 = from_unsafe(c3, 2)
+    var c4 = [7]
+    let d4 = from_while(c4, 1)
+    print("{c1} {d1} {c2} {d2} {c3} {d3} {c4} {d4}")
 }

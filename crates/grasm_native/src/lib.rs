@@ -4803,7 +4803,7 @@ fn body_can_call(e: &Expr) -> bool {
 /// Whether evaluating this element can leave before the container exists.
 ///
 /// `return`, `break`, `continue`, `try` and `fail` all abandon the elements
-/// already built, and a path that builds them in registers has nowhere to
+/// already built (`Leave` says which of a closure's do), and a path that builds them in registers has nowhere to
 /// release them from. `body_can_fail` asked about `fail` alone, so
 /// `(kept, if true { return 1 } else { [2] })` leaked the first element —
 /// four of `fuzz_exits`' programs, one allocation each.
@@ -4844,7 +4844,7 @@ fn straight_idents(e: &Expr, out: &mut Vec<String>) {
 
 fn elem_can_leave(e: &Expr) -> bool {
     let mut found = false;
-    scan_leave_expr(e, &mut found, false);
+    scan_leave_expr(e, &mut found, Leave::Any);
     found
 }
 
@@ -4852,130 +4852,166 @@ fn elem_can_leave(e: &Expr) -> bool {
 /// closure nested in it.
 fn closure_returns(body: &Expr) -> bool {
     let mut found = false;
-    scan_leave_expr(body, &mut found, true);
+    scan_leave_expr(body, &mut found, Leave::Return);
     found
 }
 
-fn scan_leave_block(b: &grasm_syntax::ast::Block, found: &mut bool, ret_only: bool) {
+/// Which ways out `scan_leave_expr` looks for. `return`, `break`,
+/// `continue`, `try` and `fail` are all there are: an effect operation is a
+/// call that comes back ([E-HANDLER-OPS]) and a panic ends the process
+/// ([E-PANIC-EXIT]). A closure's `return` leaves the closure alone, but the
+/// failure of one written as an argument -- `xs.map(|x| try f(x))` -- leaves
+/// the function around it ([E-PAR-FAIL]); one held in a name cannot fail so,
+/// and a function given by name answers its failure as a value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Leave {
+    /// Any of them, wherever it is, a nested loop's own `break` included.
+    Any,
+    /// `return` alone.
+    Return,
+    /// `try` and `fail` alone: what leaves by way of a closure's body.
+    Fail,
+    /// What ends the loop whose body this is: all but `continue`.
+    Body,
+    /// The same, inside a loop nested in that body, whose `break` is its own.
+    Nested,
+}
+
+impl Leave {
+    fn in_nested_loop(self) -> Self {
+        if self == Leave::Body {
+            Leave::Nested
+        } else {
+            self
+        }
+    }
+}
+
+fn scan_leave_block(b: &grasm_syntax::ast::Block, found: &mut bool, ways: Leave) {
     for st in &b.stmts {
         if *found {
             return;
         }
         match st {
-            Stmt::Return(..) => *found = true,
-            Stmt::Break(_) | Stmt::Continue(_) => *found = *found || !ret_only,
-            Stmt::Let { init, .. } | Stmt::LetTuple { init, .. } => scan_leave_expr(init, found, ret_only),
+            Stmt::Return(..) => *found = *found || ways != Leave::Fail,
+            Stmt::Break(_) => *found = *found || matches!(ways, Leave::Any | Leave::Body),
+            Stmt::Continue(_) => *found = *found || ways == Leave::Any,
+            Stmt::Let { init, .. } | Stmt::LetTuple { init, .. } => scan_leave_expr(init, found, ways),
             Stmt::Assign { target, value, .. } => {
-                scan_leave_expr(target, found, ret_only);
-                scan_leave_expr(value, found, ret_only);
+                scan_leave_expr(target, found, ways);
+                scan_leave_expr(value, found, ways);
             }
-            Stmt::Expr(e) => scan_leave_expr(e, found, ret_only),
+            Stmt::Expr(e) => scan_leave_expr(e, found, ways),
             Stmt::While { cond, body, .. } => {
-                scan_leave_expr(cond, found, ret_only);
-                scan_leave_block(body, found, ret_only);
+                scan_leave_expr(cond, found, ways);
+                scan_leave_block(body, found, ways.in_nested_loop());
             }
             Stmt::For { iter, body, .. } => {
-                scan_leave_expr(iter, found, ret_only);
-                scan_leave_block(body, found, ret_only);
+                scan_leave_expr(iter, found, ways);
+                scan_leave_block(body, found, ways.in_nested_loop());
             }
-            Stmt::Parallel { body, .. } | Stmt::Spawn { body, .. } => scan_leave_block(body, found, ret_only),
+            Stmt::Parallel { body, .. } | Stmt::Spawn { body, .. } => scan_leave_block(body, found, ways),
             Stmt::With { handler, body, .. } => {
-                scan_leave_expr(handler, found, ret_only);
-                scan_leave_block(body, found, ret_only);
+                scan_leave_expr(handler, found, ways);
+                scan_leave_block(body, found, ways);
             }
         }
     }
 }
 
-fn scan_leave_expr(e: &Expr, found: &mut bool, ret_only: bool) {
+fn scan_leave_expr(e: &Expr, found: &mut bool, ways: Leave) {
     if *found {
         return;
     }
     match e {
-        Expr::Try { .. } => *found = *found || !ret_only,
+        Expr::Try { .. } => *found = *found || ways != Leave::Return,
         Expr::Call { callee, args, .. } => {
-            if !ret_only && matches!(&**callee, Expr::Ident(id) if id.name == "fail") {
+            if ways != Leave::Return && matches!(&**callee, Expr::Ident(id) if id.name == "fail") {
                 *found = true;
                 return;
             }
-            scan_leave_expr(callee, found, ret_only);
+            scan_leave_expr(callee, found, ways);
             for a in args {
-                scan_leave_expr(a, found, ret_only);
+                scan_leave_expr(a, found, ways);
             }
         }
         Expr::MethodCall { recv, args, .. } => {
-            scan_leave_expr(recv, found, ret_only);
+            scan_leave_expr(recv, found, ways);
             for a in args {
-                scan_leave_expr(a, found, ret_only);
+                scan_leave_expr(a, found, ways);
             }
         }
-        Expr::Block(b) | Expr::Unsafe(b) | Expr::Region(b) => scan_leave_block(b, found, ret_only),
+        Expr::Block(b) | Expr::Unsafe(b) | Expr::Region(b) => scan_leave_block(b, found, ways),
         Expr::If {
             cond,
             then_block,
             else_branch,
             ..
         } => {
-            scan_leave_expr(cond, found, ret_only);
-            scan_leave_block(then_block, found, ret_only);
+            scan_leave_expr(cond, found, ways);
+            scan_leave_block(then_block, found, ways);
             match else_branch.as_deref() {
                 None => {}
-                Some(grasm_syntax::ast::ElseBranch::Else(b)) => scan_leave_block(b, found, ret_only),
-                Some(grasm_syntax::ast::ElseBranch::ElseIf(x)) => scan_leave_expr(x, found, ret_only),
+                Some(grasm_syntax::ast::ElseBranch::Else(b)) => scan_leave_block(b, found, ways),
+                Some(grasm_syntax::ast::ElseBranch::ElseIf(x)) => scan_leave_expr(x, found, ways),
             }
         }
         Expr::Match {
             scrutinee, arms, ..
         } => {
-            scan_leave_expr(scrutinee, found, ret_only);
+            scan_leave_expr(scrutinee, found, ways);
             for a in arms {
                 if let Some(g) = &a.guard {
-                    scan_leave_expr(g, found, ret_only);
+                    scan_leave_expr(g, found, ways);
                 }
-                scan_leave_expr(&a.body, found, ret_only);
+                scan_leave_expr(&a.body, found, ways);
             }
         }
         Expr::List(items, _) | Expr::Tuple(items, _) => {
             for i in items {
-                scan_leave_expr(i, found, ret_only);
+                scan_leave_expr(i, found, ways);
             }
         }
         Expr::Map(pairs, _) => {
             for (k, v) in pairs {
-                scan_leave_expr(k, found, ret_only);
-                scan_leave_expr(v, found, ret_only);
+                scan_leave_expr(k, found, ways);
+                scan_leave_expr(v, found, ways);
             }
         }
         Expr::StructLit { fields, base, .. } => {
             if let Some(b) = base {
-                scan_leave_expr(b, found, ret_only);
+                scan_leave_expr(b, found, ways);
             }
             for (_, v) in fields {
-                scan_leave_expr(v, found, ret_only);
+                scan_leave_expr(v, found, ways);
             }
         }
         Expr::Index { recv, index, .. } => {
-            scan_leave_expr(recv, found, ret_only);
-            scan_leave_expr(index, found, ret_only);
+            scan_leave_expr(recv, found, ways);
+            scan_leave_expr(index, found, ways);
         }
-        Expr::Field { recv, .. } => scan_leave_expr(recv, found, ret_only),
-        Expr::Unary { expr, .. } => scan_leave_expr(expr, found, ret_only),
+        Expr::Field { recv, .. } => scan_leave_expr(recv, found, ways),
+        Expr::Unary { expr, .. } => scan_leave_expr(expr, found, ways),
         Expr::Binary { lhs, rhs, .. } => {
-            scan_leave_expr(lhs, found, ret_only);
-            scan_leave_expr(rhs, found, ret_only);
+            scan_leave_expr(lhs, found, ways);
+            scan_leave_expr(rhs, found, ways);
         }
         Expr::Range { start, end, .. } => {
-            scan_leave_expr(start, found, ret_only);
-            scan_leave_expr(end, found, ret_only);
+            scan_leave_expr(start, found, ways);
+            scan_leave_expr(end, found, ways);
         }
         Expr::Str(pieces, _) => {
             for p in pieces {
                 if let grasm_syntax::ast::StrPiece::Expr(x) = p {
-                    scan_leave_expr(x, found, ret_only);
+                    scan_leave_expr(x, found, ways);
                 }
             }
         }
-        // A closure's body runs when it is called, not here.
+        // A closure's body runs when it is called, which may be here, by the
+        // method it is handed to: its failure then leaves this function too.
+        Expr::Closure { body, .. } if ways != Leave::Return => {
+            scan_leave_expr(body, found, Leave::Fail);
+        }
         _ => {}
     }
 }
@@ -5829,88 +5865,16 @@ fn pushed_only_lists(block: &grasm_syntax::ast::Block) -> Vec<String> {
 /// about the elements written since — they would be in the buffer and
 /// invisible. A panic is not in this list: it ends the process ([E-PANIC-EXIT]),
 /// so nothing can observe the length again.
+///
+/// The walk is `elem_can_leave`'s, which sees every expression. The one it had
+/// of its own passed over a nested loop's body and most expressions, so a
+/// `return` two loops down, or a `break` inside an interpolation, an index or
+/// an `unsafe` block, left the elements and the text written so far uncounted
+/// (docs/self-hosting.md §6.38).
 fn body_leaves_early(block: &grasm_syntax::ast::Block) -> bool {
     let mut found = false;
-    leaves_early_block(block, &mut found);
+    scan_leave_block(block, &mut found, Leave::Body);
     found
-}
-
-fn leaves_early_block(b: &grasm_syntax::ast::Block, found: &mut bool) {
-    for stmt in &b.stmts {
-        match stmt {
-            Stmt::Break(_) | Stmt::Return(_, _) => *found = true,
-            Stmt::Expr(e) => leaves_early_expr(e, found),
-            Stmt::Let { init, .. } => leaves_early_expr(init, found),
-            Stmt::Assign { value, .. } => leaves_early_expr(value, found),
-            Stmt::While { cond, body, .. } => {
-                leaves_early_expr(cond, found);
-                // A `break` inside a nested loop belongs to that loop.
-                let mut inner = false;
-                leaves_early_block(body, &mut inner);
-                let _ = inner;
-            }
-            Stmt::For { body, iter, .. } => {
-                leaves_early_expr(iter, found);
-                let mut inner = false;
-                leaves_early_block(body, &mut inner);
-                let _ = inner;
-            }
-            _ => {}
-        }
-    }
-}
-
-fn leaves_early_expr(e: &Expr, found: &mut bool) {
-    match e {
-        Expr::Try { .. } => *found = true,
-        Expr::If {
-            cond,
-            then_block,
-            else_branch,
-            ..
-        } => {
-            leaves_early_expr(cond, found);
-            leaves_early_block(then_block, found);
-            match else_branch.as_deref() {
-                Some(ElseBranch::Else(b)) => leaves_early_block(b, found),
-                Some(ElseBranch::ElseIf(e)) => leaves_early_expr(e, found),
-                None => {}
-            }
-        }
-        Expr::Match {
-            scrutinee, arms, ..
-        } => {
-            leaves_early_expr(scrutinee, found);
-            for arm in arms {
-                leaves_early_expr(&arm.body, found);
-            }
-        }
-        Expr::Block(b) => leaves_early_block(b, found),
-        Expr::Call { callee, args, .. } => {
-            // `fail(...)` returns from the enclosing function.
-            if let Expr::Ident(id) = &**callee {
-                if id.name == "fail" {
-                    *found = true;
-                }
-            }
-            leaves_early_expr(callee, found);
-            for a in args {
-                leaves_early_expr(a, found);
-            }
-        }
-        Expr::MethodCall { recv, args, .. } => {
-            leaves_early_expr(recv, found);
-            for a in args {
-                leaves_early_expr(a, found);
-            }
-        }
-        Expr::Binary { lhs, rhs, .. } => {
-            leaves_early_expr(lhs, found);
-            leaves_early_expr(rhs, found);
-        }
-        Expr::Unary { expr, .. } => leaves_early_expr(expr, found),
-        _ => {}
-    }
 }
 
 fn scan_pushes_block(
@@ -7989,7 +7953,10 @@ impl FnCx<'_, '_> {
                 let mut all_inline = !rhs.is_empty();
                 for r in rhs {
                     match r {
-                        Expr::Str(pieces, _) if self.pieces_write_inline(pieces) => {}
+                        // One that can `continue` part-way would leave its
+                        // first pieces in the buffer.
+                        Expr::Str(pieces, _)
+                            if !elem_can_leave(r) && self.pieces_write_inline(pieces) => {}
                         _ => {
                             all_inline = false;
                             break;
@@ -10703,6 +10670,32 @@ impl FnCx<'_, '_> {
                         _ => None,
                     };
                     if let Some(parts) = rhs {
+                        // A right side that can leave part-way is computed
+                        // whole, each part held so that leaving releases it,
+                        // and only then appended: `s` outlives the statement
+                        // it left (an `inout` parameter, a loop's `break`), and
+                        // must not keep the parts, or the pieces of a part,
+                        // that came before (`try_self_append` says what else
+                        // went wrong). Still an append, so still linear.
+                        if parts.iter().any(|p| elem_can_leave(p)) {
+                            let mut held = Vec::with_capacity(parts.len());
+                            self.push_scope();
+                            for piece in parts {
+                                let (rv, rt) = self.eval_expr_val(piece)?;
+                                if rt != VType::Str {
+                                    return nope(piece.span(), "adding a non-string to a string");
+                                }
+                                held.push(self.hold_operand((rv, rt)).0);
+                            }
+                            self.pop_scope_no_decs();
+                            for rv in held {
+                                let old = self.b.use_var(var);
+                                let joined = self.call_rt("grasm_str_append", &[old, rv]).unwrap();
+                                self.call_rt("grasm_val_dec", &[rv]);
+                                self.b.def_var(var, joined);
+                            }
+                            return Ok(StmtOut::Value(None));
+                        }
                         for piece in parts {
                             // As in `try_self_append`: an interpolation's pieces
                             // go onto the buffer one at a time, so the string it
@@ -13540,7 +13533,11 @@ this case",
         // string it would otherwise build is a value nobody keeps: `acc = acc
         // + "{i % 7}"` boxed a one-character string four million times in the
         // `parwords` benchmark, and that box cost more than the appending.
-        if let Expr::Str(pieces, _) = &**rhs {
+        // Unless a piece can leave (`elem_can_leave`): the pieces before it
+        // would stay on the string, and if the first of them had to copy it,
+        // the name would still hold the box that copy gave up. Then the
+        // interpolation is built whole, below, and appended once.
+        if let (Expr::Str(pieces, _), false) = (&**rhs, elem_can_leave(rhs)) {
             let mut cur = self.b.use_var(var);
             for piece in pieces {
                 cur = self.append_piece(cur, piece)?;

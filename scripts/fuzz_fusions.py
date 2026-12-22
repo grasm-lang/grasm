@@ -23,12 +23,23 @@ native builds appended to what `f` wrote. Literal strings are immortal and
 always copied, so the grid below grows each destination at run time, short
 and past the inline buffer.
 
+And a right side need not finish. `return`, `fail`, `try`, `break` and
+`continue` leave it part-way, and then nothing of it is on the string: the
+Rust command's native build left the pieces before the exit there, and where
+the string had another holder released that holder's box. A loop that only
+appends -- text to a string, elements to a list -- holds the buffer open and
+its length in a register until it ends, and must not be left from anywhere
+with that length unwritten: it was, from a loop inside it, an interpolation,
+an index, a guard and an `unsafe` block. The exit grid is every exit by every
+form, holder and place it can be written.
+
 An optimisation is a promise that two paths give the same answer, and the
 interpreter has neither of these, so it is the oracle by construction. What
 this adds over the existing gates is breadth: empty and single-element ranges,
 negative bounds, every scalar map value type, present and absent keys, a
-default with a side effect, a closure that diverges part-way through, and
-every way of reading an appended string from inside its own interpolation.
+default with a side effect, a closure that diverges part-way through,
+every way of reading an appended string from inside its own interpolation,
+and every way of leaving a statement or a loop that appends.
 
     scripts/fuzz_fusions.py [--keep]
 """
@@ -335,6 +346,214 @@ def self_append_program(context, origin):
     )
 
 
+# The exit grid. `C` is the condition an exit is taken on, `E` the exit, an
+# `i64` where it is not taken.
+FN_EXITS = {
+    "return": "if C { return 9 } else { 2 }",
+    "fail": 'if C { fail("no") } else { 2 }',
+    "try": "try may(if C { 1 } else { 0 })",
+    # A closure's failure leaves the function around the method it is handed
+    # to ([E-PAR-FAIL]).
+    "closure": "nums.map(|v| try may(if C { 1 } else { 0 }))[0]",
+}
+LOOP_EXITS = {
+    "break": "if C { break } else { 2 }",
+    "continue": "if C { continue } else { 2 }",
+}
+
+# Every expression an exit can be nested in, short of a closure, whose own
+# `return` leaves the closure alone. Two are left out, a method's argument and the
+# index of a temporary: there the Rust command's native build leaks the
+# receiver (docs/known-issues.md), which is not what these programs ask.
+EXIT_WRAPS = {
+    "block": "{ E }",
+    "nested-if": "{ if n >= 0 { E } else { 0 } }",
+    "else-if": "if n > 99 { 1 } else if n > 98 { 2 } else { E }",
+    "condition": "if (E) > 1 { 1 } else { 0 }",
+    "scrutinee": "match E { k -> k + 1 }",
+    "arm": "match n { _ -> E }",
+    "argument": "id(E)",
+    "list": "[E][0]",
+    "tuple": "[(E, 1)].len()",
+    "struct": 'Pt{ a: E, b: "z" }.a',
+    "map": "{ \"k\": E }.len()",
+    "index": "nums[E]",
+    "range": "(0..E).len()",
+    "operand": "1 + (E)",
+    "negated": "0 - (E)",
+    "interpolation": '"<{E}>".len()',
+    "unsafe": "unsafe { E }",
+}
+
+# And two that take more than one line, which an interpolation cannot hold.
+EXIT_LONG_WRAPS = {
+    "let": "{ let v = E\n v }",
+    "guard": "match n { v if (E) > 1 -> v\n _ -> 0 }",
+}
+
+# The statement: an interpolation alone, after `+=`, after another piece, and
+# in chains whose exit is in a later part, interpolated or not.
+EXIT_FORMS = [
+    'S = S + "a{X}b"',
+    'S += "a{X}b"',
+    'S = S + "{n}{u}{X}b"',
+    'S = S + "p" + "a{X}b"',
+    'S = S + "a{n}" + u + "b{X}c"',
+    "S = S + word(n) + word(X)",
+    "S += word(X)",
+    'S += word(n) + "a{X}b"',
+]
+
+EXIT_CONTEXTS = {
+    "once": ("    STMT\n", "n > 0", FN_EXITS),
+    "for": ("    for i in 0..4 {\n        STMT\n    }\n", "i == n + 1", {**FN_EXITS, **LOOP_EXITS}),
+    "while": (
+        "    var i = 0 - 1\n    while i < 3 {\n        i += 1\n        STMT\n    }\n",
+        "i == n + 1",
+        {**FN_EXITS, **LOOP_EXITS},
+    ),
+}
+
+# Who else holds the string the exit leaves: nobody, or a name given
+# something else afterwards, so a box released twice is reused and seen.
+EXIT_HOLDERS = [
+    ("literal", '"abc"', False),
+    ("short", "grown(3)", False),
+    ("long", "grown(45)", False),
+    ("shared-short", "grown(3)", True),
+    ("shared-long", "grown(45)", True),
+]
+
+# Where in the body of a loop that only appends an exit can be: in a
+# statement of its own, or in a loop inside it.
+EXIT_SITES = {
+    "let": "let q = X",
+    "let-tuple": "let (q, z) = (X, 1)",
+    "assign": "tot = X",
+    "place-index": "arr[id(X)] = 1",
+    "if": "if (X) > 5 { tot = 1 }",
+    "for-inside": "for j in 0..2 { tot += X }",
+    "while-inside": "var j = 0\n        while j < 2 { j += 1\n tot += X }",
+    "for-header": "for j in 0..(X) { tot += j }",
+    "unsafe": "unsafe { tot = X }",
+    "own-argument": "APPEND",
+}
+
+EXIT_PRELUDE = """type Pt = {
+    a: i64,
+    b: str,
+}
+
+fn may(n: i64) -> i64 ! str {
+    if n > 0 {
+        fail("no")
+    }
+    2
+}
+
+fn id(n: i64) -> i64 {
+    n
+}
+
+fn word(n: i64) -> str {
+    "w{n}"
+}
+
+fn code(r: i64 ! str) -> i64 {
+    match r {
+        Ok(v) -> v
+        Err(_) -> 0 - 1
+    }
+}
+
+"""
+
+
+def exit_append_program(context, origin, shared):
+    """Every form left by every exit, and every place an exit nests.
+
+    Each case is a function of its own, taking the string `inout`, called
+    with an `n` that does not leave it where the context has one and with one
+    that does.
+    """
+    head, cond, exits = EXIT_CONTEXTS[context]
+    exprs = [(form, e) for form in EXIT_FORMS for e in exits.values()]
+    exprs += [
+        (form, wrap.replace("E", e))
+        for form in EXIT_FORMS[:2]
+        for wrap in EXIT_WRAPS.values()
+        for e in list(exits.values())[::4]
+    ]
+    fns, calls = [], []
+    for k, (form, e) in enumerate(exprs):
+        stmt = form.replace("X", e.replace("C", cond)).replace("S", "s")
+        fns.append(
+            f"fn f{k}(inout s: str, u: str, n: i64) -> i64 ! str {{\n    let nums = [5, 6, 7]\n"
+            + head.replace("STMT", stmt)
+            + "    1\n}\n\n"
+        )
+        calls.append(
+            f"        var s{k} = {origin}\n"
+            + (f"        var h{k} = s{k}\n" if shared else "")
+            + f"        let r{k}: i64 ! str = f{k}(s{k}, u, n)\n"
+            + (f'        h{k} = "gone"\n        let t{k} = grown(44) + "Z"\n' if shared else "")
+            + f'        print("{k} {{s{k}}} {{code(r{k})}}'
+            + (f" {{h{k}}} {{t{k}}}" if shared else "")
+            + '")\n'
+        )
+    return (
+        SELF_PRELUDE
+        + EXIT_PRELUDE
+        + "".join(fns)
+        + "fn main() {\n    let u = grown(2)\n    for n in 0..2 {\n"
+        + "".join(calls)
+        + "    }\n}\n"
+    )
+
+
+def exit_open_program(context, what):
+    """A loop that only appends to a string, or only pushes to a list, left
+    from every place in its body."""
+    head, cond, exits = EXIT_CONTEXTS[context]
+    ty, append, start = {
+        "str": ("str", 's += "{i},"', "grown(1)"),
+        "list": ("[i64]", "s.push(i)", "[7]"),
+    }[what]
+    own = {"str": 's += "{i}{X};"', "list": "s.push(X)"}[what]
+    wraps = [("plain", "E")] + list({**EXIT_WRAPS, **EXIT_LONG_WRAPS}.items())
+    fns, calls = [], []
+    for site, stmt in EXIT_SITES.items():
+        for wrap_name, wrap in wraps if site in ("let", "for-inside") else wraps[:1]:
+            for exit_name, e in exits.items():
+                # The checker refuses a failing closure in a range's bound.
+                if exit_name == "closure" and (wrap_name == "range" or site == "for-header"):
+                    continue
+                k = len(calls)
+                x = wrap.replace("E", e.replace("C", cond))
+                body = append + "\n        " + stmt.replace("APPEND", own).replace("X", x)
+                fns.append(
+                    f"// {site}, {wrap_name}\nfn f{k}(inout s: {ty}, n: i64) -> i64 ! str {{\n"
+                    + "    let nums = [5, 6, 7]\n    var tot = 0\n    var arr = [0, 0, 0, 0]\n"
+                    + head.replace("STMT", body)
+                    + "    tot + arr[2]\n}\n\n"
+                )
+                # A caller each: together their `inout` slots are more than
+                # the Grasm backend takes in one frame.
+                fns.append(
+                    f"fn c{k}(n: i64) {{\n    var s = {start}\n    let r: i64 ! str = f{k}(s, n)\n"
+                    f'    print("{k} {{s}} {{s.len()}} {{code(r)}}")\n}}\n\n'
+                )
+                calls.append(f"        c{k}(n)\n")
+    return (
+        SELF_PRELUDE
+        + EXIT_PRELUDE
+        + "".join(fns)
+        + "fn main() {\n    for n in [0, 1, 9] {\n"
+        + "".join(calls)
+        + "    }\n}\n"
+    )
+
+
 def run(cmd, timeout=240):
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     return p.returncode, p.stdout, p.stderr
@@ -357,6 +576,12 @@ def main():
     for context in SELF_CONTEXTS:
         for origin, expr in SELF_ORIGINS:
             cases.append((f"self-append/{context}/{origin}", self_append_program(context, expr)))
+    for context in EXIT_CONTEXTS:
+        for holder, expr, shared in EXIT_HOLDERS:
+            cases.append((f"exit-append/{context}/{holder}", exit_append_program(context, expr, shared)))
+    for context in ("for", "while"):
+        for what in ("str", "list"):
+            cases.append((f"exit-open/{context}/{what}", exit_open_program(context, what)))
 
     checked, bad = 0, []
     s3 = S3Engine(GRASM, work)

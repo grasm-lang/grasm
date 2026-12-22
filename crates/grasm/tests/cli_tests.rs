@@ -3255,6 +3255,85 @@ fn main() {
     );
 }
 
+/// A right side left part-way -- by `return`, `try`, `break` or `continue` --
+/// appends nothing, and a loop that only appends keeps what it had appended
+/// when it is left from a loop inside it. The native build left the pieces
+/// before the exit on the string (`xa` for `x`), released a box another name
+/// held when the string was shared, and came out of the loops with neither
+/// the text nor the list's elements (docs/self-hosting.md §6.38).
+#[test]
+fn leaving_an_append_part_way_appends_nothing() {
+    let src = r#"fn grown(n: i64) -> str {
+    var t = ""
+    for i in 0..n {
+        t = t + "x"
+    }
+    t
+}
+
+fn may(n: i64) -> i64 ! str {
+    if n > 0 {
+        fail("no")
+    }
+    n
+}
+
+fn cut(inout s: str, n: i64) -> i64 {
+    s = s + "a{if n > 0 { return 1 } else { 2 }}b"
+    2
+}
+
+fn cut_chain(inout s: str, u: str, n: i64) -> i64 ! str {
+    s = s + u + "a{try may(n)}b"
+    s.len()
+}
+
+fn cut_loops(inout s: str, inout xs: [i64], n: i64) -> i64 {
+    for i in 0..4 {
+        s += "{i},"
+        xs.push(i)
+        for j in 0..2 {
+            if i + j == n {
+                return j
+            }
+        }
+    }
+    9
+}
+
+fn main() {
+    var a = grown(1)
+    let ra = cut(a, 1)
+    var b = grown(45)
+    var kept = b
+    let rb = cut(b, 1)
+    kept = "gone"
+    let other = grown(44) + "Z"
+    var c = grown(1)
+    let rc: i64 ! str = cut_chain(c, "u", 1)
+    print("{a} {ra} {b.len()} {rb} {kept} {other.len()} {c} {rc ?? 0 - 1}")
+    var d = grown(1)
+    for i in 0..4 {
+        d += "{i}{if i == 2 { break } else { i }},"
+    }
+    var e = grown(1)
+    for i in 0..4 {
+        e = e + "{i}{if i == 2 { continue } else { i }},"
+    }
+    var f = "s"
+    var xs = [7]
+    let rf = cut_loops(f, xs, 2)
+    print("{d} {e} {f} {xs} {rf}")
+}
+"#;
+    let (code, out, err) = native_run("appendexit", src);
+    assert_eq!(
+        (code, out.trim()),
+        (0, "x 1 45 1 gone 45 x -1\nx00,11, x00,11,33, s0,1, [7, 0, 1] 1"),
+        "{err}"
+    );
+}
+
 /// A `bytes` window written to a socket sends the window: the Rust runtime
 /// sent the whole buffer every window of it shares, six bytes for a value
 /// two long, by TCP and by UDP alike.

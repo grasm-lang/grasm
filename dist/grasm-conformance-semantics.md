@@ -1019,6 +1019,7 @@ fn main() / {io} {
 //! expect: output
 //! 1 -1 [1, 2]
 //! -1 [1, 2]
+//! [7, 0, 1] 2 [7, 0, 1, 2] -1 [7, 0, 1, 2] 2 [7, 0, 1] 1
 // A function that *fails* still returns, and the writes it made before
 // failing happened.
 //
@@ -1052,6 +1053,66 @@ fn outer(inout b: Box) -> i64 ! E {
     a + c
 }
 
+fn check(v: i64) -> i64 ! E {
+    if v > 1 {
+        fail(E{ m: "over" })
+    }
+    v
+}
+
+// A loop that only pushes, left from somewhere other than its own body's
+// statements: a loop inside it, an interpolation, an `unsafe` block, a loop
+// inside a `while`. The Rust command's native build holds such a list's
+// length in a register until the loop ends, and did not see these ways out,
+// so the caller's list came back without what was pushed.
+fn from_inner(inout xs: [i64], n: i64) -> i64 {
+    for i in 0..5 {
+        xs.push(i)
+        for j in 0..3 {
+            if i + j == n {
+                return j
+            }
+        }
+    }
+    9
+}
+
+fn from_text(inout xs: [i64]) -> i64 ! E {
+    for i in 0..5 {
+        xs.push(i)
+        let t = "<{try check(i)}>"
+    }
+    9
+}
+
+fn from_unsafe(inout xs: [i64], n: i64) -> i64 {
+    for i in 0..5 {
+        xs.push(i)
+        unsafe {
+            if i == n {
+                return i
+            }
+        }
+    }
+    9
+}
+
+fn from_while(inout xs: [i64], n: i64) -> i64 {
+    var i = 0
+    while i < 5 {
+        xs.push(i)
+        var j = 0
+        while j < 2 {
+            j += 1
+            if i == n {
+                return j
+            }
+        }
+        i += 1
+    }
+    9
+}
+
 fn main() {
     var xs: [i64] = []
     let a = push_then_fail(xs, 1) ?? 0 - 1
@@ -1060,6 +1121,16 @@ fn main() {
 
     var box = Box{ xs: [] }
     print("{outer(box) ?? 0 - 1} {box.xs}")
+
+    var c1 = [7]
+    let d1 = from_inner(c1, 3)
+    var c2 = [7]
+    let d2 = from_text(c2) ?? 0 - 1
+    var c3 = [7]
+    let d3 = from_unsafe(c3, 2)
+    var c4 = [7]
+    let d4 = from_while(c4, 1)
+    print("{c1} {d1} {c2} {d2} {c3} {d3} {c4} {d4}")
 }
 ```
 
@@ -2803,6 +2874,14 @@ fn main() {
 //! xxx-3-<xxx>-3 xxx-true-short
 //! xxx-3-xxx xx-40 aaaaaa|zz|aaa
 //! 0:0,1:4,2:8,3:12, 01234-5
+//! xxx<4> abc-3-<4> xxx!<4>
+//! xxq xxx<4> x<2><5><8>
+//! xxxa11b 7 lita11b 7 xxxw1a1b 8 xxxw1z 6
+//! xxx 9 lit -1 xxx -1 xxx -2
+//! 45 9 gone xxZ
+//! x00,11, x00,11,33, xw1-1;w3-3;w4-4;
+//! x0,1,2, 2 x0;1;2; 2
+//! xxxp[0, 1]q 11 xxx -1
 // A string built by appending to itself is the same string however the
 // backend chooses to build it. `s = s + rest` and `s += rest` are compiled
 // as an append rather than a rebuild — in place when nothing else holds the
@@ -2824,6 +2903,74 @@ fn grown(n: i64) -> str {
 
 fn size(t: str) -> i64 {
     t.len()
+}
+
+// Changes its argument, through `inout`, and answers the new length.
+fn tick(inout t: str) -> str {
+    t = t + "!"
+    "<{t.len()}>"
+}
+
+fn may(n: i64) -> i64 ! str {
+    if n > 1 {
+        fail("over")
+    }
+    n
+}
+
+fn word(n: i64) -> str {
+    "w{n}"
+}
+
+// Each leaves part-way through what it appends when `n` is past 1, by
+// `return`, `fail` and `try`: the caller's string is then as it was.
+fn cut(inout s: str, n: i64) -> i64 ! str {
+    s = s + "a{n}{if n > 1 { return 9 } else { n }}b"
+    s.len()
+}
+
+fn cut_add(inout s: str, n: i64) -> i64 ! str {
+    s += "a{n}{if n > 1 { fail("no") } else { n }}b"
+    s.len()
+}
+
+fn cut_chain(inout s: str, n: i64) -> i64 ! str {
+    s = s + word(n) + "a{try may(n)}b"
+    s.len()
+}
+
+fn cut_plain(inout s: str, n: i64) -> i64 {
+    s = s + word(n) + (if n > 1 { return 0 - 2 } else { "z" })
+    s.len()
+}
+
+// The closure's failure is this function's ([E-PAR-FAIL]).
+fn cut_map(inout s: str, xs: [i64]) -> i64 ! str {
+    s = s + "p{xs.map(|x| try may(x))}q"
+    s.len()
+}
+
+// A loop that only appends, left from a loop inside it, from an
+// interpolation and from an index.
+fn cut_inner(inout s: str, n: i64) -> i64 {
+    for i in 0..4 {
+        s += "{i},"
+        for j in 0..2 {
+            if i + j > n {
+                return i
+            }
+        }
+    }
+    9
+}
+
+fn cut_nested(inout s: str, n: i64) -> i64 {
+    let xs = [5, 6, 7]
+    for i in 0..4 {
+        s += "{i};"
+        let at = "{xs[if i > n { return i } else { 0 }]}"
+    }
+    9
 }
 
 fn main() {
@@ -3014,6 +3161,81 @@ fn main() {
     }
     w10 = w10 + "-{w10.len()}"
     print("{w9} {w10}")
+
+    // A right side that changes the string, through `inout` or by assigning
+    // it in a block, runs after the left side is read ([E-ORDER-LTR]): the
+    // sum is the string as it was, and what the right side wrote is lost.
+    // `s += x` runs `x` first, so there it is what `x` left that is appended
+    // to. Both commands' native builds appended to what the call wrote
+    // (`xxx!<4>`), the Rust command's in every release to 1.1.1.
+    var w11 = grown(3)
+    w11 = w11 + tick(w11)
+    var w12 = "abc"
+    w12 = w12 + "-{size(w12)}-{tick(w12)}"
+    var w13 = grown(3)
+    w13 += tick(w13)
+    print("{w11} {w12} {w13}")
+    // A block that assigns it, the call written as a method, and a loop.
+    var w14 = grown(2)
+    w14 = w14 + {
+        w14 = "zz"
+        "q"
+    }
+    var w15 = grown(3)
+    w15 = w15 + w15.tick()
+    var w16 = grown(1)
+    for i in 0..3 {
+        w16 = w16 + tick(w16)
+    }
+    print("{w14} {w15} {w16}")
+
+    // A right side that leaves part-way -- `return`, `fail`, `try`, `break`,
+    // `continue` -- appends nothing: what was computed before it left is not
+    // on the string. The Rust command's native build left it there, and
+    // where the string had another holder, as `kept` is here, released that
+    // holder's box and crashed; every binary published to 1.1.1 did.
+    for n in [1, 2] {
+        var x1 = grown(3)
+        let r1: i64 ! str = cut(x1, n)
+        var x2 = "lit"
+        let r2: i64 ! str = cut_add(x2, n)
+        var x3 = grown(3)
+        let r3: i64 ! str = cut_chain(x3, n)
+        var x4 = grown(3)
+        let r4 = cut_plain(x4, n)
+        print("{x1} {r1 ?? 0 - 1} {x2} {r2 ?? 0 - 1} {x3} {r3 ?? 0 - 1} {x4} {r4}")
+    }
+    var y1 = grown(45)
+    var kept = y1
+    let r5: i64 ! str = cut(y1, 2)
+    kept = "gone"
+    let after = grown(44) + "Z"
+    print("{y1.len()} {r5 ?? 0 - 1} {kept} {after.substr(42, 3)}")
+    var y2 = grown(1)
+    for i in 0..4 {
+        y2 += "{i}{if i == 2 { break } else { i }},"
+    }
+    var y3 = grown(1)
+    for i in 0..4 {
+        y3 = y3 + "{i}{if i == 2 { continue } else { i }},"
+    }
+    var y4 = grown(1)
+    var k = 0
+    while k < 4 {
+        k += 1
+        y4 = y4 + word(k) + "-{if k == 2 { continue } else { k }};"
+    }
+    print("{y2} {y3} {y4}")
+    var y5 = grown(1)
+    let r6 = cut_inner(y5, 2)
+    var y6 = grown(1)
+    let r7 = cut_nested(y6, 1)
+    print("{y5} {r6} {y6} {r7}")
+    var z1 = grown(3)
+    let r8: i64 ! str = cut_map(z1, [0, 1])
+    var z2 = grown(3)
+    let r9: i64 ! str = cut_map(z2, [1, 2])
+    print("{z1} {r8 ?? 0 - 1} {z2} {r9 ?? 0 - 1}")
 }
 ```
 
