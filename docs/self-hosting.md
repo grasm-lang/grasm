@@ -16018,6 +16018,22 @@ passed after those changes, found one more of the suite's own:
   finite limit, so a hang fails, and dap still fails when more than three
   sessions need it.
 
+- **The run on 27464e5c (50801110974)** lost 17 of its 28 shards to GitHub:
+  each waited about six hours and was cancelled, "The job was not acquired
+  by Runner of type hosted even after multiple attempts", beside the notice
+  "Due to capacity constraints, jobs targeting macOS arm64 runners may
+  experience longer queue times" (and the stage-2 archives' cross
+  linux-arm64 job the same). Of the eleven that ran, nine passed --
+  `ddc` among them, the second check of package.sh's stage 0 -- and the two
+  oracles shards failed on drift, with two verdicts of "not drift" that were
+  not: b39's two runs of FFmpeg refusing a 7.1 AAC stream in ADTS differed
+  only in the pointers FFmpeg names its contexts by ("[adts @
+  0x842c14280]"), which the comparison now writes as `<addr>`; and b41
+  stopped in its own ZipCrypto cases, where a wrong password passes the
+  one-byte check one time in 256 (the header's bytes are zip's random, not
+  SEED's) and Python's zipfile then raises zlib.error, which the harness did
+  not catch -- now taken as the member's error, as BadZipFile is.
+
 ### 6.37 The TLS client checked no link of a certificate chain
 
 Written 2026-12-17. Not part of the self-hosting work: a defect in the

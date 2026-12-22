@@ -30,6 +30,7 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GRASM = os.environ.get("GRASM", os.path.join(ROOT, "target/release/grasm"))
@@ -138,7 +139,12 @@ for i in range(20):
             want = z.read(n, pwd=tried.encode()).hex()
         except RuntimeError:
             want = "WRONG"
-        except zipfile.BadZipFile:
+        except (zipfile.BadZipFile, zlib.error):
+            # A wrong password passes ZipCrypto's one-byte check one time in
+            # 256 (the header's random bytes are zip's, not SEED's), and the
+            # deflated data it then opens is not deflate: BadZipFile for a
+            # stored member's CRC, zlib.error for a deflated one -- both the
+            # member's error. CI's run on 27464e5c stopped on the second.
             want = "ERR"
         cases.append((f"zcopen:{tried.encode().hex()}:{n.encode().hex()}", archive, equal(want), "zipcrypto-read"))
 

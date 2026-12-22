@@ -273,6 +273,10 @@ def read_results(path):
 
 # What a temporary path, a run's own, looks like in a gate's log.
 TEMP = re.compile(r"(/private)?/var/folders/[^\s'\"):,]+|(/private)?/tmp/[^\s'\"):,]+|/Users/runner/work/_temp/[^\s'\"):,]+")
+# And an address a run's own process printed -- FFmpeg names its contexts
+# by pointer ("[adts @ 0x842c14280]"), so b39's two runs of the same refusal
+# differed there alone on CI's run on 27464e5c.
+ADDR = re.compile(r"\b0x[0-9a-f]{6,}\b")
 
 
 def samefail(a, b, paths):
@@ -281,7 +285,7 @@ def samefail(a, b, paths):
         for p in sorted(paths, key=len, reverse=True):
             if p:
                 text = text.replace(p, "<grasm>")
-        return [TEMP.sub("<tmp>", line) for line in text.splitlines()]
+        return [ADDR.sub("<addr>", TEMP.sub("<tmp>", line)) for line in text.splitlines()]
     la, lb = norm(a), norm(b)
     if not la:
         print(f"{a} is empty")
