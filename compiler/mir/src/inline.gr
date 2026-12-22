@@ -18,15 +18,47 @@
 // the callee's frame and the moves of the calling convention are gone. So a
 // callee is inlined only when that is all that changes:
 //
-//   * it is not recursive, nor part of any cycle of direct calls, so its body
-//     is finite and the stack check ([E-RECURSION-DEPTH]) is the same: a
-//     function that reads the stack pointer (`getsp`, the start of a
-//     recursion's floor) is not inlined either, so the floor every thread
-//     computes is computed in the same frame;
+//   * it is not recursive, nor part of any cycle of direct calls (but see
+//     the one exception below), so its body is finite and the stack check
+//     ([E-RECURSION-DEPTH]) is the same: a function that reads the stack
+//     pointer (`getsp`, the start of a recursion's floor) is not inlined
+//     either, so the floor every thread computes is computed in the same
+//     frame;
 //   * it is small: at most `limit` instructions and terminators, counted
 //     after its own calls were inlined, so code does not grow without bound;
 //   * the call passes as many arguments as the callee has parameters, and
 //     defines a result exactly when the callee returns one.
+//
+// One exception to the first rule, the Cranelift build's one-level splice
+// (`try_inline` and `INLINE_DEPTH` in crates/grasm_native): a function that
+// calls itself and nothing that calls it back -- its component of the call
+// graph is itself alone -- small by the same `limit`, and small enough that
+// a copy of its body for each call of itself leaves it at most `3 * limit`
+// (`fib`'s two calls, or three of a body of 24), has each call of itself
+// replaced by one copy of its own body, the body as it is then, its own
+// small callees already in it. The copy's calls of the function stay calls:
+// one level only, the body grown once and never again, `fib`'s two calls
+// four, each a real call two levels down. Mutual recursion is left as it is.
+//
+// It is safe on the grounds every copy is, and the stack check is the one
+// thing more to show. The function's entry compares the stack pointer with
+// the floor it was handed and panics below it ([E-RECURSION-DEPTH]). A copy
+// is spliced only where the call hands on the function's own floor, and runs
+// in the frame whose entry made that comparison, so its own check would
+// compare that frame's stack pointer with the same floor again: the copy's
+// comparison is the constant false, and its panic block goes with the
+// branch on it (`fold.fold_branches`), as the Cranelift build's spliced body
+// has no check. A recursion past the floor still panics, with the same
+// message: every call a copy makes is a real call, whose entry compares a
+// stack pointer lower still with the same floor, at most one frame -- two
+// levels -- after the copy's check would have, well inside the room below
+// the floor (about 2 MiB on a thread, 512 KiB in a task). The bound above the
+// guaranteed 10,000 calls is implementation-defined and may move; the 10,000
+// cannot, since a frame of two levels of a body of at most `3 * limit`
+// instructions, at a word a value, is under twice the 629 bytes a level
+// that 10,000 levels in the 6 MiB budget allow. A function whose entry is
+// not exactly that check (`entry_check`), or that reads the stack pointer
+// anywhere else, is not spliced.
 //
 // A function made from C (an `export fn`'s entry, a function address's C
 // entry) has nothing inlined into it: it stays the wrapper it was, so what C
@@ -42,10 +74,13 @@
 // calls' own, never a hash's.
 import ir
 
-/// What inlining did, for `s3 --stats`.
+/// What inlining did, for `s3 --stats`: calls replaced and functions copied,
+/// and of those, a function's calls of itself and the functions they are.
 type InlineStats = {
     sites: i64,
     callees: i64,
+    own_sites: i64,
+    own_fns: i64,
 }
 
 /// The size inlining counts: instructions and terminators.
@@ -93,11 +128,82 @@ fn reads_sp(f: MirFn) -> bool {
     false
 }
 
-/// Per function, whether it lies on a cycle of direct calls; and the
-/// functions in an order where each comes after every function it calls
-/// that is not on its cycle (Tarjan's strongly connected components, which
-/// come out callee first). Iterative, so a long call chain uses no stack.
-fn components(fns: [MirFn], fn_of: [i64]) -> ([bool], [i64]) {
+/// How many times value `x` is read: as an operand, a call's argument, a
+/// terminator's value or a branch's argument.
+fn reads_of(f: MirFn, x: i64) -> i64 {
+    var n = 0
+    for i in 0..f.op.len() {
+        if f.a[i] == x {
+            n += 1
+        }
+        if f.b[i] == x {
+            n += 1
+        }
+    }
+    for y in f.cargs {
+        if y == x {
+            n += 1
+        }
+    }
+    for b in 0..ir.nblocks(f) {
+        if f.tv[b] == x {
+            n += 1
+        }
+    }
+    for y in f.targs {
+        if y == x {
+            n += 1
+        }
+    }
+    n
+}
+
+/// The stack check a function that takes the floor makes on entry
+/// (`lower.gr`): the indices of its `getsp` and of the `icmp.ult` of that
+/// against the floor, the entry's last two instructions, whose result only
+/// the entry's branch reads, to a block that only panics with the stack
+/// message. (-1, -1) when the entry is anything else, or the function reads
+/// the stack pointer anywhere else.
+fn entry_check(f: MirFn) -> (i64, i64) {
+    let none = (-1, -1)
+    if not f.floor or f.bnp[0] < 1 or f.tk[0] != ir.M_BRIF or f.tan[0] != 0 or f.fan[0] != 0 or f.bni[0] < 2 {
+        return none
+    }
+    let gi = f.bi0[0] + f.bni[0] - 2
+    let ci = gi + 1
+    let floor = f.bparams[f.bp0[0]]
+    if f.op[gi] != ir.M_GETSP or f.op[ci] != ir.M_ICMP or f.imm[ci] != ir.CC_ULT {
+        return none
+    }
+    if f.a[ci] != f.res[gi] or f.b[ci] != floor or f.tv[0] != f.res[ci] {
+        return none
+    }
+    let over = f.tt[0]
+    if over <= 0 or f.tf[0] == over or f.bni[over] != 1 or f.tk[over] != ir.M_TRAP {
+        return none
+    }
+    let pi = f.bi0[over]
+    if f.op[pi] != ir.M_CALLRT or f.imm[pi] != ir.RT_PANIC_STACK or f.can[pi] != 0 {
+        return none
+    }
+    for i in 0..f.op.len() {
+        if f.op[i] == ir.M_GETSP and i != gi {
+            return none
+        }
+    }
+    if reads_of(f, f.res[gi]) != 1 or reads_of(f, f.res[ci]) != 1 {
+        return none
+    }
+    (gi, ci)
+}
+
+/// Per function, whether it lies on a cycle of direct calls, and whether
+/// its strongly connected component is itself alone (so a cycle it is on
+/// is a call of itself); and the functions in an order where each comes
+/// after every function it calls that is not on its cycle (Tarjan's
+/// strongly connected components, which come out callee first). Iterative,
+/// so a long call chain uses no stack.
+fn components(fns: [MirFn], fn_of: [i64]) -> ([bool], [bool], [i64]) {
     let n = fns.len()
     // Each function's direct callees, in call order.
     var e0: [i64] = []
@@ -126,11 +232,13 @@ fn components(fns: [MirFn], fn_of: [i64]) -> ([bool], [i64]) {
     var low: [i64] = []
     var on_stack: [bool] = []
     var cyclic: [bool] = []
+    var alone: [bool] = []
     for k in 0..n {
         index.push(-1)
         low.push(0)
         on_stack.push(false)
         cyclic.push(self_call[k])
+        alone.push(true)
     }
     var order: [i64] = []
     var stack: [i64] = []
@@ -192,6 +300,7 @@ fn components(fns: [MirFn], fn_of: [i64]) -> ([bool], [i64]) {
                 if members.len() > 1 {
                     for w in members {
                         cyclic[w] = true
+                        alone[w] = false
                     }
                 }
                 // Within a component, the functions' own order.
@@ -202,18 +311,18 @@ fn components(fns: [MirFn], fn_of: [i64]) -> ([bool], [i64]) {
             }
         }
     }
-    (cyclic, order)
+    (cyclic, alone, order)
 }
 
 /// Inlines every small enough callee into its callers, `fns` in place.
 /// `fn_of[c]` is the function a callable id `c` compiles to, or -1;
 /// `centry[k]` says function `k` is a C entry, which nothing is inlined into.
 pub fn inline_all(inout fns: [MirFn], fn_of: [i64], centry: [bool], limit: i64) -> InlineStats {
-    var st = InlineStats{ sites: 0, callees: 0 }
+    var st = InlineStats{ sites: 0, callees: 0, own_sites: 0, own_fns: 0 }
     if limit <= 0 {
         return st
     }
-    let (cyclic, order) = components(fns, fn_of)
+    let (cyclic, alone, order) = components(fns, fn_of)
     let n = fns.len()
     var used: [bool] = []
     for k in 0..n {
@@ -252,11 +361,47 @@ pub fn inline_all(inout fns: [MirFn], fn_of: [i64], centry: [bool], limit: i64) 
                 st.callees += 1
             }
         }
-        if sites.is_empty() {
+        if not sites.is_empty() {
+            st.sites += sites.len()
+            fns[k] = splice(f, sites, fns, fn_of, -1, -1)
+        }
+        // Then, a small function that calls itself and nothing that calls
+        // it back: one copy of its body, as it now is, for each call of
+        // itself that hands on its own floor (the header's exception).
+        if not (cyclic[k] and alone[k]) {
             continue
         }
-        st.sites += sites.len()
-        fns[k] = splice(f, sites, fns, fn_of)
+        let me = fns[k]
+        let (gi, ci) = entry_check(me)
+        if gi < 0 or fn_size(me) > limit or entry_targeted(me) or not returns_well(me) {
+            continue
+        }
+        let floor = me.bparams[me.bp0[0]]
+        var mine: [i64] = []
+        for i in 0..me.op.len() {
+            if me.op[i] != ir.M_CALL {
+                continue
+            }
+            let c = me.imm[i]
+            if c < 0 or c >= fn_of.len() or fn_of[c] != k {
+                continue
+            }
+            if me.can[i] != me.bnp[0] or me.cargs[me.ca0[i]] != floor or (me.res[i] >= 0) != me.returns {
+                continue
+            }
+            mine.push(i)
+        }
+        if mine.is_empty() or fn_size(me) * (1 + mine.len()) > 3 * limit {
+            continue
+        }
+        st.sites += mine.len()
+        st.own_sites += mine.len()
+        st.own_fns += 1
+        if not used[k] {
+            used[k] = true
+            st.callees += 1
+        }
+        fns[k] = splice(me, mine, fns, fn_of, gi, ci)
     }
     st
 }
@@ -357,9 +502,24 @@ fn copy_inst(inout g: MirFn, src: MirFn, i: i64, pmap: [i64], vbase: i64, slot0:
     g.ispan.push(src.ispan[i])
 }
 
+/// The constant false as copy instruction `ci` of `src`'s result: what a
+/// copy's stack comparison becomes (the header's exception).
+fn copy_false(inout g: MirFn, src: MirFn, ci: i64, pmap: [i64], vbase: i64) {
+    g.op.push(ir.M_ICONST)
+    g.res.push(renamed(src.res[ci], pmap, vbase))
+    g.a.push(-1)
+    g.b.push(-1)
+    g.imm.push(0)
+    g.ca0.push(g.cargs.len())
+    g.can.push(0)
+    g.ispan.push(src.ispan[ci])
+}
+
 /// `f` with each call at `sites` (instruction indices, in order) replaced
-/// by a copy of its callee's body.
-fn splice(f: MirFn, sites: [i64], fns: [MirFn], fn_of: [i64]) -> MirFn {
+/// by a copy of its callee's body. When `f` is splicing itself, `chk_g` and
+/// `chk_c` are its entry's stack check (`entry_check`): in each copy the
+/// `getsp` is left out and the comparison is the constant false. Else -1.
+fn splice(f: MirFn, sites: [i64], fns: [MirFn], fn_of: [i64], chk_g: i64, chk_c: i64) -> MirFn {
     let nb = ir.nblocks(f)
     var is_site: [bool] = []
     for i in 0..f.op.len() {
@@ -443,6 +603,13 @@ fn splice(f: MirFn, sites: [i64], fns: [MirFn], fn_of: [i64]) -> MirFn {
                     g.bnp[nbk] = callee.bnp[cb]
                 }
                 for ci in callee.bi0[cb]..(callee.bi0[cb] + callee.bni[cb]) {
+                    if ci == chk_g {
+                        continue
+                    }
+                    if ci == chk_c {
+                        copy_false(g, callee, ci, pmap, vbase)
+                        continue
+                    }
                     copy_inst(g, callee, ci, pmap, vbase, slot0)
                 }
                 g.bni[nbk] = g.op.len() - g.bi0[nbk]

@@ -16810,6 +16810,236 @@ quiet machine.
 `fb01b3d3...` (565,808 bytes). The same script on this tree before the
 change gives `0f5c4112...` and §6.38's `rt.o`, `9191c088...e9309f44`.
 
+### 6.40 S9 part five, the splice: a small function that calls itself takes one copy of its own body
+
+Written 2026-12-21. The second item of part five's order of work, which the
+plan did not have and the first measurements found, in the mid-end
+(`compiler/mir/src/inline.gr`); no crate is changed. (Numbered
+provisionally: the eco-tooling branch uses §6.37 to §6.41, and the numbers
+are reconciled when the branches meet.)
+
+**Why.** `fib` was the stage-2 command's 1.42x row against the Cranelift
+build, the backend all of it. Part five's first measurements (M1,
+2026-12-20) switched off one path at a time in a scratch build of the Rust
+command: without `try_inline`, its splice of a small function's body in place
+of a call, `fib` became 1.54 times itself, where stage 2's code on the same
+runtime (s2rr) was 1.51 -- the splice is all of the row's gap. In the
+Cranelift build the splice is any small function's, to a depth of one
+(`INLINE_DEPTH`); what `fib` gets from it is its own body copied into each of
+its two calls of itself, whose calls in turn stay calls, so a real call
+covers two levels and half the calls are made. The Grasm mid-end already
+inlined small callees, but refused every function on a cycle of calls, a
+call of itself included.
+
+**What changed.** `inline_all` gains one exception, written at the head of
+the file. A function qualifies when
+
+- its component of the call graph is itself alone (Tarjan's walk now says
+  so, beside whether it is on a cycle), so it calls itself and nothing it
+  calls calls it back: mutual recursion is left as it was;
+- it is small by the inliner's own bound, at most `limit` (32) instructions
+  and terminators, counted after its own small callees were inlined into it,
+  and a copy for each call of itself leaves it at most `3 * limit` (`fib`, 18,
+  with two calls of itself, becomes 54 and, folded, 42; a body of 24 may
+  have three);
+- its entry is exactly the stack check a function that takes the floor
+  makes (`entry_check`: a `getsp`, an `icmp.ult` of it against the floor
+  parameter whose only reader is the entry's branch, to a block that only
+  calls `grasm_panic_stack`), and it reads the stack pointer nowhere else;
+- it is no C entry, returns at all, and no branch goes back to its entry,
+  as for any callee;
+
+and each call of itself that hands on its own floor parameter, with as many
+arguments as it has parameters and a result exactly when it answers one, is
+replaced by a copy of its body as it then is, by the same `splice` every
+other inlined call goes through: parameters the call's arguments, values
+renumbered, frame slots past its own, every instruction keeping its line.
+The copy's own calls of the function stay calls, so it is one level only,
+and the body grows once and never again. Two differences from the
+Cranelift build's rule: it counts 48 syntax nodes where this counts MIR
+instructions, about one to one on scalar code (`fib` is 18 instructions), and
+this one refuses an `inout` parameter nowhere and a fallible function only
+by its size, since the splice is the one every inlined call already takes.
+
+**The stack check.** The one thing more to show than for any copy. The
+function's entry compares the stack pointer with the floor it was handed
+([E-RECURSION-DEPTH]); a copy runs in the frame whose entry made that
+comparison, against the same floor (the call must hand on the function's
+own), so its own check would compare that frame's stack pointer again.
+In each copy the `getsp` is left out and the comparison is the constant
+false, and `fold_branches`, which runs on every function once anything is
+inlined, turns the branch into a jump and drops the panic block -- the
+Cranelift build's spliced body has no check either. A recursion past the
+floor still panics with the same message: every call a copy makes is a real
+call, whose entry compares a stack pointer lower still, at most one frame
+(two levels) after the copy's check would have, well inside the room below
+the floor (about 2 MiB on a thread, 512 KiB in a task). The 10,000 calls the
+clause guarantees cannot be lost: a frame of two levels of a body of at most
+96 instructions, at a word a value, is under twice the 629 bytes a level that
+10,000 levels in the 6 MiB budget allow. The bound above 10,000 is
+implementation-defined and moves: `fib`'s frame is the same 48 bytes and now
+holds two levels.
+
+`fib` before and after, on AArch64 (x86-64 the same shape): the entry's
+check, then for `n >= 2` two copies, each its own `n < 2` test and two real
+calls:
+
+    before: cmp; b.lo panic; cmp n, #2; b.lt base; sub; bl fib; sub; bl fib; add
+    after:  cmp; b.lo panic; cmp n, #2; b.lt base;
+            sub a, n, #1; cmp a, #2; b.lt 1f; sub; bl fib; sub; bl fib; add; 1:
+            sub b, n, #2; cmp b, #2; b.lt 2f; sub; bl fib; sub; bl fib; add; 2:
+            add
+
+**What it does not touch.** No function of the compiler or of the runtime
+qualifies: their small functions that recurse do so through others (the
+smallest self-calling one in `compiler/s3` is 148 instructions). So the
+runtime's object is the same bytes as before (`rt.o` `fb01b3d3...`, §6.39's),
+stage 2's `front`, `link` and `tirinterp` are the same bytes, and only `s3`
+and the command, which carry the new code, differ. `fixpoint` therefore
+cannot see this change, as it could not see §6.39's: the compiler's own
+output never goes through it. Of bench.sh's eight rows only `fib`'s code
+changes (the other seven executables' text is the same; their signatures
+differ by the file's name). `s3 --stats` says how many inlined calls were a
+function's own (`2 of 1 by themselves, one level` on `fib`).
+
+**On wasm32.** The mid-end is shared, so a module splices too. Of
+`wasmsubset`'s eight stack shapes five qualify, and without JS promise
+integration, where nothing can hop, they now reach more calls before the
+runtime's panic: `plain` 14,975 (8,639 before), `parmap` 14,963 (8,632),
+`spawn` 14,973 (8,638), `doubles` 12,479 (7,487), `tree` 8,022 (6,239); a
+shadow frame is proportional to the function's locals, and a body of two
+levels has fewer than twice one level's. The shadow stack still reaches the
+floor before the engine's stack runs out, with more room than before:
+built by hand at lower `--floor-scale`s, `plain`, `tree` and `doubles` end
+in the panic under V8's default tiers, `--liftoff-only` and `--no-liftoff`
+down to 0.95, and in the engine's overflow at 0.90, where §6.26 measured
+1.02 for TurboFan before (1.08 is used).
+
+**Coverage added.** [E-RECURSION-DEPTH] gains four functions at 10,000
+calls, each small enough to be spliced: two calls of itself, an `inout`
+counter handed on (`10001 10001`), a string and a closure handed on; the
+conformance runner holds `grasm run` to them, `difftest` the native build,
+`s3subset` and `xs3subset` the Grasm backend on both targets against the
+Cranelift build, `leakcheck`, `usecheck` and `s3rc` their counts. `fuzz_s3`
+gains `RecGen`: one to three functions a program that call themselves, from
+seventeen shapes -- one call, two or three, the call either side of its
+operator, its answer dropped, an early `return`, a call inside a loop,
+`inout` handed on and two swapped, strings, lists, a struct, a closure,
+doubles and nine parameters (so some go on the stack), one that fails and
+`try`s itself, a mutual pair beside a function calling itself -- at depths
+up to 10,000, and as `main`'s ending, in 6% of programs, a panic, a division
+by zero or a stack overflow inside a recursion, at an even or odd depth, so
+on a copy or on a real frame. Eleven of the seventeen are spliced as the
+generator writes them (on eight seeds, every time); the other six -- the
+list and struct parameters, the string built up and the fallible function
+by size, three calls by the three-copies bound, the mutual pair as a cycle
+-- hold the functions refused to what they did. `fuzz_x64` runs `fuzz_s3`
+on x86-64.
+
+**The controls.** Two faults planted in copies of this tree, each a wrong
+splice that touches only a function's copies of itself. (1) A copy takes its
+last two arguments the other way round: as no function of the compiler
+qualifies, the stage-2 command builds from that tree (its `d1` and `d2`, on
+the new stage 2's `rt.o`), and `fib`, one parameter past the floor, is still
+right. (2) A copy drops its reference count releases (`dec`): its `s3`
+alone, handed to the gates as `S3=`, the way `s3controls` points them at a
+broken driver.
+
+| gate | with the plant | what saw it |
+|---|---|---|
+| `s3subset` (1) | FAIL, `identical: 648   mismatched: 1` | [E-RECURSION-DEPTH]'s new `count`, SIGSEGV (139) where the Cranelift build exits 0 |
+| `difftest` (1) | FAIL, `identical: 648   mismatched: 1` | the same program, natively against `grasm run` |
+| `fuzz_s3` (1) | FAIL, `identical: 50 ... failed: 10` | `RecGen`'s functions: `s3`'s register allocation check refuses the build where a double and an integer swap places |
+| `depth` (1) | PASS | its `down` and the mutual pair have one parameter each |
+| `conformance` (1) | PASS | `grasm run` is the interpreter, which the plant does not reach |
+| `fuzz_differential` (1) | PASS, 500 of 500 | its generator writes no function that calls itself with two parameters |
+| `s3rc` (2) | FAIL, `leaking: 2` | `packages/formats2-demo` (4 allocations live at exit) and [E-RECURSION-DEPTH] (3) |
+| `fuzz_s3` (2) | FAIL, `identical: 52 ... failed: 8` | the leak check, on `RecGen`'s functions (the only ones a program has that are spliced into themselves with a release in them) |
+| `s3subset` (2) | PASS | a leak changes no output |
+
+So the argument-order fault is seen by the corpus only through the
+functions this change adds to [E-RECURSION-DEPTH] -- without them
+`s3subset` and `difftest` would have passed -- and by `fuzz_s3`'s new
+generator; the dropped release by `s3rc` on one package and the new
+conformance lines, and by the generator's leak check. `fixpoint` was not
+run on the plants: no function of the compiler or the runtime qualifies, so
+the compiler's own output does not go through either. The plants lived in
+two scratch worktrees, deleted afterwards, never in this one.
+
+**A gate that checks less than it says.** Under the stage-2 way
+`fuzz_s3`'s reference -- `build_reference`, "the Cranelift build" in its
+messages -- is `GRASM build --native`, the stage-2 command's own Grasm
+backend, not the Rust kit's Cranelift build (§6.36's table names the kit as
+its reference): control (1)'s failures read "the Cranelift build fails: s3:
+register allocation check failed". So `fuzz_s3` holds `s3` built from the
+tree to the stage-2 command's copy of the same backend, plus its leak check,
+and on its own would not see a fault both share. It is left as it is
+here, for the owner; the generators on `scripts/lib/s3engine.py` hold the
+Rust reference program by program, and `s3subset`, `xs3subset`, `difftest`
+and `fuzz_differential` are independent of the backend under test.
+So, once, with an independent reference: `fuzz_s3` with `GRASM=` the kit's
+Rust command (TIR from the Rust frontend, the reference its Cranelift build
+and runtime) and `S3=` the new stage 2's `s3`, 200 programs (its default
+seed, `RecGen` in each): 198 identical, stressed and 161 leak-checked; the
+other two (105 and 182, past the 60 the gate runs) differ only on doubles --
+a NaN's bits (`to_bits` 9221120237041090560 against `grasm run`'s
+-2251799813685248), `cmp` with a NaN (-1 against 0) and a list holding NaNs
+sorted -- where the Cranelift
+build disagrees with `grasm run` and stage 2's `s3`, before this change and
+after it, agrees with `grasm run`: a difference of the frozen reference's,
+not of the splice, and not followed further here.
+
+**The gates**, run as `allgates.sh` runs them (`=name`), the stage-2 way
+(`GRASM=` the new stage-2 command, `RUST_FINAL=` the kit, Homebrew's bash
+first on the PATH, no `cargo` or `rustc`), one at a time, each started only
+with 6 GB of disk free and a one-minute load under 12, from 06:32 on
+2026-12-21:
+
+`difftest` `identical: 649   mismatched: 0   unsupported: 0   external: 3
+timed out: 0`; `nativegaps` `ok`; `conformance` `error: 66   output: 189
+output-failing: 2   panic: 14   test-output: 4`, 275 programs, failures 0;
+`depth` the contract on all three engines, the interpreter's capacity 99,648
+calls, 9x the guarantee; `s3subset` `identical: 649   mismatched: 0`;
+`xs3subset` `identical: 649   mismatched: 0`; `s3rc` `use-after-free: 0
+clean under poison: 649`; `usecheck` `clean: 649   use-after-free: 0`;
+`leakcheck` `leak-free: 624   leaking: 0` (25 end before the check);
+`objtest` `objects: 649   reproducible: 649`, 138,702 literal loads on their
+lines (31,366 of literals loaded more than once), `with problems: 0`, and
+`objtest_x64` the same with 69,351 (15,683); `ra_check` `stressed runs: 3245
+identical: 3245`, 182,325 functions checked, `planted: 35166   caught:
+35166`, and `ra_check_x64` the same runs, `planted: 35062   caught: 35062`;
+`fuzz_s3` `identical: 60   stressed: 60   leak-checked: 47   panicked: 12
+failed: 0`, with `RecGen` in every program; `fuzz_differential` `programs:
+500   mismatched: 0`; `fuzz_generics` `programs: 500   mismatched: 0`;
+`fuzz_methods` `programs: 164   disagreed: 0`; `fixpoint` `compared: 54 ...
+identical: 54   differ: 0`, stage 3's command this `grasm`; `stagediff`
+`executables the same: 804   differ: 0`; `fuzz_x64` 21 of 21 fuzzers, 3,487
+programs agreed on x86-64 under Rosetta (`fuzz_s3`'s 60 among them);
+`wasmsubset` 533 modules as `grasm run` and as the native build, the stack's
+8 of 8 shapes held, 16 of 16 tiers ending in the panic. `clidiff` fails on one
+line only, `lspedit`'s floor of 1,300 modules reused, which met 1,218: that
+floor is stale, a sampling shift the same for stage 1 and stage 2, and is
+lowered to 1,100 on `ci-s9p4` (`d547226a`), not here; every other section
+was the same, `run` 652 of 652 and `stack` 22 of 26 with the four differences
+§6.23 allows. `clidiff` took 21 hours, its registry section 8.3 of them.
+
+**Timed.** `fib`, the one row whose code changes, built three ways -- the
+Cranelift build (the kit's), the stage-2 command before the change (§6.39's,
+built from `p5-pow2div`) and after it -- each printing what `grasm run`
+prints, run interleaved with the order rotated each round, each binary once
+untimed first, at 22:14 on 2026-12-22 with the one-minute load 1.6 to 2.3
+(the gates done): stage 2 before was 1.505 times the Cranelift build
+(median of 41 rounds; 1.535 by minimum), after 1.005 (1.008), so 1.497
+times faster on the row; a second batch of 201 rounds gave 1.506, 1.006 and
+1.497. M1 bounded the splice at 1.54 on the Cranelift build; the port takes
+the row's whole gap. The other seven rows' code is unchanged and was not
+timed again. Binaries, hashes and the harness are in the scratch directory
+(`p5b/bench`, `p5b/tools/timing.sh`).
+
+**The new stage-2 command.** `scripts/stage2_build.sh` with the kit's
+`grasm` (`892279c3`): `grasm` `46319e94...` (5,162,840 bytes), its `rt.o`
+`fb01b3d3...` (565,808 bytes), the same as §6.39's.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names

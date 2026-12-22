@@ -2,6 +2,10 @@
 //! expect: output
 //! 10000
 //! 10000
+//! 10000
+//! 10001 10001
+//! 10003
+//! 10000
 // Ten thousand nested calls is the guaranteed floor, so it has to work in
 // both engines. The interpreter recurses through its host's stack, and used
 // to exhaust it — aborting with no output — a thousand calls before its own
@@ -31,7 +35,51 @@ fn pong(n: i64) -> i64 {
     }
 }
 
+/// A function small enough that a compiler copies its body into itself one
+/// level (docs/self-hosting.md section 6.40) has half as many frames, each
+/// holding two levels, and the guarantee is still counted in calls: through
+/// two calls of itself, an `inout` counter handed on, a string and a closure
+/// handed on.
+fn twice(n: i64) -> i64 {
+    if n <= 0 {
+        0
+    } else {
+        twice(n - 1) + twice(0) + 1
+    }
+}
+
+fn count(n: i64, inout seen: i64) -> i64 {
+    seen += 1
+    if n <= 0 {
+        seen
+    } else {
+        count(n - 1, seen)
+    }
+}
+
+fn keep(n: i64, s: str) -> i64 {
+    if n <= 0 {
+        s.len()
+    } else {
+        keep(n - 1, s) + 1
+    }
+}
+
+fn apply(n: i64, f: fn(i64) -> i64) -> i64 {
+    if n <= 0 {
+        0
+    } else {
+        f(1) + apply(n - 1, f)
+    }
+}
+
 fn main() {
     print("{down(10000)}")
     print("{ping(10000)}")
+    print("{twice(10000)}")
+    var seen = 0
+    print("{count(10000, seen)} {seen}")
+    print("{keep(10000, "abc")}")
+    let one = 1
+    print("{apply(10000, |x| x * one)}")
 }

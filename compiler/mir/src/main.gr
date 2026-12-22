@@ -323,7 +323,7 @@ pub fn build(src: bytes, lib: bool, inline_limit: i64) -> MirProg ! str {
     MirProg{
         fns: fns, callee_sym: callee_sym, strs: strs, rt_syms: rt_syms, descs: descs, files: files, fbase: fbase,
         pcells: pcells, psize: psize, tcells: tcells, tsize: tsize, folded: folded,
-        inlined: ist.sites, inlinees: ist.callees, dropped: dropped, direct: direct, rcpairs: rcpairs,
+        inlined: ist.sites, inlinees: ist.callees, own_inlined: ist.own_sites, own_inlinees: ist.own_fns, dropped: dropped, direct: direct, rcpairs: rcpairs,
     }
 }
 

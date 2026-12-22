@@ -539,6 +539,10 @@ type MirProg = {
     folded: i64,
     inlined: i64,
     inlinees: i64,
+    /// Of those, calls of a function by itself given one copy of its own
+    /// body, and the functions they are.
+    own_inlined: i64,
+    own_inlinees: i64,
     /// Functions no longer compiled: every call of them inlined.
     dropped: i64,
     /// Calls through a function value made in place turned direct, and

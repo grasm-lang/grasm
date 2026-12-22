@@ -16,6 +16,13 @@ do, from the whole subset (`scripts/s3_subset.py`) and nothing outside it:
     inclusive ranges, `break` and `continue`;
   * functions that call earlier ones, with `inout` parameters, one that
     recurses, constants, `print` and `eprint` of interpolated values;
+  * functions that call themselves (`RecGen`): once, twice or three times,
+    the call either side of its operator, its answer dropped, after an early
+    `return`, inside a loop; `inout` parameters handed on and swapped,
+    strings, lists, a struct, a closure, doubles and nine parameters; one
+    that fails and `try`s itself, and a mutual pair; at depths up to the
+    10,000 calls guaranteed, and as `main`'s ending a panic, a division by
+    zero or a stack overflow inside a recursion;
   * heap values (`HeapGen`): strings built and appended to, lists pushed,
     popped, indexed, assigned and walked with `break` and `continue`, a
     struct with a list in it changed through field and element paths and
@@ -494,12 +501,18 @@ class Gen:
         npart4 = r.randint(1, 2)
         for k in range(npart4):
             lines += pg.function(f"p4_{k}")
+        # And functions that call themselves.
+        rg = RecGen(random.Random(r.random()))
+        nrec = r.randint(1, 3)
+        for k in range(nrec):
+            lines += rg.function(f"recs{k}")
         self.depth = 0
         body, _ = self.block([], r.randint(6, 14), budget=2)
         # Between two of main's own statements: before a line that starts
         # one, or at the end.
         calls = ([f"heap{k}" for k in range(nheap)] + [f"flt{k}" for k in range(nflt)]
-                 + [f"clo{k}" for k in range(nclo)] + [f"p4_{k}" for k in range(npart4)])
+                 + [f"clo{k}" for k in range(nclo)] + [f"p4_{k}" for k in range(npart4)]
+                 + [f"recs{k}" for k in range(nrec)])
         for name in calls:
             spots = [i for i, line in enumerate(body)
                      if line.startswith("    ") and line[4:5] not in (" ", "}")] + [len(body)]
@@ -514,6 +527,10 @@ class Gen:
             ending = [f"    exit({r.randint(0, 300)})"]
         elif c < 0.15:
             ending = ["    panic(\"stopped on purpose\")"]
+        elif c < 0.21:
+            decl, ending = rg.ending()
+            lines += decl + [""]
+            ending = ["    " + x for x in ending]
         lines += ["fn main() {"] + body + ending + ["}"]
         return "\n".join(lines) + "\n"
 
@@ -1211,6 +1228,330 @@ class Part4Gen:
         return [f"let {v}: {w} = {r.randint(0, 120)}",
                 f"print(\"{{{v}.count_ones()}} {{{v}.leading_zeros()}} {{{v}.trailing_zeros()}} "
                 f"{{{v}.rotate_left({r.randint(0, 70)})}} {{{v}.rotate_right({r.randint(0, 70)})}} {{{v}.swap_bytes()}}\")"]
+
+
+
+class RecGen:
+    """Functions that call themselves, the shapes the one-level splice of a
+    small self-recursive function meets (`compiler/mir/src/inline.gr`,
+    docs/self-hosting.md section 6.40): one call of itself or two or three, the
+    call left or right of its operator, a statement whose answer is dropped,
+    an early `return`, a call inside a loop; `inout` parameters handed on,
+    two of them swapped; strings, lists, a struct, a closure and doubles as
+    parameters; nine parameters, so some go on the stack; a function that
+    can fail and `try`s itself; and a pair recursing through each other
+    beside one of them calling itself, which is not spliced. Depths run from
+    zero to the 10,000 calls [E-RECURSION-DEPTH] guarantees. Each prints what
+    it computed. `ending` is a panic inside a recursion -- `panic`, a
+    division by zero, a stack overflow, at an even or an odd depth, so on a
+    spliced level or a real one -- for the end of `main`."""
+
+    def __init__(self, rng):
+        self.rng = rng
+        self.n = 0
+
+    def fresh(self, base):
+        self.n += 1
+        return f"{base}{self.n}"
+
+    def small(self):
+        return str(self.rng.randint(-4, 9))
+
+    def depth(self, top=10000):
+        r = self.rng
+        return min(top, r.choice([0, 1, 2, 3, 4, 7, 64, 999, 4000, 9999, 10000]))
+
+    def function(self, name):
+        """A function and the driver `name()` that calls it and prints."""
+        r = self.rng
+        shape = r.choice(["linear", "linear", "tree", "tree", "three", "inout", "swap", "strlen",
+                          "strcat", "list", "closure", "loop", "early", "stmt", "float", "struct",
+                          "many", "fallible", "mutual"])
+        f = self.fresh("rec")
+        decl, drive = getattr(self, "shape_" + shape)(f)
+        return decl + [""] + [f"fn {name}() {{"] + ["    " + x for x in drive] + ["}", ""]
+
+    def shape_linear(self, f):
+        r = self.rng
+        m, d, c = r.randint(-5, 7), r.randint(2, 9), self.small()
+        step = r.choice([1, 1, 2])
+        test = r.choice(["n <= 0", "n < 1"] + (["n == 0"] if step == 1 else []))
+        combine = r.choice([
+            f"{f}(n - {step}, acc * {m} + n % {d}) + {c}",
+            f"{c} - {f}(n - {step}, acc + n)",
+            f"(n * {m} + {f}(n - {step}, acc - {c})) % 1000003",
+            f"{f}(n - {step}, n + acc * {m})",
+        ])
+        decl = [f"fn {f}(n: i64, acc: i64) -> i64 {{",
+                f"    if {test} {{",
+                "        acc",
+                "    } else {",
+                f"        {combine}",
+                "    }",
+                "}"]
+        return decl, [f"print(\"{{{f}({self.depth()}, {self.small()})}} {{{f}({self.depth()}, {self.small()})}}\")"]
+
+    def shape_tree(self, f):
+        r = self.rng
+        t, t2 = r.randint(1, 3), r.randint(1, 3)
+        m, c1, c2, c3 = r.randint(1, 5), self.small(), self.small(), r.randint(1, 4)
+        op = r.choice(["+", "-", "*"])
+        decl = [f"fn {f}(n: i64, k: i64) -> i64 {{",
+                f"    if n < {t} {{",
+                f"        n * k + {c1}",
+                "    } else {",
+                f"        {f}(n - 1, k + {c2}) * {m} {op} {f}(n - {t2}, k * {c3})",
+                "    }",
+                "}"]
+        return decl, [f"print(\"{{{f}({r.randint(0, 18)}, {self.small()})}}\")"]
+
+    def shape_three(self, f):
+        r = self.rng
+        decl = [f"fn {f}(n: i64, k: i64) -> i64 {{",
+                "    if n < 3 {",
+                "        k - n",
+                "    } else {",
+                f"        {f}(n - 1, k) + {f}(n - 2, k) - {f}(n - 3, k + {self.small()})",
+                "    }",
+                "}"]
+        return decl, [f"print(\"{{{f}({r.randint(0, 15)}, {self.small()})}}\")"]
+
+    def shape_inout(self, f):
+        r = self.rng
+        m = r.randint(-3, 5)
+        tail = r.choice([f"{f}(n - 1, acc) + acc",
+                         f"acc + {f}(n - 1, acc)",
+                         f"{f}(n - 1, acc) * 3 - acc"])
+        decl = [f"fn {f}(n: i64, inout acc: i64) -> i64 {{",
+                f"    acc = acc * {m} + n",
+                "    if n <= 0 {",
+                "        acc",
+                "    } else {",
+                f"        {tail}",
+                "    }",
+                "}"]
+        a = self.fresh("a")
+        return decl, [f"var {a} = {self.small()}",
+                      f"let {a}r = {f}({self.depth(3000)}, {a})",
+                      f"print(\"{{{a}r}} {{{a}}}\")"]
+
+    def shape_swap(self, f):
+        decl = [f"fn {f}(n: i64, inout a: i64, inout b: i64) -> i64 {{",
+                "    a = a + n",
+                "    if n <= 0 {",
+                "        a - b",
+                "    } else {",
+                f"        {f}(n - 1, b, a)",
+                "    }",
+                "}"]
+        x, y = self.fresh("x"), self.fresh("y")
+        return decl, [f"var {x} = {self.small()}",
+                      f"var {y} = {self.small()}",
+                      f"let {x}r = {f}({self.depth(2000)}, {x}, {y})",
+                      f"print(\"{{{x}r}} {{{x}}} {{{y}}}\")"]
+
+    def shape_strlen(self, f):
+        decl = [f"fn {f}(n: i64, s: str) -> i64 {{",
+                "    if n <= 0 {",
+                "        s.len()",
+                "    } else {",
+                f"        {f}(n - 1, s) + {self.small()}",
+                "    }",
+                "}"]
+        w = json.dumps(self.rng.choice(WORDS))
+        v = self.fresh("w")
+        return decl, [f"let {v} = {w} + \"{{{self.small()}}}\"",
+                      f"print(\"{{{f}({self.depth()}, {v})}} {{{v}}}\")"]
+
+    def shape_strcat(self, f):
+        r = self.rng
+        p = r.randint(2, 5)
+        decl = [f"fn {f}(n: i64, s: str) -> str {{",
+                "    if n <= 0 {",
+                "        s",
+                f"    }} else if n % {p} == {r.randint(0, p - 1)} {{",
+                f"        {f}(n - 1, s + \"{{n}}\")",
+                "    } else {",
+                f"        {f}(n - 1, s)",
+                "    }",
+                "}"]
+        t = self.fresh("t")
+        return decl, [f"let {t} = {f}({r.randint(0, 60)}, {json.dumps(r.choice(WORDS))})",
+                      f"print(\"{{{t}.len()}} {{{t}}}\")"]
+
+    def shape_list(self, f):
+        r = self.rng
+        decl = [f"fn {f}(n: i64, xs: [i64]) -> i64 {{",
+                "    if n <= 0 {",
+                "        xs.len()",
+                "    } else {",
+                f"        {f}(n - 1, xs) + " + r.choice(["xs.len()", f"xs[n % xs.len()] * {self.small()}"]),
+                "    }",
+                "}"]
+        items = ", ".join(self.small() for _ in range(r.randint(1, 5)))
+        v = self.fresh("xs")
+        return decl, [f"let {v}: [i64] = [{items}]",
+                      f"print(\"{{{f}({self.depth()}, {v})}} {{{v}.len()}}\")"]
+
+    def shape_closure(self, f):
+        decl = [f"fn {f}(n: i64, g: fn(i64) -> i64) -> i64 {{",
+                "    if n <= 0 {",
+                "        g(0)",
+                "    } else {",
+                f"        g(n) % 1000 + {f}(n - 1, g)",
+                "    }",
+                "}"]
+        c = self.fresh("c")
+        return decl, [f"let {c} = {self.small()}",
+                      f"print(\"{{{f}({self.depth(4000)}, |x| x * {c} + {self.small()})}}\")"]
+
+    def shape_loop(self, f):
+        decl = [f"fn {f}(n: i64) -> i64 {{",
+                "    var t = 1",
+                "    var i = 0",
+                "    while i < n {",
+                f"        t = (t + {f}(i) * {self.rng.randint(1, 5)}) % 1000",
+                "        i += 1",
+                "    }",
+                "    t",
+                "}"]
+        return decl, [f"print(\"{{{f}({self.rng.randint(0, 11)})}}\")"]
+
+    def shape_early(self, f):
+        r = self.rng
+        p = r.randint(2, 7)
+        decl = [f"fn {f}(n: i64, k: i64) -> i64 {{",
+                "    if n <= 0 {",
+                "        return k",
+                "    }",
+                f"    let a = {f}(n - 1, k + {self.small()})",
+                f"    if a % {p} == 0 {{",
+                "        return a / 2",
+                "    }",
+                "    a + n",
+                "}"]
+        return decl, [f"print(\"{{{f}({self.depth()}, {self.small()})}}\")"]
+
+    def shape_stmt(self, f):
+        decl = [f"fn {f}(n: i64, inout acc: i64) -> i64 {{",
+                f"    acc += n * {self.small()}",
+                "    if n > 0 {",
+                f"        {f}(n - 1, acc)",
+                "    }",
+                "    acc",
+                "}"]
+        b = self.fresh("b")
+        return decl, [f"var {b} = {self.small()}",
+                      f"print(\"{{{f}({self.depth(3000)}, {b})}} {{{b}}}\")"]
+
+    def shape_float(self, f):
+        r = self.rng
+        decl = [f"fn {f}(n: i64, x: f64) -> f64 {{",
+                "    if n <= 0 {",
+                "        x",
+                "    } else {",
+                f"        {f}(n - 1, x * {r.choice(['0.5', '0.75', '-0.5'])} + {r.choice(['1.25', '2.0', '-3.5'])})",
+                "    }",
+                "}"]
+        return decl, [f"print(\"{{{f}({self.depth()}, {r.choice(['0.0', '3.0', '-1.5'])})}}\")"]
+
+    def shape_struct(self, f):
+        decl = [f"fn {f}(n: i64, p: Pt) -> i64 {{",
+                "    if n <= 0 {",
+                "        p.a + p.tags.len()",
+                "    } else {",
+                "        " + self.rng.choice([f"{f}(n - 1, p) + p.a",
+                                     f"{f}(n - 1, Pt{{ a: p.a + n % {self.rng.randint(2, 9)}, s: p.s, tags: p.tags }})"]),
+                "    }",
+                "}"]
+        return decl, [f"print(\"{{{f}({self.depth(3000)}, Pt{{ a: {self.small()}, s: \"q\", tags: [\"t\"] }})}}\")"]
+
+    def shape_many(self, f):
+        decl = [f"fn {f}(n: i64, a: i64, b: i64, c: i64, d: i64, e: i64, g: i64, h: i64, k: i64) -> i64 {{",
+                "    if n <= 0 {",
+                "        a - b + c - d + e - g + h - k",
+                "    } else {",
+                f"        {f}(n - 1, b, c, d, e, g, h, k, a + n)",
+                "    }",
+                "}"]
+        args = ", ".join(self.small() for _ in range(8))
+        return decl, [f"print(\"{{{f}({self.depth()}, {args})}}\")"]
+
+    def shape_fallible(self, f):
+        r = self.rng
+        decl = [f"fn {f}(n: i64, stop: i64) -> i64 ! Oops {{",
+                "    if n == stop {",
+                "        fail(Small(n))",
+                "    }",
+                "    if n <= 0 {",
+                "        return 0",
+                "    }",
+                f"    let x = try {f}(n - 1, stop)",
+                f"    x + n % {r.randint(2, 9)}",
+                "}"]
+        n = self.depth(3000)
+        return decl, [f"match {f}({n}, {r.randint(-1, max(0, n))}) {{",
+                      "    Ok(v) -> print(\"ok {v}\")",
+                      "    Err(Small(k)) -> print(\"small {k}\")",
+                      "    Err(Named(w)) -> print(\"named {w}\")",
+                      "}"]
+
+    def shape_mutual(self, f):
+        g = f + "b"
+        decl = [f"fn {f}(n: i64) -> i64 {{",
+                "    if n <= 0 {",
+                f"        {self.small()}",
+                "    } else {",
+                f"        ({g}(n - 1) + {f}(n - 2)) % 1000003",
+                "    }",
+                "}",
+                "",
+                f"fn {g}(n: i64) -> i64 {{",
+                "    if n <= 0 {",
+                f"        {self.small()}",
+                "    } else {",
+                f"        {f}(n - 1) * 2 % 1000003",
+                "    }",
+                "}"]
+        return decl, [f"print(\"{{{f}({self.rng.randint(0, 22)})}} {{{g}({self.rng.randint(0, 22)})}}\")"]
+
+    def ending(self):
+        """A panic inside a recursion, as `main`'s last statements: the
+        declarations and the statements."""
+        r = self.rng
+        f = self.fresh("recend")
+        n = r.randint(1, 400)
+        k = r.random()
+        if k < 0.4:
+            decl = [f"fn {f}(n: i64, stop: i64) -> i64 {{",
+                    "    if n == stop {",
+                    "        panic(\"stopped at {n}\")",
+                    "    }",
+                    f"    if n <= 0 {{ 0 }} else {{ {f}(n - 1, stop) + 1 }}",
+                    "}"]
+            return decl, [f"print(\"{{{f}({n}, {r.randint(0, n)})}}\")"]
+        if k < 0.7:
+            decl = [f"fn {f}(n: i64, at: i64) -> i64 {{",
+                    "    if n <= 0 {",
+                    "        0",
+                    "    } else {",
+                    f"        100 / (n - at) + {f}(n - 1, at)",
+                    "    }",
+                    "}"]
+            return decl, [f"print(\"{{{f}({n}, {r.randint(1, n)})}}\")"]
+        if k < 0.85:
+            decl = [f"fn {f}(n: i64, s: str) -> i64 {{",
+                    "    if n == 0 {",
+                    "        panic(\"deep {s.len()}\")",
+                    "    }",
+                    f"    {f}(n - 1, s + \"x\") + 1",
+                    "}"]
+            return decl, [f"let {f}s = \"w\"", f"print(\"{{{f}({n}, {f}s)}}\")"]
+        # Past any depth: the stack check's panic, from a frame or a copy.
+        decl = [f"fn {f}(n: i64) -> i64 {{",
+                f"    {f}(n + 1) + 1",
+                "}"]
+        return decl, [f"print(\"{{{f}(0)}}\")"]
 
 
 def run(cmd, timeout=None, env=None):
