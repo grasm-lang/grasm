@@ -16792,18 +16792,33 @@ morning, each started only with 6 GB of disk free and a load under 12: at
 3.7 GB free, and the harness stopped the runs; the gates already through
 were not run again.
 
-**Not measured yet.** The eight benchmarks are built three ways
-(the Cranelift build, the stage-2 command before the change and after it;
-each printed what `grasm run` prints), but no timing was taken: the batch
-waits for a one-minute load of 2.8, `bench.sh`'s, and from 02:07 to 03:07
-on 2026-12-21 the load ran from 6.6 to 40.3, macOS's storage services
-holding it there, so the timer gave up rather than time under load. What
-is known without a clock: on `parmap` the bound is M1's -- the Cranelift
-build without this path, 1.61 times itself, where stage 2 was 1.73 -- and
-the loop now has no divide on its chain; the other rows' code changes only
-where a constant power of two is divided (`sort`, `wordfreq`) and in the
-runtime they link. The before-and-after ratios, interleaved, are left for a
-quiet machine.
+**Measured, 2026-12-22.** The eight benchmarks built three ways (the
+Cranelift build, the stage-2 command before the change and after it; each
+printed what `grasm run` prints), timed by `p5d/tools/timing.sh` once the
+load came under 2.8: interleaved, each binary run once untimed first, 41
+rounds (21 for parmap), medians, as stage 2 over the Cranelift build:
+
+| row | before | after |
+|---|---:|---:|
+| parmap | 1.730 | **0.909** |
+| sort | 0.986 | **0.890** |
+| fib | 1.381 | 1.380 |
+| sieve | 2.149 | 2.171 |
+| matmul | 2.711 | 2.740 |
+| tree | 2.894 | 2.894 |
+| wordfreq | 5.882 | 5.973 |
+| parwords | 14.77 | 14.87 |
+| geomean | 2.768 | **2.535** |
+
+parmap went from 908 ms to 477 ms -- under the Cranelift build's 525, past
+M1's bound of 1.61, since its loop now has no divide on the chain at all
+where the Cranelift build's keeps a multiply-high -- and sort, whose
+`i % 8` takes the same rule, from 0.99 to 0.89. The other rows moved by
+1.5 % or less either way, within the layout noise part five's first
+measurements found (single build pairs moved hot loops by up to 9 %).
+§6.40's splice, measured on its own, takes fib from 1.505 to 1.005; put
+together with these rows (an estimate across two batches), the geomean
+comes to about 2.44.
 
 **The new stage-2 command.** `scripts/stage2_build.sh` with the kit's
 `grasm` (`892279c3`): `grasm` `705b2cab...` (5,146,328 bytes), its `rt.o`
