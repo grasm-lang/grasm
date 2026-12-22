@@ -59,7 +59,9 @@ bound to its library where ld binds it by weak lookup; and on macOS a child
 some other code starts between a runtime's `pipe` and its `fcntl`
 inheriting that pipe, S1 were a program to reach it.
 
-**The Rust command only.** **Open S1: none. Open S2: one, `grasm dap`
+**The Rust command only.** **Open S1: one, a NaN's sign lost by a native
+build where two negated floats are multiplied** (found 2026-12-23, below;
+the Grasm toolchain's native build has it right). **Open S2: one, `grasm dap`
 running a program without the checker's facts**, so that it computes other
 values than `grasm run` with no error; the Grasm adapter runs it as `grasm
 run` does. Open S3: six -- two in the Rust-built playground module, a
@@ -97,6 +99,43 @@ load, investigated since 2026-10-26, closed as not the toolchain's.
 other than the four release triples (CI's `cross-emit` writes riscv64 and
 s390x Linux objects with the Rust command), lost at the cutover unless it is
 ported -- the owner's to decide.**
+
+## Found on 2026-12-23 by fuzz_s3 against the Rust reference kit
+
+**A native build loses the sign of a NaN where two negated floats are
+multiplied -- *open, S1 by release-scope.md's definition, the Rust command's
+native builds only*.** Cranelift's optimiser rewrites `(-x) * (-y)` to
+`x * y` (`opts/arithmetic.isle`, in the 0.116.1 this tree locks), which is
+the same number for every number but not the same NaN: the product of a
+negative NaN is a negative NaN, and after the rewrite a positive one.
+
+```
+fn finf() -> f64 { "inf".parse_float() ?? 1.0 }
+
+fn main() {
+    let n = -(finf() - finf())
+    var xs = [5.0, n * n, 1.0]
+    xs.sort()
+    print("{(n * n).to_bits()} {xs}")
+}
+```
+
+`grasm run` and the stage-2 command's native build print
+`-2251799813685248 [NaN, 1.0, 5.0]`; the Rust command's native build prints
+`9221120237041090560 [1.0, 5.0, NaN]`. IEEE-754 leaves the sign of a
+product's NaN open ([E-ARITH-FLOAT] says no more), so neither answer is
+wrong alone; the two engines disagreeing is, since `to_bits`, `cmp` and
+`sort` show the sign ([L-LIB-SORT-NAN] puts `-NaN` first and `NaN` last).
+Only a NaN is affected, and only where both factors are negations in one
+function; every other product is the same bits.
+
+Found by running fuzz_s3 with the kit's `grasm` as `GRASM` and the stage-2
+`s3` as `S3=`: 198 of 200 programs alike, and both others are this. In the
+stage-2 way fuzz_s3's reference is the command under test's own native
+build, which is why the gate had not seen it. Not mended: whether the Rust
+command is, before it goes at part six, is the owner's to decide. Negating
+through the integer bits (`bitcast`, `bxor` of the sign, `bitcast`) would
+keep the rewrite from matching.
 
 ## Found on 2026-12-19 on the Rust reference kit
 
