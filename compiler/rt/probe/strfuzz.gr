@@ -58,6 +58,16 @@ fn round(inout s: i64) -> str {
     for i in 0..pick(s, 9) {
         line = line + "[{i}:{i * 3 - 7}:{0.25 * i.as_f64()}:{i % 2 == 0}:{piece(s)}]"
     }
+    // An integer first, onto a string held twice and one held once, of every
+    // length about the inline buffer's end; then compared with the same text
+    // made another way, which reads an inline string's bytes past its text.
+    let start = piece(s)
+    var held = start
+    let num = (pick(s, 2000000) - 1000000) * (1 + pick(s, 3) * 1000003)
+    held += "{num}"
+    var alone = "n".repeat(pick(s, 42))
+    alone = alone + "{num}"
+    out.push_str("{start}|{held}|{alone}|{alone == "n".repeat(alone.index_of(num.to_str()) ?? 0) + num.to_str()}|")
     // A loop that only appends text and integers: the string held open.
     var pinned = piece(s)
     for i in 0..pick(s, 90) {

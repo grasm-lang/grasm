@@ -33,6 +33,14 @@ with that length unwritten: it was, from a loop inside it, an interpolation,
 an index, a guard and an `unsafe` block. The exit grid is every exit by every
 form, holder and place it can be written.
 
+The Grasm backend computes every piece first and then appends them one at a
+time (`append_pieces`, compiler/mir/src/lower.gr; docs/self-hosting.md
+§6.41). The piece grid is what that adds: every type a piece can have, each
+between two calls that print, so the order they run in is seen; a piece
+whose name a later piece writes; a target that is a field, an element or a
+reference's value, not left and left; a piece that panics; and digits
+written at every length up to and past the end of the inline buffer.
+
 An optimisation is a promise that two paths give the same answer, and the
 interpreter has neither of these, so it is the oracle by construction. What
 this adds over the existing gates is breadth: empty and single-element ranges,
@@ -554,6 +562,162 @@ def exit_open_program(context, what):
     )
 
 
+# The piece grid. A piece of every type, and pieces that read or write names
+# other pieces use: `o` is a string, `h` another holder of the target.
+PIECES = [
+    "{0 - 9223372036854775807 - 1}",
+    "{by}",
+    "{big}",
+    "{1.5}",
+    "{0.1 + 0.2}",
+    "{n > 0}",
+    "{()}",
+    "{o}",
+    '{"é"}',
+    "{Pt{ a: n, b: o }}",
+    "{[n, 2]}",
+    "{(n, o)}",
+    "{maybe(n)}",
+    "{o}{put(o)}{o}",
+    "{h}{put(h)}{h}",
+    "{o.len()}{put(o)}{o.len()}",
+    "{T}",
+    "{T.len()}",
+    "{T}{T}",
+]
+
+# What is appended to: its declaration from the string `O`, its name, and
+# what is released at the end.
+PIECE_TARGETS = {
+    "name": ("var t = O", "t", ""),
+    "field": ("var p = Pt{ a: 1, b: O }", "p.b", ""),
+    "element": ("var p = [O, O]", "p[1]", ""),
+    "deep": ('var p = [Bx{ p: Pt{ a: 1, b: O }, k: 2 }]', "p[0].p.b", ""),
+    "reference": ("let p = ref(O)", "p.value", "release(p)"),
+}
+
+PIECE_PRELUDE = """type Bx = {
+    p: Pt,
+    k: i64,
+}
+
+fn say(n: i64) -> i64 {
+    print("say {n}")
+    n
+}
+
+fn put(inout t: str) -> str {
+    t = "<" + t + ">"
+    "put"
+}
+
+fn maybe(n: i64) -> Option[i64] {
+    if n > 0 { Some(n) } else { None }
+}
+
+"""
+
+
+def piece_program(target, origin):
+    """Every piece type and every name a piece uses, on one kind of target,
+    each case a function of its own."""
+    decl, name, end = PIECE_TARGETS[target]
+    seqs = ["{say(1)}" + p + "{say(2)}-" for p in PIECES]
+    seqs += ["{say(1)}" + "{say(2)}".join(PIECES[:13]), "", "plain", '{""}']
+    fns, calls = [], []
+    for x in seqs:
+        for form in ('T = T + "X"', 'T += "X"'):
+            k = len(calls)
+            stmt = form.replace("X", x).replace("T", name)
+            fns.append(
+                f"fn f{k}(n: i64) {{\n    let by: u8 = 200\n    let big: u64 = 7\n"
+                + "    var o = grown(2)\n"
+                + f"    {decl.replace('O', origin)}\n    var h = {name}\n"
+                + f"    for i in 0..2 {{\n        {stmt}\n        print(\"{k} {{{name}}} {{{name}.len()}} {{h}} {{o}}\")\n    }}\n"
+                + f"    h = \"gone\"\n    let z = grown(44) + \"Z\"\n    print(\"{{{name}}} {{h}} {{z}} {{by}} {{big}} {{n}}\")\n"
+                + (f"    {end}\n" if end else "")
+                + "}\n\n"
+            )
+            calls.append(f"    f{k}(1)\n")
+    return SELF_PRELUDE + EXIT_PRELUDE + PIECE_PRELUDE + "".join(fns) + "fn main() {\n" + "".join(calls) + "}\n"
+
+
+def piece_exit_program(origin, shared):
+    """A place appended to, its statement left by every exit."""
+    fns, calls = [], []
+    for ty, place, start in (
+        ("Pt", "p.b", "Pt{ a: 1, b: O }"),
+        ("[str]", "p[1]", "[O, O]"),
+        ("[Bx]", "p[0].p.b", "[Bx{ p: Pt{ a: 1, b: O }, k: 2 }]"),
+    ):
+        for form in ('T = T + "a{n}{u}{X}b"', 'T += "a{n}{u}{X}b"', 'T += "{T}{X}"'):
+            for exit_name, e in {**FN_EXITS, **LOOP_EXITS}.items():
+                k = len(calls)
+                stmt = form.replace("X", e.replace("C", "i == n + 1")).replace("T", place)
+                fns.append(
+                    f"fn f{k}(inout p: {ty}, u: str, n: i64) -> i64 ! str {{\n    let nums = [5, 6, 7]\n"
+                    + f"    for i in 0..4 {{\n        {stmt}\n    }}\n    1\n}}\n\n"
+                )
+                fns.append(
+                    f"fn c{k}(u: str, n: i64) {{\n    var p = {start.replace('O', origin)}\n"
+                    + (f"    var h = {place}\n" if shared else "")
+                    + f"    let r: i64 ! str = f{k}(p, u, n)\n"
+                    + ('    h = "gone"\n    let z = grown(44) + "Z"\n    print("{h} {z}")\n' if shared else "")
+                    + f'    print("{k} {{{place}}} {{code(r)}}")\n}}\n\n'
+                )
+                calls.append(f"        c{k}(u, n)\n")
+    return (
+        SELF_PRELUDE + EXIT_PRELUDE + PIECE_PRELUDE + "".join(fns)
+        + "fn main() {\n    let u = grown(2)\n    for n in 0..4 {\n" + "".join(calls) + "    }\n}\n"
+    )
+
+
+def piece_panic_program(form, panic):
+    """A piece that panics: what the pieces before it printed, and no more."""
+    stmt = form.replace("X", "{say(1)}{u}{" + panic + "}{say(2)}")
+    return (
+        SELF_PRELUDE + EXIT_PRELUDE + PIECE_PRELUDE
+        + "fn main() {\n    let nums = [5, 6, 7]\n    let n = nums.len()\n    let u = grown(2)\n"
+        + f"    var s = grown(40)\n    let h = s\n    {stmt}\n"
+        + '    print("unreachable {s} {h}")\n}\n'
+    )
+
+
+def piece_length_program():
+    """Integers of every width appended to strings of every length up to and
+    past the inline buffer's 38 bytes, alone and held twice, indexed first or
+    not; compared and used as a map's key, which reads an inline string's
+    bytes past its text."""
+    return (
+        SELF_PRELUDE
+        + """fn same(a: str, b: str) -> bool {
+    var m: Map[str, i64] = map()
+    m.set(a, 1)
+    a == b and (m.get(b) ?? 0) == 1
+}
+
+fn main() {
+    let nums = [0, 7, 0 - 7, 10, 99, 100, 0 - 100, 65535, 1000000007, 0 - 1234567890123, 9223372036854775807, 0 - 9223372036854775807 - 1]
+    for n in 0..44 {
+        for v in nums {
+            var a = grown(n)
+            a += "{v}"
+            var b = grown(n)
+            let h = b
+            b = b + "{v}{v}"
+            var c = "é" + grown(n)
+            let at = c.substr(n, 1)
+            c += "{v}"
+            c += ",{n}"
+            let want = "x".repeat(n) + v.to_str()
+            print("{a} {a.len()} {same(a, want)} {b} {b.len()} {same(b, want + v.to_str())} {h} {at} {c} {c.len()} {c.substr(n, 3)}")
+        }
+    }
+}
+"""
+    )
+
+
 def run(cmd, timeout=240):
     # A string read from a freed box need not be UTF-8, and is to be reported.
     p = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout)
@@ -583,6 +747,16 @@ def main():
     for context in ("for", "while"):
         for what in ("str", "list"):
             cases.append((f"exit-open/{context}/{what}", exit_open_program(context, what)))
+
+    for target in PIECE_TARGETS:
+        for origin, expr in SELF_ORIGINS[:3]:
+            cases.append((f"pieces/{target}/{origin}", piece_program(target, expr)))
+    for holder, expr, shared in EXIT_HOLDERS:
+        cases.append((f"pieces-exit/{holder}", piece_exit_program(expr, shared)))
+    for form in ('s = s + "X"', 's += "X"'):
+        for panic in ("nums[n]", "1 / (n - 3)", 'if n > 2 { panic("stop") } else { 1 }'):
+            cases.append((f"pieces-panic/{form.split()[1]}/{panic}", piece_panic_program(form, panic)))
+    cases.append(("pieces-length", piece_length_program()))
 
     checked, bad = 0, []
     s3 = S3Engine(GRASM, work)

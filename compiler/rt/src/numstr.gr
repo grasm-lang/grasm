@@ -133,7 +133,7 @@ export fn grt_str_from_bool(v: i8) -> addr {
 }
 
 /// How long `v`'s decimal text is, its sign counted.
-fn i64_len(v: i64) -> i64 {
+pub fn i64_len(v: i64) -> i64 {
     var n = if v < 0 { (0 - v).as_u64() } else { v.as_u64() }
     var len = if v < 0 { 2 } else { 1 }
     while n >= 10 {
@@ -146,7 +146,7 @@ fn i64_len(v: i64) -> i64 {
 /// `v`'s decimal text, the `len` bytes `i64_len` counts, written at `to`
 /// and nothing past them: a `-`, then its magnitude, taken unsigned as
 /// `fmt.i64_text` takes it.
-fn put_i64(v: i64, len: i64, to: addr) {
+pub fn put_i64(v: i64, len: i64, to: addr) {
     var n = if v < 0 { (0 - v).as_u64() } else { v.as_u64() }
     var i = len
     while true {
@@ -162,13 +162,12 @@ fn put_i64(v: i64, len: i64, to: addr) {
     }
 }
 
-/// An integer's digits appended to the builder `at` (a `String`): written
-/// in place when it has room for them, as a builder used before nearly
-/// always has, so neither a scratch buffer nor growth -- the Rust runtime's
-/// digits on its stack and `push_str` make none either; else through a
-/// scratch buffer, grown as `push_str` grows it.
-export fn grt_str_build_i64(at: i64, v: i64) {
-    let s = unsafe { mem_addr(at) }
+/// An integer's digits appended to the `String` at `s`: written in place
+/// when it has room for them, as a builder used before nearly always has, so
+/// neither a scratch buffer nor growth -- the Rust runtime's digits on its
+/// stack and `push_str` make none either; else through a scratch buffer,
+/// grown as `push_str` grows it.
+pub fn push_i64(s: addr, v: i64) {
     let len = unsafe { s.offset(layout.VEC_LEN).load_i64() }
     let n = i64_len(v)
     if unsafe { s.offset(layout.VEC_CAP).load_i64() } - len >= n {
@@ -179,6 +178,11 @@ export fn grt_str_build_i64(at: i64, v: i64) {
     let b = sys.alloc(fmt.INT_MAX)
     string_push(s, b, fmt.i64_text(v, b))
     sys.dealloc(b)
+}
+
+/// An integer's digits appended to the builder `at`.
+export fn grt_str_build_i64(at: i64, v: i64) {
+    push_i64(unsafe { mem_addr(at) }, v)
 }
 
 /// A float, by its bits, appended to the builder `at`.

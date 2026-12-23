@@ -92,6 +92,7 @@ pub fn build(src: bytes, lib: bool, inline_limit: i64) -> MirProg ! str {
     }
     var q = 0
     var folded = 0
+    var appended = 0
     // Per function, the callable id it compiles (-1 for the C entry) and
     // whether C calls it.
     var fn_callable: [i64] = []
@@ -143,6 +144,7 @@ pub fn build(src: bytes, lib: bool, inline_limit: i64) -> MirProg ! str {
         if v.errors.len() > 0 {
             continue
         }
+        appended += v.appended
         // The functions it makes values of, each found once in the program.
         for i in 0..v.op.len() {
             if v.op[i] == ir.M_FNADDR {
@@ -323,7 +325,7 @@ pub fn build(src: bytes, lib: bool, inline_limit: i64) -> MirProg ! str {
     MirProg{
         fns: fns, callee_sym: callee_sym, strs: strs, rt_syms: rt_syms, descs: descs, files: files, fbase: fbase,
         pcells: pcells, psize: psize, tcells: tcells, tsize: tsize, folded: folded,
-        inlined: ist.sites, inlinees: ist.callees, own_inlined: ist.own_sites, own_inlinees: ist.own_fns, dropped: dropped, direct: direct, rcpairs: rcpairs,
+        inlined: ist.sites, inlinees: ist.callees, own_inlined: ist.own_sites, own_inlinees: ist.own_fns, dropped: dropped, direct: direct, rcpairs: rcpairs, appended: appended,
     }
 }
 

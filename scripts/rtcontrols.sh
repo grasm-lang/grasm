@@ -74,6 +74,10 @@
 #   list-negzero    a list of floats summed from 0.0 rather than -0.0
 #   range-incl      an inclusive range one element short
 #   str-cow         an append to a string something else holds, in place
+#   str-digits-cow  an integer's digits written into the box of a short string
+#                   something else holds
+#   str-digits-end  an integer's digits written one byte past the inline
+#                   buffer's end
 #   str-white       U+3000 not taken for whitespace
 #   str-cr          a line's `\r` kept before its `\n`
 #   str-flat        text with characters of more than a byte indexed by byte
@@ -569,6 +573,19 @@ if control str-cow; then
     # bound stopped the build, never by the system killing it
     # (docs/self-hosting.md §6.36).
     expect str-cow 'memcap: stopped at [0-9]+ MB, past the bound' env RTSTRINGS_SEEDS=3 RTSTRINGS_ROUNDS=30 bash scripts/fuzz_rtstrings.sh
+fi
+
+if control str-digits-cow; then
+    plant str-digits-cow src/strings.gr '    if rc(a) == 1 and tag(a) == layout.TAG_STR and is_inline(a) {' '    if rc(a) >= 1 and tag(a) == layout.TAG_STR and is_inline(a) {' ||
+        { echo "error: str-digits-cow does not build"; exit 1; }
+    expect str-digits-cow 'the two runtimes differ' env RTSTRINGS_SEEDS=3 RTSTRINGS_ROUNDS=30 bash scripts/fuzz_rtstrings.sh
+fi
+
+if control str-digits-end; then
+    plant str-digits-end src/strings.gr '        if at + n <= layout.STR_CAP {
+            forget_index(a)' '        if at + n <= layout.STR_CAP + 1 {
+            forget_index(a)' || { echo "error: str-digits-end does not build"; exit 1; }
+    expect str-digits-end 'the two runtimes differ' env RTSTRINGS_SEEDS=3 RTSTRINGS_ROUNDS=30 bash scripts/fuzz_rtstrings.sh
 fi
 
 if control str-white; then

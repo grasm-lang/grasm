@@ -150,13 +150,19 @@ fn push_text(v: addr, p: addr, n: i64) {
     numstr.string_push(string_of(v), p, n)
 }
 
-/// Appends in place to a string nothing else holds, whose text is in a
-/// `String` and which has no index; false when any of that is not so.
-fn append_fast(a: addr, p: addr, n: i64) -> bool {
+/// Whether `a` is a string nothing else holds, whose text is in a `String`
+/// and which has no index: one appended to by writing at that `String`'s end.
+fn grown_alone(a: addr) -> bool {
     if rc(a) != 1 or tag(a) != layout.TAG_STR or is_inline(a) {
         return false
     }
-    if unsafe { a.offset(layout.STR_INDEX).atomic_load_i64(Acquire) } != 0 {
+    unsafe { a.offset(layout.STR_INDEX).atomic_load_i64(Acquire) } == 0
+}
+
+/// Appends in place to a string nothing else holds, whose text is in a
+/// `String` and which has no index; false when any of that is not so.
+fn append_fast(a: addr, p: addr, n: i64) -> bool {
+    if not grown_alone(a) {
         return false
     }
     numstr.string_push(string_of(a), p, n)
@@ -242,7 +248,26 @@ export fn grt_str_append_text(a: addr, p: addr, n: i64) -> addr {
     append_text(a, p, n)
 }
 
+/// `v`'s digits appended to `a`, `a`'s count moving here. To a string nothing
+/// else holds they are written in place, with no scratch buffer while they
+/// fit: at the end of its `String`, as a builder takes them, or in the box --
+/// the digits and nothing past them, since two inline strings are compared
+/// as whole arrays.
 export fn grt_str_append_i64(a: addr, v: i64) -> addr {
+    if grown_alone(a) {
+        numstr.push_i64(string_of(a), v)
+        return a
+    }
+    if rc(a) == 1 and tag(a) == layout.TAG_STR and is_inline(a) {
+        let at = unsafe { a.offset(layout.STR_LEN).load_u8() }.as_i64()
+        let n = numstr.i64_len(v)
+        if at + n <= layout.STR_CAP {
+            forget_index(a)
+            numstr.put_i64(v, n, unsafe { a.offset(layout.STR_BYTES + at) })
+            unsafe { a.offset(layout.STR_LEN).store_u8((at + n).as_u8()) }
+            return a
+        }
+    }
     let b = sys.alloc(fmt.INT_MAX)
     let out = append_text(a, b, fmt.i64_text(v, b))
     sys.dealloc(b)

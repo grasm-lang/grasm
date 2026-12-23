@@ -549,6 +549,9 @@ type MirProg = {
     /// `inc`/`dec` pairs that cancelled (`tidy.gr`).
     direct: i64,
     rcpairs: i64,
+    /// Pieces of an interpolation appended straight onto the string variable
+    /// it grows (`lower.gr`, `append_pieces`).
+    appended: i64,
 }
 
 /// A struct type's descriptor, as the runtime's `StructDesc` reads it

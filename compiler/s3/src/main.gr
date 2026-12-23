@@ -790,7 +790,7 @@ fn compile_tir(src: bytes, out: str, opts: A64Opts, listing: str, check: bool, s
         }
         // The mid-end's counts on a line of their own: gates read the first
         // line by position (`scripts/ra_check.sh`).
-        print("mid-end: folded: {p.folded}   inlined: {p.inlined} calls of {p.inlinees} functions ({p.own_inlined} of {p.own_inlinees} by themselves, one level), {p.dropped} no longer called, {p.direct} closures called directly, {p.rcpairs} count pairs cancelled   frameless: {frameless}   frame past the entry: {late_frame}")
+        print("mid-end: folded: {p.folded}   inlined: {p.inlined} calls of {p.inlinees} functions ({p.own_inlined} of {p.own_inlinees} by themselves, one level), {p.dropped} no longer called, {p.direct} closures called directly, {p.rcpairs} count pairs cancelled, {p.appended} pieces appended in place   frameless: {frameless}   frame past the entry: {late_frame}")
     }
     if listing != "" {
         match write_file(listing, text.to_str()) {
