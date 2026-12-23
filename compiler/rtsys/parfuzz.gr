@@ -175,9 +175,12 @@ fn main() / {io, net, async} {
     }
     // First, while no thread here has run a parallel region: a map spread
     // over the workers whose answers are boxes made on them and released on
-    // this thread, which the leak check must count as balanced.
+    // this thread, which the leak check must count as balanced. Each answer
+    // costs tens of microseconds, so that this thread cannot make them all
+    // before a worker that starts late has taken any: then no box would cross
+    // threads, and `rtcontrols`' leak-escaped would plant a fault nobody saw.
     let first = ints(s, 600).map(|x| "w{x}")
-    let made = first.par_map(|t| "{t}!")
+    let made = first.par_map(|t| if costly(t.len(), 20000) >= 0 { "{t}!" } else { "" })
     print("made on the workers: {made.len()} {digest(made.map(|t| t.len()))}")
     for r in 0..rounds {
         print(round(s, r))
