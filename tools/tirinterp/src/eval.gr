@@ -2217,10 +2217,27 @@ fn call_node(inout cx: Cx, e: i64) -> Value {
     finish(cx, r, cx.p.fn_fallible[fid])
 }
 
+/// Puts arguments `taken` of a call that will not be made back in their
+/// places, the last first. What is unwinding is set aside meanwhile: a write
+/// to a place stops where something is.
+fn put_back(inout cx: Cx, paths: [Path], inout args: [Value], taken: [i64]) {
+    let ctl = cx.ctl
+    cx.ctl = 0
+    var k = taken.len() - 1
+    while k >= 0 {
+        let i = taken[k]
+        swap_path(cx, paths[i], value.take(args[i]))
+        k -= 1
+    }
+    cx.ctl = ctl
+}
+
 /// A call with an `inout` parameter. Its argument is a place, read now --
 /// moved out, so the callee holds it alone -- and written back after. A
 /// place another argument mentions is read only once the others have run,
-/// so it is what they left there (`eval_call_args_paths`).
+/// so it is what they left there (`eval_call_args_paths`). When a later
+/// argument leaves -- `put(xs, try f(n))` -- the call is never made and
+/// nothing would write back, so what was moved out is put back first.
 fn call_inout(inout cx: Cx, e: i64) -> Value {
     let fid = cx.a[e]
     var args: [Value] = []
@@ -2229,16 +2246,19 @@ fn call_inout(inout cx: Cx, e: i64) -> Value {
     let n = cx.nk[e]
     var paths: [Path] = []
     var deferred: [i64] = []
+    var taken: [i64] = []
     for i in 0..n {
         let a = kid(cx, e, i)
         if i < modes.len() and modes[i] == 1 {
             let path = expr_path(cx, a)
             if path[0] == -2 {
+                put_back(cx, paths, args, taken)
                 return VUnit
             }
             if path[0] == -1 {
                 let v = ev(cx, a)
                 if cx.ctl != 0 {
+                    put_back(cx, paths, args, taken)
                     return VUnit
                 }
                 args.push(v)
@@ -2247,11 +2267,17 @@ fn call_inout(inout cx: Cx, e: i64) -> Value {
                 args.push(VUnit)
             } else {
                 args.push(swap_path(cx, path, VUnit))
+                if cx.ctl != 0 {
+                    put_back(cx, paths, args, taken)
+                    return VUnit
+                }
+                taken.push(i)
             }
             paths.push(path)
         } else {
             let v = ev(cx, a)
             if cx.ctl != 0 {
+                put_back(cx, paths, args, taken)
                 return VUnit
             }
             args.push(v)

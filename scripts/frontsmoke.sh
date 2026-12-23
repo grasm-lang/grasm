@@ -20,8 +20,8 @@
 # And `scripts/fixtures/stated/`: programs whose output is written beside
 # them, `<name>.want`, worked out from the specification and not taken from
 # an engine, where every engine was wrong somewhere and none could be the
-# reference. Compiled and run as above, with the leak check on, they must
-# print that.
+# reference. Interpreted, and compiled and run with the leak check on, they
+# must print that.
 #
 # `FRONT=`, `TIRINTERP=`, `S3=` name prebuilt binaries; `S3_RT=` the runtime,
 # `LINKER=` the linker.
@@ -113,6 +113,7 @@ done <"$WORK/programs"
 
 stated=0
 stated_same=0
+stated_interp=0
 for f in scripts/fixtures/stated/*.gr; do
     stated=$((stated + 1))
     want=${f%.gr}.want
@@ -121,6 +122,13 @@ for f in scripts/fixtures/stated/*.gr; do
         ! "$LINKER" "$WORK/p.o" "$S3_RT" -dead_strip -o "$WORK/p" >"$WORK/link.log" 2>&1; then
         FAILED+=("$f — does not go front to binary: $(cat "$WORK/front.err" "$WORK/s3.err" "$WORK/link.log" 2>/dev/null | head -1)")
         continue
+    fi
+    $RUN_LIMIT "$TIRINTERP" "$WORK/p.tir" >"$WORK/i.out" 2>"$WORK/i.err" </dev/null
+    ic=$?
+    if [ "$ic" = 0 ] && cmp -s "$want" "$WORK/i.out"; then
+        stated_interp=$((stated_interp + 1))
+    else
+        FAILED+=("$f — tirinterp: exit $ic, not what $want states: $(diff "$want" "$WORK/i.out" | grep '^[<>]' | head -1)")
     fi
     GRASM_LEAK_CHECK=1 $RUN_LIMIT "$WORK/p" >"$WORK/n.out" 2>"$WORK/n.err" </dev/null
     nc=$?
@@ -132,7 +140,7 @@ for f in scripts/fixtures/stated/*.gr; do
     rm -f "$WORK/p" "$WORK/p.o"
 done
 
-echo "stated answers: $stated   native as stated: $stated_same"
+echo "stated answers: $stated   native as stated: $stated_same   through tirinterp as stated: $stated_interp"
 echo "programs: $listed   through tirinterp as grasm run: $interp_same   compiled by s3, linked by $(basename "$LINKER"), as grasm run: $native_same   outside s3's subset: $outside"
 if [ ${#FAILED[@]} -gt 0 ]; then
     echo
@@ -144,7 +152,7 @@ if [ "$interp_same" -ne "$listed" ] || [ $((native_same + outside)) -ne "$listed
     echo "the counts do not add up to the $listed programs listed"
     exit 1
 fi
-if [ "$stated" -lt 1 ] || [ "$stated_same" -ne "$stated" ]; then
+if [ "$stated" -lt 1 ] || [ "$stated_same" -ne "$stated" ] || [ "$stated_interp" -ne "$stated" ]; then
     echo "a stated answer was not given"
     exit 1
 fi
