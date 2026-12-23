@@ -555,7 +555,8 @@ def exit_open_program(context, what):
 
 
 def run(cmd, timeout=240):
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    # A string read from a freed box need not be UTF-8, and is to be reported.
+    p = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout)
     return p.returncode, p.stdout, p.stderr
 
 

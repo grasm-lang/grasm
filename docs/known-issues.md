@@ -13,9 +13,16 @@ programs they build -- and a defect that is in both commands counts here;
 toolchain alone, which go with the crates at part six unless their fix is
 shared.
 
-**The Grasm toolchain.** **Open S1: none. Open S2: none.** Open S3:
-fifteen -- one in `compiler/wasm32`, which no release ships yet, run by an
-engine without JS promise integration, a module refusing a recursion at
+**The Grasm toolchain.** **Open S1: three, all `inout` arguments
+(found 2026-12-23, below): one lost when a later argument leaves the
+function**, in every engine of both commands; **one freed, or a write to it
+lost, when a later argument writes it**, in both native builds; **and the
+first of two inside one inner struct or element not written back**, in this
+toolchain's native build alone.
+**Open S2: none.**
+Open S3: sixteen -- a string builder left behind each time an interpolation
+is left part-way, in both commands; one in `compiler/wasm32`, which no
+release ships yet, run by an engine without JS promise integration, a module refusing a recursion at
 3,117 to 9,359 calls, by shape, below the 10,000 [E-RECURSION-DEPTH]
 guarantees; one in the Grasm playground, which no release ships yet -- with
 no stack switched (an engine without JS promise integration) a recursion
@@ -59,12 +66,19 @@ bound to its library where ld binds it by weak lookup; and on macOS a child
 some other code starts between a runtime's `pipe` and its `fcntl`
 inheriting that pipe, S1 were a program to reach it.
 
-**The Rust command only.** **Open S1: one, a NaN's sign lost by a native
-build where two negated floats are multiplied** (found 2026-12-23, below;
-the Grasm toolchain's native build has it right). **Open S2: one, `grasm dap`
+**The Rust command only.** **Open S1: two, a NaN's sign lost by a native
+build where two negated floats are multiplied, and the failure of a
+`par_map` or `each` closure that uses `try` ending the program as `main`'s**
+(both found 2026-12-23, below; the Grasm toolchain's native build has the
+first right, and the second right for `par_map` and refused by name for
+`each`). **Open S2: one, `grasm dap`
 running a program without the checker's facts**, so that it computes other
 values than `grasm run` with no error; the Grasm adapter runs it as `grasm
-run` does. Open S3: six -- two in the Rust-built playground module, a
+run` does. Open S3: nine -- a function named `fill` refused where it is
+called as a method of a place; allocations left behind when a method's argument,
+the index of a temporary, a later argument of a call into another module, or
+a `fold`, `all` or `find` closure leaves the function, and a map key's builder left behind by `continue`, output right in
+each; two in the Rust-built playground module, a
 recursion of 174 calls trapping and an `eprint`'s text lost; the Rust
 interpreter aborting on an `==` of a value nested 3,000,000 deep; `grasm
 run` numbering sockets otherwise than a native build after a `net_close`;
@@ -77,6 +91,14 @@ overflowing, and the Rust loader reading a dependency's path a second way.
 Latent: one, the Rust runtime's region sweep, which no compiled program
 reaches. Excluded from an oracle, not copied: one, Ruby 2.6's `Date` giving
 one day two dates in the reform's gap.
+
+**Closed on 2026-12-23** (docs/self-hosting.md §6.38, *The fix was
+incomplete*), in the Rust command's native builds, for the next patch
+release, both S1 and in every published binary: a right side of `s = s + ...`
+or `s += ...` left part-way keeping what came before the way out, or
+releasing another holder's string; and a loop that only appends to a string
+or pushes to a list losing all of it when left from a loop inside it, an
+interpolation, an index or an `unsafe` block.
 
 **Closed on 2026-12-19** (docs/self-hosting.md §6.38), in the Rust
 command's native builds, for the next patch release: an interpolation
@@ -136,6 +158,249 @@ build, which is why the gate had not seen it. Not mended: whether the Rust
 command is, before it goes at part six, is the owner's to decide. Negating
 through the integer bits (`bitcast`, `bxor` of the sign, `bitcast`) would
 keep the rewrite from matching.
+
+## Found on 2026-12-23 by writing the exits out
+
+**An `inout` argument is lost when a later argument leaves the function --
+*open, S1, every engine of both commands but the Grasm debugger*.** The value is moved out of where
+it lives before the later arguments are computed, and written back after the
+call. An argument that leaves -- `return`, `fail`, `try` -- skips the call
+and the write-back, and the stand-in for the value stays. Ordinary code does
+it:
+
+```
+fn may(n: i64) -> i64 ! str {
+    if n > 0 {
+        fail("no")
+    }
+    2
+}
+
+fn put(inout xs: [i64], k: i64) -> i64 {
+    xs.push(k)
+    k
+}
+
+fn f(inout xs: [i64], n: i64) -> i64 ! str {
+    put(xs, try may(n))
+}
+
+fn main() {
+    var xs = [1, 2]
+    let r: i64 ! str = f(xs, 1)
+    print("{xs} {r ?? 0 - 1}")
+}
+```
+
+`put` is never called, so `xs` is `[1, 2]` and the answer `[1, 2] -1`
+([E-INOUT-FAIL]: a failing function's `inout` writes are the ones it made).
+`grasm run` prints `() -1`: the caller's list is gone, with no error. Where
+the exit is and which engine runs it decide who is wrong:
+
+| engine | a plain variable, `put(xs, ..)` | a place, `put(p.xs, ..)`, `put(xss[0], ..)`, `ps[0].bang(..)` |
+|---|---|---|
+| the Rust interpreter: `run`, a bundle, `test`, the debugger, the playground | wrong for `try f(n)`; right for an exit inside an `if` | the same |
+| the Grasm interpreter: `run`, a bundle, `test`, the playground | wrong for every exit | wrong for every exit |
+| the Rust command's native build | right | wrong for every exit, `false` for the value, and it leaks |
+| the Grasm toolchain's native build | right | the same as the Rust one |
+
+The native half, with a place:
+
+```
+type Pt = {
+    a: i64,
+    b: str,
+}
+
+fn bang(inout p: Pt, k: i64) -> i64 {
+    p.b = p.b + "!"
+    k
+}
+
+fn elem(inout ps: [Pt], n: i64) -> i64 {
+    bang(ps[0], if n > 0 { return 9 } else { 2 })
+}
+
+fn main() {
+    var ps = [Pt{ a: 3, b: "q".repeat(3) }]
+    let a = elem(ps, 1)
+    print("{ps} {a}")
+}
+```
+
+The answer is `[Pt{a: 3, b: qqq}] 9`; both native builds print `[false] 9`.
+An assignment (`ps[0] = f(ps[0], ..)`), `push` and a map's `set` are right
+everywhere, and so is a number or a boolean natively, which is not moved.
+
+Verified: the published 1.1.0 macOS arm64 binary, `run`, a bundle, `test` and
+the native build; the Rust reference kit and the stage-2 command, the same
+four; the debugger of the last two, where the first program is wrong under
+the Rust adapter and **right under the Grasm one**; and the playground, both
+modules, the committed Rust one included. No memory fault was shown from it.
+Both native backends refuse the move when a later argument *reads* the
+variable (`later_reads`, in `crates/grasm_native/src/lib.rs` and
+`compiler/mir/src/lower.gr`), not when one can leave. Because `grasm run` is
+wrong too, no gate that compares engines can be trusted to see this one:
+what holds it has to state the answer.
+
+**A later argument that writes an `inout` argument's variable -- *open, S1,
+both commands' native builds*.** The variable's value is put in the call's
+slot when its turn comes, and a later argument that assigns the variable
+releases it there:
+
+```
+fn put(inout xs: [i64], k: i64) -> i64 {
+    xs.push(k)
+    k
+}
+
+fn main() {
+    var e = [1, 2, 3]
+    e.push(4)
+    let r = put(e, { e = [9, 9]
+        7 })
+    print("{e} {r}")
+}
+```
+
+`grasm run` prints `[9, 9, 7] 7`. The Rust command's native build, the
+published 1.1.0 macOS arm64 one among them, aborts (SIGABRT) with no output,
+and the stage-2 command's stops at "list op on non-list": the callee is
+handed a list already freed. Where the later argument writes a *place*
+instead (`put(d.xs, put(d.xs, 6))`) nothing is freed, but its write is lost:
+`[1, 6]` natively, `[1, 6, 6]` under `grasm run`. The specification says that
+arguments evaluate left to right before the call ([E-ORDER-LTR]) and not
+whether an `inout` one is what its variable held at its turn or what it holds
+at the call; the interpreters take the second. That is to be settled with the
+fix. Found while the entry above was probed.
+
+**Of two `inout` arguments inside one inner struct, the first is not written
+back -- *open, S1, the Grasm toolchain's native build only*.** No argument
+has to leave:
+
+```
+type Box = {
+    xs: [i64],
+    s: str,
+}
+
+type Pair = {
+    b: Box,
+    n: i64,
+}
+
+fn put_two(inout xs: [i64], inout s: str, k: i64) -> i64 {
+    xs.push(k)
+    s = s + "!"
+    k
+}
+
+fn main() {
+    var two = Pair{ b: Box{ xs: [1], s: "s".repeat(2) }, n: 5 }
+    let r = put_two(two.b.xs, two.b.s, 2)
+    print("{two} {r}")
+}
+```
+
+`grasm run` and the Rust command's native build print `Pair{b: Box{xs: [1,
+2], s: ss!}, n: 5} 2`; the stage-2 command's native build prints `xs: [1]`.
+Two places inside one element (`put_two(bs[0].xs, bs[0].s, 2)`) do the same;
+two fields of the variable itself (`put_two(one.xs, one.s, 2)`) are right. By
+the code (`compiler/mir/src/lower.gr`, `inout_place` and `write_back_place`),
+each place keeps the containers above it from before the call and writes them
+back whole, so the second write-back restores the first's old value. Found by
+the grid being written for the entry above.
+
+**The failure of a `par_map` or `each` closure that uses `try` ends the
+program -- *open, S1, the Rust command's native builds only*.**
+[E-PAR-FAIL] makes it the failure of the function around the call:
+
+```
+fn may(n: i64) -> i64 ! str {
+    if n == 2 {
+        fail("no {n}")
+    }
+    n
+}
+
+fn all(xs: [i64]) -> [i64] ! str {
+    xs.par_map(|x| try may(x))
+}
+
+fn main() {
+    print("{all([1, 2]) ?? []}")
+}
+```
+
+`grasm run` and the stage-2 command's native build print `[]`; the Rust
+command's native build stops with `error: unhandled error from main: no 2`,
+exit 1. `fail` written in the closure itself is right: `body_can_fail`, which
+keeps such a closure off the parallel workers, looks for `fail` and not for
+`try`. `map` and `par_filter` are right. The stage-2 command refuses the
+`each` form by name (outside its subset).
+
+**The rule a right side that leaves part-way broke -- *closed, was S1, the
+Rust command's native builds only*.** `s = s + "a{if c { return 1 } else { 2
+}}b"` left `a` on `s` where `grasm run` leaves `s` as it was; with a second
+holder of the string its box was released twice, SIGTRAP or a string reused;
+from a literal, a leak. `break`, `continue`, `try` and `fail` the same, in
+`+=` and in chains (`s = s + f() + g()`), whether or not the part left is an
+interpolation. And a loop whose body only appends to a string, or only
+pushes to a list of numbers or booleans, lost all of it when left from a loop
+inside it, or from inside an interpolation, a literal, an index, a guard or
+an `unsafe` block:
+
+```
+fn f(inout xs: [i64]) -> i64 {
+    for i in 0..5 {
+        xs.push(i)
+        for j in 0..3 {
+            if i + j == 3 {
+                return j
+            }
+        }
+    }
+    9
+}
+
+fn main() {
+    var xs = [7]
+    let r = f(xs)
+    print("{xs} {r}")
+}
+```
+
+`grasm run` prints `[7, 0, 1] 2`; the Cranelift build printed `[7] 2`. Both
+came on 2026-09-18 (228142c8 and 30fb6258), so every published binary has
+them by the code; the 1.1.0 macOS arm64 binary was run and shows both, the
+SIGTRAP included, and no other was run. `grasm run`, the bundle and the
+stage-2 command's native build were right. The 2026-12-19 fix, below, asked
+whether the right side reads the string, not whether it finishes.
+[E-STR-CONCAT], [E-INOUT-FAIL] and `fuzz_fusions`' exit grid hold every
+engine to it now.
+
+**A function named as a built-in method is refused through a place --
+*open, S3, the Rust command's native builds only*.** `v[0].fill(2)` with
+`fn fill(inout b: Box, k: i64)` in the program is "native backend does not yet
+support this mutating method on this place"; `grasm run` and the stage-2
+command's native build run it. `fill` is `bytes`' own method, and the place is
+looked at for that before the program's function is.
+
+**Allocations left behind by an exit -- *open, S3*.** The output is right in
+each, and the memory is not given back until the process ends.
+
+- Both commands: an interpolation of two pieces or more, not appended to a
+  name, left part-way (`let s = "k{i}{if c { continue } else { i }}"`), leaves
+  its string builder behind: 4,000,000 trips round a loop that leaves every
+  other one ended at 227 MB. The leak check does not count builders.
+- The Rust command: a method's receiver when an argument leaves
+  (`xs.contains(if c { return 1 } else { 2 })`, `"a{n}".repeat(try f())`), a
+  temporary list whose index leaves (`[5, 6, 7][try f()]`), an argument of a
+  call into another module when a later one leaves, and what `fold`, `all` and
+  `find` hold when their closure fails: one or two allocations an exit, which
+  the leak check does count.
+- The Rust command: a `let` used only as a map's key, in a block a `continue`
+  leaves (`built_key_lets`): its builder, 162 MB over the same loop.
 
 ## Found on 2026-12-19 on the Rust reference kit
 
@@ -333,7 +598,11 @@ _g_main_main (main::main): _g_main_main: the frame needs 4976 slots, more
 than one load can reach" and exits 1 (3,000 values: built, the same
 answer). A well-typed program refused with a message: S3. Before the `^`
 chain was charged to the nesting cap, a chain of 5,000 terms reached it
-too. The limit is each target's `max_frame`, measured here on arm64. The fix
+too. The limit is each target's `max_frame`, measured here on arm64. An
+address taken of a slot, as an `inout` argument's is, reaches less, since its
+offset is not scaled: 512 `inout` calls in one function are refused with
+"frame slot 512 is out of reach of an immediate" (met 2026-12-23 by a
+generated program, `compiler/aarch64/src/isel.gr`). The fix
 -- a frame address built in a scratch register past one load's reach -- is
 a change to how every frame access is rewritten, not made in part three.
 

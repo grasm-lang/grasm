@@ -34,6 +34,17 @@ migration note here; anything `experimental` may change in any release. See
   binary -- 1.0.0's macOS ones, 1.1.0 and 1.1.1; `grasm run` and the bundle
   were right. The native build of the command Grasm builds itself had the
   `inout` order too, and is fixed the same way.
+- **A native build kept part of an append that was never finished.** A
+  right side of `s = s + ...` or `s += ...` can be left part-way by
+  `return`, `break`, `continue`, `try` or `fail`, and then `s` is as it was;
+  the native build left what came before the exit on it -- `xa` for `x` --
+  and, when another name held the string, released it twice, which crashed.
+  And a loop whose body only appends to a string, or only pushes to a list,
+  lost everything it had added when it was left from a loop inside it, or
+  from inside an interpolation, an index or an `unsafe` block: `[7]` for
+  `[7, 0, 1]`. Every such exit is seen now (`docs/self-hosting.md` §6.38).
+  Affects native builds by every published binary -- 1.0.0's macOS ones,
+  1.1.0 and 1.1.1; `grasm run` and the bundle were right.
 - **arm64 macOS 26.7 refused to start a native build.** dyld there stops a
   program with no `LC_UUID` load command, and every native build took the
   UUID out for reproducibility. Every macOS native build now carries one

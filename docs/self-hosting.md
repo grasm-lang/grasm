@@ -16415,6 +16415,184 @@ command this `grasm`.
 **Left for the owner.** CI's `grasm` line in the manifest. The patch release
 itself, its notes and its tag are not part of this.
 
+**The fix was incomplete** (2026-12-23). It asked whether the right side
+*reads* `s`, and not whether it *finishes*. `return`, `break`, `continue`,
+`try` and `fail` leave an expression part-way, and the pieces before the way
+out were already on `s`:
+
+```
+fn f(inout s: str, n: i64) -> i64 {
+    s = s + "a{if n > 0 { return 1 } else { 2 }}b"
+    2
+}
+```
+
+With `s` `"x"` and `n` 1, `grasm run` leaves `x` and the Cranelift build left
+`xa`; in a loop, `w = w + "{i}{if i == 1 { break } else { i }},"` left
+`x00,1` for `x00,`. When another name held the string too, the first append
+copied it and gave up the variable's reference, and the variable was set to
+the copy only after the last piece; left between the two, it still named the
+box it no longer held, and that box was released twice -- SIGTRAP on a
+45-character string. From a literal the copy was lost instead, one leaked
+allocation. The chain path (`s = s + a + b`) appended each part as it was
+computed, so there a part need not be an interpolation. Found while the
+piece append was being written for `compiler/mir`, whose native build never
+had it: the stage-2 command computes the right side before it appends.
+
+It was missed because the first survey took the clause it had broken,
+[E-ORDER-LTR], and asked what each operand *sees*; none of its 66 programs,
+nor `fuzz_fusions`' grid, held an exit.
+
+*The same check, missing elsewhere.* A loop that only appends holds the
+buffer open and its length in a register, and is refused that when its body
+can leave early (`body_leaves_early`). That test had a walk of its own,
+which passed over the body of a loop inside the loop, and over
+interpolations, literals, indexes, guards, `unsafe` blocks and `let (a, b)`.
+Left from one of those, the length was never written back:
+
+```
+fn from_inner(inout xs: [i64], n: i64) -> i64 {
+    for i in 0..5 {
+        xs.push(i)
+        for j in 0..3 {
+            if i + j == n {
+                return j
+            }
+        }
+    }
+    9
+}
+```
+
+With `xs` `[7]` and `n` 3, `grasm run` leaves `[7, 0, 1]` and the Cranelift
+build left `[7]`: **wrong output for lists as well as strings, and with no
+interpolation in sight.** It came with the held-open buffer, 30fb6258
+(2026-09-18). Both are in every published binary, by the code; the
+published 1.1.0 macOS arm64 binary was run and shows both, the crash
+included.
+
+**The second fix**, in `crates/grasm_native/src/lib.rs`. The tree already had
+a walk that sees every expression, `elem_can_leave`'s, written for tuples and
+lists. It is now the only one, told which ways out count (`Leave`):
+
+- an interpolation that can leave is built whole and appended once
+  (`try_self_append`); in the chain path every part is computed, each held so
+  that leaving releases it, and then all are appended. Still an append, so a
+  loop that writes `out = out + "{try f(x)}"` is still linear;
+- `body_leaves_early` is that walk over the body: a nested loop's own `break`
+  stays its own, its `return`, `try` and `fail` are the body's;
+- a string is not held open for an append that can `continue` part-way;
+- a failure inside a closure written as an argument counts, since it leaves
+  the function around the method it is handed to ([E-PAR-FAIL]):
+  `s = s + "{xs.map(|x| try f(x))}"`. The walk had taken a closure's body for
+  the closure's own business, so its other users (tuple and list literals,
+  a block's tail taking its locals) missed that exit too.
+
+**Surveyed**: 1,092 programs, each an exit (`return`, `fail`, `try`, `break`,
+`continue`) in one place, natively with the leak check on, held to `grasm
+run`. "Before" is the kit of 3244f323; the stage-2 command is 13694ea0's.
+
+| where the exit is | programs | before | after | stage-2 |
+|---|---:|---|---|---|
+| in an append's right side: nine statement forms, a string alone or shared, once and in `for` and `while`; and nested nineteen ways in one | 494 | 300 wrong strings, 54 crashes, 18 leaks | 16 leaks | right |
+| elsewhere in a loop that only appends, a string or a list | 400 | 144 wrong, 8 leaks | 20 leaks | right |
+| in a write to something else: a field, an element, `push`, a map's `set` and a key kept in its builder, `xs = xs + [..]`, a struct literal pushed or updated, an `inout` argument | 198 | 6 | 6 | 6 |
+
+The leaks left are one thing, a temporary list whose index or argument leaves
+(`[5, 6, 7][try f()]`), which the wrong outputs had hidden; the six in the last
+row are all the `inout` argument naming a place, in both commands. The rest of
+the last row was right before, and is as it was: a value is computed whole
+before anything is written.
+
+Effect operations and panics are not ways out: an operation is a call that
+comes back, a panic ends the process. Three things the survey found are
+**not** mended here, and are in `docs/known-issues.md`: an `inout` argument
+left by a later one, in both commands and in `grasm run` as well (open, S1); the
+failure of a `par_map` or `each` closure that uses `try`, in the Rust command
+(open, S1); and allocations left behind by some exits, output right.
+
+**What it costs.** `bench.sh`'s eight programs build to the same bytes with
+the command before and after, both with one runtime archive. Of
+609 programs of `examples`, `spec/conformance`, `packages` and `projects`
+that build, 584 are the same bytes too. Two of the other 25 are the programs
+extended below, built from one source by each command; the other 23 are
+packages' demos and drivers, and by the switches of the controls below 16 of
+them change for the loop's half of the fix alone (a list no longer held open)
+and 7 for the append's alone. None was known to print anything wrong:
+`difftest` had held them all, the two in the form they had. No timing was
+taken: the bench rows are the same programs.
+
+**The gates that hold it.** [E-STR-CONCAT] gains six lines -- each exit out
+of each form, a second holder, a literal, `for` and `while`, a loop inside a
+held-open loop, and a closure's failure -- and [E-INOUT-FAIL] one, the lists.
+`fuzz_fusions` gains the exit grid: 15 programs of eight statement forms by
+every exit, and every exit nested in seventeen kinds of expression, over
+once, `for` and `while` by five holders (a literal, short and long strings, each
+also with a second holder); and 4 of a held-open string or list left from ten
+places in its loop's body. `cli_tests` gains
+`leaving_an_append_part_way_appends_nothing`.
+
+**The controls**, in a scratch tree, each part of the fix switched off by
+itself and everything else kept:
+
+| switched off | `fuzz_fusions`, 43 programs | `difftest` on the two programs |
+|---|---|---|
+| nothing | 0 disagreed | -- |
+| the append's half | 19: 17 programs of the grid, natively and as the Grasm backend's reference | [E-STR-CONCAT] |
+| the loop's half | 5: the four held-open programs | both |
+| a closure's failure as an exit | fails | [E-STR-CONCAT] |
+
+The first and the third had stopped `fuzz_fusions` with a decoding error, a
+string read from a freed box not being UTF-8; it reads such output now and
+names the program (the first row of the table is from after that).
+
+**The gates.** Run as `allgates.sh` runs them (`=name`), in checkout mode and
+the stage-2 way (`GRASM=` the stage-2 command built from this tree,
+`RUST_FINAL=` the kit below), each with the same line both ways: `difftest`
+`identical: 649 mismatched: 0 unsupported: 0 external: 3 timed out: 0`;
+`conformance` `error: 66 output: 189 output-failing: 2 panic: 14 test-output:
+4`; `leakcheck` `leak-free: 624 leaking: 0 not compiled: 0 external: 3 timed
+out: 0 crashed: 0 ended before the check: 25`; `usecheck` `clean: 649
+use-after-free: 0 out of memory: 0 external: 3 declined: 0 timed out: 0`;
+`nativegaps` `ok`; `s3subset` `identical: 649 mismatched: 0 timed out: 0 no
+TIR: 0`; `s3rc` `use-after-free: 0 clean under poison: 649 out of memory under
+poison: 0 failed: 0`; `agreetest` `agreeing: 29 disagreeing: 0`; `parsediag`
+`accepted by both: 791 rust panics: 0`; `frontcontrols` `controls: 8 caught: 8
+missed: 0`; `fuzz_fusions` `programs: 43 disagreed: 0`; `fuzz_differential`
+`programs: 500 mismatched: 0 rejected: 0`; `fuzz_handlers` `programs: 500
+mismatched: 0 rejected: 0 declined: 0`; `fuzz_fallible` `compared: 500
+mismatched: 0 rejected: 0 declined: 0`; `fuzz_exits` `programs: 85 disagreed:
+0 declined: 0 refused by the checker: 5`. The stage-2 way alone, since they
+read stage 0, the kit and the tree's sources and nothing else: `rustfinal`
+`controls: 7 caught: 7 missed: 0`; `fixpoint` `programs: 6 and the grasm
+command artifacts per stage: 16 and 2 compared: 54 (stage 2 twice, stage 3
+twice, stage 3 against stage 2) identical: 54 differ: 0`; `stagediff`
+`executables the same: 804 differ: 0 linked by neither, alike: 2`. `cargo
+test` passes with nothing failed, and clippy with `-D warnings`, all targets,
+is clean. `fuzz_fusions` was run again both ways after its output was read as
+any bytes, with the same line, and all 43 programs agreed with the kit too.
+
+Also in checkout mode, for the two corpus programs that changed: `fmttest`
+`formatted: 2085 unformatted: 0`; `linttest` `linted: 2086 ... broke: 0`;
+`asttest`, `gatecheck` and `frontsmoke` pass; `tirtest` `emitted: 1672 holes:
+0`; `loaddiff` `programs: 1738 ... disagree: 0`; `tirdiff` `files: 2091 TIR
+identical: 2022 both refuse: 69 disagree: 0`; `tokentest` `files: 2091
+identical: 2091 mismatched: 0`, run alone. Run beside another gate it had
+failed on one file, "No such file or directory" for `target/release/grasm`:
+gates that call `cargo build` run in the same checkout, and the command is
+missing for a moment as cargo puts it in place. No other gate's log has that
+error. Checkout-mode gates are run one at a time since; the stage-2 way, whose
+binaries nothing rebuilds, can run two.
+
+**The reference.** The kit `scripts/rustfinal.sh` builds from this tree
+differs from the last in two files: `grasm`, `892279c3` to `db169180`, and
+`grasm-link`, `8309d404` to `395d24be` on this Mac. `compiler/link` is as it
+was; the Rust command compiles one loop of its ELF writer differently, where
+two lists of the function's own were held open over a loop that can fail. That
+path drops the lists, so what the old `grasm-link` linked was right. The seven
+archives and the playground module are the same bytes, and so is the stage-2
+command's `rt.o` (`9191c088`).
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
