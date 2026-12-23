@@ -1,0 +1,156 @@
+// An `inout` argument when a later argument leaves the function.
+//
+// The answers in `inout_exit.want` are worked out from the specification and
+// taken from no engine: when this was written every engine had some of them
+// wrong, `grasm run` among them. The clauses (spec/semantics.md):
+//
+//   [E-ORDER-LTR]       "Function arguments evaluate left to right before
+//                       the call." So an argument that leaves -- `return`,
+//                       `fail`, `try`, `break`, `continue` -- leaves before
+//                       the call, and the callee never runs.
+//   [E-INOUT-WRITEBACK] "Mutations to an `inout` parameter are visible to
+//                       the caller when the function returns." The callee
+//                       that never ran made none: its argument is what it
+//                       was.
+//   [E-INOUT-FAIL]      "A function that fails still returns, so the `inout`
+//                       writes it made before failing are visible to the
+//                       caller." The function that left made none either, so
+//                       its caller's value is what it was, too.
+//
+// Each case runs with `n` 0, when the call is made, and with `n` 1, when a
+// later argument leaves.
+type Pt = {
+    a: i64,
+    b: str,
+}
+
+type Box = {
+    p: Pt,
+    xs: [i64],
+    s: str,
+}
+
+fn may(n: i64) -> i64 ! str {
+    if n > 0 {
+        fail("no")
+    }
+    2
+}
+
+fn put(inout xs: [i64], k: i64) -> i64 {
+    xs.push(k)
+    k
+}
+
+fn bang(inout p: Pt, k: i64) -> i64 {
+    p.b = p.b + "!"
+    p.a += k
+    k
+}
+
+fn mark(inout s: str, k: i64) -> i64 {
+    s = s + "!"
+    k
+}
+
+fn both(inout p: Pt, inout s: str, k: i64) -> i64 {
+    p.a += k
+    s = s + "?"
+    k
+}
+
+fn var_try(inout xs: [i64], n: i64) -> i64 ! str {
+    put(xs, try may(n))
+}
+
+fn var_return(inout xs: [i64], n: i64) -> i64 {
+    put(xs, if n > 0 { return 9 } else { 2 })
+}
+
+fn var_fail(inout xs: [i64], n: i64) -> i64 ! str {
+    put(xs, if n > 0 { fail("no") } else { 2 })
+}
+
+fn field_try(inout b: Box, n: i64) -> i64 ! str {
+    put(b.xs, try may(n))
+}
+
+fn field_return(inout b: Box, n: i64) -> i64 {
+    mark(b.s, if n > 0 { return 9 } else { 2 })
+}
+
+fn deep_return(inout b: Box, n: i64) -> i64 {
+    mark(b.p.b, if n > 0 { return 9 } else { 2 })
+}
+
+fn elem_try(inout ps: [Pt], n: i64) -> i64 ! str {
+    bang(ps[1], try may(n))
+}
+
+fn elem_return(inout ps: [Pt], n: i64) -> i64 {
+    bang(ps[0], if n > 0 { return 9 } else { 2 })
+}
+
+fn method_return(inout ps: [Pt], n: i64) -> i64 {
+    ps[0].bang(if n > 0 { return 9 } else { 2 })
+}
+
+fn two_fail(inout ps: [Pt], inout ss: [str], n: i64) -> i64 ! str {
+    both(ps[0], ss[0], if n > 0 { fail("no") } else { 2 })
+}
+
+// The closure's failure is this function's ([E-PAR-FAIL]).
+fn closure_fail(inout xss: [[i64]], n: i64) -> i64 ! str {
+    put(xss[0], [n].map(|x| try may(x))[0])
+}
+
+fn pts() -> [Pt] {
+    [Pt{ a: 1, b: "p".repeat(3) }, Pt{ a: 5, b: "q".repeat(3) }]
+}
+
+fn main() {
+    for n in 0..2 {
+        var a = [1, 2]
+        let ra: i64 ! str = var_try(a, n)
+        var b = [1, 2]
+        let rb = var_return(b, n)
+        var c = [1, 2]
+        let rc: i64 ! str = var_fail(c, n)
+        print("{n} variable {a} {ra ?? 0 - 1} {b} {rb} {c} {rc ?? 0 - 1}")
+
+        var d = Box{ p: Pt{ a: 7, b: "d".repeat(2) }, xs: [3], s: "s".repeat(2) }
+        // Another holder: whatever happens to `d`, this is what it was.
+        let kept = d
+        let rd: i64 ! str = field_try(d, n)
+        let re = field_return(d, n)
+        let rf = deep_return(d, n)
+        print("{n} field {d} {rd ?? 0 - 1} {re} {rf}")
+        print("{n} kept {kept}")
+
+        var ps = pts()
+        let rg: i64 ! str = elem_try(ps, n)
+        let rh = elem_return(ps, n)
+        let ri = method_return(ps, n)
+        print("{n} element {ps} {rg ?? 0 - 1} {rh} {ri}")
+
+        var qs = pts()
+        var ss = ["t".repeat(2)]
+        let rj: i64 ! str = two_fail(qs, ss, n)
+        print("{n} two {qs} {ss} {rj ?? 0 - 1}")
+
+        var xss = [[1], [2]]
+        let rk: i64 ! str = closure_fail(xss, n)
+        print("{n} closure {xss} {rk ?? 0 - 1}")
+    }
+
+    // Out of a loop's body, and on to its next trip.
+    var xs = [[0]]
+    var ys = [[0]]
+    for i in 1..5 {
+        put(xs[0], if i == 3 { break } else { i })
+    }
+    for i in 1..5 {
+        put(ys[0], if i == 3 { continue } else { i })
+    }
+    print("loops {xs} {ys}")
+}

@@ -1,0 +1,7 @@
+read [4, 5, 2] 2
+assigned [9, 9, 7] 7
+called [1, 6, 6] 6
+place, called Box{xs: [1, 6, 6], s: dd} 6
+holder assigned Box{xs: [8, 3], s: ff} 3 Box{xs: [1], s: ee}
+element assigned [[7, 1], [2]] 1
+text ss?! 3

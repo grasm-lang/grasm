@@ -1,0 +1,8 @@
+fields Box{xs: [1, 2], s: ss!} 2
+inner Pair{b: Box{xs: [1, 2], s: ss!}, n: 5} 2 Pair{b: Box{xs: [1], s: ss}, n: 5}
+inner and outer Pair{b: Box{xs: [1, 2, 3], s: ss!}, n: 8} 3
+element [Box{xs: [1], s: ss}, Box{xs: [4, 2], s: ss!}] 2
+two inner Top{p: Pair{b: Box{xs: [1, 2], s: ss}, n: 5}, c: Box{xs: [6, 3], s: ss}} 2
+deep Top{p: Pair{b: Box{xs: [1, 2, 3], s: ss!}, n: 5}, c: Box{xs: [6, 3], s: ss}} 3
+made Pair{b: Box{xs: [1, 2], s: ss!}, n: 5} 2
+left Pair{b: Box{xs: [1, 2], s: ss!}, n: 5} 9

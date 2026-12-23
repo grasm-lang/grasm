@@ -1,0 +1,84 @@
+// Two `inout` arguments that are places in one variable.
+//
+// The answers in `inout_places.want` are worked out from the specification
+// and taken from no engine:
+//
+//   [E-INOUT-WRITEBACK] "Mutations to an `inout` parameter are visible to
+//                       the caller when the function returns." Both
+//                       parameters' are, wherever the two places lie; the
+//                       Grasm backend lost the first's when the two were
+//                       inside one inner struct or element.
+//
+// The two are always apart: the checker refuses one place given twice, or a
+// place and something inside it.
+type Box = {
+    xs: [i64],
+    s: str,
+}
+
+type Pair = {
+    b: Box,
+    n: i64,
+}
+
+type Top = {
+    p: Pair,
+    c: Box,
+}
+
+fn both(inout xs: [i64], inout s: str, k: i64) -> i64 {
+    xs.push(k)
+    s = s + "!"
+    k
+}
+
+fn count(inout xs: [i64], inout n: i64, k: i64) -> i64 {
+    xs.push(k)
+    n += k
+    k
+}
+
+fn lists(inout xs: [i64], inout ys: [i64], k: i64) -> i64 {
+    xs.push(k)
+    ys.push(k + 1)
+    k
+}
+
+// Left by the last argument, neither is changed ([E-ORDER-LTR], and
+// inout_exit.gr).
+fn left(inout p: Pair, n: i64) -> i64 {
+    both(p.b.xs, p.b.s, if n > 0 { return 9 } else { 2 })
+}
+
+fn box(n: i64) -> Box {
+    Box{ xs: [n], s: "s".repeat(2) }
+}
+
+fn main() {
+    var one = box(1)
+    let r1 = both(one.xs, one.s, 2)
+    print("fields {one} {r1}")
+
+    var two = Pair{ b: box(1), n: 5 }
+    let kept = two
+    let r2 = both(two.b.xs, two.b.s, 2)
+    print("inner {two} {r2} {kept}")
+    let r3 = count(two.b.xs, two.n, 3)
+    print("inner and outer {two} {r3}")
+
+    var bs = [box(1), box(4)]
+    let r4 = both(bs[1].xs, bs[1].s, 2)
+    print("element {bs} {r4}")
+
+    var t = Top{ p: Pair{ b: box(1), n: 5 }, c: box(6) }
+    let r5 = lists(t.p.b.xs, t.c.xs, 2)
+    print("two inner {t} {r5}")
+    let r6 = both(t.p.b.xs, t.p.b.s, 3)
+    print("deep {t} {r6}")
+
+    var u = Pair{ b: box(1), n: 5 }
+    let r7 = left(u, 0)
+    print("made {u} {r7}")
+    let r8 = left(u, 1)
+    print("left {u} {r8}")
+}

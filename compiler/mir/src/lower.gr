@@ -3838,15 +3838,22 @@ fn call_parts(info: TirInfo, inout v: Vir, e: i64) -> (i64, i64, i64) {
         return (-1, -1, c)
     }
     // Arguments left to right. An `inout` one is a frame slot the callee
-    // reads and writes through its address: a local's value is stored in it
-    // where the argument stands, and loaded back after the call; a place
-    // inside something (`bump(s.xs)`) is read there -- moved out of its
-    // container unless a later argument reads the same variable -- and
-    // written back after the call, as the Cranelift build does.
+    // reads and writes through its address, loaded back after the call: a
+    // local's own, or a place's inside something (`bump(s.xs)`), whose value
+    // is moved out of its container and written back into it.
+    //
+    // Filled where the argument stands, unless what comes after could tell:
+    // an argument that names the same variable, and may read it or write it,
+    // or one that can leave (`put(p.xs, try f(n))`), when there is no call
+    // and nothing would be written back. Then it is filled once they have
+    // all run, with what is there then, as `grasm run` does -- which the
+    // specification does not say (docs/known-issues.md) -- and still moved,
+    // not copied. Two places in one variable are both filled then, in order.
     var vals: [i64] = []
     var homes: [i64] = []
     var slots: [i64] = []
     var places: [InoutPlace] = []
+    var late: [i64] = []
     for i in 0..ks.len() {
         let mode = sexp.word(t, params[i], 1)
         homes.push(-1)
@@ -3857,22 +3864,50 @@ fn call_parts(info: TirInfo, inout v: Vir, e: i64) -> (i64, i64, i64) {
         }
         let a = ks[i]
         if sexp.kw(t, a) == "local" {
-            let w = tvar_of(v, sexp.word(t, a, 3).parse_int() ?? -1)
+            let id = sexp.word(t, a, 3).parse_int() ?? -1
+            let w = tvar_of(v, id)
             let k = slot_for(v, w)
             let addr = slot_addr(v, k)
-            store_at(v, addr, w)
+            if later_names(t, ks, i + 1, id) {
+                late.push(i)
+            } else {
+                store_at(v, addr, w)
+            }
             vals.push(addr)
             homes[i] = w
             slots[i] = k
             continue
         }
-        let pl = inout_place(info, v, a, ks, i, ty_el(t, params[i], 4))
+        let root = place_local(t, a)
+        let named = later_names(t, ks, i + 1, root)
+        var beside = false
+        for pl in places {
+            if pl.rp.root_id == root {
+                beside = true
+            }
+        }
+        let pl = inout_place(info, v, a, ty_el(t, params[i], 4), named or beside or later_leaves(t, ks, i + 1), named or beside)
         if pl.slot < 0 {
             vals.push(-1)
             continue
         }
         vals.push(slot_addr(v, pl.slot))
         places.push(pl)
+    }
+    for i in late {
+        store_at(v, vals[i], homes[i])
+    }
+    for i in 0..places.len() {
+        var pl = places[i]
+        for j in 0..places.len() {
+            if j != i and places[j].rp.root_id == pl.rp.root_id {
+                pl.apart = true
+            }
+        }
+        if pl.late {
+            take_place(info, v, pl)
+        }
+        places[i] = pl
     }
     var args: [i64] = []
     if info.recursive[c] {
@@ -3905,8 +3940,9 @@ fn call_parts(info: TirInfo, inout v: Vir, e: i64) -> (i64, i64, i64) {
             load_into(v, homes[i], addr)
         }
     }
-    for pl in places {
-        write_back_place(info.t, v, pl)
+    for i in 0..places.len() {
+        var pl = places[i]
+        write_back_place(info, v, pl)
     }
     if out_slot >= 0 {
         // The tag is a C `i8`.
@@ -5061,16 +5097,33 @@ fn recv_path(info: TirInfo, inout v: Vir, recv: i64) -> RecvPath {
 
 /// An `inout` argument that is a place inside a variable: the path, its
 /// indices' values, the containers on the way down, and the frame slot the
-/// callee reads and writes.
+/// callee reads and writes. `late` is one read only when the call is made
+/// (`call_parts`), and `apart` one written back by walking from the variable
+/// again, since another argument's place is in the same variable: the
+/// containers this one passed on its way are no longer what is there.
 type InoutPlace = {
     rp: RecvPath,
     kv: [i64],
     cs: [i64],
     slot: i64,
+    late: bool,
+    apart: bool,
 }
 
-/// Whether TIR local `id` is read anywhere in nodes `ks[from..]`.
-fn later_reads(t: TirTree, ks: [i64], from: i64, id: i64) -> bool {
+/// The TIR local a place is inside of: `p` for `p.xs[0]`.
+fn place_local(t: TirTree, a: i64) -> i64 {
+    var p = a
+    while sexp.kw(t, p) == "field" or sexp.kw(t, p) == "index" {
+        p = sexp.kids(t, p)[0]
+    }
+    if sexp.kw(t, p) == "local" { sexp.word(t, p, 3).parse_int() ?? -1 } else { -1 }
+}
+
+/// Whether evaluating any of nodes `ks[from..]` can leave the call unmade:
+/// a `return`, `break`, `continue`, `try` or `fail` in it, or a closure whose
+/// failure is this function's ([E-PAR-FAIL]); what else a closure does is its
+/// own.
+fn later_leaves(t: TirTree, ks: [i64], from: i64) -> bool {
     var stack: [i64] = []
     for i in from..ks.len() {
         stack.push(ks[i])
@@ -5080,64 +5133,129 @@ fn later_reads(t: TirTree, ks: [i64], from: i64, id: i64) -> bool {
         if t.kind[e] != 2 {
             continue
         }
-        if sexp.kw(t, e) == "local" and (sexp.word(t, e, 3).parse_int() ?? -2) == id {
+        let k = sexp.kw(t, e)
+        if k == "return" or k == "break" or k == "continue" or k == "try" or (k == "builtin" and sexp.word(t, e, 3) == "fail") {
             return true
         }
-        for x in sexp.kids(t, e) {
-            stack.push(x)
+        if k == "closure" {
+            if fails_out(t, e) {
+                return true
+            }
+            continue
+        }
+        for j in 0..t.count[e] {
+            let y = sexp.at(t, e, j)
+            if t.kind[y] == 2 {
+                stack.push(y)
+            }
         }
     }
     false
 }
 
-/// Reads the place argument `a` of a call (`ks[i]`) into a fresh frame
-/// slot, as a value of parameter type `pte`.
-fn inout_place(info: TirInfo, inout v: Vir, a: i64, ks: [i64], i: i64, pte: i64) -> InoutPlace {
+/// Whether nodes `ks[from..]` name TIR local `id`, to read it or write it.
+fn later_names(t: TirTree, ks: [i64], from: i64, id: i64) -> bool {
+    for i in from..ks.len() {
+        if mentions_local(t, ks[i], id) {
+            return true
+        }
+    }
+    false
+}
+
+/// The place argument `a` of a call, at its turn: its path found, its
+/// indices computed and its frame slot made. Not `late`, it is read now too;
+/// `late`, when the call is made, and here an index is only held to its
+/// list's bounds, so that one out of range still panics before the arguments
+/// after it run ([E-ORDER-LTR]) -- but not where one of them names the
+/// variable (`named`): what it leaves there is what is indexed, as under
+/// `grasm run`.
+fn inout_place(info: TirInfo, inout v: Vir, a: i64, pte: i64, late: bool, named: bool) -> InoutPlace {
     let t = info.t
     let rp = recv_path(info, v, a)
-    var pl = InoutPlace{ rp: rp, kv: [], cs: [], slot: -1 }
+    var pl = InoutPlace{ rp: rp, kv: [], cs: [], slot: -1, late: late, apart: false }
     if not rp.ok {
         bad(v, "outside the subset: an `inout` argument that is not a place {span_of(t, a)}")
         return pl
     }
     let n = rp.fields.len()
+    var indexed = false
     for j in 0..n {
         pl.kv.push(if rp.fields[j] { rp.keys[j] } else { value_of(info, v, rp.keys[j]) })
-    }
-    // Moved out where nothing later can see the hole it leaves; copied
-    // where a later argument reads the same variable.
-    let take = not later_reads(t, ks, i + 1, rp.root_id)
-    pl.cs = [rp.root]
-    for j in 1..n {
-        if take {
-            pl.cs.push(take_child(info, v, pl.cs[j - 1], rp.fields[j - 1], pl.kv[j - 1], rp.names[j - 1], rp.tes[j - 1], rp.tes[j]))
-        } else {
-            pl.cs.push(read_child(v, t, pl.cs[j - 1], rp.fields[j - 1], pl.kv[j - 1], rp.tes[j]))
+        if not rp.fields[j] {
+            indexed = true
         }
-    }
-    let lk = ty_kind(t, rp.tes[n])
-    var leaf = -1
-    if take and ir.ty_boxed(lk) {
-        leaf = take_child(info, v, pl.cs[n - 1], rp.fields[n - 1], pl.kv[n - 1], rp.names[n - 1], rp.tes[n - 1], rp.tes[n])
-    } else {
-        leaf = read_child(v, t, pl.cs[n - 1], rp.fields[n - 1], pl.kv[n - 1], rp.tes[n])
     }
     if not held(ty_kind(t, pte)) {
         bad(v, "outside the subset: an `inout` argument of type {ty_text(t, a, 1)} {span_of(t, a)}")
     }
     pl.slot = fresh_slot(v)
+    if not late {
+        take_place(info, v, pl)
+    } else if indexed and not named {
+        var c = rp.root
+        for j in 0..n {
+            let x = read_child(v, t, c, rp.fields[j], pl.kv[j], rp.tes[j + 1])
+            discard(v, c)
+            c = x
+        }
+        discard(v, c)
+    }
+    pl
+}
+
+/// Reads place `pl` into its frame slot: moved out of its container, so the
+/// callee holds it alone and a `push` stays O(1). Beside another place of the
+/// same variable (`pl.apart`) the containers go back on the way, so that the
+/// other finds them, and only the value itself is out; the other is never
+/// that value or inside it, which the checker refuses ("passed as `inout`
+/// twice in one call").
+fn take_place(info: TirInfo, inout v: Vir, inout pl: InoutPlace) {
+    let t = info.t
+    let rp = pl.rp
+    let n = rp.fields.len()
+    pl.cs = [rp.root]
+    for j in 1..n {
+        pl.cs.push(take_child(info, v, pl.cs[j - 1], rp.fields[j - 1], pl.kv[j - 1], rp.names[j - 1], rp.tes[j - 1], rp.tes[j]))
+    }
+    let c = pl.cs[n - 1]
+    var leaf = -1
+    if ir.ty_boxed(ty_kind(t, rp.tes[n])) {
+        leaf = take_child(info, v, c, rp.fields[n - 1], pl.kv[n - 1], rp.names[n - 1], rp.tes[n - 1], rp.tes[n])
+    } else {
+        leaf = read_child(v, t, c, rp.fields[n - 1], pl.kv[n - 1], rp.tes[n])
+    }
     let addr = slot_addr(v, pl.slot)
     store_at(v, addr, leaf)
     // The slot holds the reference now; the write-back hands it on.
     if is_temp(v, leaf) {
         forget_temp(v, leaf)
     }
-    pl
+    if pl.apart {
+        put_containers(t, v, pl, c, n - 2)
+    }
+}
+
+/// Container `nv`, step `j` of place `pl`'s path, written into its parent
+/// and each parent into its own, the variable last.
+fn put_containers(t: TirTree, inout v: Vir, pl: InoutPlace, nv: i64, j0: i64) {
+    let rp = pl.rp
+    var x = nv
+    var j = j0
+    while j >= 0 {
+        x = write_child(v, t, pl.cs[j], rp.fields[j], pl.kv[j], rp.tes[j + 1], x)
+        j -= 1
+    }
+    if x != rp.root {
+        copy_to(v, rp.root, x)
+        forget_temp(v, x)
+    }
 }
 
 /// After the call: what the callee left in the slot, written back into the
 /// place, each container into its parent, the variable last.
-fn write_back_place(t: TirTree, inout v: Vir, pl: InoutPlace) {
+fn write_back_place(info: TirInfo, inout v: Vir, inout pl: InoutPlace) {
+    let t = info.t
     let rp = pl.rp
     let n = rp.fields.len()
     let lk = ty_kind(t, rp.tes[n])
@@ -5147,14 +5265,13 @@ fn write_back_place(t: TirTree, inout v: Vir, pl: InoutPlace) {
     if ir.ty_boxed(lk) {
         own_temp(v, x)
     }
-    var nv = x
-    var j = n - 1
-    while j >= 0 {
-        nv = write_child(v, t, pl.cs[j], rp.fields[j], pl.kv[j], rp.tes[j + 1], nv)
-        j -= 1
+    if pl.apart {
+        pl.cs = [rp.root]
+        for j in 1..n {
+            pl.cs.push(take_child(info, v, pl.cs[j - 1], rp.fields[j - 1], pl.kv[j - 1], rp.names[j - 1], rp.tes[j - 1], rp.tes[j]))
+        }
     }
-    copy_to(v, rp.root, nv)
-    forget_temp(v, nv)
+    put_containers(t, v, pl, x, n - 1)
 }
 
 /// A method that changes its receiver: `new = fname(recv, args.., extra..)`

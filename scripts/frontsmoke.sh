@@ -17,6 +17,12 @@
 # frontend's byte for byte, so this shows the TIR is the program's whole
 # meaning when the Grasm frontend makes it, not only when Rust does.
 #
+# And `scripts/fixtures/stated/`: programs whose output is written beside
+# them, `<name>.want`, worked out from the specification and not taken from
+# an engine, where every engine was wrong somewhere and none could be the
+# reference. Compiled and run as above, with the leak check on, they must
+# print that.
+#
 # `FRONT=`, `TIRINTERP=`, `S3=` name prebuilt binaries; `S3_RT=` the runtime,
 # `LINKER=` the linker.
 set -uo pipefail
@@ -105,6 +111,28 @@ while IFS= read -r f; do
     rm -f "$WORK/p" "$WORK/p.o"
 done <"$WORK/programs"
 
+stated=0
+stated_same=0
+for f in scripts/fixtures/stated/*.gr; do
+    stated=$((stated + 1))
+    want=${f%.gr}.want
+    if ! "$FRONT" tir "$f" >"$WORK/p.tir" 2>"$WORK/front.err" ||
+        ! "$S3" "$WORK/p.tir" -o "$WORK/p.o" >"$WORK/s3.out" 2>"$WORK/s3.err" ||
+        ! "$LINKER" "$WORK/p.o" "$S3_RT" -dead_strip -o "$WORK/p" >"$WORK/link.log" 2>&1; then
+        FAILED+=("$f — does not go front to binary: $(cat "$WORK/front.err" "$WORK/s3.err" "$WORK/link.log" 2>/dev/null | head -1)")
+        continue
+    fi
+    GRASM_LEAK_CHECK=1 $RUN_LIMIT "$WORK/p" >"$WORK/n.out" 2>"$WORK/n.err" </dev/null
+    nc=$?
+    if [ "$nc" = 0 ] && cmp -s "$want" "$WORK/n.out"; then
+        stated_same=$((stated_same + 1))
+    else
+        FAILED+=("$f — native: exit $nc, not what $want states: $(diff "$want" "$WORK/n.out" | grep '^[<>]' | head -1)")
+    fi
+    rm -f "$WORK/p" "$WORK/p.o"
+done
+
+echo "stated answers: $stated   native as stated: $stated_same"
 echo "programs: $listed   through tirinterp as grasm run: $interp_same   compiled by s3, linked by $(basename "$LINKER"), as grasm run: $native_same   outside s3's subset: $outside"
 if [ ${#FAILED[@]} -gt 0 ]; then
     echo
@@ -114,6 +142,10 @@ if [ ${#FAILED[@]} -gt 0 ]; then
 fi
 if [ "$interp_same" -ne "$listed" ] || [ $((native_same + outside)) -ne "$listed" ]; then
     echo "the counts do not add up to the $listed programs listed"
+    exit 1
+fi
+if [ "$stated" -lt 1 ] || [ "$stated_same" -ne "$stated" ]; then
+    echo "a stated answer was not given"
     exit 1
 fi
 if [ "$native_same" -lt 40 ]; then

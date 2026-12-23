@@ -1,0 +1,13 @@
+0 variable [1, 2, 2] 2 [1, 2, 2] 2 [1, 2, 2] 2
+0 field Box{p: Pt{a: 7, b: dd!}, xs: [3, 2], s: ss!} 2 2 2
+0 kept Box{p: Pt{a: 7, b: dd}, xs: [3], s: ss}
+0 element [Pt{a: 5, b: ppp!!}, Pt{a: 7, b: qqq!}] 2 2 2
+0 two [Pt{a: 3, b: ppp}, Pt{a: 5, b: qqq}] [tt?] 2
+0 closure [[1, 2], [2]] 2
+1 variable [1, 2] -1 [1, 2] 9 [1, 2] -1
+1 field Box{p: Pt{a: 7, b: dd}, xs: [3], s: ss} -1 9 9
+1 kept Box{p: Pt{a: 7, b: dd}, xs: [3], s: ss}
+1 element [Pt{a: 1, b: ppp}, Pt{a: 5, b: qqq}] -1 9 9
+1 two [Pt{a: 1, b: ppp}, Pt{a: 5, b: qqq}] [tt] -1
+1 closure [[1], [2]] -1
+loops [[0, 1, 2]] [[0, 1, 2, 4]]
