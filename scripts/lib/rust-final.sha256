@@ -13,9 +13,9 @@
 # fail from a loop inside it, so they are no longer held open there. The
 # lists are the function's own and are dropped when it fails, so the old
 # `grasm-link` answered the same.
-# **The two `sdk26.5-ld1267` lines below are still 4b9e3209's `grasm` and
-# its `grasm-link`** (runs 50575916670 and 50605684902): CI's kit job refuses
-# its kit until both are taken from what it prints.
+# The two `sdk26.5-ld1267` lines are 9df95f73's too, as CI's kit job printed
+# them (run 51209401470, which refused the old ones as it should); the ld1115
+# kit CI built on macos-15 matched this Mac's two lines (run 51209401813).
 # `grasm-link` is compiler/link built by the Rust command, so its bytes
 # follow compiler/link too: its line here is 7b373c78's compiler/link (the
 # minimum macOS as cc gives it, §6.36), built with the minimum named as the
@@ -45,5 +45,5 @@ aarch64-apple-darwin  b9c0d15b335b23345f7ff23e67c1bdad12cde01442c204252577158d5f
 aarch64-apple-darwin  272daca33db507f2cfd133b3278bce97b9c3cda8a527cc694874f3329aa6d9d4  x86_64-apple-darwin/libgrasm_rt_abi.a
 aarch64-apple-darwin  84327c322d72b60377744ab7947fdc47ff39a5eb67427a3f60a81d3ffb88955f  x86_64-unknown-linux-gnu/libgrasm_rt_abi.a
 aarch64-apple-darwin  6dffd27f08ef0e782298e8e04ff41c0db9bb967ec870cc7c8cae3827de320754  x86_64-unknown-linux-gnu/libgrasm_rt_abi.poison.a
-aarch64-apple-darwin@sdk26.5-ld1267  77bad4679d158343ced1d1f0e005e85c8ea2e93cefa04307734bd64db2410dc9  grasm
-aarch64-apple-darwin@sdk26.5-ld1267  542fc1787a0abf4e58473692b3793e5d813c202aef86f01774db93a0003af22a  grasm-link
+aarch64-apple-darwin@sdk26.5-ld1267  20cac9b35b412df20780bedc6991fd74cd8d09c9cb80ea266cfd3cb759591263  grasm
+aarch64-apple-darwin@sdk26.5-ld1267  71d42d7875427249a1c4736d855d6c984e478731405dc46ef449e0b3144dae76  grasm-link
