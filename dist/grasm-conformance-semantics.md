@@ -1143,6 +1143,7 @@ fn main() {
 //! 2 [2, 2, 9] a! 3.0 true
 //! [1, 3, 3] [1, 3, 3, 4]
 //! [9, 2] [1, 2] [[7], [2]] [[1], [2]]
+//! [Pair{i: Inner{v: 5}, h: Holder{xs: [4, 9]}}]
 fn bump(inout n: i64) {
     n += 1
 }
@@ -1186,6 +1187,16 @@ fn put(inout xs: [i64], i: i64, v: i64) {
     xs[i] = v
 }
 
+// Two places inside one inner struct or element: both are written back. The
+// Grasm toolchain's native build kept, for each, the containers above it as
+// they were before the call, and the second write-back undid the first.
+type Pair = { i: Inner, h: Holder }
+
+fn both(inout n: i64, inout xs: [i64]) {
+    n += 1
+    xs.push(9)
+}
+
 fn main() {
     var n = 2
     bump(n)
@@ -1218,6 +1229,10 @@ fn main() {
     let gkept = g
     g.rows[0][0] = 7
     print("{a.xs} {kept.xs} {g.rows} {gkept.rows}")
+
+    var ps = [Pair{ i: Inner{ v: 4 }, h: Holder{ xs: [4] } }]
+    both(ps[0].i.v, ps[0].h.xs)
+    print("{ps}")
 }
 ```
 

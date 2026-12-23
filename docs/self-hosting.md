@@ -17081,3 +17081,129 @@ Measured, not estimated; each line is a gate's result on master.
 - Poletto and Sarkar, "Linear Scan Register Allocation" (TOPLAS 1999).
 - The CORE-MATH project: correctly rounded mathematical functions.
 - mold and Wild: parallel and incremental linking.
+
+### 6.42 An `inout` argument is read when the call is made
+
+Written 2026-12-23. (Numbered provisionally: part five's branches use §6.39
+to §6.41 and the eco-tooling one §6.37 to §6.41; the numbers are reconciled
+when they meet.) Three defects of `inout` arguments in the Grasm toolchain,
+found by the survey §6.38 ends with, all S1 and all with one cause in the
+native build:
+
+| what | native | `grasm run` |
+|---|---|---|
+| a later argument leaves: `put(p.xs, try f(n))` | the caller's list is `false` | `()`, and for a plain variable too |
+| a later argument writes the variable: `put(e, { e = [9, 9] .. })`, `put(d.xs, put(d.xs, 6))` | a freed list handed over; the inner write lost | right |
+| two places in one inner struct or element: `both(p.b.xs, p.b.s, k)` | the first's write lost | right |
+
+**The cause.** `inout_place` moved the value out of its container when the
+argument's turn came, so that the callee held it alone and a `push` stayed
+O(1), and `write_back_place` put it back after the call. Between the two is a
+hole, and the arguments still to come ran beside it. One that read the
+variable was looked for, and got a copy; one that wrote it, or left, was not.
+And each place kept the containers it had passed and wrote them back whole,
+the second over the first.
+
+**The rule** (`compiler/mir/src/lower.gr`, `call_parts`). An argument's place
+is found and its indices are computed at its turn, as before. Its value is
+moved out at its turn too, if nothing after it names the variable or can
+leave (`later_names`, `later_leaves`): that is every ordinary call, and its
+code is unchanged. Otherwise it is moved out when all the arguments have run.
+Then no way out leaves a hole, since there is none yet; a write by a later
+argument is what is moved; and nothing is copied. An index is still held to
+its list at its turn, so one out of range panics before the arguments after
+it run ([E-ORDER-LTR]), except where one of them names the variable, as
+`grasm run` has it. Two places in one variable put the containers back as
+they go, and are written back by walking from the variable again. The checker
+refuses two that overlap ("passed as `inout` twice in one call").
+
+The interpreter (`tools/tirinterp/src/eval.gr`, `call_inout`) moves the value
+at its turn still, and puts it back before it unwinds. It reads a place
+another argument names only once the others have run, as it did. Its debugger's
+variant was right about leaving, and is not changed; it does run the arguments
+after an index out of range before it panics, which the others do not.
+
+**What the specification leaves open.** [E-ORDER-LTR] says that "function
+arguments evaluate left to right before the call". It does not say whether an
+`inout` argument is what its place held at its turn or what it holds when the
+call is made, which a later argument that writes the variable shows. Both
+interpreters take the second, and so now does this native build, **pending the
+owner's word**. A sentence that would say so, for [E-INOUT-WRITEBACK]
+(proposed only; `spec/` is not changed):
+
+> An `inout` argument is a place, not a value: its indices are evaluated at
+> its turn, and what the place holds is taken when the call is made, after
+> every argument has been evaluated. If an argument leaves, the call is not
+> made and the place is as it was.
+
+**What it costs.** Nothing on an ordinary call: `bench.sh`'s eight programs
+compile to the same bytes. Of 617 programs of the examples, the
+corpus, the packages, the projects and the compiler itself, 545 compile to
+the same object; the other 72 make a call with a later argument that names
+the variable or can leave, or with two places in one, and `difftest` holds
+them. Calls that used to copy no longer do.
+100,000 calls of each, natively, processor time:
+
+| call | before | after |
+|---|---:|---:|
+| `put(p.b.xs, i)` | under 10 ms | under 10 ms |
+| `put(p.b.xs, try ok(i))` | under 10 ms | 10 ms |
+| `put(p.b.xs, p.b.xs.len())` | 1,070 ms, and four times that of 50,000 | under 10 ms |
+| `two(p.b.xs, p.b.ys, i)` | 1,040 ms, the same, and the wrong answer | 10 ms |
+
+Each is linear to 4,000,000 calls now (100, 100, 160 and 280 ms). A call with
+an `inout` argument costs the interpreter 3% more (1.18 s to 1.22 s for a
+million).
+
+**How it is held.** No engine could be the reference, every one having been
+wrong somewhere, `grasm run` included. `scripts/fixtures/stated/` holds three
+programs with their answers beside them, worked out by hand from
+[E-ORDER-LTR], [E-INOUT-WRITEBACK] and [E-INOUT-FAIL], which they quote, and
+from the interpreters where the specification is silent, which
+`inout_written.gr` says. `frontsmoke` compiles and interprets them with the
+Grasm toolchain alone and compares with that. The corpus cannot hold them
+while the Rust command has the defects; the prepared commits put them there.
+[E-INOUT-WRITEBACK] gains the one the Rust command has right, two places in
+one inner struct. Before the fix the three programs came out wrong or stopped
+in the native build, and the first in the interpreter.
+
+**The gates**, as `allgates.sh` runs them (`=name`), the stage-2 way: `GRASM=`
+the stage-2 command built from the interpreter's commit, `RUST_FINAL=` §6.38's
+kit, since `crates/` is as it was. `frontsmoke` `programs: 47 through
+tirinterp as grasm run: 47 compiled by s3, linked by grasm-link, as grasm run:
+47 outside s3's subset: 0`; `fuzz_places` `programs: 122 disagreed: 0
+rejected: 0 declined: 0`; `fuzz_exits` `programs: 85 disagreed: 0 declined: 0
+refused by the checker: 5`; `conformance` `error: 66 output: 189
+output-failing: 2 panic: 14 test-output: 4`; `nativegaps` `ok`;
+`fuzz_captures` `programs: 240 disagreed: 0 declined: 0`; `s3subset`
+`identical: 649 mismatched: 0 timed out: 0 no TIR: 0`; `s3rc` `use-after-free:
+0 clean under poison: 649 out of memory under poison: 0 failed: 0`; `difftest`
+`identical: 649 mismatched: 0 unsupported: 0 external: 3 timed out: 0`;
+`usecheck` `clean: 649 use-after-free: 0 out of memory: 0 external: 3
+declined: 0 timed out: 0`; `leakcheck` `leak-free: 624 leaking: 0 not
+compiled: 0 external: 3 timed out: 0 crashed: 0 ended before the check: 25`;
+`fuzz_s3` `target: arm64 programs: 60 compared: 60 identical: 60 stressed: 60
+leak-checked: 52 panicked: 5 failed: 0 not checked: 0`; `fuzz_differential`
+`programs: 500 mismatched: 0 rejected: 0`; `fuzz_methods` `programs: 164
+disagreed: 0 rejected: 0 declined: 0`; `fuzz_handlers` `programs: 500
+mismatched: 0 rejected: 0 declined: 0`; `tirinterp` `identical: 652
+mismatched: 0 timed out: 0 skipped: 0`; `fuzz_fusions` `programs: 43
+disagreed: 0`; `depth` `ok`; `fuzz_fallible` `compared: 500 mismatched: 0
+rejected: 0 declined: 0`; `objtest` `objects: 649 reproducible: 649 with
+problems: 0`; `xs3subset` `identical: 649 mismatched: 0 timed out: 0 no TIR:
+0`; `ra_check` `control: planted: 35170 caught: 35170`; `wasmsubset` `stack,
+the hot split: 3292 ns a call across an edge, 30.5 ns beside it: 108 times
+(medians of 3, walk at 6603)`; `playtest` `playtest: 144 minutes failed: 0`;
+`fixpoint` `compared: 54 ... identical: 54 differ: 0`; `stagediff`
+`executables the same: 807 differ: 0 linked by neither, alike: 2`; `fuzz_x64`
+`target: x86_64 under Rosetta fuzzers: 21 of 21 (fuzz_s3 and 20 generators on
+the s3 engine) passed: 21 programs agreed: 3505`. `frontsmoke` with the `s3`
+before the fix fails on `inout_exit.gr`. `clidiff` was not run, and neither
+were the Linux gates.
+
+**The Rust command** has the first two defects still, and three commits are
+prepared for the owner, each to be taken or refused: the early exit, natively
+and in the interpreter; the later argument that writes, which needs the first;
+and the failure of a `par_map` or `par_filter` closure that uses `try`, which
+needs neither. Any of them changes the reference's `grasm`, and with it the
+kit.
