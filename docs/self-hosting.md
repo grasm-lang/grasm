@@ -16017,6 +16017,16 @@ passed after those changes, found one more of the suite's own:
   eight times what the Rust adapter took on the same session -- still a
   finite limit, so a hang fails, and dap still fails when more than three
   sessions need it.
+  Eight was too few. On b6cdf72f (51372248828, shard clidiffH) the same
+  session was stopped 283 bytes from its end: the output, exited and
+  terminated events after the last stop. CI's own stage-2 command, run on
+  that session on the development machine, ends it with the Rust adapter's
+  2,376,276,120 bytes and SHA-256, in 207.5 s against 15.8 s: 13 times. The
+  factor is now twenty, 13 and the half a runner's speed varies by. Control,
+  with DAP_LIMIT=25 so that the first attempt runs out here too: with eight
+  the dap section fails on that session alone, with twenty all of it passes
+  (sieve's step 237 s, the one session given more time). The 13 times is a
+  slowness of the stage-2 adapter, open, for part five.
 
 - **The run on 27464e5c (50801110974)** lost 17 of its 28 shards to GitHub:
   each waited about six hours and was cancelled, "The job was not acquired
