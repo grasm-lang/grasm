@@ -17232,11 +17232,13 @@ the holder and the digits' loop for each piece. The Cranelift build's loops
 that only append hold the string open and write into its buffer without a
 call (`grasm_str_pin_begin`, which `compiler/rt` has); that needs a pass that
 knows a loop's body reads the name nowhere else and that no exit skips the
-length's write (§6.38's second defect). A chain, `s = s + "a" + "{x}"`, is
-still built from the left with a copy of `s`, since `lower_assign` looks at
-one `+` only: 400,000 trips of it take 4.7 s of processor time and
+length's write (§6.38's second defect). A chain, `s = s + "a" + "{x}"`, was
+still built from the left with a copy of `s`, since `lower_assign` looked at
+one `+` only: 400,000 trips of it took 4.7 s of processor time and
 half as many 1.3 s, so quadratic, the same before this change (`103a3989`)
 and after it, where the Cranelift build's take none that `time` shows.
+§6.43 takes that path for chains (`append_pieces` is `pieces_of` and
+`append_all` there).
 
 ### 6.42 An `inout` argument is read when the call is made
 
@@ -17363,6 +17365,135 @@ and in the interpreter; the later argument that writes, which needs the first;
 and the failure of a `par_map` or `par_filter` closure that uses `try`, which
 needs neither. Any of them changes the reference's `grasm`, and with it the
 kit.
+
+### 6.43 S9 part five, chains: `s = s + a + "{x}"` goes onto the string it grows
+
+Written 2026-12-24. The rest of §6.41's first half, in the mid-end
+(`compiler/mir/src/lower.gr`) and one function of the runtime
+(`compiler/rt/src/strings.gr`); no crate is changed. (Numbered provisionally,
+as §6.39 to §6.42 are.)
+
+**Why.** `lower_assign` looked at one `+` only. `s = s + "a" + "{x}"` is
+`(s + "a") + "{x}"`, whose left operand is not `s`, so each trip copied `s`:
+400,000 trips took 4.5 s of processor time and were quadratic, where the
+Cranelift build's are linear.
+
+**What changed.** `chain_operands` flattens a left-nested chain of `+` on
+strings into its operands. Where the leftmost is the target and no other
+operand names it, the operands' pieces are one list for §6.41's path: every
+piece computed first, in order (`pieces_of`), then appended (`append_all`; the
+two were `append_pieces`). An operand that is not an interpolation is one
+piece, a string. `s += a + b` is flattened too. The same 400,000 trips now
+take 0.01 s.
+
+A chain that is a value of its own, `words[i] + "{n}"`, takes the same two
+steps with its leftmost string in place of the variable: that string is
+taken first, held from its turn, and then the pieces go onto it. No builder
+and no string of the right side is made. An integer appended to a short
+string something else holds now goes straight into the new string's box
+(`append_i64_away`), with no scratch buffer.
+
+**Why it is right.** §6.41's four reasons hold word for word, the list being
+longer. What is new:
+
+- Only a `+` on strings is a link of a chain: a `+` on numbers inside a piece
+  is the piece's own, and a list's `+` is not taken for one (`is_str_add`
+  reads the operands' type).
+- A chain in brackets on the right of a `+` is one operand, computed whole at
+  its turn.
+- The target named in *any* later operand refuses the path. After `s +=` it
+  may be named, and then the right side is built whole first, as before.
+- Every piece is held until it is appended, a value of its own in a slot of
+  the frame, and the backend refuses a frame of more than 4,095 of them
+  (`compiler/vcode`; docs/known-issues.md). So at most `PARTS_MAX`, 32,
+  operands of a chain and 32 pieces of one interpolation are held: a longer
+  chain's left end is one operand, a longer interpolation is built whole.
+
+**What the bound is for.** Not the answers, which are the same without it,
+but whether a long string compiles, and at what cost. One statement in a
+loop, every piece a value of its own, `s3` with the bound and with it taken
+away:
+
+| `s = s + ...` | user time | peak memory | frame past the saved registers |
+|---|---|---|---|
+| chain of 100 calls | 0.07 s, 0.08 s | 9 MB, 9 MB | 224 bytes; 752 bytes |
+| chain of 700 calls | 0.51 s, 1.23 s | 44 MB, 124 MB | 224 bytes; 5,552 bytes |
+| 100 pieces, calls | 0.06 s, 0.08 s | 9 MB, 9 MB | 0 bytes; 752 bytes |
+| 700 pieces, calls | 0.43 s, 1.18 s | 38 MB, 124 MB | 0 bytes; 5,552 bytes |
+| 5,000 pieces, calls | 3.04 s, 32.69 s | 247 MB, 2302 MB | 0 bytes; refused, 4,995 slots |
+| 5,000 pieces, products | 0.40 s, 0.29 s | 30 MB, 24 MB | 0 bytes; refused, 4,992 slots |
+| chain of 200, 30 products each | 0.71 s, 0.43 s | 54 MB, 45 MB | 7,616 bytes; refused, 5,992 slots |
+
+The two refusals of 5,000 pieces are §6.41's too: `dead1c33` refuses both
+programs, which the commit before it (`103a3989`) compiled, and no gate saw
+it. This section's bound mends that. 32 is a round number and not a measured
+best: 32 operands of 32 pieces each are 1,024 slots, a quarter of the limit.
+Pieces that are a few variables again and again need next to no slots, and
+compile either way. A chain of 5,000 operands is refused by the parser, as
+nested too deeply, before any of this.
+
+**Coverage added.** `fuzz_fusions` gains 22 programs. The chain grid has 14
+chains on each of §6.41's five kinds of target and three origins, grown, as
+values of their own whose leftmost string something else holds, and with the
+target named first, in the middle, last, in brackets, in a block, and written
+by a call. The bound grid has chains of 31, 32, 33, 34, 63 to 66, 100 and 700
+operands, near the most the parser takes, and interpolations of 31, 32, 33,
+64, 100 and 5,000 pieces: grown by `s = s + ...` and by `s += ...`, as values
+and as a map's key, with calls that print first, last and either side of where the
+bound falls, a write to another name there, the target named first, last and
+there, and a `break` in the last operand. Those pieces are a few variables again
+and again, which need no slots, so that grid cannot see the bound taken away;
+`bound/frame` does, with 5,000 distinct pieces and a chain of 200 operands of
+30, which need 4,992 slots and 5,992. Three more panics, and one more form
+in the exit grid of places. `fuzz_s3`'s generator now grows strings in loops
+by one to four parts, interpolations and strings of every kind, held by a
+copy or not, some naming or writing the target and some leaving the loop or
+the function; it had appended in one place and missed all three of §6.41's
+faults. `strfuzz` appends an integer to held strings of 38 to 41 bytes in all,
+and `rtcontrols` plants `str-digits-held`, one byte past the box.
+
+**The controls.** Each planted in a copy of the compiler, whose `s3` was handed
+to the whole of `fuzz_fusions` as `S3=`, and to 40 programs of `fuzz_s3`
+against the kit. A fault counts as caught where the gate ran to its end and named
+what that fault does -- a wrong answer, a refusal, a leak, memory kept -- and
+not on an exit code: a run that timed out counts for nothing and was run
+again.
+
+| planted | whole `fuzz_fusions` | what saw it | `fuzz_s3`, 40 |
+|---|---|---|---|
+| `bound-off`: no bound of 32 | caught, 1 of 114 | `bound/frame` alone, refused by the backend | not run |
+| `bound-chain`: no bound on a chain's operands | caught, 1 of 114 | `bound/frame`, its chain | not run |
+| `bound-pieces`: no bound on an interpolation's pieces | caught, 1 of 114 | `bound/frame`, its interpolation | not run |
+| `bound-left`: a chain past the bound loses its left end | caught, 4 of 114 | the bound grid | not run |
+| `chain-names`: only the first operand is asked whether it names the target | caught, 19 of 114 | the self-append grid, a later operand naming it | FAIL |
+| `chain-order`: each operand appended as it is computed | caught, 18 of 114 | the exit grid: what came before the exit is left on the string | FAIL |
+| `chain-release`: an appended string piece not released | caught, 80 of 114 | the leak check; no output changes | FAIL |
+| `chain-left`: a chain's leftmost string taken last | caught, 45 of 114 | the self-append and chain grids, a chain that is a value whose later operand writes its first string | FAIL |
+| `chain-number`: a `+` on numbers taken for a link | caught, 1 of 114 | one program of keys, §6.44's `count-kinds`, which crashes | PASS |
+
+The order fault is seen through exits only: the operands still run in order,
+and what an operand can see of the target is refused, so what gives it away is
+a string left with the parts before the exit on it. The exit grid's forms with
+a chain (`s = s + "p" + "a{X}b"`, `s = s + word(n) + word(X)`) hold that in
+every one of its 15 programs, with nothing left to chance.
+
+**Cycles, provisional.** Counted under load (a one-minute load of 9 to 17),
+as §6.41's were, by `/usr/bin/time -l`, interleaved, medians, over the
+Cranelift build; not `bench.sh`'s figures. `wordfreq` went from 6.27 to 4.75
+times by this change alone (its key is `words[i % 8] + "{i % 97}"`), 50
+rounds, the `s3` of each step linked by hand; the eight rows are in §6.45.
+The first version of `grt_str_append_i64`'s new branch cost `parwords` 8% in
+cycles and nothing in instructions, by saving two more registers on every
+call; apart, in `append_i64_away`, it costs nothing.
+
+**The gates.** This commit by itself was built to a stage-2 command, the
+stage-2 way (`GRASM=` that command, `RUST_FINAL=` the kit), and had two gates:
+`fixpoint` `programs: 6 and the grasm command artifacts per stage: 16 and 2
+compared: 54 (stage 2 twice, stage 3 twice, stage 3 against stage 2)
+identical: 54 differ: 0` and `fuzz_fusions`, as it stands here, `programs: 92
+disagreed: 0`. Every other gate, and the controls above, ran only on §6.45's
+build, which holds this change; they are listed there. The runtime object is
+the same bytes in all three commits, so the gates on it alone stand for each.
 
 ## 7. Bootstrap and trust
 

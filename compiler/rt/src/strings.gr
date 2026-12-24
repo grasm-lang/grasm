@@ -248,6 +248,30 @@ export fn grt_str_append_text(a: addr, p: addr, n: i64) -> addr {
     append_text(a, p, n)
 }
 
+/// `grt_str_append_i64` where the digits do not go into `a`'s own box or
+/// `String`, apart from it as `maps.copied` is, so that the common case
+/// saves none of the registers this needs. To a string something else holds
+/// they make a new one, in its box while they fit; else they are appended
+/// as text.
+fn append_i64_away(a: addr, v: i64) -> addr {
+    if tag(a) == layout.TAG_STR and rc(a) != 1 {
+        var na = 0
+        let pa = strread.text_of(a, na)
+        let n = numstr.i64_len(v)
+        if na + n <= layout.STR_CAP {
+            let out = numstr.new_str(pa, na)
+            numstr.put_i64(v, n, unsafe { out.offset(layout.STR_BYTES + na) })
+            unsafe { out.offset(layout.STR_LEN).store_u8((na + n).as_u8()) }
+            val.dec(a)
+            return out
+        }
+    }
+    let b = sys.alloc(fmt.INT_MAX)
+    let out = append_text(a, b, fmt.i64_text(v, b))
+    sys.dealloc(b)
+    out
+}
+
 /// `v`'s digits appended to `a`, `a`'s count moving here. To a string nothing
 /// else holds they are written in place, with no scratch buffer while they
 /// fit: at the end of its `String`, as a builder takes them, or in the box --
@@ -268,10 +292,7 @@ export fn grt_str_append_i64(a: addr, v: i64) -> addr {
             return a
         }
     }
-    let b = sys.alloc(fmt.INT_MAX)
-    let out = append_text(a, b, fmt.i64_text(v, b))
-    sys.dealloc(b)
-    out
+    append_i64_away(a, v)
 }
 
 export fn grt_str_append_f64(a: addr, bits: i64) -> addr {

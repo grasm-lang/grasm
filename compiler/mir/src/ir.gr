@@ -550,7 +550,7 @@ type MirProg = {
     direct: i64,
     rcpairs: i64,
     /// Pieces of an interpolation appended straight onto the string variable
-    /// it grows (`lower.gr`, `append_pieces`).
+    /// it grows (`lower.gr`, `append_all`).
     appended: i64,
 }
 

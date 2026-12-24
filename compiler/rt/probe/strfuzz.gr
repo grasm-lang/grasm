@@ -68,6 +68,13 @@ fn round(inout s: i64) -> str {
     var alone = "n".repeat(pick(s, 42))
     alone = alone + "{num}"
     out.push_str("{start}|{held}|{alone}|{alone == "n".repeat(alone.index_of(num.to_str()) ?? 0) + num.to_str()}|")
+    // The same about the buffer's end with every string held.
+    for i in 0..4 {
+        let kept = "m".repeat(38 - num.to_str().len() + i)
+        var grown = kept
+        grown += "{num}"
+        out.push_str("{kept}|{grown}|{grown.len()}|{grown == kept + num.to_str()}|")
+    }
     // A loop that only appends text and integers: the string held open.
     var pinned = piece(s)
     for i in 0..pick(s, 90) {

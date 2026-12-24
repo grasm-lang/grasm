@@ -34,12 +34,14 @@ an index, a guard and an `unsafe` block. The exit grid is every exit by every
 form, holder and place it can be written.
 
 The Grasm backend computes every piece first and then appends them one at a
-time (`append_pieces`, compiler/mir/src/lower.gr; docs/self-hosting.md
-§6.41). The piece grid is what that adds: every type a piece can have, each
+time (`pieces_of` and `append_all`, compiler/mir/src/lower.gr; docs/self-hosting.md
+§6.41, and §6.43 for a chain of `+`). The piece grid is what that adds: every type a piece can have, each
 between two calls that print, so the order they run in is seen; a piece
 whose name a later piece writes; a target that is a field, an element or a
 reference's value, not left and left; a piece that panics; and digits
-written at every length up to and past the end of the inline buffer.
+written at every length up to and past the end of the inline buffer. The
+chain and bound grids are §6.43's: every operand a chain can have, and chains
+and interpolations about the length where they stop being held whole.
 
 An optimisation is a promise that two paths give the same answer, and the
 interpreter has neither of these, so it is the oracle by construction. What
@@ -611,6 +613,11 @@ fn put(inout t: str) -> str {
     "put"
 }
 
+fn put_at(r: ref str) -> str {
+    r.value = "<" + r.value + ">"
+    "put"
+}
+
 fn maybe(n: i64) -> Option[i64] {
     if n > 0 { Some(n) } else { None }
 }
@@ -642,6 +649,113 @@ def piece_program(target, origin):
     return SELF_PRELUDE + EXIT_PRELUDE + PIECE_PRELUDE + "".join(fns) + "fn main() {\n" + "".join(calls) + "}\n"
 
 
+# Chains: what follows the target `T`. Pieces before, after and between other
+# strings; numbers added inside a piece; brackets, whose sum is one operand;
+# and the target named in a later part, which is read before the parts are
+# or written by one.
+CHAINS = [
+    '+ "a" + "{say(1)}"',
+    '+ "{say(1)}" + word(say(2)) + "{say(3)}" + o',
+    '+ o + put(o) + "{o}" + put(o) + o',
+    '+ "{o}{put(o)}" + o',
+    '+ (o + "{say(1)}") + (put(o) + o) + "."',
+    '+ "{say(1) + say(2)}" + "{1.5 + 2.0}" + "{(1 + n) * 2}"',
+    '+ "" + "{n}" + ""',
+    '+ word(n + 1) + word(1 + n)',
+    '+ "{n}" + T',
+    '+ T + "{n}"',
+    '+ "x{n}" + put(T) + "{n}"',
+    '+ (T + "{n}") + "y"',
+    '+ "{n}" + "{T.len()}"',
+    '+ "{n}" + { let q = T\n put(T) + q }',
+]
+
+
+def chain_program(target, origin):
+    """Every chain on one kind of target, assigned back, appended, and as a
+    value of its own whose leftmost string something else holds."""
+    decl, name, end = PIECE_TARGETS[target]
+    # What a reference names is written through a copy of the reference.
+    put = "put_at(p)" if target == "reference" else "put(T)"
+    fns, calls = [], []
+    for c in [c.replace("put(T)", put) for c in CHAINS]:
+        for form in ("T = T C", "T += D", "h = T C", "h = o C", "h = grown(2) C"):
+            k = len(calls)
+            stmt = form.replace("C", c).replace("D", c[2:]).replace("T", name)
+            fns.append(
+                f"fn f{k}(n: i64) {{\n    var o = grown(2)\n"
+                + f"    {decl.replace('O', origin)}\n    var h = {name}\n"
+                + f"    for i in 0..3 {{\n        {stmt}\n        print(\"{k} {{{name}}} {{{name}.len()}} {{h}} {{o}}\")\n    }}\n"
+                + f"    h = \"gone\"\n    let z = grown(44) + \"Z\"\n    print(\"{{{name}}} {{h}} {{z}}\")\n"
+                + (f"    {end}\n" if end else "")
+                + "}\n\n"
+            )
+            calls.append(f"    f{k}(1)\n")
+    return SELF_PRELUDE + EXIT_PRELUDE + PIECE_PRELUDE + "".join(fns) + "fn main() {\n" + "".join(calls) + "}\n"
+
+
+# How many operands a chain, and pieces an interpolation, may have before the
+# mid-end stops holding them all at once (`PARTS_MAX`, compiler/mir/src/lower.gr):
+# one fewer, that many, one more, and well past it. 700 is near the most `+`
+# the parser takes; 5,000 pieces held at once would pass the backend's 4,095
+# slots.
+BOUND_CHAINS = [31, 32, 33, 34, 63, 64, 65, 66, 100, 700]
+BOUND_PIECES = [31, 32, 33, 64, 100, 5000]
+
+
+def bound_program(origin):
+    """Chains and interpolations of lengths about the bound: grown, as values,
+    and as a count's key; with calls that print first, last and either side of
+    where the bound falls; the target named first or last; and left part-way."""
+    fns, calls = [], []
+
+    def add(body):
+        k = len(calls)
+        fns.append(f"fn f{k}(n: i64) {{\n    var o = grown(2)\n    var s = {origin}\n    var h = s\n"
+                   "    var m: Map[str, i64] = map()\n"
+                   + "".join(f"    {x}\n" for x in body)
+                   + f'    print("{k} {{s}} {{h}} {{o}} {{m}}")\n}}\n\n')
+        calls.append(f"    f{k}(1)\n")
+
+    def chain(c, special):
+        """`c` operands in turn a literal, a string, an interpolation; `special`
+        at the first, the last, and the two either side of the bound's fall."""
+        ops = [["\"a\"", "o", '"{n}{o}"'][i % 3] for i in range(c)]
+        for at, x in special.items():
+            if -c <= at < c:
+                ops[at] = x
+        return " + ".join(ops)
+
+    for c in BOUND_CHAINS:
+        # Counted from the right, the 32nd and the 33rd are where it falls.
+        said = {0: '"{say(1)}"', -1: '"{say(4)}"', -32: "word(say(3))", -33: "put(o)"}
+        out = {-1: '"{if i == 1 { break } else { i }}"', 0: '"{say(1)}"'}
+        for special in (said, {**said, -1: "s"}, {**said, 0: "s"}, {**said, -33: "put(s)"}):
+            add(["for i in 0..2 {", f"    s = s + {chain(c, special)}", "    if i == 0 { h = s }", "}"])
+        add(["for i in 0..2 {", f"    s += {chain(c, said)}", "}"])
+        add(["for i in 0..3 {", f"    s = s + {chain(c, out)}", "}"])
+        add([f"let v = s + {chain(c, said)}", f"h = o + {chain(c, {**said, -1: 'put(o)'})}", 'print("{v} {v.len()}")'])
+        add(["for i in 0..2 {", f"    let key = o + {chain(c, said)}", "    m.set(key, (m.get(key) ?? 0) + 1)", "}"])
+    for c in BOUND_PIECES:
+        text = "{say(1)}" + "".join(["{n}", "{o}", ",{n > 0}"][i % 3] for i in range(c - 2)) + "{say(2)}"
+        add([f's = s + "{text}"', f's += "{text}"', f'let v = o + "{text}"', 'print("{v.len()} {s.len()}")'])
+        add(["for i in 0..2 {", f'    let key = "{text}"', "    m.set(key, (m.get(key) ?? 0) + 1)", "}"])
+    return SELF_PRELUDE + EXIT_PRELUDE + PIECE_PRELUDE + "".join(fns) + "fn main() {\n" + "".join(calls) + "}\n"
+
+
+def bound_frame_program():
+    """What the bound is for. Every piece here is a value of its own, held in a
+    slot of the frame until the last is computed, and the backend refuses a
+    frame of more than 4,095 (docs/self-hosting.md §6.43): unbounded, the one
+    interpolation needs 4,992 of them and the chain of short ones 5,992. The
+    pieces of `bound_program` are a few variables again and again, which need
+    next to none, so it does not see the bound taken away."""
+    products = lambda i, n: '"' + "".join(f"{{n * {k}}}" for k in range(i + 3, i + 3 + n)) + '"'
+    forms = [products(0, 5000), " + ".join(products(30 * i, 30) for i in range(200))]
+    return "".join(f"fn f{k}(n: i64) {{\n    var s = \"s\"\n    for i in 0..2 {{\n        s = s + {x}\n    }}\n"
+                   '    print("{s.len()} {s}")\n}\n\n' for k, x in enumerate(forms)) + "fn main() {\n    f0(3)\n    f1(3)\n}\n"
+
+
 def piece_exit_program(origin, shared):
     """A place appended to, its statement left by every exit."""
     fns, calls = [], []
@@ -650,7 +764,7 @@ def piece_exit_program(origin, shared):
         ("[str]", "p[1]", "[O, O]"),
         ("[Bx]", "p[0].p.b", "[Bx{ p: Pt{ a: 1, b: O }, k: 2 }]"),
     ):
-        for form in ('T = T + "a{n}{u}{X}b"', 'T += "a{n}{u}{X}b"', 'T += "{T}{X}"'):
+        for form in ('T = T + "a{n}{u}{X}b"', 'T += "a{n}{u}{X}b"', 'T += "{T}{X}"', 'T = T + "a{n}" + u + "{X}" + "b"'):
             for exit_name, e in {**FN_EXITS, **LOOP_EXITS}.items():
                 k = len(calls)
                 stmt = form.replace("X", e.replace("C", "i == n + 1")).replace("T", place)
@@ -753,10 +867,16 @@ def main():
             cases.append((f"pieces/{target}/{origin}", piece_program(target, expr)))
     for holder, expr, shared in EXIT_HOLDERS:
         cases.append((f"pieces-exit/{holder}", piece_exit_program(expr, shared)))
-    for form in ('s = s + "X"', 's += "X"'):
+    for form in ('s = s + "X"', 's += "X"', 's = s + u + "X" + u'):
         for panic in ("nums[n]", "1 / (n - 3)", 'if n > 2 { panic("stop") } else { 1 }'):
-            cases.append((f"pieces-panic/{form.split()[1]}/{panic}", piece_panic_program(form, panic)))
+            cases.append((f"pieces-panic/{form}/{panic}", piece_panic_program(form, panic)))
     cases.append(("pieces-length", piece_length_program()))
+    for target in PIECE_TARGETS:
+        for origin, expr in SELF_ORIGINS[:3]:
+            cases.append((f"chain/{target}/{origin}", chain_program(target, expr)))
+    for origin, expr in SELF_ORIGINS[:3]:
+        cases.append((f"bound/{origin}", bound_program(expr)))
+    cases.append(("bound/frame", bound_frame_program()))
 
     checked, bad = 0, []
     s3 = S3Engine(GRASM, work)

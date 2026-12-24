@@ -125,7 +125,7 @@ type Vir = {
     /// A function of the runtime written in Grasm (`TirInfo.runtime`): its
     /// C calls are not reported to `grasm_foreign_call`.
     quiet_c: bool,
-    /// Pieces appended straight onto a string variable (`append_pieces`).
+    /// TextPieces appended straight onto a string variable (`append_all`).
     appended: i64,
 }
 
@@ -739,70 +739,147 @@ fn piece_operand(inout v: Vir, t: TirTree, xv: i64, te: i64, where_: str) -> (i6
     (PIECE_TEXT, str_id(v, ""))
 }
 
-/// `s = s + "..."` and `s += "..."` for the string variable `w`: the pieces
-/// of the `str` node `e` appended to `w` itself, one runtime call each, with
-/// no builder, no string of the whole and no box for a number.
+/// The most operands of a chain, and the most pieces of one interpolation,
+/// computed before any is appended: each is a slot of the frame until then,
+/// and a function has 4,095 (`compiler/vcode`). A longer chain's left end is
+/// one operand; a longer interpolation is built whole.
+let PARTS_MAX = 32
+
+/// What a right side appends: pieces computed and not yet appended, in order.
+type TextPieces = {
+    kinds: [i64],
+    opers: [i64],
+    /// The line each is on, as `Vir.cur_span` has it.
+    spans: [i64],
+}
+
+/// Every piece of the string expressions `parts`, computed, in order: an
+/// interpolation's one by one, any other expression as one string.
 ///
-/// Every piece is computed before the first is appended, in order, so the
-/// appends are the last thing the statement does and nothing the program
-/// wrote runs between them. A piece that panics, returns, breaks or fails
-/// leaves `w` as it was, which matters where `w` outlives it (an `inout`
-/// parameter, a loop's `break`). The caller takes this path only where no
-/// piece names the variable (`mentions_local`): the Cranelift build's version
-/// of it, whose pieces go on as they are computed, answered wrong where one
-/// did (docs/self-hosting.md §6.38). Each call takes `w`'s reference and
-/// answers one, and writes in place only when it was the only one, so another
-/// holder of the string -- a copy of it, a piece read from that copy -- keeps
-/// the text it had.
-fn append_pieces(info: TirInfo, inout v: Vir, e: i64, w: i64) {
+/// Nothing is appended here, and `append_all` runs nothing the program wrote,
+/// so whatever these are appended to is as it was when the last of them has
+/// been computed. A piece that panics, returns, breaks or fails leaves it so,
+/// which matters where it outlives the statement (an `inout` parameter, a
+/// loop's `break`).
+fn pieces_of(info: TirInfo, inout v: Vir, parts: [i64]) -> TextPieces {
     let t = info.t
-    // The appends are on the interpolation's line, as `lower_expr` would have
-    // them; the statement has no line of its own.
+    var ps = TextPieces{ kinds: [], opers: [], spans: [] }
+    // The appends are on their expression's line, as `lower_expr` would have
+    // them; an assignment has no line of its own.
     let outer = v.cur_span
-    let at = span_start(t, e)
-    if at >= 0 {
-        v.cur_span = at
-    }
-    var kinds: [i64] = []
-    var opers: [i64] = []
-    for pc in sexp.kids(t, e) {
-        if sexp.kw(t, pc) == "text" {
-            kinds.push(PIECE_TEXT)
-            opers.push(str_id(v, sexp.word(t, pc, 1)))
-        } else {
+    for e in parts {
+        let at = span_start(t, e)
+        let line = if at >= 0 { at } else { outer }
+        v.cur_span = line
+        if sexp.kw(t, e) != "str" or sexp.kids(t, e).len() > PARTS_MAX {
+            let x = value_of(info, v, e)
+            ps.kinds.push(PIECE_STR)
+            ps.opers.push(x)
+            ps.spans.push(line)
+            continue
+        }
+        for pc in sexp.kids(t, e) {
+            if sexp.kw(t, pc) == "text" {
+                let s = sexp.word(t, pc, 1)
+                if s != "" {
+                    ps.kinds.push(PIECE_TEXT)
+                    ps.opers.push(str_id(v, s))
+                    ps.spans.push(line)
+                }
+                continue
+            }
             let x = sexp.at(t, pc, 1)
             let xv = value_of(info, v, x)
             let (k, o) = piece_operand(v, t, xv, ty_el(t, x, 1), span_of(t, x))
-            kinds.push(k)
-            opers.push(o)
+            ps.kinds.push(k)
+            ps.opers.push(o)
+            ps.spans.push(line)
         }
     }
-    for i in 0..kinds.len() {
-        let k = kinds[i]
-        let o = opers[i]
-        var r = -1
+    v.cur_span = outer
+    ps
+}
+
+/// The pieces appended to the string `s`, whose reference is spent, one
+/// runtime call each, with no builder, no string of the whole and no box for
+/// a number. Answers the string, a temporary where there was a piece. Each
+/// call takes a reference and answers one, and writes in place only when it
+/// was the only one, so another holder of the string -- a copy of it, a piece
+/// read from that copy -- keeps the text it had.
+fn append_all(inout v: Vir, s: i64, ps: TextPieces) -> i64 {
+    let outer = v.cur_span
+    var cur = s
+    for i in 0..ps.kinds.len() {
+        let k = ps.kinds[i]
+        let o = ps.opers[i]
+        v.cur_span = ps.spans[i]
+        if is_temp(v, cur) {
+            forget_temp(v, cur)
+        }
         if k == PIECE_TEXT {
-            let s = v.strs[o]
-            if s == "" {
-                continue
-            }
-            let ta = text_args(v, s)
-            r = rt(v, "grasm_str_append_text", [w, ta[0], ta[1]], R_BOX)
+            let ta = text_args(v, v.strs[o])
+            cur = rt(v, "grasm_str_append_text", [cur, ta[0], ta[1]], R_BOX)
         } else if k == PIECE_I64 {
-            r = rt(v, "grasm_str_append_i64", [w, o], R_BOX)
+            cur = rt(v, "grasm_str_append_i64", [cur, o], R_BOX)
         } else if k == PIECE_BOOL {
-            r = rt(v, "grasm_str_append_bool", [w, o], R_BOX)
+            cur = rt(v, "grasm_str_append_bool", [cur, o], R_BOX)
         } else if k == PIECE_F64 {
-            r = rt(v, "grasm_str_append_f64", [w, o], R_BOX)
+            cur = rt(v, "grasm_str_append_f64", [cur, o], R_BOX)
         } else {
-            r = rt(v, "grasm_str_append", [w, o], R_BOX)
+            cur = rt(v, "grasm_str_append", [cur, o], R_BOX)
             drop_temp(v, o)
         }
-        copy_to(v, w, r)
-        forget_temp(v, r)
         v.appended += 1
     }
     v.cur_span = outer
+    cur
+}
+
+/// Whether `e` is `a + b` on strings.
+fn is_str_add(t: TirTree, e: i64) -> bool {
+    sexp.kw(t, e) == "binary" and sexp.word(t, e, 3) == "add" and sexp.word(t, e, 4) == "str"
+}
+
+/// The operands of a left-nested chain of `+` on strings, `a + b + c`, left
+/// to right; `e` alone when it is none. Past `PARTS_MAX` the first is what is
+/// left of the chain. A `+` on numbers inside an operand is
+/// that operand's own, and so is a chain in brackets on the right of a `+`.
+fn chain_operands(t: TirTree, e: i64) -> [i64] {
+    var back: [i64] = []
+    var x = e
+    while back.len() < PARTS_MAX and is_str_add(t, x) {
+        let ks = sexp.kids(t, x)
+        back.push(ks[1])
+        x = ks[0]
+    }
+    var out: [i64] = [x]
+    var i = back.len() - 1
+    while i >= 0 {
+        out.push(back[i])
+        i -= 1
+    }
+    out
+}
+
+/// Whether one of `parts` is an interpolation or a literal: worth appending
+/// a piece at a time. Two strings joined are one append already.
+fn any_str_node(t: TirTree, parts: [i64]) -> bool {
+    for e in parts {
+        if sexp.kw(t, e) == "str" {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether one of `parts` names local `id` anywhere.
+fn any_mentions(t: TirTree, parts: [i64], id: i64) -> bool {
+    for e in parts {
+        if mentions_local(t, e, id) {
+            return true
+        }
+    }
+    false
 }
 
 // ----- boxes, lists, tuples, structs, variants ------------------------------------
@@ -3816,6 +3893,19 @@ fn lower_boxed_binary(info: TirInfo, inout v: Vir, e: i64, op: str, ot: i64) -> 
     let is_str = is_ty(t, ot, "str")
     let cmp = op == "lt" or op == "le" or op == "gt" or op == "ge"
     if op == "add" and is_str {
+        // A chain, or an interpolation joined on: the leftmost string, then
+        // every piece ([E-ORDER-LTR]), then the appends. The leftmost is
+        // held from its turn, so a piece may name it or write it.
+        let chain = chain_operands(t, e)
+        var parts: [i64] = []
+        for i in 1..chain.len() {
+            parts.push(chain[i])
+        }
+        if parts.len() > 1 or any_str_node(t, parts) {
+            let a = value_of(info, v, chain[0])
+            let ps = pieces_of(info, v, parts)
+            return append_all(v, a, ps)
+        }
         // The left operand is owned, so its reference can be the result's.
         let a = value_of(info, v, ks[0])
         let b = value_of(info, v, ks[1])
@@ -4989,20 +5079,38 @@ fn lower_assign(info: TirInfo, inout v: Vir, e: i64) -> i64 {
         // names `s` at all -- passes it `inout`, assigns it in a block -- it
         // takes the ordinary path, which does. `b = b + tick(b)`, `tick`
         // taking `b` inout, appended to what `tick` wrote.
-        var addend = -1
+        var parts: [i64] = []
         if op == "add" and sexp.word(t, e, 2) == "str" {
-            addend = rhs
-        } else if op == "set" and sexp.kw(t, rhs) == "binary" and sexp.word(t, rhs, 3) == "add" and sexp.word(t, rhs, 4) == "str" and reads_local(t, sexp.kids(t, rhs)[0], id) and not mentions_local(t, sexp.kids(t, rhs)[1], id) {
-            addend = sexp.kids(t, rhs)[1]
+            parts = chain_operands(t, rhs)
+            if any_mentions(t, parts, id) {
+                parts = [rhs]
+            }
+        } else if op == "set" and is_str_add(t, rhs) {
+            // `s = s + a + b` as well, a chain from the left.
+            let chain = chain_operands(t, rhs)
+            if reads_local(t, chain[0], id) {
+                for i in 1..chain.len() {
+                    parts.push(chain[i])
+                }
+                if any_mentions(t, parts, id) {
+                    parts = []
+                }
+            }
         }
-        // An interpolation goes on a piece at a time where it names `s`
-        // nowhere; after `s +=` it may, and then it is built whole first.
-        if addend >= 0 and sexp.kw(t, addend) == "str" and not mentions_local(t, addend, id) {
-            append_pieces(info, v, addend, w)
+        // A piece at a time, where `s` is named in none of them: the Cranelift
+        // build's version of this, whose pieces go on as they are computed,
+        // answered wrong where one named it (docs/self-hosting.md §6.38).
+        if parts.len() > 1 or any_str_node(t, parts) and not any_mentions(t, parts, id) {
+            let ps = pieces_of(info, v, parts)
+            let r = append_all(v, w, ps)
+            if r != w {
+                copy_to(v, w, r)
+                forget_temp(v, r)
+            }
             return -1
         }
-        if addend >= 0 {
-            let b = value_of(info, v, addend)
+        if parts.len() == 1 {
+            let b = value_of(info, v, parts[0])
             let r = rt(v, "grasm_str_append", [w, b], R_BOX)
             drop_temp(v, b)
             copy_to(v, w, r)

@@ -562,6 +562,17 @@ fn bump(inout p: Pt, by: i64) {
     p.a += by
     p.tags.push("b{by}")
 }
+
+fn edit(inout t: str) -> str {
+    t = t + "~"
+    "E{t.len()}"
+}
+
+fn seen(n: i64) -> i64 {
+    print("seen {n}")
+    n
+}
+
 """
 
 WORDS = ["a", "bc", "Dog", "xyz", "", "hello world", "q-r", "ZZ top", "e"]
@@ -632,8 +643,53 @@ class HeapGen:
         vs = self.vars[kind]
         return self.rng.choice(vs) if vs else None
 
+    def step(self, i):
+        """An `i64` computed while a string grows or a count is made: some
+        print, and some leave the loop."""
+        r = self.rng
+        c = r.random()
+        if c < 0.12:
+            return f"if {i} == {r.randint(0, 5)} {{ {r.choice(['break', 'continue'])} }} else {{ {i} }}"
+        if c < 0.14:
+            return f"if {i} == {r.randint(2, 5)} {{ return }} else {{ {i} }}"
+        return r.choice([i, f"seen({i})", f"{i} * {r.choice([7, -7, 100003, 4611686018427387904])}", self.small()])
+
+    def text(self, i, target, other, brk=True):
+        """An interpolation or another string, now and then of the string it
+        is to be appended to, or writing it."""
+        r = self.rng
+        read = r.choice([other, other, other, target])
+        if r.random() < 0.35:
+            return r.choice([read, self.lit(), f"edit({read})", f"({read} + {self.lit()})"])
+        out = ""
+        for _ in range(r.randint(1, 3)):
+            out += r.choice(["", ".", "<", "long enough to spill out of a box, "])
+            out += "{" + r.choice([self.step(i) if brk else i, self.step(i) if brk else i, read, f"{read}.len()",
+                                   f"edit({read})", f"{i} > 1", f"{i}.as_f64() / 4.0", f"[{i}, 1]"]) + "}"
+        return f'"{out}"'
+
+    def grow(self):
+        """A string grown in a loop, by interpolations and by chains, alone
+        or while a copy of it is held."""
+        r = self.rng
+        t, o, h, i = self.fresh("g"), self.fresh("o"), self.fresh("h"), self.fresh("i")
+        start = r.choice([self.pick("str"), self.lit(), '"x".repeat(45)', '"{' + self.small() + '}"'])
+        parts = [self.text(i, t, o) for _ in range(r.randint(1, 4))]
+        grown = f"{t} = {t} + " if r.random() < 0.6 else f"{t} += "
+        out = [f"var {t} = {start}", f"var {o} = {self.pick('str')}", f"var {h} = {t}",
+               f"for {i} in 0..{r.randint(2, 6)} {{", f"    {grown}{' + '.join(parts)}"]
+        if r.random() < 0.5:
+            out.append(f"    if {i} == {r.randint(0, 3)} {{ {h} = {t} }}")
+        if r.random() < 0.5:
+            out.append(f"    {o} = {o} + {self.text(i, t, o, False)}")
+        if r.random() < 0.4:
+            out.append(f"    print({t})")
+        return out + ["}", f'print("{{{t}}} {{{t}.len()}} {{{h}}} {{{o}}}")']
+
     def stmt(self):
         r = self.rng
+        if self.vars["str"] and r.random() < 0.25:
+            return self.grow()
         c = r.random()
         if c < 0.12 or not self.vars["str"]:
             v = self.fresh("s")

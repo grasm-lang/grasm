@@ -78,6 +78,7 @@
 #                   something else holds
 #   str-digits-end  an integer's digits written one byte past the inline
 #                   buffer's end
+#   str-digits-held the same, of a string something else holds, copied
 #   str-white       U+3000 not taken for whitespace
 #   str-cr          a line's `\r` kept before its `\n`
 #   str-flat        text with characters of more than a byte indexed by byte
@@ -586,6 +587,12 @@ if control str-digits-end; then
             forget_index(a)' '        if at + n <= layout.STR_CAP + 1 {
             forget_index(a)' || { echo "error: str-digits-end does not build"; exit 1; }
     expect str-digits-end 'the two runtimes differ' env RTSTRINGS_SEEDS=3 RTSTRINGS_ROUNDS=30 bash scripts/fuzz_rtstrings.sh
+fi
+
+if control str-digits-held; then
+    plant str-digits-held src/strings.gr '        if na + n <= layout.STR_CAP {' '        if na + n <= layout.STR_CAP + 1 {' ||
+        { echo "error: str-digits-held does not build"; exit 1; }
+    expect str-digits-held 'the two runtimes differ' env RTSTRINGS_SEEDS=3 RTSTRINGS_ROUNDS=30 bash scripts/fuzz_rtstrings.sh
 fi
 
 if control str-white; then
