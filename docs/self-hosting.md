@@ -17055,6 +17055,315 @@ timed again. Binaries, hashes and the harness are in the scratch directory
 `grasm` (`892279c3`): `grasm` `46319e94...` (5,162,840 bytes), its `rt.o`
 `fb01b3d3...` (565,808 bytes), the same as §6.39's.
 
+### 6.41 S9 part five, the piece append: an interpolation goes onto the string it grows
+
+Written 2026-12-23. The third item of part five's order of work, the first
+part of its H1, in the mid-end (`compiler/mir/src/lower.gr`) and the runtime
+(`compiler/rt/src/strings.gr`, `numstr.gr`); no crate is changed. (Numbered
+provisionally, as §6.39, §6.40 and §6.42 are.)
+
+**Why.** `parwords` was the stage-2 command's widest row, 14.8 times the
+Cranelift build. Its loop is `acc = acc + "{i % 7}"`. The Cranelift build
+appends each piece of an interpolation to the string itself; stage 2 opened
+a builder, wrote the pieces into it, made a string of the whole, appended a
+copy of that and freed it: 20.6 million runtime calls and 4.08 million
+allocations on the row against 0.62 million and 80,000 (M2, 2026-12-20). M1
+put this path at 3.55 times the Cranelift build's row.
+
+**What changed.** `lower_assign` gives `s = s + "..."` and `s += "..."`, `s` a
+string variable, to `append_pieces`. It computes every piece first, in
+order: an integer, a `bool` or a double's bits as they are, a `str` as an
+owned string, any other boxed value written out where the piece is reached,
+as a builder's piece was. Then it appends them, one call each, and a call
+takes `s`'s reference and answers one, writing in place only when it was the
+only one. There is no builder, no string of the whole, and no box for a
+number. An empty text piece makes no call. `s3 --stats` counts the pieces
+appended.
+
+`grt_str_append_i64` wrote an integer's digits into a scratch buffer from the
+allocator, copied them and freed it. To a string nothing else holds it now
+writes them where they go: at the end of its `String` where there is room, by
+the code a builder already had (`numstr.push_i64`), or in the box of a short
+string while they fit its 38 bytes -- the digits and nothing past them, since
+two inline strings are compared as whole arrays.
+
+**Why it is right.** §6.38 is the account of the same path in the Cranelift
+build answering wrong, twice: its pieces went on as they were computed, so a
+later piece could read the string half written, and an exit could leave it
+so. Here nothing the program wrote runs between the first append and the
+last.
+
+- A piece that returns, breaks, continues, fails or panics does it before
+  any append: `s` is what it was ([E-STR-CONCAT]).
+- A right side that names `s` at all -- reads it, passes it `inout`, captures
+  it, assigns it in a block -- is refused the path (`mentions_local`) and
+  built whole as before.
+- Another holder of the string keeps its text: with a second reference the
+  first append copies. A piece read from such a holder has a reference of
+  its own until it has been appended.
+- A piece whose name a later piece writes was read, and its reference taken,
+  at its turn ([E-ORDER-LTR]).
+
+An exit between two pieces of such a statement leaves nothing behind; the
+builder it used to strand was not made (docs/known-issues.md: an
+interpolation *not* appended to a name still strands one). A place -- `p.s +=
+"..."` -- takes the ordinary path: the string is built whole and then
+appended.
+
+**Coverage added.** `fuzz_fusions`' self-append and exit grids (§6.38) reach
+this path as they are, and hold it to `grasm run` and to the Cranelift build.
+It gains 27 programs: a piece of every type, each between two calls that
+print, so the order is seen; a piece whose name, or whose other holder, a
+later piece writes; targets that are a variable, a field, an element, a
+place two deep and a reference's value; those places left by every exit, held
+once and twice; six panics; and integers of every width onto strings of 0 to
+43 bytes, compared with the same text made otherwise and looked up as a
+map's key, which reads an inline string's bytes past its text. `strfuzz`
+appends an integer first, onto a string held twice and onto one held once,
+of a length about the inline buffer's end.
+
+**The controls.** Three faults planted in copies of the compiler, each copy's
+`s3` handed to `fuzz_fusions` as the backend under test. All three compile,
+so nothing but a test sees them.
+
+| planted | `fuzz_fusions` | what saw it |
+|---|---|---|
+| (a) the mention check removed | FAIL, 17 of 70 | the self-append grid: `s = s + "{tick(s)}"`, `tick` taking `s` `inout`, appended to what `tick` wrote |
+| (b) an appended string piece not released | FAIL, 34 of 70 | the leak check, the piece grid among them; no output changes |
+| (c) each piece appended as it is computed | FAIL, 18 of 70 | the exit grids: the pieces before the exit left on the string |
+
+The same three through the gates that take the backend under test as `S3=`:
+
+| gate | (a) | (b) | (c) |
+|---|---|---|---|
+| `s3subset` | FAIL, `mismatched: 1` | PASS, a leak changes no output | FAIL, `mismatched: 1` |
+| `s3rc` | PASS | FAIL, `leaking: 21` | PASS |
+| `fuzz_s3` | PASS | PASS | PASS |
+
+The one program of the corpus that sees (a) and (c) is [E-STR-CONCAT]'s.
+`fuzz_s3` sees none: its generator appends an interpolation in one place
+(`out += "{x},"`, `x` an `i64`), with no string piece, no mention and no exit.
+
+`rtcontrols` gains two for the runtime's half: `str-digits-cow`, an integer's
+digits written into the box of a short string something else holds, and
+`str-digits-end`, written one byte past the inline buffer's end;
+`fuzz_rtstrings` must fail on both.
+
+**What it reaches.** The s3 before and after, on one TIR for each program of
+the corpus and of `benchmarks/grasm`: 400 objects the same bytes, 226
+different, and those are the 226 programs with a piece appended, 1,823
+pieces in all; their objects are 68 KB of 92 MB smaller. Of bench.sh's eight
+rows only `parwords`' code changes; the other seven link a runtime object
+that does.
+
+**A line lost, and found.** The first build of this change had the appends on the line of
+the statement before: `append_pieces` never goes through `lower_expr` for the
+interpolation itself, which is where the line is set. No output shows it;
+`objtest` did, its literals' loads one line up in programs such as
+`if c {` over `log += "seq"`. `append_pieces` now takes the interpolation's
+line. Of 636 programs built by the `s3` before and after that, stripped of
+their line tables, none differs, so the gates that had passed on the first
+build stand for this one; `objtest`, `fuzz_fusions`, `s3subset`,
+`frontsmoke` and `conformance` were run again on it.
+
+**The gates**, as `allgates.sh` runs them (`=name`), the stage-2 way (`GRASM=`
+the new stage-2 command, `RUST_FINAL=` the kit), two at a time by the
+machine's headroom, on 2026-12-23 and 24. On the first build: `rtlint`,
+`rtdialect`, `rtcontrols` `checks of planted faults: 82   caught: 82`,
+`rtswap` `identical: 649`, `fuzz_rtstrings` 20 of 20 seeds, `fuzz_rtfmt` 20
+of 20 chunks, `fuzz_exits` `programs: 85   disagreed: 0`, `fuzz_places`
+`programs: 122   disagreed: 0`, `nativegaps`, `s3rc` `use-after-free: 0
+clean under poison: 649`, `usecheck` `clean: 649`, `leakcheck` `leak-free:
+624   leaking: 0`, `difftest` `identical: 649   mismatched: 0`,
+`fuzz_captures` 240, `fuzz_s3` 60 of 60, `fuzz_differential` 500,
+`fuzz_methods` 164, `fuzz_handlers` 500 and `fuzz_fallible` 500 with none
+different, `depth`. On the last: `objtest` `objects: 649   reproducible: 649
+... with problems: 0`, `fuzz_fusions` `programs: 70   disagreed: 0`,
+`s3subset` and `xs3subset` `identical: 649   mismatched: 0`, `frontsmoke` 47
+of 47, `conformance` 275 programs, `tirinterp` `identical: 652`, `ra_check`
+`planted: 35175   caught: 35175`, `wasmsubset`, `playtest` `failed: 0`,
+`fmttest` `unformatted: 0` (and `gfmttest.sh`, 1,541 files), `fuzz_x64` 21 of
+21, 3,533 programs, `fixpoint` `identical: 54   differ: 0`, `stagediff`
+`executables the same: 807   differ: 0`. Not run: `clidiff` (21 hours) and
+the gates that need Linux, both CI's.
+
+In the stage-2 way `fuzz_s3`'s reference is the stage-2 command itself
+(§6.40), so it was run once more with the kit's Rust command as `GRASM=` and
+the new `s3` as `S3=`, 200 programs of the default seed: 198 identical, 161
+leak-checked. The other two, 105 and 182, are §6.40's: a NaN's bits, `cmp`
+with a NaN and a list holding NaNs sorted. On both the new stage 2 and the
+one before it print what `grasm run` prints, and the Cranelift build does not
+(docs/known-issues.md, the NaN's sign).
+
+**Not timed; cycles counted under load, provisional.** The quiet wall-clock
+timing was NOT RUN: `timing.sh` waited from 07:41 to 08:41 on 2026-12-24 for
+a one-minute load of 2.8, `bench.sh`'s limit, never met it (3.36 at the end)
+and gave up. What there is instead is processor cycles, which other work on
+the machine disturbs less than it does the clock but does disturb: counted by
+`/usr/bin/time -l` at a load of 3.4 to 4.1, 39 rounds of the Cranelift build
+(the kit's), the stage-2 command before this change (built from §6.40's
+commits rebased, `103a3989`) and after it, interleaved, medians, over the
+Cranelift build. `parmap` and `parwords` are their serial proxies, as in
+§6.39 and §6.40. These are not `bench.sh`'s figures and stand only until the
+rows are timed on a quiet machine.
+
+| row | cycles before | cycles after | instructions before | after |
+|---|---|---|---|---|
+| parwords | 15.69 | 2.37 | 16.10 | 2.43 |
+| fib | 1.03 | 1.01 | 0.97 | 0.97 |
+| sieve | 2.27 | 2.27 | 2.82 | 2.82 |
+| matmul | 3.06 | 3.08 | 5.51 | 5.51 |
+| wordfreq | 6.23 | 6.23 | 5.82 | 5.82 |
+| tree | 3.00 | 3.00 | 2.47 | 2.47 |
+| sort | 0.89 | 0.89 | 1.38 | 1.37 |
+| parmap | 0.91 | 0.91 | 1.01 | 1.01 |
+| geometric mean | 2.53 | 2.00 | 2.89 | 2.28 |
+
+The seven rows whose code is the same differ only by the measurement (3% on
+`fib`, 1% or less on the rest). The samples are in the scratch directory
+(`p5c/b/res/cycles-loaded.json`, `p5c/b/cyc.py`).
+
+**The new stage-2 command.** `scripts/stage2_build.sh` with the kit's
+`grasm` (`db169180`): `grasm` `1dd5d1cb...` (5,179,368 bytes), its `rt.o`
+`da98db56...` (566,432 bytes; 565,808 before).
+
+**What the next item needs.** What is left of the row is a call, a test of
+the holder and the digits' loop for each piece. The Cranelift build's loops
+that only append hold the string open and write into its buffer without a
+call (`grasm_str_pin_begin`, which `compiler/rt` has); that needs a pass that
+knows a loop's body reads the name nowhere else and that no exit skips the
+length's write (§6.38's second defect). A chain, `s = s + "a" + "{x}"`, is
+still built from the left with a copy of `s`, since `lower_assign` looks at
+one `+` only: 400,000 trips of it take 4.7 s of processor time and
+half as many 1.3 s, so quadratic, the same before this change (`103a3989`)
+and after it, where the Cranelift build's take none that `time` shows.
+
+### 6.42 An `inout` argument is read when the call is made
+
+Written 2026-12-23. (Numbered provisionally: part five's branches use §6.39
+to §6.41 and the eco-tooling one §6.37 to §6.41; the numbers are reconciled
+when they meet.) Three defects of `inout` arguments in the Grasm toolchain,
+found by the survey §6.38 ends with, all S1 and all with one cause in the
+native build:
+
+| what | native | `grasm run` |
+|---|---|---|
+| a later argument leaves: `put(p.xs, try f(n))` | the caller's list is `false` | `()`, and for a plain variable too |
+| a later argument writes the variable: `put(e, { e = [9, 9] .. })`, `put(d.xs, put(d.xs, 6))` | a freed list handed over; the inner write lost | right |
+| two places in one inner struct or element: `both(p.b.xs, p.b.s, k)` | the first's write lost | right |
+
+**The cause.** `inout_place` moved the value out of its container when the
+argument's turn came, so that the callee held it alone and a `push` stayed
+O(1), and `write_back_place` put it back after the call. Between the two is a
+hole, and the arguments still to come ran beside it. One that read the
+variable was looked for, and got a copy; one that wrote it, or left, was not.
+And each place kept the containers it had passed and wrote them back whole,
+the second over the first.
+
+**The rule** (`compiler/mir/src/lower.gr`, `call_parts`). An argument's place
+is found and its indices are computed at its turn, as before. Its value is
+moved out at its turn too, if nothing after it names the variable or can
+leave (`later_names`, `later_leaves`): that is every ordinary call, and its
+code is unchanged. Otherwise it is moved out when all the arguments have run.
+Then no way out leaves a hole, since there is none yet; a write by a later
+argument is what is moved; and nothing is copied. An index is still held to
+its list at its turn, so one out of range panics before the arguments after
+it run ([E-ORDER-LTR]), except where one of them names the variable, as
+`grasm run` has it. Two places in one variable put the containers back as
+they go, and are written back by walking from the variable again. The checker
+refuses two that overlap ("passed as `inout` twice in one call").
+
+The interpreter (`tools/tirinterp/src/eval.gr`, `call_inout`) moves the value
+at its turn still, and puts it back before it unwinds. It reads a place
+another argument names only once the others have run, as it did. Its debugger's
+variant was right about leaving, and is not changed; it does run the arguments
+after an index out of range before it panics, which the others do not.
+
+**What the specification leaves open.** [E-ORDER-LTR] says that "function
+arguments evaluate left to right before the call". It does not say whether an
+`inout` argument is what its place held at its turn or what it holds when the
+call is made, which a later argument that writes the variable shows. Both
+interpreters take the second, and so now does this native build, **pending the
+owner's word**. A sentence that would say so, for [E-INOUT-WRITEBACK]
+(proposed only; `spec/` is not changed):
+
+> An `inout` argument is a place, not a value: its indices are evaluated at
+> its turn, and what the place holds is taken when the call is made, after
+> every argument has been evaluated. If an argument leaves, the call is not
+> made and the place is as it was.
+
+**What it costs.** Nothing on an ordinary call: `bench.sh`'s eight programs
+compile to the same bytes. Of 617 programs of the examples, the
+corpus, the packages, the projects and the compiler itself, 545 compile to
+the same object; the other 72 make a call with a later argument that names
+the variable or can leave, or with two places in one, and `difftest` holds
+them. Calls that used to copy no longer do.
+100,000 calls of each, natively, processor time:
+
+| call | before | after |
+|---|---:|---:|
+| `put(p.b.xs, i)` | under 10 ms | under 10 ms |
+| `put(p.b.xs, try ok(i))` | under 10 ms | 10 ms |
+| `put(p.b.xs, p.b.xs.len())` | 1,070 ms, and four times that of 50,000 | under 10 ms |
+| `two(p.b.xs, p.b.ys, i)` | 1,040 ms, the same, and the wrong answer | 10 ms |
+
+Each is linear to 4,000,000 calls now (100, 100, 160 and 280 ms). A call with
+an `inout` argument costs the interpreter 3% more (1.18 s to 1.22 s for a
+million).
+
+**How it is held.** No engine could be the reference, every one having been
+wrong somewhere, `grasm run` included. `scripts/fixtures/stated/` holds three
+programs with their answers beside them, worked out by hand from
+[E-ORDER-LTR], [E-INOUT-WRITEBACK] and [E-INOUT-FAIL], which they quote, and
+from the interpreters where the specification is silent, which
+`inout_written.gr` says. `frontsmoke` compiles and interprets them with the
+Grasm toolchain alone and compares with that. The corpus cannot hold them
+while the Rust command has the defects; the prepared commits put them there.
+[E-INOUT-WRITEBACK] gains the one the Rust command has right, two places in
+one inner struct. Before the fix the three programs came out wrong or stopped
+in the native build, and the first in the interpreter.
+
+**The gates**, as `allgates.sh` runs them (`=name`), the stage-2 way: `GRASM=`
+the stage-2 command built from the interpreter's commit, `RUST_FINAL=` §6.38's
+kit, since `crates/` is as it was. `frontsmoke` `programs: 47 through
+tirinterp as grasm run: 47 compiled by s3, linked by grasm-link, as grasm run:
+47 outside s3's subset: 0`; `fuzz_places` `programs: 122 disagreed: 0
+rejected: 0 declined: 0`; `fuzz_exits` `programs: 85 disagreed: 0 declined: 0
+refused by the checker: 5`; `conformance` `error: 66 output: 189
+output-failing: 2 panic: 14 test-output: 4`; `nativegaps` `ok`;
+`fuzz_captures` `programs: 240 disagreed: 0 declined: 0`; `s3subset`
+`identical: 649 mismatched: 0 timed out: 0 no TIR: 0`; `s3rc` `use-after-free:
+0 clean under poison: 649 out of memory under poison: 0 failed: 0`; `difftest`
+`identical: 649 mismatched: 0 unsupported: 0 external: 3 timed out: 0`;
+`usecheck` `clean: 649 use-after-free: 0 out of memory: 0 external: 3
+declined: 0 timed out: 0`; `leakcheck` `leak-free: 624 leaking: 0 not
+compiled: 0 external: 3 timed out: 0 crashed: 0 ended before the check: 25`;
+`fuzz_s3` `target: arm64 programs: 60 compared: 60 identical: 60 stressed: 60
+leak-checked: 52 panicked: 5 failed: 0 not checked: 0`; `fuzz_differential`
+`programs: 500 mismatched: 0 rejected: 0`; `fuzz_methods` `programs: 164
+disagreed: 0 rejected: 0 declined: 0`; `fuzz_handlers` `programs: 500
+mismatched: 0 rejected: 0 declined: 0`; `tirinterp` `identical: 652
+mismatched: 0 timed out: 0 skipped: 0`; `fuzz_fusions` `programs: 43
+disagreed: 0`; `depth` `ok`; `fuzz_fallible` `compared: 500 mismatched: 0
+rejected: 0 declined: 0`; `objtest` `objects: 649 reproducible: 649 with
+problems: 0`; `xs3subset` `identical: 649 mismatched: 0 timed out: 0 no TIR:
+0`; `ra_check` `control: planted: 35170 caught: 35170`; `wasmsubset` `stack,
+the hot split: 3292 ns a call across an edge, 30.5 ns beside it: 108 times
+(medians of 3, walk at 6603)`; `playtest` `playtest: 144 minutes failed: 0`;
+`fixpoint` `compared: 54 ... identical: 54 differ: 0`; `stagediff`
+`executables the same: 807 differ: 0 linked by neither, alike: 2`; `fuzz_x64`
+`target: x86_64 under Rosetta fuzzers: 21 of 21 (fuzz_s3 and 20 generators on
+the s3 engine) passed: 21 programs agreed: 3505`. `frontsmoke` with the `s3`
+before the fix fails on `inout_exit.gr`. `clidiff` was not run, and neither
+were the Linux gates.
+
+**The Rust command** has the first two defects still, and three commits are
+prepared for the owner, each to be taken or refused: the early exit, natively
+and in the interpreter; the later argument that writes, which needs the first;
+and the failure of a `par_map` or `par_filter` closure that uses `try`, which
+needs neither. Any of them changes the reference's `grasm`, and with it the
+kit.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
@@ -17543,129 +17852,3 @@ Measured, not estimated; each line is a gate's result on master.
 - Poletto and Sarkar, "Linear Scan Register Allocation" (TOPLAS 1999).
 - The CORE-MATH project: correctly rounded mathematical functions.
 - mold and Wild: parallel and incremental linking.
-
-### 6.42 An `inout` argument is read when the call is made
-
-Written 2026-12-23. (Numbered provisionally: part five's branches use §6.39
-to §6.41 and the eco-tooling one §6.37 to §6.41; the numbers are reconciled
-when they meet.) Three defects of `inout` arguments in the Grasm toolchain,
-found by the survey §6.38 ends with, all S1 and all with one cause in the
-native build:
-
-| what | native | `grasm run` |
-|---|---|---|
-| a later argument leaves: `put(p.xs, try f(n))` | the caller's list is `false` | `()`, and for a plain variable too |
-| a later argument writes the variable: `put(e, { e = [9, 9] .. })`, `put(d.xs, put(d.xs, 6))` | a freed list handed over; the inner write lost | right |
-| two places in one inner struct or element: `both(p.b.xs, p.b.s, k)` | the first's write lost | right |
-
-**The cause.** `inout_place` moved the value out of its container when the
-argument's turn came, so that the callee held it alone and a `push` stayed
-O(1), and `write_back_place` put it back after the call. Between the two is a
-hole, and the arguments still to come ran beside it. One that read the
-variable was looked for, and got a copy; one that wrote it, or left, was not.
-And each place kept the containers it had passed and wrote them back whole,
-the second over the first.
-
-**The rule** (`compiler/mir/src/lower.gr`, `call_parts`). An argument's place
-is found and its indices are computed at its turn, as before. Its value is
-moved out at its turn too, if nothing after it names the variable or can
-leave (`later_names`, `later_leaves`): that is every ordinary call, and its
-code is unchanged. Otherwise it is moved out when all the arguments have run.
-Then no way out leaves a hole, since there is none yet; a write by a later
-argument is what is moved; and nothing is copied. An index is still held to
-its list at its turn, so one out of range panics before the arguments after
-it run ([E-ORDER-LTR]), except where one of them names the variable, as
-`grasm run` has it. Two places in one variable put the containers back as
-they go, and are written back by walking from the variable again. The checker
-refuses two that overlap ("passed as `inout` twice in one call").
-
-The interpreter (`tools/tirinterp/src/eval.gr`, `call_inout`) moves the value
-at its turn still, and puts it back before it unwinds. It reads a place
-another argument names only once the others have run, as it did. Its debugger's
-variant was right about leaving, and is not changed; it does run the arguments
-after an index out of range before it panics, which the others do not.
-
-**What the specification leaves open.** [E-ORDER-LTR] says that "function
-arguments evaluate left to right before the call". It does not say whether an
-`inout` argument is what its place held at its turn or what it holds when the
-call is made, which a later argument that writes the variable shows. Both
-interpreters take the second, and so now does this native build, **pending the
-owner's word**. A sentence that would say so, for [E-INOUT-WRITEBACK]
-(proposed only; `spec/` is not changed):
-
-> An `inout` argument is a place, not a value: its indices are evaluated at
-> its turn, and what the place holds is taken when the call is made, after
-> every argument has been evaluated. If an argument leaves, the call is not
-> made and the place is as it was.
-
-**What it costs.** Nothing on an ordinary call: `bench.sh`'s eight programs
-compile to the same bytes. Of 617 programs of the examples, the
-corpus, the packages, the projects and the compiler itself, 545 compile to
-the same object; the other 72 make a call with a later argument that names
-the variable or can leave, or with two places in one, and `difftest` holds
-them. Calls that used to copy no longer do.
-100,000 calls of each, natively, processor time:
-
-| call | before | after |
-|---|---:|---:|
-| `put(p.b.xs, i)` | under 10 ms | under 10 ms |
-| `put(p.b.xs, try ok(i))` | under 10 ms | 10 ms |
-| `put(p.b.xs, p.b.xs.len())` | 1,070 ms, and four times that of 50,000 | under 10 ms |
-| `two(p.b.xs, p.b.ys, i)` | 1,040 ms, the same, and the wrong answer | 10 ms |
-
-Each is linear to 4,000,000 calls now (100, 100, 160 and 280 ms). A call with
-an `inout` argument costs the interpreter 3% more (1.18 s to 1.22 s for a
-million).
-
-**How it is held.** No engine could be the reference, every one having been
-wrong somewhere, `grasm run` included. `scripts/fixtures/stated/` holds three
-programs with their answers beside them, worked out by hand from
-[E-ORDER-LTR], [E-INOUT-WRITEBACK] and [E-INOUT-FAIL], which they quote, and
-from the interpreters where the specification is silent, which
-`inout_written.gr` says. `frontsmoke` compiles and interprets them with the
-Grasm toolchain alone and compares with that. The corpus cannot hold them
-while the Rust command has the defects; the prepared commits put them there.
-[E-INOUT-WRITEBACK] gains the one the Rust command has right, two places in
-one inner struct. Before the fix the three programs came out wrong or stopped
-in the native build, and the first in the interpreter.
-
-**The gates**, as `allgates.sh` runs them (`=name`), the stage-2 way: `GRASM=`
-the stage-2 command built from the interpreter's commit, `RUST_FINAL=` §6.38's
-kit, since `crates/` is as it was. `frontsmoke` `programs: 47 through
-tirinterp as grasm run: 47 compiled by s3, linked by grasm-link, as grasm run:
-47 outside s3's subset: 0`; `fuzz_places` `programs: 122 disagreed: 0
-rejected: 0 declined: 0`; `fuzz_exits` `programs: 85 disagreed: 0 declined: 0
-refused by the checker: 5`; `conformance` `error: 66 output: 189
-output-failing: 2 panic: 14 test-output: 4`; `nativegaps` `ok`;
-`fuzz_captures` `programs: 240 disagreed: 0 declined: 0`; `s3subset`
-`identical: 649 mismatched: 0 timed out: 0 no TIR: 0`; `s3rc` `use-after-free:
-0 clean under poison: 649 out of memory under poison: 0 failed: 0`; `difftest`
-`identical: 649 mismatched: 0 unsupported: 0 external: 3 timed out: 0`;
-`usecheck` `clean: 649 use-after-free: 0 out of memory: 0 external: 3
-declined: 0 timed out: 0`; `leakcheck` `leak-free: 624 leaking: 0 not
-compiled: 0 external: 3 timed out: 0 crashed: 0 ended before the check: 25`;
-`fuzz_s3` `target: arm64 programs: 60 compared: 60 identical: 60 stressed: 60
-leak-checked: 52 panicked: 5 failed: 0 not checked: 0`; `fuzz_differential`
-`programs: 500 mismatched: 0 rejected: 0`; `fuzz_methods` `programs: 164
-disagreed: 0 rejected: 0 declined: 0`; `fuzz_handlers` `programs: 500
-mismatched: 0 rejected: 0 declined: 0`; `tirinterp` `identical: 652
-mismatched: 0 timed out: 0 skipped: 0`; `fuzz_fusions` `programs: 43
-disagreed: 0`; `depth` `ok`; `fuzz_fallible` `compared: 500 mismatched: 0
-rejected: 0 declined: 0`; `objtest` `objects: 649 reproducible: 649 with
-problems: 0`; `xs3subset` `identical: 649 mismatched: 0 timed out: 0 no TIR:
-0`; `ra_check` `control: planted: 35170 caught: 35170`; `wasmsubset` `stack,
-the hot split: 3292 ns a call across an edge, 30.5 ns beside it: 108 times
-(medians of 3, walk at 6603)`; `playtest` `playtest: 144 minutes failed: 0`;
-`fixpoint` `compared: 54 ... identical: 54 differ: 0`; `stagediff`
-`executables the same: 807 differ: 0 linked by neither, alike: 2`; `fuzz_x64`
-`target: x86_64 under Rosetta fuzzers: 21 of 21 (fuzz_s3 and 20 generators on
-the s3 engine) passed: 21 programs agreed: 3505`. `frontsmoke` with the `s3`
-before the fix fails on `inout_exit.gr`. `clidiff` was not run, and neither
-were the Linux gates.
-
-**The Rust command** has the first two defects still, and three commits are
-prepared for the owner, each to be taken or refused: the early exit, natively
-and in the interpreter; the later argument that writes, which needs the first;
-and the failure of a `par_map` or `par_filter` closure that uses `try`, which
-needs neither. Any of them changes the reference's `grasm`, and with it the
-kit.

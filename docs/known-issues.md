@@ -14,7 +14,8 @@ toolchain alone, which go with the crates at part six unless their fix is
 shared.
 
 **The Grasm toolchain.** **Open S1: none.** **Open S2: none.**
-Open S3: seventeen -- a closure let through for a
+Open S3: eighteen -- a `panic` interpolated or
+printed for its value refused by both native builds; a closure let through for a
 program's own function named `each`, by both checkers; a string builder left behind each time an interpolation
 is left part-way, in both commands; one in `compiler/wasm32`, which no
 release ships yet, run by an engine without JS promise integration, a module refusing a recursion at
@@ -147,6 +148,31 @@ commit is prepared, for the owner to take or refuse. `fuzz_front`'s program
 34 of its fixed seed is one on b6cdf72f and was not on c08d3cf6: the files
 added between them moved its choices. Until the fix is taken the gate counts
 this panic, by its place, as known, and still fails on any other.
+
+## Found on 2026-12-23 by the piece append's tests
+
+**An expression that never answers, interpolated or printed, is refused by
+both native builds -- *open, S3*.** `panic(...)` where a value is written:
+
+```
+fn main() {
+    var s = "a"
+    if args().len() > 5 {
+        s = "p{panic("stop")}q"
+    }
+    print(s)
+}
+```
+
+Both checkers accept it and `grasm run` prints `a`. The Rust command says
+"native backend does not yet support (codegen bug in `main`: Compilation
+error: Verifier errors)", the stage-2 command "outside the subset:
+interpolating this type"; `print(panic("stop"))` is refused in the same way.
+Exit 1 with a message, never a wrong program. Inside an `if` whose other
+branch answers (`{if c { panic("stop") } else { 1 }}`) both compile it. The
+Grasm backend's part is in `compiler/mir/src/lower.gr` (`build_piece`,
+`piece_operand` and the printing beside them), which have no case for the
+type `never`: what comes after such a piece is never reached.
 
 ## Found on 2026-12-23 by fuzz_s3 against the Rust reference kit
 
