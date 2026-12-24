@@ -61,15 +61,17 @@ bound to its library where ld binds it by weak lookup; and on macOS a child
 some other code starts between a runtime's `pipe` and its `fcntl`
 inheriting that pipe, S1 were a program to reach it.
 
-**The Rust command only.** **Open S1: five, each found 2026-12-23, below, and
-right in the Grasm toolchain:** a NaN's sign lost by a native build where two
+**The Rust command only.** **Open S1: six, five found 2026-12-23 and one
+2026-12-24, below, and each right in the Grasm toolchain:** every command
+aborting on a `\u{...}` escape that has no `}` and whose sixth byte falls
+inside a character; a NaN's sign lost by a native build where two
 negated floats are multiplied; an `inout` argument lost when a later argument
 leaves the function, natively and under `grasm run`; one freed, or a write to
 it lost, when a later argument writes its variable, natively; an `inout`
 place's index evaluated twice, natively; and the failure of a `par_map` or
 `par_filter` closure that uses `try` ending the program, natively. A commit
-is prepared for the second, the third and the last, for the owner to take or
-refuse. **Open S2: one, `grasm dap`
+is prepared for the first, the third, the fourth and the last, for the owner
+to take or refuse. **Open S2: one, `grasm dap`
 running a program without the checker's facts**, so that it computes other
 values than `grasm run` with no error; the Grasm adapter runs it as `grasm
 run` does. Open S3: nine -- a function named `fill` refused where it is
@@ -126,6 +128,25 @@ load, investigated since 2026-10-26, closed as not the toolchain's.
 other than the four release triples (CI's `cross-emit` writes riscv64 and
 s390x Linux objects with the Rust command), lost at the cutover unless it is
 ported -- the owner's to decide.**
+
+## Found on 2026-12-24 by fuzz_front on CI
+
+**The lexer panics on an unfinished `\u{...}` whose sixth byte falls inside a
+character -- *open, S1, the Rust command only*.** `"\u{12ok皐"` aborts `grasm
+check`, `grasm tokens` and every other command with `panicked at
+crates/grasm_syntax/src/lexer.rs:718:37: start byte index 36 is not a char
+boundary` (exit 134), in every published release from 1.0.0 as well, whose
+lexer reads the same. `lex_string` reads the escape for at most six bytes,
+which can end inside a character of two bytes or more; the error token ends
+there, and the next one starts on a continuation byte that `lex_operator`
+slices as the start of a character. It is the sibling of `"\é"` (closed
+2026-10-27). The Grasm lexer stops at the same byte, works on bytes, and
+gives the error meant: "unterminated `\u{...}` escape". The fix is to take the
+rest of that character, in both, so that they still name the same place; a
+commit is prepared, for the owner to take or refuse. `fuzz_front`'s program
+34 of its fixed seed is one on b6cdf72f and was not on c08d3cf6: the files
+added between them moved its choices. Until the fix is taken the gate counts
+this panic, by its place, as known, and still fails on any other.
 
 ## Found on 2026-12-23 by fuzz_s3 against the Rust reference kit
 

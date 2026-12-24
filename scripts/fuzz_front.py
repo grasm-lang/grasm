@@ -86,9 +86,12 @@ def _lib(name):
 
 # Rust frontend panics this gate knows: the place the panic names, and the
 # docs/known-issues.md entry that records it. Any other panic fails the run.
-# Empty since the lexer took the whole character after a backslash
-# (lexer.rs:706, an unknown escape before a multi-byte character, fixed).
-KNOWN_RUST_PANICS = {}
+# lexer.rs:706, an unknown escape before a multi-byte character, is fixed.
+# Empty this again when lexer.rs:718's fix is taken.
+KNOWN_RUST_PANICS = {
+    "crates/grasm_syntax/src/lexer.rs:718":
+        "2026-12-24: an unfinished \\u{...} whose sixth byte falls inside a character",
+}
 
 TIMEOUT = 60
 
