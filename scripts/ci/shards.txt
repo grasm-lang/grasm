@@ -47,7 +47,8 @@ clidiffA base clidiff:lines,corpus,toml,run
 clidiffB base clidiff:fmt
 clidiffC base clidiff:lint,test,schedules,stack
 clidiffD base clidiff:bench,doc,api
-clidiffE base clidiff:bundle,source,registry,deps,add,publish
+clidiffE base clidiff:bundle,source
 clidiffF base clidiff:build,target
 clidiffG base clidiff:journal
 clidiffH base clidiff:dap,lsp,lspedit
+clidiffI base clidiff:registry,deps,add,publish

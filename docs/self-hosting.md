@@ -16028,6 +16028,15 @@ passed after those changes, found one more of the suite's own:
   (sieve's step 237 s, the one session given more time). The 13 times is a
   slowness of the stage-2 adapter, open, for part five.
 
+- **clidiffE in two.** Its six sections took 4 h 46 min and 4 h 36 min on
+  the two runs that finished them (3244f323 and e8b21627), over the four
+  hours a shard is meant to stay under, and on b6cdf72f it was still running
+  after 5 h 14 min of the 5 h 55 min a job may take. It now holds bundle and
+  source (9,161 s on 3244f323), and a new shard, clidiffI, registry, deps,
+  add and publish (7,864 s): 29 shards. scripts/ci/coverage.py's plan holds
+  the slices to a partition of clidiff's sections (control: with publish
+  left out, "clidiff's section publish is in 0 slices, not one").
+
 - **The run on 27464e5c (50801110974)** lost 17 of its 28 shards to GitHub:
   each waited about six hours and was cancelled, "The job was not acquired
   by Runner of type hosted even after multiple attempts", beside the notice

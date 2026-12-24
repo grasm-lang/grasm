@@ -180,7 +180,7 @@ jobs:
     strategy:
       fail-fast: false
       # Five at a time, about what GitHub runs at once for this account on
-      # macOS. All 28 asked for together left the last ones waiting for hours,
+      # macOS. All 28 there were asked for together left the last ones waiting for hours,
       # and GitHub gave them up unrun ("The job was not acquired by Runner of
       # type hosted even after multiple attempts"): 15 of 28 on c08d3cf6.
       max-parallel: 5
