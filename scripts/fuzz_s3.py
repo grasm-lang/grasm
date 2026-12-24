@@ -573,6 +573,11 @@ fn seen(n: i64) -> i64 {
     n
 }
 
+fn more(inout m: Map[str, i64]) -> i64 {
+    m.set("a", 50)
+    m.set("more", (m.get("more") ?? 1) + m.len())
+    m.len()
+}
 """
 
 WORDS = ["a", "bc", "Dog", "xyz", "", "hello world", "q-r", "ZZ top", "e"]
@@ -686,10 +691,29 @@ class HeapGen:
             out.append(f"    print({t})")
         return out + ["}", f'print("{{{t}}} {{{t}.len()}} {{{h}}} {{{o}}}")']
 
+    def count(self):
+        """Counts made in a loop under a key written twice or bound first,
+        the map alone or held by a copy too."""
+        r = self.rng
+        m, h, i, o = self.fresh("m"), self.fresh("h"), self.fresh("i"), self.fresh("o")
+        out = [f"var {m}: Map[str, i64] = {{}}", f"var {h} = {m}", f"var {o} = {self.pick('str')}",
+               f"for {i} in 0..{r.randint(2, 8)} {{"]
+        for _ in range(r.randint(1, 3)):
+            key = r.choice([o, self.lit(), f'"k{{{i} % 2}}"', f'{o} + "{{{i} % 3}}"'])
+            if r.random() < 0.5:
+                k = self.fresh("key")
+                out.append(f"    let {k} = {r.choice([key, self.text(i, o, o), f'"n{{more({m})}}"', f'"k{{{m}.len()}}"'])}")
+                key = k
+            n = r.choice([self.step(i), self.step(i), "1", f"more({m})", f"{m}.len()", f"edit({o}).len()"])
+            out.append(f"    {m}.set({key}, ({m}.get({key}) ?? {r.choice(['0', '0', i, '7', '-1', f'seen({i})'])}) {r.choice('++-')} ({n}))")
+        if r.random() < 0.6:
+            out.append(f"    if {i} == {r.randint(0, 3)} {{ {h} = {m} }}")
+        return out + ["}", f'print("{{{m}}} {{{h}}} {{{o}}}")']
+
     def stmt(self):
         r = self.rng
         if self.vars["str"] and r.random() < 0.25:
-            return self.grow()
+            return self.grow() if r.random() < 0.6 else self.count()
         c = r.random()
         if c < 0.12 or not self.vars["str"]:
             v = self.fresh("s")

@@ -336,7 +336,18 @@ fn main() / {io, unsafe, mem} {
             counts = unsafe { grasm_map_add_i64(counts, kv, k - 20, pick(s, 3)) }
             let n = text_of(k, kind == 5, buf)
             counts = unsafe { grasm_map_add_i64_bytes(counts, buf, n, 1, 0) }
-            said = if pinned { table_digest(counts) } else { unsafe { grasm_map_len(counts) } }
+            var kept = 0
+            if k % 3 == 0 {
+                // Counted while something else holds the map, past the
+                // integers that have a box ready made: it must not see this.
+                let held = counts
+                unsafe { grasm_val_inc(held) }
+                counts = unsafe { grasm_map_add_i64_bytes(counts, buf, n, 100000 * k, 7) }
+                counts = unsafe { grasm_map_add_i64(counts, key(4, k), 100000 * k, 7) }
+                kept = list_digest(unsafe { grasm_map_entries(held) })
+                unsafe { grasm_val_dec(held) }
+            }
+            said = fnv(kept, if pinned { table_digest(counts) } else { unsafe { grasm_map_len(counts) } })
         } else if r < 88 {
             said = list_digest(unsafe { grasm_map_keys(m) })
             said = fnv(said, list_digest(unsafe { grasm_map_values(m) }))

@@ -552,6 +552,9 @@ type MirProg = {
     /// Pieces of an interpolation appended straight onto the string variable
     /// it grows (`lower.gr`, `append_all`).
     appended: i64,
+    /// Counts written in one lookup of their key (`lower.gr`,
+    /// `lower_map_set`).
+    counted: i64,
 }
 
 /// A struct type's descriptor, as the runtime's `StructDesc` reads it

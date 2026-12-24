@@ -43,6 +43,11 @@ written at every length up to and past the end of the inline buffer. The
 chain and bound grids are §6.43's: every operand a chain can have, and chains
 and interpolations about the length where they stop being held whole.
 
+`m.set(k, (m.get(k) ?? d) + n)` is one lookup (`lower_map_set`; §6.44).
+The count grids cross keys, amounts, defaults and places: a key, an amount or
+a default that prints, leaves, panics, or writes the map, the key's string or
+the default's variable; and a map something else holds.
+
 An optimisation is a promise that two paths give the same answer, and the
 interpreter has neither of these, so it is the oracle by construction. What
 this adds over the existing gates is breadth: empty and single-element ranges,
@@ -756,6 +761,214 @@ def bound_frame_program():
                    '    print("{s.len()} {s}")\n}\n\n' for k, x in enumerate(forms)) + "fn main() {\n    f0(3)\n    f1(3)\n}\n"
 
 
+# Counting: `M.set(K, (M.get(K) ?? D) + N)`. The maps: a variable's, one in a
+# field at two depths, and two this must leave alone, an element's and one
+# behind a reference, which another name writes here.
+COUNT_PLACES = {
+    "name": ("var m = O", "m", ""),
+    "field": ("var p = Cnt{ m: O, k: 2 }", "p.m", ""),
+    "deep": ("var p = Deep{ c: Cnt{ m: O, k: 2 }, s: \"s\" }", "p.c.m", ""),
+    "element": ("var p = [O, O]", "p[1]", ""),
+    "reference": ("let p = ref(Cnt{ m: O, k: 2 })\n    let also = p", "p.m", "release(p)"),
+}
+
+# The key, evaluated as written, twice, or bound first by `let key = ...`
+# (`L`), where it may do anything: write the string it is made of, or the map.
+COUNT_KEYS = [
+    ("", "o"),
+    ("", '"new"'),
+    ("", '"@a"'),
+    ("", '"k{i % 2}"'),
+    ("", 'ws[i % 2] + "{i % 2}{1.5}{i == 1}"'),
+    ("", '"{o}" + o'),
+    ("", '"k{say(i % 2)}"'),
+    ("", "o + put(o)"),
+    ("", '"k{M.len()}"'),
+    ("", '"a key too long to be held in a box: {i % 2} {ws}"'),
+    ("L", "o"),
+    ("L", '"k{say(i % 2)}"'),
+    ("L", 'o + "{i}" + put(o) + o'),
+    ("L", '"n{M.len()}"'),
+    ("L", '"g{grow(M)}"'),
+    ("L", 'word(i % 2) + "."'),
+]
+
+# The amount: what it prints comes between the key and the map; it may write
+# the map, by a call or in a block, the key's string, or the default's
+# variable; and every sum wraps.
+COUNT_STEPS = [
+    "1",
+    "n",
+    "0 - 40000",
+    "9223372036854775807",
+    "say(i)",
+    "say(i) * 2 + n",
+    "grow(M)",
+    "{ M.set(K, 70)\n M.delete(\"@a\")\n 1 }",
+    "{ M = map()\n 1 }",
+    "{ o = \"other\"\n 1 }",
+    "M.len()",
+    "put(o).len()",
+    "more(d)",
+    "(M.get(K) ?? 5)",
+]
+
+COUNT_DEFAULTS = ["0", "100", "0 - 7", "d", "d * 2 - n", "say(9)", "9223372036854775807"]
+
+COUNT_PRELUDE = """type Cnt = {
+    m: Map[str, i64],
+    k: i64,
+}
+
+type Deep = {
+    c: Cnt,
+    s: str,
+}
+
+fn grow(inout m: Map[str, i64]) -> i64 {
+    m.set("abc", 60)
+    m.set("k1", (m.get("k1") ?? 0) + 60)
+    m.set("n{m.len()}", 60)
+    m.len()
+}
+
+fn grow_at(r: ref Cnt) -> i64 {
+    var m = r.m
+    let n = grow(m)
+    r.m = m
+    n
+}
+
+fn more(inout d: i64) -> i64 {
+    d += 1000
+    d
+}
+
+"""
+
+
+def count_program(place, origin):
+    """Every key and amount on one kind of place, the map shared with a copy
+    taken before the first count and one taken after it."""
+    decl, name, end = COUNT_PLACES[place]
+    fns, calls = [], []
+    for a, (bound, key) in enumerate(COUNT_KEYS):
+        for b, step in enumerate(COUNT_STEPS):
+            k = len(calls)
+            use = "key" if bound else key
+            op = "+-"[(a + b) % 2]
+            d = COUNT_DEFAULTS[(a * 3 + b) % len(COUNT_DEFAULTS)]
+            stmt = f"M.set({use}, (M.get({use}) ?? {d}) {op} {step.replace('K', use)})"
+            if bound:
+                stmt = f"let key = {key}\n        {stmt}"
+            if place == "reference":
+                stmt = stmt.replace("grow(M)", "grow_at(also)")
+            stmt = stmt.replace("M", name)
+            fns.append(
+                f"fn f{k}(n: i64) {{\n    var o = grown(2)\n    var d = 3\n    let ws = [\"a\", \"b\"]\n"
+                + f"    {decl.replace('O', origin)}\n    let h = {name}\n    var h2 = h\n"
+                + f"    for i in 0..4 {{\n        {stmt}\n        if i == 1 {{\n            h2 = {name}\n        }}\n"
+                + f"        print(\"{k} {{{name}}} {{o}} {{d}}\")\n    }}\n"
+                + "    print(\"{h} {h2}\")\n"
+                + (f"    {end}\n" if end else "")
+                + "}\n\n"
+            )
+            calls.append(f"    f{k}(1)\n")
+    return (
+        SELF_PRELUDE + EXIT_PRELUDE + PIECE_PRELUDE + COUNT_PRELUDE + "".join(fns)
+        + "fn main() {\n" + "".join(calls) + "}\n"
+    )
+
+
+def count_kinds_program():
+    """Counts under keys of every kind, narrower than an `i64`, in a float
+    and a string, by a key in the other sum's place, and with the get's key
+    or map another than the set's: each its own answer."""
+    keys = [
+        ("i64", "i % 3"), ("i64", "i % 2 + 5"), ("bool", "i % 2 == 0"), ("(i64, str)", '(i % 2, "k{i % 2}")'), ("u8", "by"),
+        ("str", "names[i % 2].b"), ("str", '"{1.5}{()}"'),
+    ]
+    out = []
+    for j, (ty, key) in enumerate(keys):
+        out.append(f"    var a{j}: Map[{ty}, i64] = map()\n    for i in 0..5 {{\n"
+                   f"        a{j}.set({key}, (a{j}.get({key}) ?? 1) + i)\n    }}\n    print(\"{{a{j}}}\")\n")
+    for j, (ty, start) in enumerate([("i8", "127"), ("u8", "250"), ("i32", "2147483647"), ("u64", "7"), ("f64", "0.1"), ("str", '"z"')]):
+        one = {"f64": "0.2", "str": '"y"'}.get(ty, "9")
+        out.append(f"    var b{j}: Map[str, {ty}] = map()\n    for i in 0..3 {{\n"
+                   f"        b{j}.set(\"k\", (b{j}.get(\"k\") ?? {start}) + {one})\n    }}\n    print(\"{{b{j}}}\")\n")
+    out.append("""    var c: Map[str, i64] = map()
+    var d: Map[str, i64] = map()
+    d.set("q", 7)
+    for i in 0..3 {
+        c.set("@a", (c.get("@b") ?? 1) + 10)
+        c.set("@b", (c.get("@a") ?? 1) + 10)
+        c.set("q", (d.get("q") ?? 0) + 1)
+        c.set("r", 1 + (c.get("r") ?? 0))
+        c.set("s", (c.get("s") ?? 0) + 1 + 2)
+        c.set("t", (c.get("t") ?? 1) * 3)
+        let key = "u{i % 2}"
+        c.set(key, (c.get(key) ?? 0) + key.len())
+        let twice = "v{i % 2}"
+        c.set(twice, (c.get(twice) ?? 0) + 1)
+        print("{twice} {c}")
+    }
+    var xs = [1]
+    var held = xs
+    for i in 0..3 {
+        xs = xs + [i] + [i, i]
+        if i == 0 { held = xs }
+        print("{xs} {held} {xs + held + [9]}")
+    }
+""")
+    return (
+        SELF_PRELUDE + EXIT_PRELUDE + "fn main() {\n    let by: u8 = 200\n"
+        + '    let names = [Pt{ a: 1, b: "x" }, Pt{ a: 2, b: "y" }]\n' + "".join(out) + "}\n"
+    )
+
+
+def count_exit_program(origin, shared):
+    """A count left by every exit, in its amount or its key, with the key a
+    name, an interpolation, or bound first and never a string."""
+    fns, calls = [], []
+    exits = {**FN_EXITS, **LOOP_EXITS}
+    for shape in (
+        "M.set(u, (M.get(u) ?? 0) + (X))",
+        'M.set("k{u}", (M.get("k{u}") ?? 0) - (X))',
+        'let key = u + "{i % 2}" + u\n        M.set(key, (M.get(key) ?? 0) + (X))',
+        'let key = u + "{X}" + u\n        M.set(key, (M.get(key) ?? 0) + 1)',
+    ):
+        for ty, name, start in (("Map[str, i64]", "m", "O"), ("Deep", "m.c.m", 'Deep{ c: Cnt{ m: O, k: 1 }, s: "s" }')):
+            for e in exits.values():
+                k = len(calls)
+                stmt = shape.replace("X", e.replace("C", "i == n + 1")).replace("M", name)
+                fns.append(
+                    f"fn f{k}(inout m: {ty}, u: str, n: i64) -> i64 ! str {{\n    let nums = [5, 6, 7]\n"
+                    + f"    for i in 0..4 {{\n        {stmt}\n    }}\n    1\n}}\n\n"
+                    + f"fn c{k}(u: str, n: i64) {{\n    var m = {start.replace('O', origin)}\n"
+                    + ("    let h = m\n" if shared else "")
+                    + f"    let r: i64 ! str = f{k}(m, u, n)\n    print(\"{k} {{m}} {{code(r)}}\")\n"
+                    + ('    print("{h}")\n' if shared else "")
+                    + "}\n\n"
+                )
+                calls.append(f"        c{k}(u, n)\n")
+    return (
+        SELF_PRELUDE + EXIT_PRELUDE + PIECE_PRELUDE + COUNT_PRELUDE + "".join(fns)
+        + "fn main() {\n    let u = grown(2)\n    for n in 0..4 {\n" + "".join(calls) + "    }\n}\n"
+    )
+
+
+def count_panic_program(where, panic):
+    """A count whose key or amount panics: what was printed before it."""
+    key = '"k{' + panic + '}{say(2)}"' if where == "key" else '"k{say(2)}"'
+    step = "say(3) + (" + panic + ")" if where == "amount" else "say(3)"
+    return (
+        SELF_PRELUDE + EXIT_PRELUDE + PIECE_PRELUDE
+        + "fn main() {\n    let nums = [5, 6, 7]\n    let n = nums.len()\n    var m: Map[str, i64] = map()\n"
+        + f"    let key = {key}\n    m.set(key, (m.get(key) ?? 0) + {step})\n"
+        + '    print("unreachable {m}")\n}\n'
+    )
+
+
 def piece_exit_program(origin, shared):
     """A place appended to, its statement left by every exit."""
     fns, calls = [], []
@@ -877,6 +1090,16 @@ def main():
     for origin, expr in SELF_ORIGINS[:3]:
         cases.append((f"bound/{origin}", bound_program(expr)))
     cases.append(("bound/frame", bound_frame_program()))
+    for place in COUNT_PLACES:
+        for origin, expr in (("empty", "map()"), ("held", '{ "abc": 1, "k0": 2, "@a": 3 }')):
+            cases.append((f"count/{place}/{origin}", count_program(place, expr)))
+    cases.append(("count-kinds", count_kinds_program()))
+    for origin, expr in (("empty", "map()"), ("held", '{ "xx": 1, "kxx": 40000 }')):
+        for shared in (False, True):
+            cases.append((f"count-exit/{origin}/{'shared' if shared else 'alone'}", count_exit_program(expr, shared)))
+    for where in ("key", "amount"):
+        for panic in ("nums[n]", "1 / (n - 3)", 'if n > 2 { panic("stop") } else { 1 }'):
+            cases.append((f"count-panic/{where}/{panic}", count_panic_program(where, panic)))
 
     checked, bad = 0, []
     s3 = S3Engine(GRASM, work)

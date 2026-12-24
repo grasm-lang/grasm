@@ -17495,6 +17495,92 @@ disagreed: 0`. Every other gate, and the controls above, ran only on §6.45's
 build, which holds this change; they are listed there. The runtime object is
 the same bytes in all three commits, so the gates on it alone stand for each.
 
+### 6.44 S9 part five, counting: `m.set(k, (m.get(k) ?? d) + n)` looks its key up once
+
+Written 2026-12-24. The first half of the second item of M1's list for
+`wordfreq`, in the mid-end; the runtime entry, `grt_map_add_i64`, was already
+there (§6.11). No crate is changed.
+
+**What changed.** `lower_map_set` takes a `set` whose value is
+`(m.get(k) ?? d) + n`, or `- n`, on a map of `i64`s, and calls
+`grasm_map_add_i64(m, k, n, d)`: one lookup, the count written where it is, no
+`Option`, no second key and, where the map alone holds the count's box, no
+new box. `s3 --stats` counts them.
+
+**Why it is right.** The Cranelift build has this too (`counter_bump`), for a
+map variable with literal `d` and `n`. The rule here was taken from
+the specification and `grasm run`, not from it. As written, the program
+computes `k`, reads the map under `k` again, `d` if there was no count, then
+`n`, and then sets. The lowering computes `k`, `d` and `n` once each, in that
+order, and touches the map last. The two cannot be told apart because:
+
+- `k` is `repeatable`: it reads, computes and builds, and calls nothing the
+  program wrote, so once is the same as twice. A `k` that panics does so the
+  first time, as it did.
+- `d` is `quiet_int`: literals, variables and their fields, and `+ - *` and
+  negation of them, none of which can fail or be seen. Any other `d` is
+  computed only for a missing key and refuses the path. Its value is taken
+  before `n`, which may change the variable it names.
+- `n` may be anything -- it may print, leave, fail or panic -- as long as it
+  cannot write the map: if it does more than read, it may not name the map's
+  variable. The map has not been touched when it leaves. An `n` that does name
+  it, as `(m.get(k) ?? 0) + { m.set(k, 70) ... }` does, refuses the path.
+- The map is in a plain place, a variable or fields of one with no reference
+  crossed, so nothing else reaches it while `n` runs. An element of a list is
+  refused, since its index can panic, and a map behind a reference is, since
+  another name for the reference can write it.
+- A shared map is copied by the runtime before it is written, as `set` does.
+- A sum on `i64` wraps ([E-ARITH-INT]); it does not panic, here or under
+  `grasm run`. `x - n` is sent as `x + (0 - n)`, the same for every `n`. A map
+  of any other type refuses the path: its sum wraps at its own width.
+- `same_expr` compares the two keys and the two maps, spans apart: `"@a"` is
+  text, not a span.
+
+**Not done.** `n + (m.get(k) ?? d)`, whose `n` runs before the second `k`; a
+sum of more than two parts; and a `match` on the `get`.
+
+**Coverage added.** `fuzz_fusions` gains 21 programs. The count grid crosses
+16 keys, 14 amounts and seven defaults on five places -- a variable, a field, a
+field two deep, a list's element, and a map behind a reference with another
+name for it -- each with a copy of the map taken before the first count and one
+after the second. Among the amounts are a call that writes the map, blocks
+that set the key counted, replace the map or change the key's variable, and one
+that changes the default's. Then keys of each kind a map has; sums on `i8`,
+`u8`, `i32`, `u64`, `f64` and `str`; a `get` of another key or another map; a
+count left by every exit, in its amount or its key, the map shared or not; and
+six panics. `fuzz_s3`'s generator writes the same shapes at random. `mapfuzz`
+counts, by a key and by its bytes, in a map something else holds and past the
+integers with a box ready made; `rtcontrols` plants `map-add-cow` and
+`map-add-box` for it.
+
+**The controls**, as §6.43's:
+
+| planted | whole `fuzz_fusions` | what saw it | `fuzz_s3`, 40 |
+|---|---|---|---|
+| `count-names`: an amount that writes the map is let through | caught, 6 of 114 | the count grid | FAIL |
+| `count-order`: `n` computed before `d` | caught, 6 of 114 | the count grid, `n` changing the default's variable | PASS |
+| `count-key-once`: a key that calls or prints computed once | caught, 6 of 114 | the count grid's keys that print | PASS |
+| `count-same`: two texts alike whatever kind of node holds them | caught, 1 of 114 | `count-kinds`: `"@a"` and a span | PASS |
+| `count-default`: any default let through | caught, 6 of 114 | the count grid's defaults that print or fail | FAIL |
+| `count-width`: a narrow map let through | caught, 1 of 114 | `count-kinds`: `i8`, `u8` and `i32` sums that wrap | PASS |
+| `count-sub`: `- n` sent as `+ n` | caught, 10 of 114 | the count grid and the counts left by an exit | FAIL |
+| `count-place`: a map behind a reference let through | caught, 2 of 114 | `count/reference`, by the reference's other name | PASS |
+
+`count-width` is three checks removed at once: the sum's type, the map's and
+the default's each refuse a narrow map alone.
+
+**Cycles, provisional**, as §6.43's: `wordfreq` from 4.75 to 2.57 times the
+Cranelift build.
+
+**The gates.** This commit by itself was built to a stage-2 command, the
+stage-2 way (`GRASM=` that command, `RUST_FINAL=` the kit), and had two gates:
+`fixpoint` `programs: 6 and the grasm command artifacts per stage: 16 and 2
+compared: 54 (stage 2 twice, stage 3 twice, stage 3 against stage 2)
+identical: 54 differ: 0` and `fuzz_fusions`, as it stands here, `programs: 113
+disagreed: 0`. Every other gate, and the controls above, ran only on §6.45's
+build, which holds this change; they are listed there. The runtime object is
+the same bytes in all three commits, so the gates on it alone stand for each.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names

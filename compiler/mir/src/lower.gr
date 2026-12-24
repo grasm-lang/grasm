@@ -127,6 +127,8 @@ type Vir = {
     quiet_c: bool,
     /// TextPieces appended straight onto a string variable (`append_all`).
     appended: i64,
+    /// `m.set(k, (m.get(k) ?? d) + n)`s lowered to one lookup.
+    counted: i64,
 }
 
 pub let LIFT_CLOSURE = 0
@@ -154,7 +156,7 @@ pub fn new_vir() -> Vir {
         split_out: -1, boxed_result: false, ok_te: -1,
         lift_kind: [], lift_elem: [], lift_caps: [], lift_capte: [], ret_kind: ir.TY_I64,
         handlers: 0, loop_handlers: [], par_list: [], par_sites: [], go_list: [], par_conc: [],
-        errors: [], cur_span: -1, span: [], bspan: [], fn_span: -1, quiet_c: false, appended: 0,
+        errors: [], cur_span: -1, span: [], bspan: [], fn_span: -1, quiet_c: false, appended: 0, counted: 0,
     }
 }
 
@@ -5503,6 +5505,148 @@ fn write_back_place(info: TirInfo, inout v: Vir, inout pl: InoutPlace) {
     put_containers(t, v, pl, x, n - 1)
 }
 
+/// Whether `a` and `b` are the same expression, whatever lines they are on.
+fn same_expr(t: TirTree, a: i64, b: i64) -> bool {
+    if t.kind[a] != t.kind[b] {
+        return false
+    }
+    if t.kind[a] != 2 {
+        // An atom's `@` is a span; a string's is text.
+        return t.text[a] == t.text[b] or t.kind[a] == 0 and t.text[a].starts_with("@") and t.text[b].starts_with("@")
+    }
+    if t.count[a] != t.count[b] {
+        return false
+    }
+    for i in 0..t.count[a] {
+        if not same_expr(t, sexp.at(t, a, i), sexp.at(t, b, i)) {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether evaluating `e` once is the same as twice with nothing between: it
+/// reads, computes and builds, and calls nothing the program wrote.
+fn repeatable(t: TirTree, e: i64) -> bool {
+    let k = sexp.kw(t, e)
+    if k == "int" or k == "float" or k == "bool" or k == "local" or k == "text" or k == "const" {
+        return true
+    }
+    if k != "str" and k != "value" and k != "tuple" and k != "tuplefield" and k != "field" and k != "index" and k != "binary" and k != "unary" {
+        return false
+    }
+    for x in sexp.kids(t, e) {
+        if not repeatable(t, x) {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether evaluating the `i64` `e` can neither be noticed nor fail, so that
+/// it may be evaluated where the program would not have.
+fn quiet_int(t: TirTree, e: i64) -> bool {
+    let k = sexp.kw(t, e)
+    if k == "int" or plain_place(t, e) {
+        return kind_at(t, e, 1) == ir.TY_I64
+    }
+    let op = sexp.word(t, e, 3)
+    if not (k == "unary" and op == "neg" or k == "binary" and (op == "add" or op == "sub" or op == "mul")) or kind_at(t, e, 1) != ir.TY_I64 {
+        return false
+    }
+    for x in sexp.kids(t, e) {
+        if not quiet_int(t, x) {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether `e` is a variable, or a field of one at any depth, no reference
+/// crossed: a place nothing reaches but by naming the variable, and reading
+/// which cannot fail.
+fn plain_place(t: TirTree, e: i64) -> bool {
+    var x = e
+    while sexp.kw(t, x) == "field" {
+        x = sexp.kids(t, x)[0]
+        if is_ref_te(t, ty_el(t, x, 1)) {
+            return false
+        }
+    }
+    sexp.kw(t, x) == "local" and not is_ref_te(t, ty_el(t, x, 1))
+}
+
+/// `m.set(k, v)`; and where it counts, `m.set(k, (m.get(k) ?? d) + n)` or
+/// `- n` on `i64`, the key looked up once and the count written where it is.
+///
+/// That computes `k`, `d` and `n` once each and in that order, and then
+/// touches the map. As written, `k` is computed again and the map read before
+/// `n` is, so: `k` must be repeatable; `d`, needed only for a missing key,
+/// quiet; the map in a place that only its variable's name reaches, and `n`,
+/// if it does more than read, not to name it. `n` is then free to be
+/// anything else: if it leaves or panics the map has not been touched, as it
+/// would not have been.
+fn lower_map_set(info: TirInfo, inout v: Vir, e: i64) -> i64 {
+    let t = info.t
+    let ks = sexp.kids(t, e)
+    let at = count_parts(t, ks)
+    if at.is_empty() {
+        return mut_method(info, v, e, "grasm_map_set", "XX", [])
+    }
+    let pp = place_path(info, v, ks[0], true)
+    if not pp.ok {
+        return mut_method(info, v, e, "grasm_map_set", "XX", [])
+    }
+    // Fields only, so this evaluates nothing.
+    let kv = path_keys(info, v, pp)
+    let key = box_kind(v, value_of(info, v, ks[1]), kind_at(t, ks[1], 1))
+    let d = value_of(info, v, at[0])
+    var n = value_of(info, v, at[1])
+    if sexp.word(t, ks[2], 3) == "sub" {
+        // `x - n` is `x + (0 - n)` whatever `n` is: both wrap ([E-ARITH-INT]).
+        let z = konst(v, 0)
+        n = op2(v, ir.M_SUB, z, n)
+    }
+    v.counted += 1
+    apply_mut(info, v, pp, kv, [key, n, d], "grasm_map_add_i64", "Xww", [], -1)
+}
+
+/// `[d, n]` where `ks`, the map, key and value of a `set`, are
+/// `m`, `k` and `(m.get(k) ?? d) + n` or `- n`, as `lower_map_set` asks them
+/// to be; `[]` where not.
+fn count_parts(t: TirTree, ks: [i64]) -> [i64] {
+    let sum = ks[2]
+    let op = sexp.word(t, sum, 3)
+    let mt = ty_el(t, ks[0], 1)
+    if sexp.kw(t, sum) != "binary" or op != "add" and op != "sub" or kind_at(t, sum, 1) != ir.TY_I64 {
+        return []
+    }
+    if not plain_place(t, ks[0]) or ty_head(t, mt) != "map" or ty_kind(t, ty_arg(t, mt, 2)) != ir.TY_I64 or not repeatable(t, ks[1]) {
+        return []
+    }
+    let ss = sexp.kids(t, sum)
+    if sexp.kw(t, ss[0]) != "binary" or sexp.word(t, ss[0], 3) != "coalesce" {
+        return []
+    }
+    let cs = sexp.kids(t, ss[0])
+    if sexp.kw(t, cs[0]) != "method" or sexp.word(t, cs[0], 3) != "get" or not quiet_int(t, cs[1]) {
+        return []
+    }
+    let gs = sexp.kids(t, cs[0])
+    if gs.len() != 2 or not same_expr(t, gs[0], ks[0]) or not same_expr(t, gs[1], ks[1]) {
+        return []
+    }
+    // The place's variable.
+    var r = ks[0]
+    while sexp.kw(t, r) == "field" {
+        r = sexp.kids(t, r)[0]
+    }
+    if not repeatable(t, ss[1]) and mentions_local(t, ss[1], sexp.word(t, r, 3).parse_int() ?? -1) {
+        return []
+    }
+    [cs[1], ss[1]]
+}
+
 /// A method that changes its receiver: `new = fname(recv, args.., extra..)`
 /// stored back where the receiver was. `codes` per argument: `w` a word,
 /// `X` a value boxed and handed over, `B` a boxed value lent, `P` the
@@ -5564,6 +5708,15 @@ fn mut_method(info: TirInfo, inout v: Vir, e: i64, fname: str, codes: str, extra
             av.push(x)
         }
     }
+    apply_mut(info, v, pp, kv, av, fname, codes, extra, push_scalar)
+}
+
+/// The runtime's `fname` on the receiver at `pp`, its indices `kv` and its
+/// arguments `av` computed already: down to the receiver, the call, and what
+/// it answers written back up.
+fn apply_mut(info: TirInfo, inout v: Vir, pp: PlacePath, kv: [i64], av: [i64], fname: str, codes: str, extra: [i64], push_scalar: i64) -> i64 {
+    let t = info.t
+    let n = pp.kinds.len()
     // Down to the receiver. Where the path crosses a reference, the
     // containers above the last one are only read: nothing is written back
     // into them.
@@ -6145,7 +6298,7 @@ fn lower_method(info: TirInfo, inout v: Vir, e: i64) -> i64 {
         "map.keys/0" -> read_method(info, v, e, "grasm_map_keys", "", [], R_BOX)
         "map.values/0" -> read_method(info, v, e, "grasm_map_values", "", [], R_BOX)
         "map.entries/0" -> read_method(info, v, e, "grasm_map_entries", "", [], R_BOX)
-        "map.set/2" -> mut_method(info, v, e, "grasm_map_set", "XX", [])
+        "map.set/2" -> lower_map_set(info, v, e)
         "map.delete/1" -> out_method(info, v, e, "grasm_map_delete", "B", "delete")
         "option.is_some/0" -> option_method(info, v, e, name)
         "option.is_none/0" -> option_method(info, v, e, name)

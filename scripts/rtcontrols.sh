@@ -46,6 +46,9 @@
 #                   place
 #   map-grow        a table for fifteen entries given sixteen buckets, not
 #                   thirty-two
+#   map-add-cow     a count by a key's bytes written into a map something else
+#                   holds
+#   map-add-box     a count written into a box something else holds
 #   map-order       keys presented shortest first rather than in their order
 #   eq-float        a struct's float fields compared as bits, so NaN equals
 #                   itself
@@ -358,6 +361,19 @@ if control map-group-empty; then
     plant map-group-empty src/maps.gr '    g.bit_and(g.shl(1)).bit_and(HI_BITS)' '    g.bit_and(HI_BITS)' ||
         { echo "error: map-group-empty does not build"; exit 1; }
     expect map-group-empty 'pinned to .*: the two runtimes differ' env RTMAPS_SEEDS=4 RTMAPS_FREE=0 RTMAPS_OPS=1500 bash scripts/fuzz_rtmaps.sh
+fi
+
+if control map-add-cow; then
+    plant map-add-cow src/maps.gr 'export fn grt_map_add_i64_bytes(m: addr, p: addr, n: i64, delta: i64, default: i64) -> addr {
+    let t = owned(m)' 'export fn grt_map_add_i64_bytes(m: addr, p: addr, n: i64, delta: i64, default: i64) -> addr {
+    let t = m' || { echo "error: map-add-cow does not build"; exit 1; }
+    expect map-add-cow 'the two runtimes differ' env RTMAPS_SEEDS=2 RTMAPS_FREE=0 RTMAPS_OPS=300 bash scripts/fuzz_rtmaps.sh
+fi
+
+if control map-add-box; then
+    plant map-add-box src/maps.gr '        } else if cur.atomic_load_i64(Relaxed) == 1 {' '        } else if cur.atomic_load_i64(Relaxed) >= 1 {' ||
+        { echo "error: map-add-box does not build"; exit 1; }
+    expect map-add-box 'the two runtimes differ' env RTMAPS_SEEDS=2 RTMAPS_FREE=0 RTMAPS_OPS=300 bash scripts/fuzz_rtmaps.sh
 fi
 
 if control map-order; then
