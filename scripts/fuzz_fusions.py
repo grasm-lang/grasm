@@ -43,10 +43,12 @@ written at every length up to and past the end of the inline buffer. The
 chain and bound grids are §6.43's: every operand a chain can have, and chains
 and interpolations about the length where they stop being held whole.
 
-`m.set(k, (m.get(k) ?? d) + n)` is one lookup (`lower_map_set`; §6.44).
-The count grids cross keys, amounts, defaults and places: a key, an amount or
-a default that prints, leaves, panics, or writes the map, the key's string or
-the default's variable; and a map something else holds.
+`m.set(k, (m.get(k) ?? d) + n)` is one lookup (`lower_map_set`; §6.44), and a
+key built for it alone is never a string (§6.45). The count grids cross keys,
+amounts, defaults and places: a key, an amount or a default that prints,
+leaves, panics, or writes the map, the key's string or the default's
+variable; a map something else holds; and what a builder not given back
+would keep.
 
 An optimisation is a promise that two paths give the same answer, and the
 interpreter has neither of these, so it is the oracle by construction. What
@@ -1045,6 +1047,37 @@ fn main() {
     )
 
 
+def count_memory_program():
+    """Two million counts under a key built each time and none of its strings
+    kept: a builder not given back is a few dozen bytes a turn, which no count
+    of live values sees."""
+    return """fn main() {
+    let ws = ["alpha", "beta"]
+    var m: Map[str, i64] = map()
+    for i in 0..2000000 {
+        let key = ws[i % 2] + "{i % 7}"
+        m.set(key, (m.get(key) ?? 0) + 1)
+    }
+    print("{m}")
+}
+"""
+
+
+# The most `count_memory_program` may hold at once. It needs 1.4
+# megabytes; with the builder kept it holds 93, 48 bytes a turn. 32 is more
+# than twenty times the first, room for another system's libc and page size,
+# and a third of the second (docs/self-hosting.md §6.45).
+COUNT_MEMORY_MB = 32
+
+
+def peak_mb(exe):
+    """The most memory a run of `exe` held, in megabytes."""
+    p = subprocess.Popen([exe], stdout=subprocess.DEVNULL)
+    _, _, used = os.wait4(p.pid, 0)
+    p.returncode = 0
+    return used.ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10)
+
+
 def run(cmd, timeout=240):
     # A string read from a freed box need not be UTF-8, and is to be reported.
     p = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout)
@@ -1101,6 +1134,8 @@ def main():
         for panic in ("nums[n]", "1 / (n - 3)", 'if n > 2 { panic("stop") } else { 1 }'):
             cases.append((f"count-panic/{where}/{panic}", count_panic_program(where, panic)))
 
+    cases.append(("count-memory", count_memory_program()))
+
     checked, bad = 0, []
     s3 = S3Engine(GRASM, work)
     try:
@@ -1123,6 +1158,17 @@ def main():
             if held:
                 bad.append(name)
                 print(f"LEAKS {name}: {held}")
+            if name == "count-memory":
+                # GRASM's own build, and the backend under test's (`S3=`).
+                built = [("native", exe)]
+                if not s3.not_here and s3.target != "x86_64" and os.path.exists(s3.exe):
+                    built.append(("the Grasm backend", s3.exe))
+                for who, path_ in built:
+                    mb = peak_mb(path_)
+                    print(f"{name}: {who} held {mb:.1f} MB at most, of {COUNT_MEMORY_MB}")
+                    if mb > COUNT_MEMORY_MB:
+                        bad.append(name)
+                        print(f"KEEPS MEMORY {name}: {who}")
             # The exit code matters as much as the output: a fused loop that
             # panics must panic.
             if got != out or rc3 != rc:

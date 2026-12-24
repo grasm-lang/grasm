@@ -129,6 +129,11 @@ type Vir = {
     appended: i64,
     /// `m.set(k, (m.get(k) ?? d) + n)`s lowered to one lookup.
     counted: i64,
+    /// Of those, the ones whose key was never made a string.
+    keyed: i64,
+    /// The variable whose text `key_pieces` is, which is not bound; -1 none.
+    key_id: i64,
+    key_pieces: TextPieces,
 }
 
 pub let LIFT_CLOSURE = 0
@@ -156,7 +161,7 @@ pub fn new_vir() -> Vir {
         split_out: -1, boxed_result: false, ok_te: -1,
         lift_kind: [], lift_elem: [], lift_caps: [], lift_capte: [], ret_kind: ir.TY_I64,
         handlers: 0, loop_handlers: [], par_list: [], par_sites: [], go_list: [], par_conc: [],
-        errors: [], cur_span: -1, span: [], bspan: [], fn_span: -1, quiet_c: false, appended: 0, counted: 0,
+        errors: [], cur_span: -1, span: [], bspan: [], fn_span: -1, quiet_c: false, appended: 0, counted: 0, keyed: 0, key_id: -1, key_pieces: TextPieces{ kinds: [], opers: [], spans: [] },
     }
 }
 
@@ -4617,6 +4622,13 @@ fn lower_block(info: TirInfo, inout v: Vir, e: i64) -> i64 {
     var last = -1
     open_scope(v)
     for i in 0..ks.len() {
+        if only_counts(t, ks, i) {
+            // The key's parts, computed here and put together by the `set`.
+            let ps = pieces_of(info, v, chain_operands(t, sexp.kids(t, ks[i])[0]))
+            v.key_id = sexp.word(t, ks[i], 1).parse_int() ?? -1
+            v.key_pieces = ps
+            continue
+        }
         let x = lower_expr(info, v, ks[i])
         if i == ks.len() - 1 and not is_stmt(sexp.kw(t, ks[i])) {
             last = x
@@ -5599,7 +5611,18 @@ fn lower_map_set(info: TirInfo, inout v: Vir, e: i64) -> i64 {
     }
     // Fields only, so this evaluates nothing.
     let kv = path_keys(info, v, pp)
-    let key = box_kind(v, value_of(info, v, ks[1]), kind_at(t, ks[1], 1))
+    // The key's text kept in pieces: `lower_block` has them where the key is
+    // a variable it did not bind.
+    var ps = TextPieces{ kinds: [], opers: [], spans: [] }
+    var key = -1
+    if v.key_id >= 0 and reads_local(t, ks[1], v.key_id) {
+        ps = v.key_pieces
+        v.key_id = -1
+    } else if builds_text(t, ks[1]) {
+        ps = pieces_of(info, v, chain_operands(t, ks[1]))
+    } else {
+        key = box_kind(v, value_of(info, v, ks[1]), kind_at(t, ks[1], 1))
+    }
     let d = value_of(info, v, at[0])
     var n = value_of(info, v, at[1])
     if sexp.word(t, ks[2], 3) == "sub" {
@@ -5608,7 +5631,85 @@ fn lower_map_set(info: TirInfo, inout v: Vir, e: i64) -> i64 {
         n = op2(v, ir.M_SUB, z, n)
     }
     v.counted += 1
-    apply_mut(info, v, pp, kv, [key, n, d], "grasm_map_add_i64", "Xww", [], -1)
+    if key >= 0 {
+        return apply_mut(info, v, pp, kv, [key, n, d], "grasm_map_add_i64", "Xww", [], -1)
+    }
+    // Nothing the program wrote runs from here on, so the builder is given
+    // back whatever happens. The map copies the text when the key is new.
+    v.keyed += 1
+    let sb = build_all(v, ps)
+    let p = rt(v, "grasm_str_build_ptr", [sb], R_WORD)
+    let len = rt(v, "grasm_str_build_len", [sb], R_WORD)
+    apply_mut(info, v, pp, kv, [p, len, n, d], "grasm_map_add_i64_bytes", "wwww", [], -1)
+    rt(v, "grasm_str_build_discard", [sb], R_VOID)
+    -1
+}
+
+/// Whether `e` makes a new string of its parts: an interpolation or a `+`.
+fn builds_text(t: TirTree, e: i64) -> bool {
+    if is_str_add(t, e) {
+        return true
+    }
+    if sexp.kw(t, e) != "str" {
+        return false
+    }
+    for pc in sexp.kids(t, e) {
+        if sexp.kw(t, pc) != "text" {
+            return true
+        }
+    }
+    false
+}
+
+/// The pieces in one of the runtime's builders, which it answers; they are
+/// spent.
+fn build_all(inout v: Vir, ps: TextPieces) -> i64 {
+    let sb = callrt(v, ir.RT_STR_BUILD, [])
+    for i in 0..ps.kinds.len() {
+        let k = ps.kinds[i]
+        let o = ps.opers[i]
+        if k == PIECE_TEXT {
+            let ta = text_args(v, v.strs[o])
+            callrt(v, ir.RT_STR_BUILD_TEXT, [sb, ta[0], ta[1]])
+        } else if k == PIECE_I64 {
+            callrt(v, ir.RT_STR_BUILD_I64, [sb, o])
+        } else if k == PIECE_BOOL {
+            callrt(v, ir.RT_STR_BUILD_BOOL, [sb, o])
+        } else if k == PIECE_F64 {
+            rt(v, "grasm_str_build_f64", [sb, o], R_VOID)
+        } else {
+            rt(v, "grasm_str_build_str", [sb, o], R_VOID)
+            drop_temp(v, o)
+        }
+    }
+    sb
+}
+
+/// Whether statement `i` of a block is `let w = ` text built from parts, the
+/// next counts under `w` in one lookup, and `w` is named nowhere else: then
+/// `w` need never be a string.
+fn only_counts(t: TirTree, ks: [i64], i: i64) -> bool {
+    if i + 1 >= ks.len() or sexp.kw(t, ks[i]) != "let" or sexp.kw(t, ks[i + 1]) != "method" or sexp.word(t, ks[i + 1], 3) != "set" {
+        return false
+    }
+    if not builds_text(t, sexp.kids(t, ks[i])[0]) {
+        return false
+    }
+    let w = sexp.word(t, ks[i], 1).parse_int() ?? -1
+    let ms = sexp.kids(t, ks[i + 1])
+    if ms.len() != 3 or w < 0 or not reads_local(t, ms[1], w) {
+        return false
+    }
+    let at = count_parts(t, ms)
+    if at.is_empty() or mentions_local(t, at[1], w) {
+        return false
+    }
+    for j in (i + 2)..ks.len() {
+        if mentions_local(t, ks[j], w) {
+            return false
+        }
+    }
+    true
 }
 
 /// `[d, n]` where `ks`, the map, key and value of a `set`, are

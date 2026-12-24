@@ -62,17 +62,18 @@ bound to its library where ld binds it by weak lookup; and on macOS a child
 some other code starts between a runtime's `pipe` and its `fcntl`
 inheriting that pipe, S1 were a program to reach it.
 
-**The Rust command only.** **Open S1: six, five found 2026-12-23 and one
-2026-12-24, below, and each right in the Grasm toolchain:** every command
-aborting on a `\u{...}` escape that has no `}` and whose sixth byte falls
-inside a character; a NaN's sign lost by a native build where two
-negated floats are multiplied; an `inout` argument lost when a later argument
-leaves the function, natively and under `grasm run`; one freed, or a write to
-it lost, when a later argument writes its variable, natively; an `inout`
+**The Rust command only.** **Open S1: seven, five found 2026-12-23 and two
+2026-12-24, below, and each right in the Grasm toolchain** (another branch
+records one more, `contains` on a list of ranges, which its merge must add to
+the count): every command aborting on a `\u{...}` escape that has no `}` and
+whose sixth byte falls inside a character; a list read after its index has
+replaced it, natively; a NaN's sign lost by a native build where two negated
+floats are multiplied; an `inout` argument lost when a later argument leaves
+the function, natively and under `grasm run`; one freed, or a write to it
+lost, when a later argument writes its variable, natively; an `inout`
 place's index evaluated twice, natively; and the failure of a `par_map` or
-`par_filter` closure that uses `try` ending the program, natively. A commit
-is prepared for the first, the third, the fourth and the last, for the owner
-to take or refuse. **Open S2: one, `grasm dap`
+`par_filter` closure that uses `try` ending the program, natively. Commits are
+prepared for all but the second, for the owner to take or refuse. **Open S2: one, `grasm dap`
 running a program without the checker's facts**, so that it computes other
 values than `grasm run` with no error; the Grasm adapter runs it as `grasm
 run` does. Open S3: nine -- a function named `fill` refused where it is
@@ -148,6 +149,65 @@ commit is prepared, for the owner to take or refuse. `fuzz_front`'s program
 34 of its fixed seed is one on b6cdf72f and was not on c08d3cf6: the files
 added between them moved its choices. Until the fix is taken the gate counts
 this panic, by its place, as known, and still fails on any other.
+
+## Found on 2026-12-24 by an independent review
+
+**An index that replaces the list it indexes reads the list it replaced --
+*open, S1, the Rust command's native builds only*.**
+
+```
+fn zap(inout b: [i64], k: i64) -> i64 {
+    b = [k, 77, 78]
+    1
+}
+
+fn f() -> i64 {
+    var v = [6, 7]
+    v[zap(v, 4)]
+}
+
+fn main() {
+    print("{f()}")
+}
+```
+
+`grasm run` of both commands and the Grasm toolchain's native build print 7:
+subexpressions evaluate left to right ([E-ORDER-LTR]), so `v` is read before
+the index changes it. The Rust command's native build printed 2 here, five
+runs of five, and 3 in the reviewer's. A block that assigns `v`, as the index, and a list of
+lists do the same. Where such a read is in a loop, and
+in the reviewer's second program,
+
+```
+    let x = v[zap(v, 4)]
+    let y = v[(v.get([4, zap(v, 9)].len()) ?? 4) % v.len()]
+```
+
+the answer changes from run to run (`y` is 4; it printed 4643 four times and
+8526004639989379674 once). So it most likely reads memory already freed. That
+is an inference, from the runs and the source below, not from a trace.
+
+In 1.0.0, 1.1.0 and 1.1.1 too, by their tagged source, which has the same
+lines; no published binary was run. The place is the `Expr::Index` arm of
+`eval_expr` in `crates/grasm_native/src/lib.rs`: indexing a plain local
+borrows it, taking the variable's pointer with no reference of its own, and
+then computes the index. An index that assigns the variable releases the list
+there, and the read goes on with the old pointer. Nothing else probed has it:
+a field's list, `get` and `contains` on a variable, a list something else holds too,
+an assignment or `+=` to such an element, and an index that only pushes were
+right.
+
+None of the six commits prepared for the owner covers it: the arm is the same
+in all of them. `10e16108` and `34d482b3`, the nearest, are about the places
+of `inout` arguments. The smallest fix is to borrow only where the index
+cannot replace the list, by the test `borrowed_read` in the same file already
+makes of a method's arguments (`pure_read(index)`, or the index not naming the
+variable, `expr_mentions`), and otherwise to take the arm's other path, which
+holds a reference of its own and releases it after the read. That path leaves
+the reference behind when the index leaves the function (the S3 on the index
+of a temporary, above), so the list should be held across the index as a
+binary operator's left side is (`hold_operand`). Not made and not tried:
+`crates/` is frozen, and the fix is the owner's to allow.
 
 ## Found on 2026-12-23 by the piece append's tests
 

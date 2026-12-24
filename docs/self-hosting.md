@@ -17581,6 +17581,145 @@ disagreed: 0`. Every other gate, and the controls above, ran only on §6.45's
 build, which holds this change; they are listed there. The runtime object is
 the same bytes in all three commits, so the gates on it alone stand for each.
 
+### 6.45 S9 part five, built keys: a count's key that is never made a string
+
+Written 2026-12-24. The second half. `grt_map_add_i64_bytes`, and the
+builder's `ptr`, `len` and `discard`, were already in `compiler/rt`, and none
+has an ownership rule of its own: the key's bytes are lent.
+
+**What changed.** `let w = words[i % 8] + "{i % 97}"` followed by a count
+under `w` made a string, looked it up, found it and freed it, 399,224 times
+of 400,000. Where the key of §6.44's count is an interpolation or a chain of
+`+`, or a variable bound to one by the statement just before and named
+nowhere else in its block (`only_counts`), its pieces are computed in the
+key's place and kept. After `d` and `n` they are put together in one of the
+runtime's builders, the map is asked by the bytes, and the builder is given
+back. The map copies the bytes when the key is new, and keeps nothing when it
+is there.
+
+**Why it is right.** The builder is opened after the last thing the program
+wrote has run, so no exit and no panic can strand it (the open S3 on
+interpolations left part-way does not arise here) and no builder of the
+program's own is open inside it. Until then the pieces are temporaries, which
+every exit releases. Bound by `let`, the key is computed once as written, so
+it may call, print, or write the map or its own strings; it need not be
+repeatable. A `w` named anywhere else, in `n` or after the count, is bound as
+before.
+
+**What it does not reach.** A key bound earlier than the statement just
+before; `set`, `get` and `has` under a built key without a count, which the
+Cranelift build does by bytes too; and a key built in `n + (m.get(k) ?? d)`
+or a longer sum. None is in the eight rows.
+
+**Coverage added.** Six of the count grid's keys are bound by a `let` just
+before (§6.44): pieces that print, that write the string they are made of, that read or
+write the map, calls. The exit grid has such a key with an exit in it and one in the
+amount. A key named again after the count, or in its amount, is bound as
+before. One program is new, `count-memory`: two million counts under a key
+built each time.
+
+`count-memory` bounds the process, not the values: a builder that is not given
+back is no value, so no leak check sees it. `fuzz_fusions` reads the most the
+program held (`ru_maxrss`), for GRASM's own build and for the backend under
+test, and fails past 32 MB. A right build holds 1.4 MB; with the builder kept
+it holds 93, 48 bytes a turn. 32 is more than twenty times the first, room for
+another system's C library and page size, and a third of the second, so
+neither is near it.
+
+**The controls**, as §6.43's:
+
+| planted | whole `fuzz_fusions` | what saw it | `fuzz_s3`, 40 |
+|---|---|---|---|
+| `key-elsewhere`: a key named again after the count | caught, 1 of 114 | `count-kinds`, refused by the backend: a name read before it is bound | PASS |
+| `key-amount`: a key named in its amount | caught, 1 of 114 | the same | PASS |
+| `key-discard`: the builder not given back | caught, the bound on memory | `count-memory` alone: 93 MB | PASS |
+| `key-release`: a piece of the key not released | caught, 14 of 114 | the leak check | FAIL |
+
+**Cycles, provisional.** Counted under load (one-minute load 11 to 17), 45
+rounds on 2026-12-24, as §6.41's were: the stage-2 command before §6.43
+(`dead1c33`'s) and after this section, over the Cranelift build. They are not
+`bench.sh`'s figures and stand only until the rows are timed on a quiet
+machine.
+
+| row | cycles before | cycles after | instructions before | after |
+|---|---|---|---|---|
+| parwords | 2.37 | 2.34 | 2.41 | 2.40 |
+| fib | 1.00 | 1.01 | 0.97 | 0.97 |
+| sieve | 2.29 | 2.29 | 2.81 | 2.81 |
+| matmul | 3.09 | 3.08 | 5.51 | 5.51 |
+| wordfreq | 6.30 | 1.69 | 5.82 | 1.51 |
+| tree | 3.01 | 3.02 | 2.47 | 2.47 |
+| sort | 0.89 | 0.88 | 1.38 | 1.38 |
+| parmap | 0.91 | 0.91 | 1.01 | 1.01 |
+| geometric mean | 2.00 | 1.69 | 2.28 | 1.92 |
+
+Only `wordfreq`'s object changes; the others link another runtime object. By
+steps, in a run of their own: 6.27, 4.75 (§6.43), 2.57 (§6.44), 1.68 here.
+
+**What it reaches.** The `s3` before §6.43 and after this section, on one TIR
+for each of 626 programs of the corpus and of `benchmarks/grasm`: 327 objects differ and
+are 799 KB of 110.7 MB smaller together; 26,970 pieces appended in place, 20
+counts in 13 programs, two of them with no string made of the key.
+
+**The new stage-2 command.** `scripts/stage2_build.sh` with the kit's `grasm`
+(`db169180`): `grasm` `8c182aaa...` (5,179,400 bytes), its `rt.o`
+`412b9a24...` (567,056 bytes).
+
+**The gates**, once, on this commit's build, as `allgates.sh` runs them
+(`=name`), the stage-2 way: `GRASM=` the new stage-2 command, `RUST_FINAL=`
+the kit, two at a time by the machine's headroom, on 2026-12-24 and 25.
+`objtest` first, `objects: 649 reproducible: 649 ... with problems: 0`;
+`rtlint`; `rtdialect` `runs: 2 of 2`; `rtcontrols` `checks of planted faults:
+85 caught: 85`; `rtswap` `identical: 649`; `fuzz_rtstrings` 20 of 20 seeds;
+`fuzz_rtfmt` 20 of 20 chunks; `fuzz_rtmaps` 30 of 30 pinned seeds and 5 of 5
+others; `fuzz_exits` `programs: 85 disagreed: 0`; `fuzz_places` `programs: 122
+disagreed: 0`; `nativegaps`; `s3subset` `identical: 649 mismatched: 0`; `s3rc`
+`use-after-free: 0 clean under poison: 649`; `usecheck` `clean: 649`;
+`leakcheck` `leak-free: 624 leaking: 0`; `difftest` `identical: 649
+mismatched: 0`; `tirinterp` `identical: 652`; `frontsmoke` 47 of 47;
+`conformance` 275 programs; `fuzz_captures` 240, `fuzz_s3` 60 of 60,
+`fuzz_differential` 500, `fuzz_methods` 164, `fuzz_handlers` 500 and
+`fuzz_fallible` 500 with none different; `depth`; `ra_check` `planted: 35108
+caught: 35108`; `wasmsubset`; `playtest` `failed: 0`; `fmttest` `unformatted:
+0`, and `gfmttest.sh`, `checked: 1541 disagreeing: 0`; `fuzz_x64` `target:
+x86_64 under Rosetta fuzzers: 21 of 21 (fuzz_s3 and 20 generators on the s3
+engine) passed: 21 programs agreed: 3576`; `fixpoint` `programs: 6 and the
+grasm command artifacts per stage: 16 and 2 compared: 54 (stage 2 twice, stage
+3 twice, stage 3 against stage 2) identical: 54 differ: 0`; `stagediff`
+`executables the same: 807 differ: 0 linked by neither, alike: 2`.
+`fuzz_fusions` `programs: 114 disagreed: 0`, `count-memory` 1.4 MB for both
+builds.
+
+Two of them were stopped for about two minutes and went on, when the disk ran
+short: `ra_check`, which then passed, and `xs3subset`, which did not:
+`identical: 647 mismatched: 0 timed out: 2`, two programs whose 20 seconds ran
+out across the stop, the Cranelift build's own run among them. Each run by
+itself ends within a second with the right output. The gate was run again
+whole and without a stop: `identical: 649 mismatched: 0 timed out: 0 no TIR:
+0`.
+
+`fuzz_fusions.py` is the one file that changed after the list had begun: a
+comment's figures, and `bound/frame` (§6.43), written when the bound taken
+away went through the whole of it uncaught. So `fuzz_fusions` was run again
+whole here and on the two commits before, every planted fault was put through
+it as it is now, and `fuzz_x64`, whose run above had 113 programs of it, ran
+it alone again: `target: x86_64 under Rosetta fuzzers: 1 of 21 (fuzz_s3 and 20
+generators on the s3 engine) passed: 1 programs agreed: 114`. No other gate
+reads it.
+
+`fuzz_s3` once more against the kit's Rust command, 200 programs of the
+default seed, as in §6.41: 198 identical, 161 leak-checked; the other two, 105
+and 182, are the NaN's sign again (docs/known-issues.md), and on both the `s3`
+prints what `grasm run` prints.
+
+NOT RUN: `clidiff` (21 hours), the gates that need Linux, and any timing on a
+quiet machine.
+
+**What the next item needs.** What is left of `wordfreq` is the runtime's: the
+hash of the key's bytes, the builder's calls, one for each piece, and the
+box of the word read from the list. `matmul` (3.08) and `tree` (3.02) are now
+the widest rows.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
