@@ -467,6 +467,41 @@ pub fn moved_snapshot(c: Ck) -> [bool] {
     c.b_moved
 }
 
+/// A match arm whose body waits for the other arms' (`defers_to_context`):
+/// which arm it is, what its pattern bound, and every binding's move where
+/// its body starts.
+type LateArm = {
+    body: i64,
+    at: i64,
+    name: [str],
+    ty: [i64],
+    kind: [i64],
+    muts: [bool],
+    owned: [bool],
+    at_s: [i64],
+    at_e: [i64],
+    in_loop: [i64],
+    moved: [bool],
+}
+
+/// The arm open now, its body still to check.
+pub fn leave_arm(c: Ck, body: i64, at: i64) -> LateArm {
+    let from = c.sc_start[c.sc_start.len() - 1]
+    let to = c.b_name.len()
+    LateArm{ body: body, at: at, name: c.b_name.slice(from, to), ty: c.b_ty.slice(from, to), kind: c.b_kind.slice(from, to), muts: c.b_mut.slice(from, to), owned: c.b_owned.slice(from, to), at_s: c.b_at_s.slice(from, to), at_e: c.b_at_e.slice(from, to), in_loop: c.b_loop.slice(from, to), moved: c.b_moved }
+}
+
+/// Opens the arm's scope again, as `leave_arm` found it.
+pub fn enter_arm(inout c: Ck, a: LateArm) {
+    push_scope(c)
+    c.dc_depth += 1
+    c.df_depth += 1
+    for i in 0..a.name.len() {
+        insert_binding(c, a.name[i], a.ty[i], a.muts[i], a.kind[i], a.owned[i], a.at_s[i], a.at_e[i], a.in_loop[i])
+    }
+    restore_moved(c, a.moved)
+}
+
 pub fn restore_moved(inout c: Ck, snap: [bool]) {
     let n = if snap.len() < c.b_moved.len() { snap.len() } else { c.b_moved.len() }
     for i in 0..n {

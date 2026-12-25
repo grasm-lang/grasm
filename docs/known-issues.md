@@ -1416,6 +1416,18 @@ the closure was written could be read again. Whether `unsafe` was open, and
 whether a value was discarded, were the later moment's too. The body now
 sees what stood where it is written ([E-CLOSURE-CAPTURE]).
 
+**A match arm that is a map literal was checked outside its arm -- *S1 (S9
+part five, 2026-12-25), in every release: mended in `compiler/front`
+(docs/self-hosting.md §6.71); the Rust checker's mend is a commit of its
+own*.** An arm that is an integer, or a list, tuple, map, `Some`, `Ok` or
+`Err` of integers, is checked after the other arms, whose types say what
+its integers are. Of a map only the values were asked to be integers, so
+its keys could be any expression, and by then the names the pattern bound
+were gone. `Some(k) -> {k: 1}` was refused as naming an unknown `k`; with a
+`k` outside the match it was accepted with that one's type, and compiled it
+printed an address as an integer or crashed. What such an arm gave away
+with `own` was forgotten after the match.
+
 **A closure bound by `let` in one function was taken for another function's
 parameter of the same name -- *S1 (raised from S3 on 2026-12-25: with the
 closures the other way round, one that writes through a `ref` ran on several

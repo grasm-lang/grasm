@@ -46,7 +46,7 @@ pub fn infer_match_with(inout c: Ck, inout t: Tys, p: Prog, scrut: i64, arms: [i
     var has_irrefutable = false
     let before = sema.moved_snapshot(c)
     var arm_states: [[bool]] = []
-    var deferred: [i64] = []
+    var deferred: [LateArm] = []
     for arm in arms {
         sema.restore_moved(c, before)
         sema.push_scope(c)
@@ -67,7 +67,7 @@ pub fn infer_match_with(inout c: Ck, inout t: Tys, p: Prog, scrut: i64, arms: [i
         }
         let body = prog.sl(p, arm, 2)
         if sema.defers_to_context(p, body) {
-            deferred.push(body)
+            deferred.push(sema.leave_arm(c, body, arm_states.len()))
         } else {
             let arm_ty = sema.infer_expr(c, t, p, body)
             if not tys.unify(t, arm_ty, result) {
@@ -97,30 +97,36 @@ pub fn infer_match_with(inout c: Ck, inout t: Tys, p: Prog, scrut: i64, arms: [i
         arm_states.push(sema.moved_snapshot(c))
     }
     // Ok/Err bodies first, keeping the order otherwise.
-    var ordered: [i64] = []
-    for b in deferred {
-        if is_whole_call(p, b) {
-            ordered.push(b)
+    var ordered: [LateArm] = []
+    for a in deferred {
+        if is_whole_call(p, a.body) {
+            ordered.push(a)
         }
     }
-    for b in deferred {
-        if not is_whole_call(p, b) {
-            ordered.push(b)
+    for a in deferred {
+        if not is_whole_call(p, a.body) {
+            ordered.push(a)
         }
     }
-    for body in ordered {
+    for a in ordered {
+        var want_arm = result
         let r = tys.shallow(t, result)
-        if t.k[r] == tys.K_FALLIBLE {
-            if not is_whole_call(p, body) {
-                let ok = t.a[r]
-                let k = prog.ekey(p, body)
-                c.ok_wrapped.set(k, true)
-                c.f_wraps.set(k, r)
-                sema.check_expr(c, t, p, body, ok)
-                continue
-            }
+        if t.k[r] == tys.K_FALLIBLE and not is_whole_call(p, a.body) {
+            want_arm = t.a[r]
+            let k = prog.ekey(p, a.body)
+            c.ok_wrapped.set(k, true)
+            c.f_wraps.set(k, r)
         }
-        sema.check_expr(c, t, p, body, result)
+        // Inside its own arm again: a map's key may be any expression, and
+        // names what the pattern bound (docs/self-hosting.md §6.71).
+        sema.enter_arm(c, a)
+        sema.check_expr(c, t, p, a.body, want_arm)
+        sema.run_deferred_closures(c, t, p, c.dc_depth)
+        c.dc_depth -= 1
+        sema.settle_deferred_fields(c, t, p, c.df_depth)
+        c.df_depth -= 1
+        sema.pop_scope(c)
+        arm_states[a.at] = sema.moved_snapshot(c)
     }
     sema.restore_moved(c, before)
     var leaves: [bool] = []

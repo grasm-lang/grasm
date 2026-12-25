@@ -16693,6 +16693,26 @@ table by name for the whole program. It is kept with the binding now
 check to the next, so the query engine carries nothing between them
 (§6.27, decision (3)).
 
+### 6.71 A match arm checked after the others is checked inside its own arm
+
+2026-12-25, found reading for whatever else is decided late. The arms that
+are literals (`defers_to_context`) wait until the others are checked, for
+the types those give. A map counts as one by its values alone: its keys may
+be any expression, and were checked once the arm's scope was gone, with the
+names outside the match and with the moves the last arm had left
+(docs/known-issues.md, S1). It is the one place a general expression gets
+into a waiting arm: the values, a list's and a tuple's elements and what
+`Some`, `Ok` and `Err` hold are asked the same question again, a match or a
+struct literal as an arm does not wait, and an interpolated key is a key.
+
+The arm still waits, and is checked at the same moment, so diagnostics keep
+their order. For the check its scope is opened again: what the pattern
+bound is put back, the moves are those where the body starts, closures and
+fields that wait are settled before it closes, and the moves it ends with
+are the arm's (`LateArm`, `enter_arm`). Making such a map no literal would
+have refused programs that are right: `None -> {"a": 1}` beside an arm of
+type `Map[str, u64]`.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
