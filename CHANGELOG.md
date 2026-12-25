@@ -27,14 +27,6 @@ keeps the defects it was built with: build it again. The archives are for
 macOS and Linux, each on arm64 and x86-64; macOS users coming from 1.1.0 get
 everything under 1.1.1 below as well.
 
-**Two known defects that give a wrong answer are still in this release**, both
-in native builds only (`docs/known-issues.md`): an index that replaces the
-list it indexes, `v[f(v)]` with `f` taking `v` `inout`, reads the list it
-replaced; and `contains` and `assert_eq` hold two equal ranges unequal, so that
-`[0..3].contains(0..3)` is `false` and `assert_eq(0..3, 0..3)` panics, and so
-does a record, an option or another value that holds a range. `==` is
-right, and `grasm run` is right for both.
-
 ### Changed
 
 - **What an `inout` argument is when a later argument writes its variable is
@@ -46,6 +38,11 @@ right, and `grasm run` is right for both.
 - **An `IoFailed` carries the system's message alone** under `grasm run` too:
   `IoFailed(Is a directory)`, where it was `IoFailed(Is a directory (os
   error 21))`. A native build always said the first.
+- **An index that passes its own list to a function costs a little more in a
+  native build**: about 6.5 ns a read on an M1 Pro for `v[at(v, k)]`, where
+  `at` only reads `v`, 0.76 s before and 2.07 s now for 200 million of them.
+  It is the price of the first fix below; `v[k]` and `v[v.len() - 1 - k]`
+  compile to the same instructions as before.
 - **A long chain of `^` is refused with a message.** Each `^` counts towards
   the nesting cap ([G-NEST-LIMIT]), so a chain past it is "code is nested too
   deeply". 1.1.0 accepted one of 100,000 terms and overflowed its stack on
@@ -53,6 +50,16 @@ right, and `grasm run` is right for both.
 
 ### Fixed
 
+- **A native build read the wrong list where an index changes the list it
+  indexes.** `v[f(v)]`, with `f` taking `v` `inout`, or an index that is a
+  block writing `v`, reads `v` as it was before the index ([E-ORDER-LTR]). A
+  native build read it after: another element, freed memory printed as text,
+  or a crash. Shown in 1.1.0; `grasm run` was right.
+- **`contains` and `assert_eq` held two equal ranges unequal in a native
+  build.** `[0..3].contains(0..3)` was `false` and `assert_eq(0..3, 0..3)`
+  panicked, and so for an option, a tuple, a record, a variant, a map or a
+  list that holds a range. `==` was right, and so was `grasm run`. Shown in
+  1.1.0.
 - **An `inout` argument was lost when a later argument left the function.**
   `put(xs, try f(n))`, when `f` failed, left `()` in the caller's `xs` under
   `grasm run`, with no error; `put(p.xs, try f(n))` left `false` there in a

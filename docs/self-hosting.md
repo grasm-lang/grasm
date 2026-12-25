@@ -17278,6 +17278,16 @@ identical, `leakcheck` 624 leak-free, `usecheck`, `nativegaps`,
 `fuzz_fusions` 44, `fuzz_places` 122, `fuzz_exits` 93, `fuzz_s3` 200 of 200;
 not `clidiff`, not Linux, and no gate the stage-2 way.
 
+Two more are mended for 1.1.2 on 2026-12-25, neither about `inout` arguments'
+places and both right in the Grasm toolchain already: an index that changes
+the list it indexes, `v[f(v)]`, which a native build read after the index
+(`crates/grasm_native`), and two equal ranges held unequal by `contains` and
+`assert_eq` (`crates/grasm_rt`). Built and run on an arm64 Mac with both in:
+`conformance` `programs: 275 failures: 0`, `fuzz_places` 122, `fuzz_exits` 93,
+`fuzz_fusions` 44, `fuzz_s3` 200 of 200, and `difftest` and `leakcheck` on the
+two conformance programs that hold them; with either fix taken out its program
+fails natively. The whole corpus, clippy, x86-64 and Linux are CI's to run.
+
 **The reference changes with them**, and with the version, which rustc puts
 in every crate's symbols: every line of `scripts/lib/rust-final.sha256` for
 both toolchains may be another. A kit whose bytes the manifest does not have is

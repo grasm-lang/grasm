@@ -61,11 +61,7 @@ bound to its library where ld binds it by weak lookup; and on macOS a child
 some other code starts between a runtime's `pipe` and its `fcntl`
 inheriting that pipe, S1 were a program to reach it.
 
-**The Rust command only.** **Open S1: two, found 2026-12-24 and 2026-12-25,
-below, and each right in the Grasm toolchain; 1.1.2 ships with both:** an
-index that replaces the list it indexes reading the list it replaced,
-natively; and two equal ranges held unequal by `contains` and `assert_eq`,
-natively. **Open S2: one, `grasm dap`
+**The Rust command only.** **Open S1: none.** **Open S2: one, `grasm dap`
 running a program without the checker's facts**, so that it computes other
 values than `grasm run` with no error; the Grasm adapter runs it as `grasm
 run` does. Open S3: nine -- a function named `fill` refused where it is
@@ -109,7 +105,9 @@ write to it lost, when a later argument writes its variable, natively; an
 or `par_filter` closure that uses `try` ending the program, natively; a NaN's
 sign lost where two negated floats are multiplied, natively; and every
 command aborting on a `\u{...}` escape that has no `}` and whose sixth byte
-falls inside a character. What an `inout` argument is when a later one writes
+falls inside a character; and two found by the way, an index that changes the
+list it indexes reading the list it left, natively, and two equal ranges held
+unequal by `contains` and `assert_eq`, natively. What an `inout` argument is when a later one writes
 its variable is in the specification now ([E-INOUT-WRITEBACK]).
 
 **Closed on 2026-12-19** (docs/self-hosting.md §6.38), in the Rust
@@ -137,7 +135,8 @@ ported -- the owner's to decide.**
 ## Found on 2026-12-25 by fuzz_borrows' grid
 
 **A native build's `contains` and `assert_eq` hold two equal ranges unequal --
-*open, S1, the Rust command's native builds only*.**
+*closed 2026-12-25 for 1.1.2, was S1, the Rust command's native builds
+only*.**
 
 ```
 fn main() {
@@ -147,17 +146,17 @@ fn main() {
 ```
 
 prints `true true` by `grasm run` and by the Grasm toolchain's native build, and
-`false true` by the Rust command's: `==` compares two ranges by their bounds and
-`contains`, in the Rust runtime, does not. The same comparison (`val_eq` in
-`crates/grasm_rt/src/lib.rs`, which has no arm for a range, where the `==` a
-program writes goes through `val_eq_step`, which has one) is `assert_eq`'s, so
-`assert_eq(0..3, 0..3)` stops a native program with "assertion failed: `0..3`
-!= `0..3`". It is reached inside another value too: with a range in an option,
-a tuple, a record, a variant, a map's value or a list of lists, `contains` says
-`false` and `assert_eq` panics, each tried with the Rust reference kit
-(2026-12-25). The published 1.1.0 macOS arm64 binary was tried with the bare
-range, an option and a tuple, and is wrong the same way; **1.1.2 ships with it**; whether the Rust command is mended
-is the owner's to decide.
+printed `false true` by the Rust command's: `==` compares two ranges by their
+bounds and `contains`, in the Rust runtime, did not. The same comparison
+(`val_eq` in `crates/grasm_rt/src/lib.rs`, which had no arm for a range, where
+the `==` a program writes goes through `val_eq_step`, which has one) is
+`assert_eq`'s, so `assert_eq(0..3, 0..3)` stopped a native program with
+"assertion failed: `0..3` != `0..3`". It was reached inside another value too:
+with a range in an option, a tuple, a record, a variant, a map's value or a
+list of lists, `contains` said `false` and `assert_eq` panicked, each tried
+with the published 1.1.0 macOS arm64 binary (2026-12-25). `val_eq` has the arm
+now, and [E-EQ-STRUCTURAL] holds each of these; `difftest` fails on it with the
+arm taken out.
 
 ## Found on 2026-12-24 by fuzz_front on CI
 
@@ -181,7 +180,8 @@ known panics is empty again.
 ## Found on 2026-12-24 by an independent review
 
 **An index that replaces the list it indexes reads the list it replaced --
-*open, S1, the Rust command's native builds only*.**
+*closed 2026-12-25 for 1.1.2, was S1, the Rust command's native builds
+only*.**
 
 ```
 fn zap(inout b: [i64], k: i64) -> i64 {
@@ -219,22 +219,24 @@ In 1.0.0, 1.1.0 and 1.1.1 too, by their tagged source, which has the same
 lines; the published 1.1.0 macOS arm64 binary was run and prints 2. The place is the `Expr::Index` arm of
 `eval_expr` in `crates/grasm_native/src/lib.rs`: indexing a plain local
 borrows it, taking the variable's pointer with no reference of its own, and
-then computes the index. An index that assigns the variable releases the list
-there, and the read goes on with the old pointer. Nothing else probed has it:
-a field's list, `get` and `contains` on a variable, a list something else holds too,
-an assignment or `+=` to such an element, and an index that only pushes were
-right.
+then computes the index. An index that assigned the variable released the list
+there, and the read went on with the old pointer; one that wrote an element
+wrote it into the list about to be read. Of a string or a record it printed
+freed memory or crashed (the published 1.1.0, 2026-12-25). Nothing else probed
+had it: a field's list, `get` and `contains` on a variable, a list something
+else holds too, an assignment or `+=` to such an element, and an index that
+only pushes were right.
 
-**1.1.2 ships with it**: none of its fixes covers it, the nearest being about
-the places of `inout` arguments. The smallest fix is to borrow only where the index
-cannot replace the list, by the test `borrowed_read` in the same file already
-makes of a method's arguments (`pure_read(index)`, or the index not naming the
-variable, `expr_mentions`), and otherwise to take the arm's other path, which
-holds a reference of its own and releases it after the read. That path leaves
-the reference behind when the index leaves the function (the S3 on the index
-of a temporary, above), so the list should be held across the index as a
-binary operator's left side is (`hold_operand`). Whether the Rust command
-gets it is the owner's to decide.
+The list is now read with a reference of its own where the index may change
+it, and held across the index as a binary operator's left side is
+(`hold_operand`), so that an index that leaves the function releases it. Where
+it may not (`keeps_list`: every part of the index that names the list is a
+plain read or its own `len()`) it is borrowed as before, and `v[k]` and
+`v[v.len() - 1 - k]` compile to the same instructions as they did. An index
+that hands the list to a function which only reads it, `v[at(v, k)]`, does pay
+for the reference: about 6.5 ns a read on an M1 Pro, 0.76 s before and 2.07 s
+now for 200 million. [E-ORDER-LTR] holds four such reads; `difftest` fails on
+it with the fix taken out.
 
 ## Found on 2026-12-23 by fuzz_s3 against the Rust reference kit
 
