@@ -491,37 +491,35 @@ and the runtime library a native build links sits beside it.</p>
 
 <h2>Download</h2>"""
     + code(
-        """curl -fLO https://github.com/grasm-lang/grasm/releases/download/v1.1.0/grasm-macos-arm64.tar.gz
+        """curl -fLO https://github.com/grasm-lang/grasm/releases/download/v1.1.2/grasm-macos-arm64.tar.gz
 tar -xzf grasm-macos-arm64.tar.gz
 cd grasm-macos-arm64
 
 ./grasm run hello.gr""",
-        "v1.1.0: grasm, libgrasm_rt_abi.a beside it, and BUILD-INFO naming the commit.",
+        "v1.1.2: grasm, libgrasm_rt_abi.a and grasm-link beside it, and BUILD-INFO naming the commit.",
     )
     + """
 <p>Apple silicon. On an Intel Mac take <code>grasm-macos-x86_64.tar.gz</code>
 instead; the checksums are in <code>SHA256SUMS</code> beside them.
 <a href="https://github.com/grasm-lang/grasm/releases">Every
 download and its checksum →</a></p>
-<p>On Linux, v1.1.1, for x86-64 and arm64 (<code>grasm-linux-arm64.tar.gz</code>):</p>"""
+<p>On Linux, for x86-64 and arm64 (<code>grasm-linux-arm64.tar.gz</code>):</p>"""
     + code(
-        """curl -fLO https://github.com/grasm-lang/grasm/releases/download/v1.1.1/grasm-linux-x86_64.tar.gz
+        """curl -fLO https://github.com/grasm-lang/grasm/releases/download/v1.1.2/grasm-linux-x86_64.tar.gz
 tar -xzf grasm-linux-x86_64.tar.gz
 cd grasm-linux-x86_64
 
 ./grasm run hello.gr""",
-        "v1.1.1: Linux only; a native build links with cc.",
+        "v1.1.2: a native build on Linux links with cc.",
     )
     + """
-<p>v1.1.1 has no macOS archive: arm64 macOS 26.7 refuses to start a native
-build that has no <code>LC_UUID</code>, and v1.1.0's native builds take it out
-(<code>docs/known-issues.md</code>). Master fixes it, shown by CI's arm64
-macOS job; macOS stays on v1.1.0 until the next macOS release.</p>
-<p>v1.1.0 links a native build with a C toolchain's <code>cc</code>. Grasm's
-own linker, <code>grasm-link</code>, exists: built from source, a native build
-on arm64 macOS links with it and runs no C compiler or system linker — it reads
-only the SDK's text stubs for libSystem — and the arm64 macOS archive carries
-it from the next macOS release. Elsewhere it links with <code>cc</code>.</p>
+<p>v1.1.2 fixes wrong output in every earlier release, most of it in native
+builds: build your programs again with it. It ships with two known wrong
+answers in native builds (<code>docs/known-issues.md</code>).</p>
+<p>On arm64 macOS a native build links with Grasm's own linker,
+<code>grasm-link</code>, which is in the archive, and runs no C compiler or
+system linker — it reads only the SDK's text stubs for libSystem. Elsewhere it
+links with a C toolchain's <code>cc</code>.</p>
 
 <h2>Or build it</h2>
 <p>A Rust toolchain builds the compiler you download, the way every language
@@ -575,11 +573,9 @@ links with <code>cc</code> instead.</p>
 in <code>editors/vscode</code>. A debug adapter is in
 <code>crates/grasm_dap</code>.</p>
 
-<div class="note"><b>Release binaries.</b> v1.1.0 is published for macOS on
-arm64 and x86_64 with SHA-256 sums and no Apple Developer signature, so
-Gatekeeper asks before the first run. v1.1.1 is published for Linux on x86-64
-and arm64 only; <a href="status.html">the status page</a> says why there is no
-macOS v1.1.1.</div>
+<div class="note"><b>Release binaries.</b> v1.1.2 is published for macOS and
+Linux, each on arm64 and x86-64, with SHA-256 sums. The macOS ones carry no
+Apple Developer signature, so Gatekeeper asks before the first run.</div>
 """,
 )
 
@@ -1522,7 +1518,7 @@ table because the margin moved once already with nothing noticing: see
 <tr><th>Limit</th><th>Detail</th></tr>
 <tr><td>«packages» libraries, all first-party</td><td>See <a href="packages.html">Packages</a>; the plan for the rest is in <code>docs/packages-plan.md</code>. Anything else you need, you write, or bind to C with <code>extern fn</code>.</td></tr>
 <tr><td>Blade is local only</td><td>A <code>path</code> dependency and a local Blade registry both work. Nothing fetches from or publishes to a remote one yet.</td></tr>
-<tr><td>Downloads are not code-signed</td><td>macOS binaries for both architectures (v1.1.0) are published on the <a href="https://github.com/grasm-lang/grasm/releases/tag/v1.1.0">releases page</a> with SHA-256 sums, but they carry no Apple Developer signature, so Gatekeeper will ask before the first run. Notarisation is release work, not language work.</td></tr>
+<tr><td>Downloads are not code-signed</td><td>macOS binaries for both architectures (v1.1.2) are published on the <a href="https://github.com/grasm-lang/grasm/releases/tag/v1.1.2">releases page</a> with SHA-256 sums, but they carry no Apple Developer signature, so Gatekeeper will ask before the first run. Notarisation is release work, not language work.</td></tr>
 <tr><td>Not faster than Rust</td><td>The geomean is «geomean»× of it, «geomean_floor»× with the harness floor taken out of both sides, against a 0.95× target — so the goal is met and the claim is not available. <code>tree</code> at «tree_ratio»× is the worst row. On the systems suite Grasm loses <code>etl</code> by «etl_ratio»×, and wins memory everywhere — «chat_mem_ratio»× on <code>chat</code>. <a href="performance.html">Every row →</a></td></tr>
 <tr><td>No 32-bit float</td><td><code>i8</code>, <code>i16</code>, <code>i32</code>, <code>u8</code>, <code>u16</code>, <code>u32</code> and <code>u64</code> are real types that wrap at their width (<code>spec/types.md</code> [T-INT-FIXED], [T-U64]), converted with <code>as_U</code> and <code>try_U</code>; a <code>u64</code> divides, compares, sorts and prints unsigned. <code>usize</code> and <code>f32</code> are refused rather than aliased. There is nothing wider than 64 bits. <code>bytes</code> is writable in place at one byte each, so a byte buffer is no longer eightfold — but a buffer of <em>samples</em> is still <code>[f64]</code> at eight bytes apiece.</td></tr>
 <tr><td>No shared mutable state across threads</td><td><code>par_map</code> and <code>par_filter</code> demand an empty effect row and will not reach a <code>ref</code> from outside; a task cannot be spawned per list element. No mutable globals, statics or thread-locals, and a handler holds no state between calls — which is what makes a recording replay.</td></tr>
@@ -1531,7 +1527,7 @@ table because the margin moved once already with nothing noticing: see
 <tr><td>A union error cannot be narrowed</td><td><code>(A|B)</code> is raised, propagated and printed, never destructured. Declare one sum type and match it.</td></tr>
 <tr><td>Polymorphic recursion</td><td>Refused by name at build time. It is what monomorphization is; no work removes it.</td></tr>
 <tr><td>Small standard library</td><td>«methods» methods. Enough for «gold» whole programs and «apps» applications; you will find gaps in something larger.</td></tr>
-<tr><td>Linux: v1.1.1 and CI</td><td>v1.1.1 is a Linux release, x86-64 and arm64, built, published and downloaded again by CI on GitHub's Ubuntu runners; it ships the Rust <code>grasm</code> command, which passes CI's gates on both. CI has run since 26 November 2026 on Linux x86-64, Linux arm64, arm64 macOS and x86-64 macOS; since 29 November 2026 every job passes, arm64 macOS's included, which had stopped because macOS 26.7 refuses a native build without an <code>LC_UUID</code>; master fixes it, and macOS gets the fix with the next macOS release (<code>docs/known-issues.md</code>). The <code>grasm</code> command written in Grasm runs on Linux too since 30 November 2026: a stage-2 archive for each Linux target passes the release checks on its own CI runner, and there builds itself to the archive's bytes (<code>.github/workflows/stage2.yml</code>, <code>docs/self-hosting.md</code> §6.32); no release ships it yet. What its compiler's Linux output runs on: since 30 November 2026 the five Linux gates run on CI (<code>.github/workflows/elf.yml</code>, <code>docs/self-hosting.md</code> §6.30) -- a macOS runner compiles and links, and GitHub's Ubuntu 24.04 runners, x86-64 and arm64 natively, run and compare. Their reference is the Rust compiler's objects for the triple, linked with the Rust runtime by the runner's GNU tools; against it, the ELF objects of the compiler written in Grasm, linked by its own linker. On the first green run, 46386060876: on each triple 648 of 648 programs identical, 0 mismatched; 324 links per triple byte for byte GNU ld 2.42's; 28 of 28 controls caught. Getting there found and fixed a fault in <code>compiler/link</code>'s count of GNU ld's symbol hash table, which the earlier local runs, in an Ubuntu 25.10 virtual machine, could not show.</td></tr>
+<tr><td>Linux: the release and CI</td><td>v1.1.2 has Linux archives for x86-64 and arm64, built by CI on GitHub's Ubuntu runners; it ships the Rust <code>grasm</code> command, which passes CI's gates on both. CI has run since 26 November 2026 on Linux x86-64, Linux arm64, arm64 macOS and x86-64 macOS; since 29 November 2026 every job passes, arm64 macOS's included, which had stopped because macOS 26.7 refuses a native build without an <code>LC_UUID</code>; v1.1.2 has the fix (<code>docs/known-issues.md</code>). The <code>grasm</code> command written in Grasm runs on Linux too since 30 November 2026: a stage-2 archive for each Linux target passes the release checks on its own CI runner, and there builds itself to the archive's bytes (<code>.github/workflows/stage2.yml</code>, <code>docs/self-hosting.md</code> §6.32); no release ships it yet. What its compiler's Linux output runs on: since 30 November 2026 the five Linux gates run on CI (<code>.github/workflows/elf.yml</code>, <code>docs/self-hosting.md</code> §6.30) -- a macOS runner compiles and links, and GitHub's Ubuntu 24.04 runners, x86-64 and arm64 natively, run and compare. Their reference is the Rust compiler's objects for the triple, linked with the Rust runtime by the runner's GNU tools; against it, the ELF objects of the compiler written in Grasm, linked by its own linker. On the first green run, 46386060876: on each triple 648 of 648 programs identical, 0 mismatched; 324 links per triple byte for byte GNU ld 2.42's; 28 of 28 controls caught. Getting there found and fixed a fault in <code>compiler/link</code>'s count of GNU ld's symbol hash table, which the earlier local runs, in an Ubuntu 25.10 virtual machine, could not show.</td></tr>
 <tr><td>The compiler in Grasm does not ship yet</td><td>A second compiler, written in Grasm, builds itself to a fixed point (<a href="architecture.html">how it is built</a>), but the Rust toolchain is still what a release is built with, the oracle every gate compares against, and the bootstrap. S8, the rest of the toolchain, is closed; S9, the cutover, is under way: its part one gives a stage-2 archive for each of the four platforms that passes the release checks on CI, and no release is built by stage 2 yet.</td></tr>
 <tr><td>Tasks refuse every effect</td><td>«tasks» tasks run, and none of them may do I/O. G6's <em>uncolored</em> half is the open one.</td></tr>
 <tr><td>The specification is over its budget</td><td>The specification is <b>«spec_pages»</b> pages against the «spec_cap» §19.2 binds it to, and <code>crates/grasm_spec/tests/core.rs</code> fails past 70 because that is where recording the gap stops being enough. It crossed on 12 October when <code>[E-SCHEDULE]</code> was rewritten, and was back at 70, the test's ceiling, on 19 October, by moving records out of normative clauses rather than by raising anything; the commitment is still 20 pages away. The ceiling is not being raised and the metric is not being re-scoped, because <code>spec/core.md</code> rules both out: <em>a number that is met by redefining what counts is not a number</em>. <code>docs/known-issues.md</code> has what closing it costs.</td></tr>
@@ -2425,7 +2421,7 @@ above and not only at the end of the site.</p>
 <tr><td>To hire</td><td>Nobody outside this repository has written Grasm.</td></tr>
 <tr><td>A native debugger</td><td>There is a DAP server and it works against the interpreter. The Cranelift backend emits no DWARF, so GDB and LLDB cannot meaningfully inspect a compiled binary.</td></tr>
 <tr><td>async/await</td><td>There are threads, channels, structured concurrency and non-blocking I/O on one thread. There is no async/await, and tasks still refuse every effect.</td></tr>
-<tr><td>Linux, today</td><td>v1.1.1 ships the Rust <code>grasm</code> command for Linux on x86-64 and arm64, held by CI there; the <code>grasm</code> command written in Grasm does not run on Linux yet. The compiler written in Grasm has arm64 and x86-64 Linux backends and its own ELF linker, and since 30 November 2026 CI runs the corpus built by it on Ubuntu 24.04 runners, x86-64 and arm64: 648 of 648 identical to the Rust compiler's build on each triple, 0 mismatched.</td></tr>
+<tr><td>Linux, today</td><td>v1.1.2 ships the Rust <code>grasm</code> command for Linux on x86-64 and arm64, held by CI there; the <code>grasm</code> command written in Grasm does not run on Linux yet. The compiler written in Grasm has arm64 and x86-64 Linux backends and its own ELF linker, and since 30 November 2026 CI runs the corpus built by it on Ubuntu 24.04 runners, x86-64 and arm64: 648 of 648 identical to the Rust compiler's build on each triple, 0 mismatched.</td></tr>
 </table></div>
 
 <p class="note"><strong>The one-line version.</strong> Everywhere else, the
@@ -2595,7 +2591,7 @@ mistake bought →</a></p>
 <tr><td><b>Tasks refuse every effect</b> — G6's uncolored half</td><td>The task count is met; the goal is not. A task that cannot do I/O is not the thing the goal asks for.</td></tr>
 <tr><td><b>Sub-50 ms at a million lines</b> — G3's other half</td><td>A query engine. What exists is a batch compiler with an object cache, re-checking the whole program on every keystroke, and at this repository's size that is fast enough to hide the problem.</td></tr>
 <tr><td><b>G11's last 4% and 2%</b></td><td>Priced before building: list repetition and a stepped range are what Python has and Grasm does not on the worst row. Not closable by adding library methods.</td></tr>
-<tr><td><b>Linux: the Grasm compiler's command not on Linux yet</b></td><td>v1.1.1 ships the Rust toolchain for Linux, and CI holds it there. The compiler written in Grasm targets arm64 and x86-64 Linux with its own ELF linker, and its five Linux gates run on CI since 30 November 2026 (<a href="status.html">the status page</a> has the lines); its compile and link half still runs on macOS. What it would take: a <code>grasm</code> command written in Grasm that runs on Linux.</td></tr>
+<tr><td><b>Linux: the Grasm compiler's command not on Linux yet</b></td><td>v1.1.2 ships the Rust toolchain for Linux, and CI holds it there. The compiler written in Grasm targets arm64 and x86-64 Linux with its own ELF linker, and its five Linux gates run on CI since 30 November 2026 (<a href="status.html">the status page</a> has the lines); its compile and link half still runs on macOS. What it would take: a <code>grasm</code> command written in Grasm that runs on Linux.</td></tr>
 <tr><td><b>No remote registry</b></td><td>Path and local-registry dependencies work. Nothing fetches or publishes.</td></tr>
 <tr><td><b>G1 and G10 need users</b></td><td>A week to ship a service, and 500 companies. Neither is a number this repository can produce by working harder on it.</td></tr>
 </table></div>

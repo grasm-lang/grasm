@@ -17,8 +17,69 @@ migration note here; anything `experimental` may change in any release. See
   (x86-64), and 1.1.1 on Linux needed glibc 2.39. The draft of its notes is
   `ci/release-notes/stage2-draft.md`.
 
+## 1.1.2 — not yet published
+
+Wrong output and crashes in the Rust-built `grasm`, which is what every
+release so far ships. Where an entry says a defect was *shown* in 1.1.0, that
+is its published arm64 macOS binary; 1.1.1 is Linux only and was not run for
+these, but its source has the same lines. A program already built natively
+keeps the defects it was built with: build it again. The archives are for
+macOS and Linux, each on arm64 and x86-64; macOS users coming from 1.1.0 get
+everything under 1.1.1 below as well.
+
+**Two known defects that give a wrong answer are still in this release**, both
+in native builds only (`docs/known-issues.md`): an index that replaces the
+list it indexes, `v[f(v)]` with `f` taking `v` `inout`, reads the list it
+replaced; and `contains` and `assert_eq` hold two equal ranges unequal, so that
+`[0..3].contains(0..3)` is `false` and `assert_eq(0..3, 0..3)` panics. `==` is
+right, and `grasm run` is right for both.
+
+### Changed
+
+- **What an `inout` argument is when a later argument writes its variable is
+  now specified** ([E-INOUT-WRITEBACK]): "An `inout` argument is a place, not
+  a value: its indices are evaluated at its turn, and what the place holds is
+  taken when the call is made, after every argument has been evaluated. If an
+  argument leaves, the call is not made and the place is as it was." `grasm
+  run` already took the first sentence so; native builds did not.
+- **An `IoFailed` carries the system's message alone** under `grasm run` too:
+  `IoFailed(Is a directory)`, where it was `IoFailed(Is a directory (os
+  error 21))`. A native build always said the first.
+- **A long chain of `^` is refused with a message.** Each `^` counts towards
+  the nesting cap ([G-NEST-LIMIT]), so a chain past it is "code is nested too
+  deeply". 1.1.0 accepted one of 100,000 terms and overflowed its stack on
+  one of 1,000,000 (`docs/self-hosting.md` §6.34).
+
 ### Fixed
 
+- **An `inout` argument was lost when a later argument left the function.**
+  `put(xs, try f(n))`, when `f` failed, left `()` in the caller's `xs` under
+  `grasm run`, with no error; `put(p.xs, try f(n))` left `false` there in a
+  native build, and `()` under `grasm run`. `return`, `break`, `continue`
+  and `fail` inside an argument did the same in a native build. The caller's
+  value is now what it was. Affects `grasm run`, bundles, `grasm test` and
+  native builds; shown in 1.1.0.
+- **A native build lost, or freed, an `inout` argument that a later argument
+  writes.** `put(d.xs, put(d.xs, 6))` gave `[1, 6]` where `grasm run` gives
+  `[1, 6, 6]`, and `put(e, { e = [9, 9] 7 })` crashed. Shown in 1.1.0.
+- **A native build evaluated the index of an `inout` argument twice.**
+  `put(xs[f()], 3)` called `f` once for the read and again for the write, so
+  an `f` that prints printed twice, and one that counts read one element and
+  wrote another. Shown in 1.1.0.
+- **A native build ended the program when a `par_map` or `par_filter` closure
+  using `try` failed**, with "unhandled error from main", where the failure
+  is the surrounding function's to return or handle. Shown in 1.1.0.
+- **A native build lost the sign of a NaN** where two negated floats are
+  multiplied, `(-x) * (-y)`. The number is not affected; the sign of a NaN
+  shows in `to_bits`, `cmp` and where `sort` puts it. Shown in 1.1.0.
+- **Every command crashed on a `\u{...}` escape with no `}`** whose sixth
+  byte falls inside a character, `"\u{12ok皐"`, instead of reporting an
+  unterminated escape. Shown in 1.1.0; 1.0.0's and 1.1.1's lexers are the same.
+- **On macOS a read, write or send of 2 GiB or more was lost**
+  (`docs/self-hosting.md` §6.34).
+- **On macOS a child process could be killed before it ran**, its status -1,
+  when another thread was resolving a name for the first time. Children are
+  started with `posix_spawnp` now (`docs/self-hosting.md` §6.35).
 - **A native build appended an interpolation onto the string it read.**
   `w = w + "-{w.len()}"` gave `xxx-4` where `grasm run` gives `xxx-3`, and
   `w = w + "-{w}"` gave `xxx-xxx-`, whenever `w` was made at run time and
@@ -57,7 +118,8 @@ migration note here; anything `experimental` may change in any release. See
   stubs list `arm64e-macos` and not `arm64-macos`, and `grasm-link` read
   only `arm64-macos` entries. It now chooses per document as ld does, and
   reads a re-exported library from the SDK's own stub for it when there is
-  one (`docs/self-hosting.md` §6.29). `grasm-link` ships in no archive yet.
+  one (`docs/self-hosting.md` §6.29). The arm64
+  macOS archive carries `grasm-link` from this release on.
 
 ## 1.1.1 — 2026-11-27
 

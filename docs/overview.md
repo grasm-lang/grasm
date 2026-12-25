@@ -143,7 +143,7 @@ is not being added blind.
 
 A release archive holds `grasm`, `libgrasm_rt_abi.a` (what `--native` links;
 `grasm` finds it beside itself) and `BUILD-INFO`, naming the commit it was built
-from; from the next macOS release, the arm64 macOS archive also holds
+from; from v1.1.2, the arm64 macOS archive also holds
 `grasm-link`, Grasm's own linker. `scripts/package_rust.sh` makes one, and before it
 writes the checksum it unpacks it into an empty directory, runs a program,
 builds it natively and runs the result. Unpack it and put the files somewhere
@@ -152,16 +152,17 @@ on your `PATH`, together.
 v1.1.0 is the first release made this way, for macOS on arm64 and x86_64; it
 was checked again after publishing by downloading it (`scripts/verify_release.sh
 --tag v1.1.0`). v1.1.1, for Linux on x86-64 and arm64, was built, published and
-downloaded again by CI's release workflow on GitHub's Ubuntu runners. v1.0.0 predates the script: it is two bare binaries, and
+downloaded again by CI's release workflow on GitHub's Ubuntu runners. v1.1.2, for
+all four, is built the same way. v1.0.0 predates the script: it is two bare binaries, and
 `grasm build --native` from that download stops with "cannot find the Grasm
 runtime". v1.1.0 and earlier link native builds with a C toolchain's `cc`.
-From source, and from the next macOS release, a native build on arm64 macOS links
+From source, and from v1.1.2, a native build on arm64 macOS links
 with `grasm-link` and runs no C compiler or system linker; it reads only the
 SDK's text stubs for libSystem (from the Command Line Tools or Xcode).
 Elsewhere it links with `cc` (`docs/self-hosting.md`).
 
 ```
-curl -fLO https://github.com/grasm-lang/grasm/releases/download/v1.1.0/grasm-macos-arm64.tar.gz
+curl -fLO https://github.com/grasm-lang/grasm/releases/download/v1.1.2/grasm-macos-arm64.tar.gz
 tar -xzf grasm-macos-arm64.tar.gz
 cd grasm-macos-arm64
 ./grasm run hello.gr
@@ -170,7 +171,7 @@ cd grasm-macos-arm64
 On Linux (`grasm-linux-arm64.tar.gz` on arm64):
 
 ```
-curl -fLO https://github.com/grasm-lang/grasm/releases/download/v1.1.1/grasm-linux-x86_64.tar.gz
+curl -fLO https://github.com/grasm-lang/grasm/releases/download/v1.1.2/grasm-linux-x86_64.tar.gz
 tar -xzf grasm-linux-x86_64.tar.gz
 cd grasm-linux-x86_64
 ./grasm run hello.gr
@@ -468,7 +469,7 @@ Ubuntu 24.04 runners, x86-64 and arm64, where `elfsubset` holds them to the
 Rust runtime linked for the triple by the runner's GNU tools
 (`docs/self-hosting.md` §6.18, §6.30). The Rust
 `grasm` command builds and passes CI's gates on Linux x86-64 and arm64, and
-v1.1.1 ships it for both; the `grasm` command written in Grasm does not run on
+v1.1.2 ships it for both; the `grasm` command written in Grasm does not run on
 Linux yet. Host builds
 link automatically; cross builds emit the object for you to link with that
 target's toolchain and a `libgrasm_rt_abi.a` built for it:
@@ -780,11 +781,10 @@ counts both from the tree each time it is written).
 
 ## Status
 
-Pre-alpha. v1.1.1 is the latest release, for Linux on x86-64 and arm64 only;
-for macOS, on arm64 and x86_64, the latest is v1.1.0. arm64 macOS 26.7
-refuses to start a native build without an `LC_UUID`, which v1.1.0's builds
-lack; master fixes it, shown by CI's arm64 macOS job, and the fix reaches
-macOS with the next macOS release (`docs/known-issues.md`).
+Pre-alpha. v1.1.2 is the latest release, for macOS and Linux, each on arm64
+and x86-64. It fixes wrong output in every earlier release (`CHANGELOG.md`)
+and ships with two known wrong answers in native builds
+(`docs/known-issues.md`).
 What ships is the Rust implementation: Grasm-Core (the
 master plan's §19 kernel language), modules, maps, self-contained builds, the
 Cranelift native backend, the wasm build behind the playground, the language
@@ -809,7 +809,7 @@ gates run in `elf.yml` on every push to master since 2026-11-30.
 
 ## Project
 
-Apache-2.0 (`LICENSE`, `NOTICE`). Version 1.1.1 — `docs/stability.md` says
+Apache-2.0 (`LICENSE`, `NOTICE`). Version 1.1.2 — `docs/stability.md` says
 exactly what 1.0 commits to, and `spec/stability.md` records the level of every
 normative clause. A clause with no recorded level fails the test suite, so the policy
 cannot drift away from the specification.
