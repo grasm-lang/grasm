@@ -27,6 +27,11 @@
 //! disagreement is an error, never a guess. `Names::fresh_fn` and `fresh_expr`
 //! do the same for each copy the backend makes of a body, as it is made.
 //!
+//! A generic parameter is a name of the same kind: `T` of one function is not
+//! `T` of another, nor the type `T` the program may have. It gets a number
+//! where it is declared and wherever its declaration writes it, so the `T` of
+//! a constant or a body put inside `fn show[T]` still means the type.
+//!
 //! The variables the backend makes for itself have numbers too (`Names::own`).
 //! `(0..4).map(f)` fills a list the source never named; while every such list
 //! had one name, one inside another was taken for it.
@@ -175,10 +180,19 @@ impl Names {
         name
     }
 
-    /// The new name of each generic parameter of a declaration: none yet, for
-    /// what the checker writes as text has them as the program does.
-    fn generics(&mut self, _: &mut Decl) -> HashMap<String, String> {
-        HashMap::new()
+    /// Names each generic parameter of a declaration, old name to new.
+    fn generics(&mut self, d: &mut Decl) -> HashMap<String, String> {
+        let of = match d {
+            Decl::Fn(f) => &mut f.generics,
+            Decl::Type(t) => &mut t.generics,
+            _ => return HashMap::new(),
+        };
+        let mut new = HashMap::new();
+        for g in of {
+            let name = self.own(&g.name, g.span);
+            new.insert(std::mem::replace(&mut g.name, name.clone()), name);
+        }
+        new
     }
 
     fn walk<'n>(&'n mut self, binds: &'n dyn Fn(&Ident) -> bool) -> Walk<'n> {
@@ -910,6 +924,62 @@ fn main() {
         names.wrong = None;
         assert_eq!(names.fresh_fn(&open).err(), Some(read));
         assert_eq!(names.wrong, Some(read));
+    }
+
+    /// A parameter has a name of its own, and a type that is still written as
+    /// the source has it is found: the program may have a type of that name.
+    #[test]
+    fn a_parameter_is_not_the_programs_type() {
+        let src = "type T = { v: i64 }
+type Two[A] = { a: A, b: [A] }
+fn f[T](x: T, y: fn([T]) -> T) -> [T] {
+    let z: T = x
+    let g = || {
+        let w: [(T, i64)] = []
+        w.len()
+    }
+    [z]
+}
+fn main() {
+    print(\"{T{ v: 1 }}\")
+}
+";
+        let (old, facts) = program(src);
+        let (new, _) = renamed(&old.iter().collect::<Vec<_>>(), &facts).expect("no disagreement");
+        for (at, word, uses) in [(1, "A", 2), (2, "T", 6)] {
+            let (was, now) = (&old[0].decls[at], &new[0].decls[at]);
+            let name = match now {
+                Decl::Fn(f) => &f.generics[0].name,
+                Decl::Type(t) => &t.generics[0].name,
+                _ => panic!("a function or a type"),
+            };
+            assert!(name != word && plain(name) == word, "{name}");
+            let given = HashMap::from([(word.to_string(), name.clone())]);
+            assert_eq!(parameters_agree(was, now, &given), Ok(()));
+            // Any one of them left as it was.
+            let mut left = 0;
+            loop {
+                let (mut spoiled, mut k) = (now.clone(), 0);
+                super::each_type(&mut spoiled, &mut |te| {
+                    let TypeExpr::Name { path, .. } = te else {
+                        return;
+                    };
+                    let id = &mut path.segments[0].name;
+                    if id == name {
+                        if k == left {
+                            *id = word.to_string();
+                        }
+                        k += 1;
+                    }
+                });
+                if left == k {
+                    break;
+                }
+                assert!(parameters_agree(was, &spoiled, &given).is_err(), "{left}");
+                left += 1;
+            }
+            assert_eq!(left, uses);
+        }
     }
 
     /// The first value of a name bound again in its own block goes back there,

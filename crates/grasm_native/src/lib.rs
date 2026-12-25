@@ -158,6 +158,12 @@ impl VType {
         }
     }
 
+    /// The type as one word: the key an instance of a generic type or function
+    /// is found by. Two types never have the same one, so where a type has
+    /// parts, their number is in it, and a name has its length before it.
+    /// While neither did, `((i64, str), f64, bool)` and `((i64, str, f64),
+    /// bool)` were one word, as were the struct `P_i64` and a tuple's `P,
+    /// i64`, and a generic function was handed back with the other's types.
     fn mangle(&self) -> String {
         match self {
             VType::I64 => "i64".into(),
@@ -171,21 +177,23 @@ impl VType {
             VType::StrBuf => "strbuf".into(),
             VType::ByteBuf => "bytebuf".into(),
             VType::Range => "range".into(),
-            VType::Handler(e) => format!("h{e}"),
+            VType::Handler(e) => format!("h{}{e}", e.len()),
             VType::Any => "any".into(),
             VType::List(e) => format!("l{}", e.mangle()),
             VType::Option(e) => format!("o{}", e.mangle()),
             VType::Fallible(o, e) => format!("f{}_{}", o.mangle(), e.mangle()),
-            VType::Struct(n) | VType::Sum(n) => format!("n{n}"),
-            VType::Val(n) => format!("v{n}"),
+            VType::Struct(n) | VType::Sum(n) => format!("n{}{n}", n.len()),
+            VType::Val(n) => format!("v{}{n}", n.len()),
             VType::Map(k, v) => format!("m{}_{}", k.mangle(), v.mangle()),
             VType::Fn(ps, r) => format!(
-                "fn{}_{}",
+                "c{}_{}_{}",
+                ps.len(),
                 ps.iter().map(VType::mangle).collect::<Vec<_>>().join("_"),
                 r.mangle()
             ),
             VType::Tuple(ts) => format!(
-                "t{}",
+                "t{}_{}",
+                ts.len(),
                 ts.iter().map(VType::mangle).collect::<Vec<_>>().join("_")
             ),
         }
@@ -1451,6 +1459,40 @@ impl<'m> Codegen<'m> {
         Ok(())
     }
 
+    /// The type the checker's words `text` say.
+    ///
+    /// Inside a generic function the checker writes a parameter as its place,
+    /// `T0`, and a type of the program may have that name: then nothing says
+    /// which is meant, and there is no answer. Nor is there one where the text
+    /// holds a parameter at all: `vtype_of` knows no such type.
+    fn type_shown(&mut self, text: &str) -> Option<VType> {
+        if self.generic_subst.contains_key(&place_key(0)) && holds_place(text) {
+            return None;
+        }
+        let te = grasm_syntax::parse_type_src(text)?;
+        self.vtype_of(&te).ok()
+    }
+
+    /// As `type_shown`, with the parameters of the instance being compiled put
+    /// in, for a question nothing else can answer.
+    fn type_shown_here(&mut self, text: &str) -> Option<VType> {
+        if !self.generic_subst.contains_key(&place_key(0)) || !holds_place(text) {
+            return self.type_shown(text);
+        }
+        let own = |n: &str| {
+            self.structs.contains_key(n)
+                || self.sums.contains_key(n)
+                || self.aliases.contains_key(n)
+                || self.generic_types.contains_key(n)
+        };
+        if words(text).any(|w| is_place(w) && own(w)) {
+            return None;
+        }
+        let mut te = grasm_syntax::parse_type_src(text)?;
+        put_places(&mut te);
+        self.vtype_of(&te).ok()
+    }
+
     fn vtype_of(&mut self, te: &TypeExpr) -> CResult<VType> {
         match te {
             TypeExpr::Ref(inner, _) => Ok(VType::Ref(Box::new(self.vtype_of(inner)?))),
@@ -2040,6 +2082,11 @@ arguments nor the type this is bound to",
             .iter()
             .map(|g| subst[&g.name].mangle())
             .collect();
+        let mut subst = subst;
+        for (i, g) in decl.generics.iter().enumerate() {
+            let t = subst[&g.name].clone();
+            subst.insert(place_key(i), t);
+        }
         let key = format!("{generic_key}[{}]", suffix.join(","));
         if self.fns.contains_key(&key) {
             return Ok(key);
@@ -2085,12 +2132,7 @@ arguments nor the type this is bound to",
         if ret != VType::Unit {
             sig.returns.push(AbiParam::new(ret.cl()));
         }
-        let sym = format!(
-            "g_{}_{}__{}",
-            module.replace('.', "_"),
-            name,
-            suffix.join("_")
-        );
+        let sym = format!("{}..{}", symbol("g", module, name), suffix.join("_"));
         let id = self
             .module
             .declare_function(&sym, Linkage::Local, &sig)
@@ -2266,11 +2308,7 @@ arguments nor the type this is bound to",
                     } else if ret != VType::Unit {
                         sig.returns.push(AbiParam::new(ret.cl()));
                     }
-                    let sym = format!(
-                        "g_{}_{}",
-                        self.current_module.replace('.', "_"),
-                        f.name.name
-                    );
+                    let sym = symbol("g", &self.current_module, &f.name.name);
                     let linkage = self.linkage_for_current();
                     let id = self
                         .module
@@ -2383,7 +2421,7 @@ arguments nor the type this is bound to",
                 )
             } else {
                 (
-                    format!("gx_{}_{name}", module.replace('.', "_")),
+                    symbol("gx", module, name),
                     match (&self.only_module, here) {
                         (None, _) => Linkage::Local,
                         (Some(_), true) => Linkage::Export,
@@ -3135,7 +3173,7 @@ operation's",
                 sig.returns.push(AbiParam::new(ret_t.cl()));
             }
             let sym = format!(
-                "g_h_{}_{}_{}",
+                "g_h..{}_{}_{}",
                 ename.replace('.', "_"),
                 fname.name,
                 self.pending_handlers.len()
@@ -3326,7 +3364,9 @@ operation's",
         }
         let sym = format!(
             "gv_{}",
-            key_for_sym.replace([':', '.', '[', ']', ',', '#'], "_")
+            // A `.` for each: none is in a function's name, and `::` becomes
+            // two, which no module's name holds.
+            key_for_sym.replace([':', '[', ']', ',', '#'], ".")
         );
         let id = self
             .module
@@ -4405,6 +4445,52 @@ struct BlockHints {
     /// returned an error object through a slot typed for the value —
     /// `f(1) ?? "d"` then took the fallback on the success path.
     declared_ret: HashMap<String, VType>,
+}
+
+/// How `generic_subst` holds a function's parameter by its place among them,
+/// beside its name. No source name has a `#`.
+fn place_key(i: usize) -> String {
+    format!("#{i}")
+}
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+}
+
+/// `T0`, as the checker writes a function's first parameter.
+fn is_place(word: &str) -> bool {
+    word.strip_prefix('T')
+        .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn holds_place(text: &str) -> bool {
+    words(text).any(is_place)
+}
+
+/// Makes each `T0` of `te` the key `generic_subst` has for that place.
+fn put_places(te: &mut TypeExpr) {
+    if let TypeExpr::Name { path, args, .. } = te {
+        if let ([only], true) = (&mut path.segments[..], args.is_empty()) {
+            if is_place(&only.name) {
+                only.name.replace_range(..1, "#");
+            }
+        }
+    }
+    names::inner_types(te, &mut put_places);
+}
+
+/// The linker's name for a function of `module`. A module's name may hold a
+/// `_` or a `.` as a function's may hold a `_`, so `_` between the two says
+/// where the module ends only when it has neither: `g_a_b_c` was `b_c` of `a`
+/// and `c` of `a_b`, and the two in one program did not build. Then a `.`
+/// says it, which no function's name holds.
+fn symbol(prefix: &str, module: &str, name: &str) -> String {
+    let end = if module.contains(['_', '.']) {
+        '.'
+    } else {
+        '_'
+    };
+    format!("{prefix}_{module}{end}{name}")
 }
 
 /// The call-graph node standing for a module-level constant's initializer.
@@ -7289,8 +7375,7 @@ impl FnCx<'_, '_> {
             .resolved_types
             .get(&(span.start, span.end))
             .cloned()?;
-        let te = grasm_syntax::parse_type_src(&text)?;
-        self.cg.vtype_of(&te).ok()
+        self.cg.type_shown(&text)
     }
 
     /// The annotation as it was written, before resolution — which is what a
@@ -13149,8 +13234,7 @@ this case",
     /// The type the checker recorded for an empty literal at this span.
     fn empty_vtype(&mut self, span: Span) -> Option<VType> {
         let text = self.cg.empty_types.get(&span.start)?.clone();
-        let te = grasm_syntax::parse_type_src(&text)?;
-        self.cg.vtype_of(&te).ok()
+        self.cg.type_shown(&text)
     }
 
     fn list_elem_type(&mut self, items: &[Expr], span: Span) -> CResult<VType> {
@@ -18071,7 +18155,8 @@ checker did",
                     .get(&(call_span.start, call_span.end))
                 {
                     Some(text) => {
-                        grasm_syntax::parse_type_src(text).and_then(|te| self.cg.vtype_of(&te).ok())
+                        let text = text.clone();
+                        self.cg.type_shown(&text)
                     }
                     None => None,
                 };
@@ -19138,10 +19223,8 @@ type parameters",
         // constructor whose parameters a *later* line fixes — `let a = Good(1)`
         // then `take(a)` — is determined there and determined by nothing here.
         if let Some(text) = self.cg.generic_ctor_types.get(&span.start).cloned() {
-            if let Some(te) = grasm_syntax::parse_type_src(&text) {
-                if let Ok(VType::Sum(key)) = self.cg.vtype_of(&te) {
-                    return Ok(Some(key));
-                }
+            if let Some(VType::Sum(key)) = self.cg.type_shown(&text) {
+                return Ok(Some(key));
             }
         }
         let decl = self.cg.generic_types[&gkey].clone();
@@ -19206,6 +19289,19 @@ annotate the binding",
                 unify_generic(&df.ty, &t, &names, &mut subst);
             }
         }
+        // The checker knows it, and says so for this very literal.
+        if decl.generics.iter().any(|g| !subst.contains_key(&g.name)) {
+            let text = self.cg.resolved_types.get(&(span.start, span.end)).cloned();
+            if let Some(VType::Struct(key)) = text.and_then(|t| self.cg.type_shown_here(&t)) {
+                if let Some((base, ats)) = self.cg.type_args.get(&key) {
+                    if base == sname && ats.len() == decl.generics.len() {
+                        for (g, t) in decl.generics.iter().zip(ats) {
+                            subst.insert(g.name.clone(), t.clone());
+                        }
+                    }
+                }
+            }
+        }
         // What the fields could not say, the binding may: `let b: Box[V] =
         // Box{ items: [] }` names the member, and inside an instantiated copy
         // `V` is already bound. Reading only the fields refused the one way
@@ -19221,18 +19317,6 @@ annotate the binding",
                             subst.insert(g.name.clone(), t);
                         }
                     }
-                }
-            }
-        }
-        // And inside an instantiated generic *function*, every type parameter
-        // is already bound: `fn get[V](…) -> (Cache[V], …)` compiling as
-        // `get[str]` knows `V` is `str`, whatever its fields and its binding
-        // say. Without this a container's own methods could not build the
-        // container they return (F77).
-        for g in &decl.generics {
-            if !subst.contains_key(&g.name) {
-                if let Some(t) = self.cg.generic_subst.get(&g.name).cloned() {
-                    subst.insert(g.name.clone(), t);
                 }
             }
         }
@@ -20177,8 +20261,8 @@ fields, not the type this is bound to, not an enclosing generic",
         if self.cg.synthesised_spans.borrow().contains(&sp) {
             return None;
         }
-        let te = grasm_syntax::parse_type_src(self.cg.resolved_types.get(&sp)?)?;
-        self.cg.vtype_of(&te).ok()
+        let text = self.cg.resolved_types.get(&sp)?.clone();
+        self.cg.type_shown(&text)
     }
 
     /// Static type probe without emitting code. Best-effort but covers the
@@ -22602,8 +22686,7 @@ fields, not the type this is bound to, not an enclosing generic",
                 let mut out = Vec::with_capacity(ts.len());
                 let mut all = true;
                 for t in &ts {
-                    match grasm_syntax::parse_type_src(t).and_then(|te| self.cg.vtype_of(&te).ok())
-                    {
+                    match self.cg.type_shown(t) {
                         Some(vt) => out.push(vt),
                         None => {
                             all = false;
