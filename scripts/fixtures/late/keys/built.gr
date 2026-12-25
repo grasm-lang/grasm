@@ -1,0 +1,16 @@
+// The checker lets no such key through ([T-MAP-KEY]), so the runtime is given
+// one by its C names, as compiled code gives it a key.
+extern fn grasm_map_new() -> addr
+extern fn grasm_map_set(m: addr, k: addr, v: addr) -> addr
+extern fn grasm_map_len(m: addr) -> i64
+extern fn grasm_box_i64(v: i64) -> addr
+extern fn grasm_box_f64(v: f64) -> addr
+extern fn grasm_tuple2(a: addr, b: addr) -> addr
+
+fn main() {
+    unsafe {
+        let inner = grasm_tuple2(grasm_box_i64(1), grasm_box_f64(2.5))
+        let m = grasm_map_set(grasm_map_new(), grasm_tuple2(inner, grasm_box_i64(7)), grasm_box_i64(1))
+        print(grasm_map_len(m))
+    }
+}

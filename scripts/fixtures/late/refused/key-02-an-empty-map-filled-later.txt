@@ -1,0 +1,29 @@
+refused/key-02-an-empty-map-filled-later.gr:5:11: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+        m = { 2.5: 1 }
+              ^^^
+  help: use a key of those types, or a tuple of them for a key with several parts
+refused/key-02-an-empty-map-filled-later.gr:6:17: error: this empty literal's element type is not determined by anything
+        var asked = {}
+                    ^^
+  help: annotate it, as in `let xs: [i64] = []` or `let m: Map[str, i64] = map()`, or use it somewhere that says what it holds
+refused/key-02-an-empty-map-filled-later.gr:7:11: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `(i64, f64)`
+        print(asked.has((1, 2.5)))
+              ^^^^^^^^^^^^^^^^^^^
+  help: use a key of those types, or a tuple of them for a key with several parts
+refused/key-02-an-empty-map-filled-later.gr:8:19: error: this empty literal's element type is not determined by anything
+        var emptied = {}
+                      ^^
+  help: annotate it, as in `let xs: [i64] = []` or `let m: Map[str, i64] = map()`, or use it somewhere that says what it holds
+refused/key-02-an-empty-map-filled-later.gr:9:11: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `[i64]`
+        print(emptied.delete([1]))
+              ^^^^^^^^^^^^^^^^^^^
+  help: use a key of those types, or a tuple of them for a key with several parts
+refused/key-02-an-empty-map-filled-later.gr:10:43: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+        let written: Named[f64] = Named{ m: { 2.5: 1 } }
+                                              ^^^
+  help: use a key of those types, or a tuple of them for a key with several parts
+refused/key-02-an-empty-map-filled-later.gr:11:32: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `[i64]`
+        let inferred = Named{ m: { [2]: 1 } }
+                                   ^^^
+  help: use a key of those types, or a tuple of them for a key with several parts
+7 error(s) found

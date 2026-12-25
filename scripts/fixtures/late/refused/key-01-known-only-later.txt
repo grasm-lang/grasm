@@ -1,0 +1,33 @@
+refused/key-01-known-only-later.gr:6:9: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+            m.set(k, 1)
+            ^^^^^^^^^^^
+  help: use a key of those types, or a tuple of them for a key with several parts
+refused/key-01-known-only-later.gr:12:19: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `[i64]`
+            let has = m.has(y)
+                      ^^^^^^^^
+  help: use a key of those types, or a tuple of them for a key with several parts
+refused/key-01-known-only-later.gr:13:19: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `[i64]`
+            let had = m.delete(y)
+                      ^^^^^^^^^^^
+  help: use a key of those types, or a tuple of them for a key with several parts
+refused/key-01-known-only-later.gr:14:15: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `[i64]`
+            m = { y: 1 }
+                  ^
+  help: use a key of those types, or a tuple of them for a key with several parts
+refused/key-01-known-only-later.gr:17:24: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `(i64, (f64, str))`
+        let inner = |k| ({ (1, (k, "a")): 1 }).len()
+                           ^^^^^^^^^^^^^
+  help: use a key of those types, or a tuple of them for a key with several parts
+refused/key-01-known-only-later.gr:21:28: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+        print([1.5].map(|x| ({ x: 1 })).len())
+                               ^
+  help: use a key of those types, or a tuple of them for a key with several parts
+refused/key-01-known-only-later.gr:25:9: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+            seen.set(later[i], 1)
+            ^^^^^^^^^^^^^^^^^^^^^
+  help: use a key of those types, or a tuple of them for a key with several parts
+refused/key-01-known-only-later.gr:26:18: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `(i64, f64)`
+            print(({ (1, later[i]): 1 }).len())
+                     ^^^^^^^^^^^^^
+  help: use a key of those types, or a tuple of them for a key with several parts
+8 error(s) found

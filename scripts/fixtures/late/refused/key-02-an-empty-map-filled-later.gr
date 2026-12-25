@@ -1,0 +1,13 @@
+type Named[K] = { m: Map[K, i64] }
+
+fn main() {
+    var m = {}
+    m = { 2.5: 1 }
+    var asked = {}
+    print(asked.has((1, 2.5)))
+    var emptied = {}
+    print(emptied.delete([1]))
+    let written: Named[f64] = Named{ m: { 2.5: 1 } }
+    let inferred = Named{ m: { [2]: 1 } }
+    print(m.len() + written.m.len() + inferred.m.len())
+}

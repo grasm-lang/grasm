@@ -1,0 +1,21 @@
+refused/key-03-a-generic-function-as-a-value.gr:16:21: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+        print([2.5].map(size))
+                        ^^^^
+  help: use a key of those types, or a tuple of them for a key with several parts
+refused/key-03-a-generic-function-as-a-value.gr:17:13: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `[i64]`
+        let f = size
+                ^^^^
+  help: use a key of those types, or a tuple of them for a key with several parts
+refused/key-03-a-generic-function-as-a-value.gr:19:14: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+        print(go(size))
+                 ^^^^
+  help: use a key of those types, or a tuple of them for a key with several parts
+refused/key-03-a-generic-function-as-a-value.gr:20:11: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+        print(sizes([2.5]))
+              ^^^^^^^^^^^^
+  help: use a key of those types, or a tuple of them for a key with several parts
+refused/key-03-a-generic-function-as-a-value.gr:21:30: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+        print([[1.5], [2.5]].map(count.tally))
+                                 ^^^^^^^^^^^
+  help: use a key of those types, or a tuple of them for a key with several parts
+5 error(s) found

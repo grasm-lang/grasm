@@ -322,7 +322,7 @@ fn key_of(v: addr, out: addr) {
                     i -= 1
                 }
             } else {
-                invalid_key(x)
+                invalid_key(v)
             }
         }
     }

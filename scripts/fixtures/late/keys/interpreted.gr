@@ -1,0 +1,4 @@
+fn main() {
+    let m = { ((1, 25), "a"): 1 }
+    print(m.len())
+}

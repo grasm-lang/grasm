@@ -16872,6 +16872,47 @@ none of the program's code.
 starts a thread, so that a call kept to one for nothing fails too, and three
 faults planted in the runtime: `look-skipped`, `look-shallow` and `net-unasked`.
 
+### 6.76 A map key is asked for its type wherever a map gets one
+
+[T-MAP-KEY] was asked of a type that is written, of `set` and `get`, and of
+what a generic function's call makes of its parameters. It was not asked of a
+map literal whose key type is inferred, of `has` and `delete`, of a key whose
+type is known only further down, or of a generic function that is named and not
+called. So `{2.5: 1}`, `{[1]: 1}`, `{(1, 2.5): 1}` and `[1.5].map(size)`, with
+a `size[K]` that makes a map of its `K`, passed `check` and stopped with
+"invalid map key". Both checkers did it; the two rules below are the same in
+both, at the same places and in the same words.
+
+- **Where.** A literal with an entry asks at its first key, once its entries
+  are read; `has` and `delete` ask at the call, as `set` and `get` do. The
+  words are the ones there were. A literal checked against a map type that was
+  itself refused where it is written says nothing more; a type that only hides
+  the key (`P[f64]`, of `type P[K] = { m: Map[K, i64] }`) is accepted as it
+  was, and the literal in it is refused.
+- **When.** A key type with a part not known yet passes and is noted, with its
+  place and the generic function it stands in, and is asked again once every
+  body is checked and before the generics hand their constraints to their
+  callers: it may turn out to be a type parameter (`refused/key-05`). What a
+  trial walk noted is forgotten with what the trial reported. The query engine
+  (§6.27) asks at the end of each module's walk, where the module's facts are
+  taken, and the list of refused types is cut back after each module, so that
+  a module says the same alone and among the others.
+- **A generic function as a value** (`size`, `count.tally`) notes its type
+  arguments as a call does, for the question of the key alone. The question
+  of a parallel operation ([T-PAR-MAP-PURE]) is asked at calls only, as
+  before: such a function over `ref`s runs in order (§6.75).
+
+**The words of the panic**, for a key that comes by another way. The runtime
+named the part that is no key (`2.5`) and the interpreter all of it
+(`(1, 2.5)`), which [E-PANIC-TRACE] wants alike: the runtime names the whole
+key now. And the Grasm interpreter made a key of any tuple, a part that is no
+key counting for nothing: it stops as the runtime does.
+
+`scripts/latetest.sh` has five refused programs and one accepted (`key-*`), and
+gives both engines such a key past the checker (`keys/`), each with a fault
+that must show: a tuple is a key whatever is in it, and only the part is named.
+`diagcontrols` plants five in the checker.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names

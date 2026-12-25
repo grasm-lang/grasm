@@ -1,0 +1,28 @@
+type Named[K] = { m: Map[K, i64] }
+fn count[K](xs: [K]) -> Map[K, i64] {
+    var m = {}
+    for x in xs {
+        m.set(x, (m.get(x) ?? 0) + 1)
+    }
+    m
+}
+fn pair[K](k: K) -> i64 {
+    let m = { (k, 1): 1, (k, 2): 2 }
+    m.len()
+}
+fn main() {
+    let f = |k| ({ k: 1 })
+    print(f("a"))
+    let g = |k| ({ (k, true): 1 })
+    print(g(3))
+    print(pair("x") + pair(4))
+    print(count(["a", "b", "a"]))
+    let p = Named{ m: { 1: 2 } }
+    print(p.m)
+    var m = {}
+    print(m.has((1, "a")))
+    m = { (2, "b"): 5 }
+    print(m.delete((2, "b")))
+    let u: Map[u8, i64] = { 7: 1 }
+    print(u.keys())
+}

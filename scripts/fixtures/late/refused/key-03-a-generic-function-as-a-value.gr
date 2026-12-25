@@ -1,0 +1,23 @@
+import keys.count
+
+fn size[K](k: K) -> i64 {
+    ({ k: 1 }).len()
+}
+
+fn sizes[K](ks: [K]) -> [i64] {
+    ks.map(size)
+}
+
+fn go(f: fn(f64) -> i64) -> i64 {
+    f(2.5)
+}
+
+fn main() {
+    print([2.5].map(size))
+    let f = size
+    print(f([1]))
+    print(go(size))
+    print(sizes([2.5]))
+    print([[1.5], [2.5]].map(count.tally))
+    print(["a", "b"].map(size))
+}

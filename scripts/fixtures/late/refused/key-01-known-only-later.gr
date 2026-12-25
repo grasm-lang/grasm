@@ -1,0 +1,29 @@
+// What `k` and `x` are, the calls after the closures say; what `later` holds,
+// a comparison after its last use as a key.
+fn main() {
+    let set = |k| {
+        var m = map()
+        m.set(k, 1)
+        m.len()
+    }
+    let every = |x| {
+        let y = x
+        var m = {}
+        let has = m.has(y)
+        let had = m.delete(y)
+        m = { y: 1 }
+        has or had or m.len() == 1
+    }
+    let inner = |k| ({ (1, (k, "a")): 1 }).len()
+    print(set(2.5))
+    print(every([1]))
+    print(inner(1.5))
+    print([1.5].map(|x| ({ x: 1 })).len())
+    let later = []
+    var seen = map()
+    for i in 0..later.len() {
+        seen.set(later[i], 1)
+        print(({ (1, later[i]): 1 }).len())
+    }
+    print(later == [2.5])
+}

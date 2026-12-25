@@ -68,6 +68,7 @@ pub fn infer_field(inout c: Ck, inout t: Tys, p: Prog, e: i64) -> i64 {
                         fresh.push(tys.fresh(t))
                     }
                     sema.tir_name(c, key, sema.NR_FN, qual, fresh)
+                    semcall.hold_generics(c, qual, fresh, s, en, true)
                     let own_row = sema.row_of_qualified(c, t, target, name)
                     var ps: [i64] = []
                     for x in c.fn_params[fid] {
@@ -400,6 +401,7 @@ fn infer_field_of_call(inout c: Ck, inout t: Tys, p: Prog, recv: i64, nm: i64, s
                         fresh.push(tys.fresh(t))
                     }
                     sema.tir_name(c, key, sema.NR_FN, qual, fresh)
+                    semcall.hold_generics(c, qual, fresh, s, en, true)
                     let own_row = sema.row_of_qualified(c, t, target, name)
                     var ps: [i64] = []
                     for x in c.fn_params[fid] {
@@ -1246,6 +1248,7 @@ fn builtin_method(inout c: Ck, inout t: Tys, p: Prog, recv_ty: i64, recv: i64, n
         if name == "has" {
             if ar(c, args, 1, name, s, e) {
                 sema.check_expr(c, t, p, args[0], kt)
+                semcall.require_map_key(c, t, kt, s, e)
             }
             return tys.BOOL
         }
@@ -1253,6 +1256,7 @@ fn builtin_method(inout c: Ck, inout t: Tys, p: Prog, recv_ty: i64, recv: i64, n
             require_mutable(c, t, p, recv, nm)
             if ar(c, args, 1, name, s, e) {
                 sema.check_expr(c, t, p, args[0], kt)
+                semcall.require_map_key(c, t, kt, s, e)
             }
             return tys.BOOL
         }

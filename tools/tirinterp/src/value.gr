@@ -490,13 +490,18 @@ pub fn pair_half(e: Option[Value], i: i64) -> Value {
 /// string six hex digits per character, its code point plus one, ended by six
 /// zeros, which sort before any character -- so a string sorts before every
 /// string it begins.
-pub fn key_text(k: Value) -> str {
+///
+/// A value no key can be made of, inside a tuple, is a panic with the words
+/// the built program has: the checker lets none through ([T-MAP-KEY]).
+pub fn key_text(p: TirProg, k: Value) -> str {
     var out: [str] = []
-    key_text_into(k, out)
+    if not key_text_into(k, out) {
+        panic("invalid map key `{show(p, k)}`")
+    }
     out.join("")
 }
 
-fn key_text_into(k: Value, inout out: [str]) {
+fn key_text_into(k: Value, inout out: [str]) -> bool {
     match k {
         VInt(i) -> out.push(i.bit_xor(-9223372036854775808).as_u64().to_base(16).pad_start(16, "0"))
         VU64(u) -> out.push(u.to_base(16).pad_start(16, "0"))
@@ -509,11 +514,14 @@ fn key_text_into(k: Value, inout out: [str]) {
         }
         VTuple(items) -> {
             for x in items {
-                key_text_into(x, out)
+                if not key_text_into(x, out) {
+                    return false
+                }
             }
         }
-        _ -> ()
+        _ -> return false
     }
+    true
 }
 
 // ----- equality ------------------------------------------------------------

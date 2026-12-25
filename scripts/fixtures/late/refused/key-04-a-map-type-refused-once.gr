@@ -1,0 +1,14 @@
+// A type written with such a key is refused where it is written, and a
+// literal of that type says nothing more. A type that hides it does not.
+type Hidden[K] = { m: Map[K, i64] }
+
+fn size(m: Map[f64, i64]) -> i64 {
+    m.len()
+}
+
+fn main() {
+    let said: Map[(i64, f64), i64] = { (1, 2.5): 1 }
+    let hidden: Hidden[bool] = Hidden{ m: { true: 1 } }
+    let unsaid: Hidden[[i64]] = Hidden{ m: { [1]: 1 } }
+    print(size({ 2.5: 1 }) + said.len() + hidden.m.len() + unsaid.m.len())
+}

@@ -1,0 +1,5 @@
+refused/key-05-a-parameter-known-late.gr:15:11: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+        print(count(2.5))
+              ^^^^^^^^^^
+  help: use a key of those types, or a tuple of them for a key with several parts
+1 error(s) found

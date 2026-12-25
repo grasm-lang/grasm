@@ -1328,7 +1328,7 @@ pub fn map_set(p: TirProg, inout m: Value, k: Value, v: Value) {
         // A tuple key, held by its text with the key beside the value.
         VTuple(_) -> {
             var kt = tuple_map(value.take(whole))
-            kt.set(value.key_text(k), VTuple([k, v]))
+            kt.set(value.key_text(p, k), VTuple([k, v]))
             m = VMap(map(), map(), map(), map(), kt)
             return
         }

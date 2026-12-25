@@ -35,6 +35,7 @@ type Facts = {
     disc_shown: [str],
     pk_name: [str],
     pk_owner: [str],
+    pk_named: [bool],
     pk_s: [i64],
     pk_e: [i64],
     /// Per generic call, per type argument: whether it resolved to a generic
@@ -62,7 +63,7 @@ type Facts = {
 }
 
 pub fn no_facts() -> Facts {
-    Facts{ d_s: [], d_e: [], d_msg: [], d_help: [], el_s: [], el_len: [], el_open: [], gc_s: [], gc_e: [], gc_open: [], disc_s: [], disc_e: [], disc_shown: [], pk_name: [], pk_owner: [], pk_s: [], pk_e: [], pk_gen: [], pk_gidx: [], pk_key_m: [], pk_key_h: [], pk_par_m: [], pk_par_h: [], pn_at: [], pn_name: [], pn_s: [], pn_e: [], rt: [], kg_owner: [], kg_idx: [], pg_owner: [], pg_idx: [], vr_k: [], vr_v: [], cr_k: [], cr_v: [] }
+    Facts{ d_s: [], d_e: [], d_msg: [], d_help: [], el_s: [], el_len: [], el_open: [], gc_s: [], gc_e: [], gc_open: [], disc_s: [], disc_e: [], disc_shown: [], pk_name: [], pk_owner: [], pk_named: [], pk_s: [], pk_e: [], pk_gen: [], pk_gidx: [], pk_key_m: [], pk_key_h: [], pk_par_m: [], pk_par_h: [], pn_at: [], pn_name: [], pn_s: [], pn_e: [], rt: [], kg_owner: [], kg_idx: [], pg_owner: [], pg_idx: [], vr_k: [], vr_v: [], cr_k: [], cr_v: [] }
 }
 
 /// Module `mi`'s bodies checked from the collected state `c0`/`t0`.
@@ -78,6 +79,7 @@ pub fn check_module_alone(c0: Ck, t0: Tys, p: Prog, mi: i64) -> Facts {
 pub fn facts_since(before: Ck, after: Ck, inout t: Tys) -> Facts {
     var f = no_facts()
     var c = after
+    sema.settle_map_keys(c, t, before.mk_t.len())
     for i in before.d_s.len()..c.d_s.len() {
         f.d_s.push(c.d_s[i])
         f.d_e.push(c.d_e[i])
@@ -121,6 +123,7 @@ pub fn facts_since(before: Ck, after: Ck, inout t: Tys) -> Facts {
 fn pk_fact(inout f: Facts, c: Ck, inout t: Tys, i: i64) {
     f.pk_name.push(c.pk_name[i])
     f.pk_owner.push(c.pk_owner[i])
+    f.pk_named.push(c.pk_named[i])
     f.pk_s.push(c.pk_s[i])
     f.pk_e.push(c.pk_e[i])
     var gen: [bool] = []
@@ -269,7 +272,7 @@ fn generic_reports(inout c: Ck, c0: Ck, all: [Facts], mods: [Facts]) {
             sema.set_add_pub(pg, f.pg_owner[i], f.pg_idx[i])
         }
     }
-    kg = propagate(all, kg)
+    kg = propagate(all, kg, true)
     for f in all {
         for i in 0..f.pk_name.len() {
             let indices = kg.get(f.pk_name[i]) ?? []
@@ -283,9 +286,12 @@ fn generic_reports(inout c: Ck, c0: Ck, all: [Facts], mods: [Facts]) {
             }
         }
     }
-    pg = propagate(all, pg)
+    pg = propagate(all, pg, false)
     for f in all {
         for i in 0..f.pk_name.len() {
+            if f.pk_named[i] {
+                continue
+            }
             let indices = pg.get(f.pk_name[i]) ?? []
             for gi in indices {
                 if gi >= f.pk_gen[i].len() {
@@ -371,15 +377,15 @@ pub fn effects_whole(p: Prog, coll: Facts, mods: [Facts]) -> EffList {
 
 /// `flush_generic_checks`' fixpoint: a generic call whose type argument is
 /// a generic parameter of its caller hands the callee's constraint on to the
-/// caller.
-fn propagate(all: [Facts], start: Map[str, [i64]]) -> Map[str, [i64]] {
+/// caller. A function only named hands on what it asks of a key (`keys`).
+fn propagate(all: [Facts], start: Map[str, [i64]], keys: bool) -> Map[str, [i64]] {
     var m = start
     while true {
         var changed = false
         for f in all {
             for i in 0..f.pk_name.len() {
                 let owner = f.pk_owner[i]
-                if owner == "\0" {
+                if owner == "\0" or (f.pk_named[i] and not keys) {
                     continue
                 }
                 let indices = m.get(f.pk_name[i]) ?? []

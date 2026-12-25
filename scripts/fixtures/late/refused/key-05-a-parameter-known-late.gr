@@ -1,0 +1,16 @@
+// What `ks` holds is a `T`, which the line after its use as a key says; so `T`
+// is a key, which the calls of `count` are held to.
+fn count[T](x: T) -> i64 {
+    var ks = []
+    var m = map()
+    for i in 0..ks.len() {
+        m.set((ks[i], 1), 1)
+    }
+    ks.push(x)
+    m.len()
+}
+
+fn main() {
+    print(count("a"))
+    print(count(2.5))
+}

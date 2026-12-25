@@ -1,0 +1,13 @@
+refused/key-04-a-map-type-refused-once.gr:5:12: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+    fn size(m: Map[f64, i64]) -> i64 {
+               ^^^^^^^^^^^^^
+  help: use a key of those types, or a tuple of them for a key with several parts
+refused/key-04-a-map-type-refused-once.gr:10:15: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `(i64, f64)`
+        let said: Map[(i64, f64), i64] = { (1, 2.5): 1 }
+                  ^^^^^^^^^^^^^^^^^^^^
+  help: use a key of those types, or a tuple of them for a key with several parts
+refused/key-04-a-map-type-refused-once.gr:12:46: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `[i64]`
+        let unsaid: Hidden[[i64]] = Hidden{ m: { [1]: 1 } }
+                                                 ^^^
+  help: use a key of those types, or a tuple of them for a key with several parts
+3 error(s) found

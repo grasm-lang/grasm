@@ -1,0 +1,4 @@
+pub fn tally[T](xs: [T]) -> i64 {
+    let first = xs[0]
+    ({ (first, 1): xs.len() }).len()
+}

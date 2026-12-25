@@ -81,9 +81,11 @@ pub fn infer_match_with(inout c: Ck, inout t: Tys, p: Prog, scrut: i64, arms: [i
                     tys.unify(t, result, merged)
                 } else {
                     let mark = sema.errs(c)
+                    let keys = c.mk_t.len()
                     sema.check_expr(c, t, p, body, result)
                     if sema.errs(c) > mark {
                         sema.truncate_errs(c, mark)
+                        sema.truncate_keys(c, keys)
                         sema.unify_or_report(c, t, prog.es(p, body), prog.ee(p, body), arm_ty, result)
                     }
                 }
@@ -561,6 +563,7 @@ pub fn infer_closure(inout c: Ck, inout t: Tys, p: Prog, e: i64, expected: i64) 
         }
         if w >= 0 {
             let mark = sema.errs(c)
+            let keys = c.mk_t.len()
             sema.check_expr(c, t, p, body, w)
             if sema.errs(c) > mark {
                 var cs: [i64] = []
@@ -574,6 +577,7 @@ pub fn infer_closure(inout c: Ck, inout t: Tys, p: Prog, e: i64, expected: i64) 
                     ch.push(c.d_help[j])
                 }
                 sema.truncate_errs(c, mark)
+                sema.truncate_keys(c, keys)
                 let inferred = sema.infer_expr(c, t, p, body)
                 if sema.errs(c) == mark {
                     for j in 0..cs.len() {

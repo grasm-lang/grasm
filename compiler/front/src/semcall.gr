@@ -594,11 +594,7 @@ pub fn check_fn_call_in(inout c: Ck, inout t: Tys, p: Prog, owner: str, name: st
             let er = tys.subst_generics(t, c.fn_err[fid], fresh)
             require_map_keys_within(c, t, er, s, e)
         }
-        c.pk_name.push(owner + "::" + name)
-        c.pk_fresh.push(fresh)
-        c.pk_s.push(s)
-        c.pk_e.push(e)
-        c.pk_owner.push(c.key_owner)
+        hold_generics(c, owner + "::" + name, fresh, s, e, false)
     }
     if c.with_eff.len() > 0 {
         sema.reject_handler_escape_through_call(c, t, p, args, fid, s, e)
@@ -716,13 +712,42 @@ pub fn require_map_keys_within(inout c: Ck, inout t: Tys, x: i64, s: i64, e: i64
     }
 }
 
+/// Holds the key type `k` to [T-MAP-KEY]; now, and once more at the end if a
+/// part of it is not known yet.
 pub fn require_map_key(inout c: Ck, inout t: Tys, k: i64, s: i64, e: i64) {
-    if not map_key_ok(c, t, k) {
-        sema.err_help(c, s, e, "map keys must be an integer type, `str`, `bool` or a tuple of those, not `{tys.show(t, k)}`", "use a key of those types, or a tuple of them for a key with several parts")
+    if ask_map_key(c, t, k, s, e) and tys.undetermined(t, k) {
+        c.mk_t.push(k)
+        c.mk_s.push(s)
+        c.mk_e.push(e)
+        c.mk_owner.push(c.key_owner)
     }
 }
 
-fn map_key_ok(inout c: Ck, inout t: Tys, x: i64) -> bool {
+fn ask_map_key(inout c: Ck, inout t: Tys, k: i64, s: i64, e: i64) -> bool {
+    if map_key_ok(c, t, k) {
+        return true
+    }
+    sema.err_help(c, s, e, "map keys must be an integer type, `str`, `bool` or a tuple of those, not `{tys.show(t, k)}`", "use a key of those types, or a tuple of them for a key with several parts")
+    false
+}
+
+/// Notes the type arguments a generic function is given where it is called or
+/// named, held at the end to what its body does with them. `named`: it is a
+/// value there, whose key types are asked and whose elements are not (a list
+/// of `ref`s goes through a parallel operation in order).
+pub fn hold_generics(inout c: Ck, name: str, fresh: [i64], s: i64, e: i64, named: bool) {
+    if fresh.len() == 0 {
+        return
+    }
+    c.pk_name.push(name)
+    c.pk_fresh.push(fresh)
+    c.pk_s.push(s)
+    c.pk_e.push(e)
+    c.pk_owner.push(c.key_owner)
+    c.pk_named.push(named)
+}
+
+pub fn map_key_ok(inout c: Ck, inout t: Tys, x: i64) -> bool {
     let r = tys.resolve(t, x)
     let k = t.k[r]
     if k == tys.K_TUPLE {

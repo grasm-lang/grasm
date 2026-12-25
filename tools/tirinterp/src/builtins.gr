@@ -1007,7 +1007,7 @@ fn map_delete(p: TirProg, inout m: Value, k: Value) -> bool {
         }
         VTuple(_) -> {
             var kt = eval.tuple_map(value.take(whole))
-            let had = kt.delete(value.key_text(k))
+            let had = kt.delete(value.key_text(p, k))
             m = VMap(map(), map(), map(), map(), kt)
             had
         }
@@ -1018,7 +1018,7 @@ fn map_delete(p: TirProg, inout m: Value, k: Value) -> bool {
 fn map_get(p: TirProg, m: Value, k: Value) -> Option[Value] {
     match m {
         VMap(kb, ki, ks, ku, kt) -> match k {
-            VTuple(_) -> match kt.get(value.key_text(k)) {
+            VTuple(_) -> match kt.get(value.key_text(p, k)) {
                 Some(e) -> Some(value.pair_half(Some(e), 1))
                 None -> None
             }

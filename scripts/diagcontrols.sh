@@ -24,7 +24,11 @@
 #                   waits (§6.71) has not its pattern's names, or its moves
 #                   are lost; a type with `_` in its name is taken for one
 #                   nothing settles (§6.72); tasks handed a `ref` are proved
-#                   independent (§6.73)                                    latetest
+#                   independent (§6.73); a map key's type (§6.76) is not
+#                   asked at a literal, nor again once it is known, nor for
+#                   the generic function it stands in, nor where a generic
+#                   function is a value, or is asked of a literal whose
+#                   written type was refused                               latetest
 #   fuzz-nocompare  the fuzzer takes every program as agreeing without
 #                   running the Grasm side                                 fuzz_diag
 #   fuzz-skips      the fuzzer skips one of its engines                    fuzz_diag
@@ -206,6 +210,22 @@ late_control late-table 'LATE FAILED: right/names-02-' tys.gr \
     has_open_var(t, r)' '    has_open_var(t, resolve(t, x))'
 late_control late-tasks 'LATE FAILED: tasks/in-order-01-' sema.gr \
     '        return ty >= 0 and brings_no_ref(c, t, ty)' '        return true'
+late_control late-key-literal 'LATE FAILED: refused/key-02-' sema.gr \
+    '    if prs.len() > 0 {
+        let k' '    if prs.len() < 0 {
+        let k'
+late_control late-key-unasked 'LATE FAILED: refused/key-01-' semcall.gr \
+    'if ask_map_key(c, t, k, s, e) and tys.undetermined(t, k) {' 'if ask_map_key(c, t, k, s, e) and s < 0 {'
+late_control late-key-owner 'LATE FAILED: refused/key-05-' sema.gr \
+    '        c.key_owner = c.mk_owner[i]
+' ''
+late_control late-key-value 'LATE FAILED: refused/key-03-' sema.gr \
+    '            semcall.hold_generics(c, q, fresh, prog.s(p, id), prog.e(p, id), true)
+' ''
+late_control late-key-twice 'LATE FAILED: refused/key-04-' sema.gr \
+    '                c.refused_keys.push(tys.resolve(t, ra[0]))
+' '                let _ = tys.resolve(t, ra[0])
+'
 
 # The fuzzer, told to take every program as agreeing without running the
 # Grasm side, and told to skip an engine: its own counts must give it away.
@@ -234,4 +254,4 @@ echo "controls: $ran   caught: $caught   missed: $missed"
 if [ ${#MISSED[@]} -gt 0 ]; then
     printf '  %s\n' "${MISSED[@]}"
 fi
-[ "$missed" -eq 0 ] && [ "$caught" -eq "$ran" ] && [ "$ran" -ge 21 ]
+[ "$missed" -eq 0 ] && [ "$caught" -eq "$ran" ] && [ "$ran" -ge 26 ]

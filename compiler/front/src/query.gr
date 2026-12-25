@@ -650,7 +650,7 @@ pub fn facts_text(f: Facts) -> str {
     b.push_str("el {f.el_s} {f.el_len} {f.el_open}\n")
     b.push_str("gc {f.gc_s} {f.gc_e} {f.gc_open}\n")
     b.push_str("disc {f.disc_s} {f.disc_e} {f.disc_shown}\n")
-    b.push_str("pk {f.pk_name} {f.pk_owner} {f.pk_s} {f.pk_e} {f.pk_gen} {f.pk_gidx} {f.pk_key_m} {f.pk_key_h} {f.pk_par_m} {f.pk_par_h}\n")
+    b.push_str("pk {f.pk_name} {f.pk_owner} {f.pk_named} {f.pk_s} {f.pk_e} {f.pk_gen} {f.pk_gidx} {f.pk_key_m} {f.pk_key_h} {f.pk_par_m} {f.pk_par_h}\n")
     b.push_str("pn {f.pn_at} {f.pn_name} {f.pn_s} {f.pn_e}\n")
     b.push_str("rt {f.rt}\nkg {f.kg_owner} {f.kg_idx}\npg {f.pg_owner} {f.pg_idx}\n")
     b.push_str("vr {f.vr_k} {f.vr_v}\ncr {f.cr_k} {f.cr_v}\n")

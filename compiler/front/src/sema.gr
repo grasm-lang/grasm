@@ -231,6 +231,17 @@ type Ck = {
     pk_s: [i64],
     pk_e: [i64],
     pk_owner: [str],
+    // Whether the function is named there, not called.
+    pk_named: [bool],
+    // Key types refused where a map's type is written: a literal of that type
+    // is not told again.
+    refused_keys: [i64],
+    // Key types that still held a variable where they were asked, and the
+    // generic function each stands in: asked again at the end.
+    mk_t: [i64],
+    mk_s: [i64],
+    mk_e: [i64],
+    mk_owner: [str],
     // Closures that reach a `ref` from outside, and parallel operations
     // handed one by name.
     ref_touching: Map[i64, bool],
@@ -247,7 +258,7 @@ type Ck = {
 }
 
 pub fn new_ck() -> Ck {
-    var c = Ck{ f_types: map(), f_checked: map(), f_binds: map(), f_wraps: map(), n_kind: map(), n_q: map(), n_targs: map(), c_kind: map(), c_q: map(), c_targs: map(), m_kind: map(), m_a: map(), m_b: map(), ok_wrapped: map(), float_lits: map(), closure_types: map(), parallel_ok: map(), mem_kind: map(), mem_s: map(), cop_kind: map(), cop_s: map(), cells: map(), pcells: map(), c_sigs: map(), exports: [], aliases: map(), alias_names: map(), type_module: map(), fn_index: map(), fn_q: [], fn_pub: [], fn_ngen: [], fn_bounds: [], fn_params: [], fn_modes: [], fn_ret: [], fn_err: [], fn_rows: map(), extern_names: map(), closure_rows: map(), consts: map(), const_pub: map(), interfaces: map(), impls_q: map(), impls_iface: map(), impl_of: map(), linear_types: map(), actor_types: map(), handler_ids: map(), eff_index: map(), eff_handler: [], eff_op0: [], eff_opn: [], op_name: [], op_params: [], op_ret: [], variants: map(), export_names: map(), runtime_mods: map(), cur: "main", cur_mi: 0, expr_types: map(), b_name: [], b_ty: [], b_mut: [], b_kind: [], b_moved: [], b_owned: [], b_at_s: [], b_at_e: [], b_loop: [], b_scope: [], b_dead: [], b_closure: [], hide_from: [], hide_to: [], sc_start: [], closure_floors: [], with_eff: [], with_floor: [], region_floors: [], unsafe_depth: 0, region_depth: 0, discarding: false, tail_fn: "\0", tail_fn_name: "\0", fn_ret_ty: tys.UNIT, fn_err_ty: -1, err_open: false, parallel_depth: 0, concurrent_depth: 0, go_floor: -1, parallel_floor: -1, tc_floor: -1, tc_base: -1, parallel_fn_floor: -1, loop_depth: 0, fn_scope_base: 0, current_generics: [], current_bounds: [], hof_closures: map(), closure_touches_outside_ref: false, dc_level: [], dc_params: [], dc_body: [], dc_ptys: [], dc_ret: [], dc_at: [], dc_mark: [], dc_moved: [], dc_hide_from: [], dc_hide_to: [], dc_unsafe: [], df_level: [], df_recv: [], df_name: [], df_out: [], dc_depth: 0, df_depth: 0, bo_var: [], bo_ifaces: [], bo_s: [], bo_e: [], bo_bounds: [], bo_names: [], gc_s: [], gc_e: [], gc_t: [], el_s: [], el_len: [], el_t: [], pending_disc_s: [], pending_disc_e: [], pending_disc_t: [], value_rows: map(), callee_rows: map(), key_owner: "\0", key_generics: map(), par_generics: map(), pk_name: [], pk_fresh: [], pk_s: [], pk_e: [], pk_owner: [], ref_touching: map(), pn_at: [], pn_name: [], pn_s: [], pn_e: [], d_s: [], d_e: [], d_msg: [], d_help: [] }
+    var c = Ck{ f_types: map(), f_checked: map(), f_binds: map(), f_wraps: map(), n_kind: map(), n_q: map(), n_targs: map(), c_kind: map(), c_q: map(), c_targs: map(), m_kind: map(), m_a: map(), m_b: map(), ok_wrapped: map(), float_lits: map(), closure_types: map(), parallel_ok: map(), mem_kind: map(), mem_s: map(), cop_kind: map(), cop_s: map(), cells: map(), pcells: map(), c_sigs: map(), exports: [], aliases: map(), alias_names: map(), type_module: map(), fn_index: map(), fn_q: [], fn_pub: [], fn_ngen: [], fn_bounds: [], fn_params: [], fn_modes: [], fn_ret: [], fn_err: [], fn_rows: map(), extern_names: map(), closure_rows: map(), consts: map(), const_pub: map(), interfaces: map(), impls_q: map(), impls_iface: map(), impl_of: map(), linear_types: map(), actor_types: map(), handler_ids: map(), eff_index: map(), eff_handler: [], eff_op0: [], eff_opn: [], op_name: [], op_params: [], op_ret: [], variants: map(), export_names: map(), runtime_mods: map(), cur: "main", cur_mi: 0, expr_types: map(), b_name: [], b_ty: [], b_mut: [], b_kind: [], b_moved: [], b_owned: [], b_at_s: [], b_at_e: [], b_loop: [], b_scope: [], b_dead: [], b_closure: [], hide_from: [], hide_to: [], sc_start: [], closure_floors: [], with_eff: [], with_floor: [], region_floors: [], unsafe_depth: 0, region_depth: 0, discarding: false, tail_fn: "\0", tail_fn_name: "\0", fn_ret_ty: tys.UNIT, fn_err_ty: -1, err_open: false, parallel_depth: 0, concurrent_depth: 0, go_floor: -1, parallel_floor: -1, tc_floor: -1, tc_base: -1, parallel_fn_floor: -1, loop_depth: 0, fn_scope_base: 0, current_generics: [], current_bounds: [], hof_closures: map(), closure_touches_outside_ref: false, dc_level: [], dc_params: [], dc_body: [], dc_ptys: [], dc_ret: [], dc_at: [], dc_mark: [], dc_moved: [], dc_hide_from: [], dc_hide_to: [], dc_unsafe: [], df_level: [], df_recv: [], df_name: [], df_out: [], dc_depth: 0, df_depth: 0, bo_var: [], bo_ifaces: [], bo_s: [], bo_e: [], bo_bounds: [], bo_names: [], gc_s: [], gc_e: [], gc_t: [], el_s: [], el_len: [], el_t: [], pending_disc_s: [], pending_disc_e: [], pending_disc_t: [], value_rows: map(), callee_rows: map(), key_owner: "\0", key_generics: map(), par_generics: map(), pk_name: [], pk_fresh: [], pk_s: [], pk_e: [], pk_owner: [], pk_named: [], refused_keys: [], mk_t: [], mk_s: [], mk_e: [], mk_owner: [], ref_touching: map(), pn_at: [], pn_name: [], pn_s: [], pn_e: [], d_s: [], d_e: [], d_msg: [], d_help: [] }
     c.variants.set("Some", [vcode(tys.OPTION, 0)])
     c.variants.set("None", [vcode(tys.OPTION, 1)])
     c.variants.set("NotFound", [vcode(tys.IOERROR, 0)])
@@ -662,7 +673,13 @@ pub fn collect_with(p: Prog, ef: Eff, cr: Map[i64, [str]]) -> (Ck, Tys) {
 /// Module `mi`'s bodies, checked.
 pub fn check_bodies_of(inout c: Ck, inout t: Tys, p: Prog, mi: i64) {
     set_module(c, p, mi)
+    let told = c.refused_keys.len()
     check_module(c, t, p)
+    // A module is told by the declarations and by itself: each is checked as
+    // it is alone (compiler/front/src/split.gr).
+    while c.refused_keys.len() > told {
+        c.refused_keys.pop()
+    }
 }
 
 /// What `check_program` does once every body is checked: what the bodies
@@ -745,6 +762,7 @@ fn set_module(inout c: Ck, p: Prog, mi: i64) {
 /// What the checker settles once every body is walked: generic
 /// constructors and empty literals left undetermined are errors.
 fn finish(inout c: Ck, inout t: Tys, p: Prog) {
+    settle_map_keys(c, t, 0)
     flush_generic_checks(c, t, true)
     flush_generic_checks(c, t, false)
     for i in 0..c.pn_at.len() {
@@ -774,6 +792,30 @@ fn finish(inout c: Ck, inout t: Tys, p: Prog) {
     }
 }
 
+/// Forgets the key types a walk since `mark` left to be asked again, as
+/// `truncate_errs` forgets what it reported.
+pub fn truncate_keys(inout c: Ck, mark: i64) {
+    while c.mk_t.len() > mark {
+        c.mk_t.pop()
+        c.mk_s.pop()
+        c.mk_e.pop()
+        c.mk_owner.pop()
+    }
+}
+
+/// The key types from the `from`th on that held a variable where they were
+/// asked, asked again. Before the generics' constraints go to their callers,
+/// since one of these may be a type parameter.
+pub fn settle_map_keys(inout c: Ck, inout t: Tys, from: i64) {
+    let owner = c.key_owner
+    let n = c.mk_t.len()
+    for i in from..n {
+        c.key_owner = c.mk_owner[i]
+        semcall.require_map_key(c, t, c.mk_t[i], c.mk_s[i], c.mk_e[i])
+    }
+    c.key_owner = owner
+}
+
 pub fn set_add_pub(inout m: Map[str, [i64]], owner: str, i: i64) {
     set_add(m, owner, i)
 }
@@ -796,7 +838,7 @@ fn flush_generic_checks(inout c: Ck, inout t: Tys, keys: bool) {
         var changed = false
         for i in 0..c.pk_name.len() {
             let owner = c.pk_owner[i]
-            if owner == "\0" {
+            if owner == "\0" or (c.pk_named[i] and not keys) {
                 continue
             }
             let indices = if keys { c.key_generics.get(c.pk_name[i]) ?? [] } else { c.par_generics.get(c.pk_name[i]) ?? [] }
@@ -823,6 +865,9 @@ fn flush_generic_checks(inout c: Ck, inout t: Tys, keys: bool) {
         }
     }
     for i in 0..c.pk_name.len() {
+        if c.pk_named[i] and not keys {
+            continue
+        }
         let indices = if keys { c.key_generics.get(c.pk_name[i]) ?? [] } else { c.par_generics.get(c.pk_name[i]) ?? [] }
         for gi in indices {
             if gi >= c.pk_fresh[i].len() {
@@ -1908,6 +1953,9 @@ fn resolve_type_in(inout c: Ck, inout t: Tys, p: Prog, te: i64, gens: [str], sel
                 return err(c, s, e, "`Map` takes exactly 2 type arguments: Map[K, V]")
             }
             semcall.require_map_key(c, t, ra[0], s, e)
+            if not semcall.map_key_ok(c, t, ra[0]) {
+                c.refused_keys.push(tys.resolve(t, ra[0]))
+            }
             return tys.mapt(t, ra[0], ra[1])
         }
         match c.aliases.get(name) {
@@ -3777,6 +3825,14 @@ fn brings_no_ref(c: Ck, inout t: Tys, x: i64) -> bool {
     not carries_ref(c, t, x) and not carries_fn(c, t, x)
 }
 
+/// A map literal's key type is held to [T-MAP-KEY], at its first key.
+fn require_literal_key(inout c: Ck, inout t: Tys, p: Prog, prs: [i64], kt: i64) {
+    if prs.len() > 0 {
+        let k = prog.sl(p, prs[0], 0)
+        semcall.require_map_key(c, t, kt, prog.es(p, k), prog.ee(p, k))
+    }
+}
+
 fn pure_task_expr(c: Ck, inout t: Tys, p: Prog, e: i64) -> bool {
     let k = prog.kind(p, e)
     if k == ast.E_INT or k == ast.E_FLOAT or k == ast.E_BOOL {
@@ -3926,6 +3982,7 @@ pub fn merge_fallible_branches_at(inout c: Ck, inout t: Tys, p: Prog, a: i64, b:
 
 pub fn path_crosses_ref(inout c: Ck, inout t: Tys, p: Prog, target: i64) -> bool {
     let mark = errs(c)
+    let keys = c.mk_t.len()
     var cur = target
     var found = false
     while prog.kind(p, cur) == ast.E_FIELD or prog.kind(p, cur) == ast.E_INDEX {
@@ -3939,6 +3996,7 @@ pub fn path_crosses_ref(inout c: Ck, inout t: Tys, p: Prog, target: i64) -> bool
         cur = recv
     }
     truncate_errs(c, mark)
+    truncate_keys(c, keys)
     found
 }
 
@@ -4583,9 +4641,13 @@ fn check_expr_inner(inout c: Ck, inout t: Tys, p: Prog, e: i64, expected: i64) {
         let kt = t.a[want]
         let vt = t.b[want]
         let prs = prog.items(p, prog.sl(p, e, 0))
+        let told = c.refused_keys.contains(tys.resolve(t, kt))
         for pr in prs {
             check_expr(c, t, p, prog.sl(p, pr, 0), kt)
             check_expr(c, t, p, prog.sl(p, pr, 1), vt)
+        }
+        if not told {
+            require_literal_key(c, t, p, prs, kt)
         }
         if prs.len() == 0 {
             c.el_s.push(prog.s(p, e))
@@ -4922,6 +4984,7 @@ fn infer_expr_inner(inout c: Ck, inout t: Tys, p: Prog, e: i64) -> i64 {
                 check_expr(c, t, p, prog.sl(p, pr, 1), vt)
             }
         }
+        require_literal_key(c, t, p, prs, kt)
         let mt = tys.mapt(t, kt, vt)
         if prs.len() == 0 {
             c.el_s.push(prog.s(p, e))
@@ -5214,6 +5277,7 @@ fn infer_ident(inout c: Ck, inout t: Tys, p: Prog, id: i64) -> i64 {
                 fresh.push(tys.fresh(t))
             }
             tir_name(c, ik, NR_FN, q, fresh)
+            semcall.hold_generics(c, q, fresh, prog.s(p, id), prog.e(p, id), true)
             var ps: [i64] = []
             for x in c.fn_params[fid] {
                 ps.push(tys.subst_generics(t, x, fresh))
