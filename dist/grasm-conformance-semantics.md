@@ -1194,6 +1194,7 @@ fn main() {
 //! [9, 2] [1, 2] [[7], [2]] [[1], [2]]
 //! [Pair{i: Inner{v: 5}, h: Holder{xs: [4, 9]}}]
 //! [4, 5, 2] [9, 9, 7] [1, 6, 6] [1, 6, 6] [8, 3]
+//! [[5, 6], [2]] 1 [[8], [9, 7]] 0 [[1], [2]] 1
 fn bump(inout n: i64) {
     n += 1
 }
@@ -1248,15 +1249,27 @@ fn both(inout n: i64, inout xs: [i64]) {
 }
 
 // A later argument that names the variable an `inout` one lives in, to read
-// it or to write it. The callee is given what is there when the call is
-// made. The specification does not say so -- arguments "evaluate left to
-// right before the call" ([E-ORDER-LTR]), and an `inout` one is a place --
-// and this line follows the interpreters until it does. The native builds
-// handed the callee a list the later argument had released (`put(e, { e =
-// ... })`), or overwrote what it had written (`put(d.xs, put(d.xs, 6))`).
+// it or to write it. "What the place holds is taken when the call is made,
+// after every argument has been evaluated", so the callee is given what is
+// there then. The native builds handed it a list the later argument had
+// released (`put(e, { e = ... })`), or overwrote what it had written
+// (`put(d.xs, put(d.xs, 6))`).
 fn push(inout xs: [i64], v: i64) -> i64 {
     xs.push(v)
     v
+}
+
+// "Its indices are evaluated at its turn": a later argument that changes the
+// index does not change which element is meant, and one that replaces the
+// list changes what that element holds. And "if an argument leaves, the call
+// is not made and the place is as it was", with the index computed already.
+fn next(inout i: i64) -> i64 {
+    i += 1
+    i
+}
+
+fn left(inout g: [[i64]], inout i: i64, stop: bool) {
+    push(g[next(i)], if stop { return } else { 3 })
 }
 
 fn main() {
@@ -1314,6 +1327,25 @@ fn main() {
         3
     })
     print("{r} {w} {c} {d.xs} {e.xs}")
+
+    var i = 0
+    var g1 = [[1], [2]]
+    push(g1[i], {
+        i = 1
+        g1[0] = [5]
+        6
+    })
+    var j = 1
+    var g2 = [[1], [2]]
+    push(g2[j], {
+        j = 0
+        g2 = [[8], [9]]
+        7
+    })
+    var k = 0
+    var g3 = [[1], [2]]
+    left(g3, k, true)
+    print("{g1} {i} {g2} {j} {g3} {k}")
 }
 ```
 

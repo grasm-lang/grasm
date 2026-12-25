@@ -19,6 +19,18 @@ it counts -- is why this was the owner's to decide: the interpreter counted
 changed because the interpreter that defines the language changed, and the
 count went up, not down.
 
+## spec/semantics.md, [E-INOUT-WRITEBACK], clarified 2026-12-25
+
+The clause did not say when an `inout` argument's value is taken, and
+[E-ORDER-LTR] says only that arguments evaluate left to right before the
+call. A later argument that writes the variable tells the two readings
+apart: `put(d.xs, put(d.xs, 6))` is `[1, 6, 6]` if the value is taken at the
+call and `[1, 6]` if it is taken at the argument's turn. `grasm run` took it at
+the call and native builds did neither reliably. The clause now says that the
+place's indices are evaluated at its turn, that what it holds is taken at
+the call, and that an argument that leaves makes no call and leaves the place
+as it was (docs/self-hosting.md §6.42).
+
 ## spec/types.md, after [T-ALIAS-NOT-RECURSIVE]
 
 `type A = [A]` was accepted at the declaration and then walked recursively by

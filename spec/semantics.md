@@ -263,10 +263,9 @@ matches and whose guard passes is taken.
 **[E-LOOP-RANGE-MAX]** The bounds are `i64` values, `i64::MIN` and `i64::MAX`
 included. `mx..=mx` runs once. Neither engine managed that: the interpreter
 built the inclusive form as `a..(b + 1)`, which wraps to `i64::MIN` at the top
-of the range and iterated over nothing, and the compiled backend tested
-`i <= end` after incrementing, so `i` wrapped and the loop never ended. An
-empty loop and an endless one, from the same program, from an overflow neither
-reported.
+of the range and iterated over nothing, and the compiled backend tested `i <=
+end` after incrementing, so `i` wrapped and the loop never ended. An empty loop
+and an endless one, from the same program, from an overflow neither reported.
 
 **[E-LOOP-LIST]** `for x in xs` iterates a list's elements directly, in order.
 The loop variable is the element, not its index. Iterating an empty list runs
@@ -284,11 +283,10 @@ reading the program, which is the one place it does damage and the one place
 nobody looks.
 
 That covers arguments no allocation can satisfy. A length or width computed
-from data can be any `i64`, and reaching Rust's own slice or allocator
-messages — with an absolute path from the machine that built the compiler, and
-exit 1 or 134 rather than 101 — is neither a panic nor a diagnostic. `substr`
-and `slice` clamp, as their clauses say; `repeat` and `pad` answer with a
-sentence.
+from data can be any `i64`, and reaching Rust's own slice or allocator messages
+— with an absolute path from the machine that built the compiler, and exit 1 or
+134 rather than 101 — is neither a panic nor a diagnostic. `substr` and `slice`
+clamp, as their clauses say; `repeat` and `pad` answer with a sentence.
 
 **[E-MAIN-ERR]** An error reaching `main` prints
 `error: unhandled error from main: <value>` on stderr and exits with status 1.
@@ -439,13 +437,12 @@ several cores, and returns the results in **input order**. The result does not
 depend on how many cores ran it — including one — so a `par_map` is
 interchangeable with a `map` in every observable way.
 
-**[E-PAR-VALUES]** A parallel operation takes any list, however it was
-built. A compiled backend may store a list of
-scalars as raw words, chosen from the static type — and a runtime producer
-that builds a boxed list for the same type must not change what the program
-computes. `m.values().par_map(f)` built and then panicked `par_map on a
-non-scalar list` where `grasm run` answered, which is a miscompile rather than
-the refusal §11 promises.
+**[E-PAR-VALUES]** A parallel operation takes any list, however it was built. A
+compiled backend may store a list of scalars as raw words, chosen from the
+static type — and a runtime producer that builds a boxed list for the same type
+must not change what the program computes. `m.values().par_map(f)` built and
+then panicked `par_map on a non-scalar list` where `grasm run` answered, which
+is a miscompile rather than the refusal §11 promises.
 
 **[E-PAR-FAIL]** A `par_map` or `par_filter` whose closure fails produces the
 failure, exactly as the `map` or `filter` written in its place would. Because
@@ -460,7 +457,10 @@ it made before failing are visible to the caller. Discarding them would make
 would silently unhappen.
 
 **[E-INOUT-WRITEBACK]** Mutations to an `inout` parameter are visible to the
-caller when the function returns.
+caller when the function returns. An `inout` argument is a place, not a value:
+its indices are evaluated at its turn, and what the place holds is taken when
+the call is made, after every argument has been evaluated. If an argument
+leaves, the call is not made and the place is as it was.
 
 **[E-BORROWED-READ]** A read-only method called on a plain variable does not
 change that value's reference count. The variable holds a reference for the

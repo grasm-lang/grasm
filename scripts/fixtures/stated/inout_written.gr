@@ -1,12 +1,10 @@
 // An `inout` argument whose variable a later argument reads or writes.
 //
-// The specification leaves this open. [E-ORDER-LTR] says that "function
-// arguments evaluate left to right before the call", and not whether an
-// `inout` argument is what its place held at its turn or what it holds when
-// the call is made. `inout_written.want` is worked out from the second: it
-// is what `grasm run` of both commands does, and this follows it until the
-// specification says (docs/known-issues.md). Either way nothing freed may be
-// handed to the callee, which is what both native backends did.
+// "What the place holds is taken when the call is made, after every argument
+// has been evaluated" ([E-INOUT-WRITEBACK]). `inout_written.want` is worked
+// out from that. When this was written the specification did not say it and
+// the answers followed `grasm run`; either way nothing freed may be handed to
+// the callee, which is what both native backends did.
 type Box = {
     xs: [i64],
     s: str,
