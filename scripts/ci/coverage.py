@@ -6,7 +6,8 @@ owner's decision of 2026-12-19).
         The plan alone, before a runner is spent: every gate
         `scripts/allgates.sh --list` prints is in exactly one shard of
         scripts/ci/shards.txt, or in scripts/ci/notrun.txt with its reason,
-        never both; clidiff's slices partition its sections; every name is a
+        never both; clidiff's slices partition its sections, and
+        clicontrols' parts are k/n for every k once; every name is a
         gate's, every profile one there is; and every gate that needs a
         profile (NEEDS) is in a shard that has it. Prints `matrix: ` and the
         shard matrix as JSON, each shard with the runner, the Xcode and the
@@ -27,7 +28,8 @@ owner's decision of 2026-12-19).
         clidiff slice) in a directory of its own, and collect/results.txt,
         the collect job's sitefacts and site. Fails unless every gate appears
         exactly once with PASS -- litter once in every shard, clidiff once in
-        every slice, each slice's log naming the sections the plan gave it --
+        every slice and clicontrols once in every part, each one's log naming
+        the sections or the part the plan gave it --
         or is allgates' EXPECTED_FAIL and failed, or is in notrun.txt: a
         `none` gate saying NOT RUN, an `elf.yml` gate covered by that
         workflow's summary, whose result --elf gives. A leaf oracle gate
@@ -53,7 +55,7 @@ RESULT = re.compile(r"^(\S+)\s+(PASS|FAIL|NOT RUN|EXPECTED FAIL|UNEXPECTED PASS)
 PER_SHARD = {"litter"}          # every shard runs it
 IN_COLLECT = {"sitefacts", "site"}  # the collect job runs them
 DRIFT = re.compile(r"^(not drift|drift): (\S+)\s*(.*)$")
-HEADER = re.compile(r"^(shard|clidiff sections|ld|sdk): (.*)$")
+HEADER = re.compile(r"^(shard|clidiff sections|clicontrols part|ld|sdk): (.*)$")
 
 # The profiles of scripts/ci/shards.txt; scripts/ci/oracles.sh installs
 # what the first four name, and a misspelt one would install nothing.
@@ -125,6 +127,18 @@ def clidiff_sections():
     return m.group(1).split(",")
 
 
+# The gates run in slices, a slice a shard: `<gate>:<slice>` in shards.txt,
+# what shard.sh writes the slice as in results.txt, and what the gate's own
+# log calls it.
+SLICED = {"clidiff": ("clidiff sections", "sections: "), "clicontrols": ("clicontrols part", "part: ")}
+
+
+def sliced(g):
+    """The gate a `<gate>:<slice>` of shards.txt is a slice of, or None."""
+    base = g.split(":", 1)[0]
+    return base if ":" in g and base in SLICED else None
+
+
 def shards():
     out = []
     for line in open(os.path.join(ROOT, "scripts/ci/shards.txt")):
@@ -145,7 +159,7 @@ def runner(profiles):
 def leaves(shard_profiles, gs):
     if "oracles" not in shard_profiles:
         return []
-    return [g for g in gs if not g.startswith("fuzz_") and not g.startswith("clidiff:") and g not in NOT_ORACLE]
+    return [g for g in gs if not g.startswith("fuzz_") and not sliced(g) and g not in NOT_ORACLE]
 
 
 def notrun():
@@ -178,6 +192,7 @@ def plan():
             errors.append(f"{f} is not executable, and a workflow runs it by path")
     seen = {}
     slices = []
+    parts = []
     for shard, profiles, gs in shards():
         if not gs:
             errors.append(f"shard {shard} runs no gate")
@@ -187,11 +202,14 @@ def plan():
         for g in gs:
             if g in NEEDS and not any(p in profiles for p in NEEDS[g]):
                 errors.append(f"shard {shard}: {g} needs the profile {' or '.join(NEEDS[g])}")
-            if g.startswith("clidiff:"):
-                slices.append((shard, g[len("clidiff:"):].split(",")))
-                g = "clidiff"
-                if g in seen and seen[g] == shard:
-                    errors.append(f"shard {shard} has two clidiff slices")
+            if sliced(g):
+                g, what = g.split(":", 1)
+                if g == "clidiff":
+                    slices.append((shard, what.split(",")))
+                else:
+                    parts.append(what)
+                if len([x for x in gs if sliced(x) == g]) != 1:
+                    errors.append(f"shard {shard} has two {g} slices")
                 seen.setdefault(g, shard)
                 continue
             if g not in known:
@@ -200,6 +218,8 @@ def plan():
                 errors.append(f"shard {shard}: {g} is run by every shard or by the collect job, not named")
             elif g == "clidiff":
                 errors.append(f"shard {shard}: clidiff is run in slices, clidiff:<sections>")
+            elif g == "clicontrols":
+                errors.append(f"shard {shard}: clicontrols is run in parts, clicontrols:<k>/<n>")
             elif g in seen:
                 errors.append(f"{g} is in shards {seen[g]} and {shard}")
             else:
@@ -211,6 +231,8 @@ def plan():
             errors.append(f"clidiff's section {s} is in {got.count(s)} slices, not one")
     for s in set(got) - set(want):
         errors.append(f"clidiff has no section {s}")
+    if sorted(parts) != sorted(f"{k}/{len(parts)}" for k in range(1, len(parts) + 1)):
+        errors.append(f"clicontrols' parts are {' '.join(parts) or 'none'}, not each k/{len(parts)} once")
     for g, (where, _) in nr.items():
         if g not in known:
             errors.append(f"scripts/ci/notrun.txt: {g} is not a gate allgates runs")
@@ -240,7 +262,8 @@ def plan():
         matrix.append({"shard": s, "profiles": ",".join(p), "runs_on": r["runs_on"], "xcode": r["xcode"],
                        "ld": r["ld"], "sdk": r["sdk"], "kit": r["kit"], "stage2": r["stage2"]})
     covered = len([g for g in names if g in seen]) + len(PER_SHARD) + len(IN_COLLECT)
-    print(f"plan: {len(names)} gates; {len(seen) - 1} in one shard each, clidiff in {len(slices)} slices,"
+    print(f"plan: {len(names)} gates; {len([g for g in seen if g not in SLICED])} in one shard each,"
+          f" clidiff in {len(slices)} slices, clicontrols in {len(parts)} parts,"
           f" {len(PER_SHARD)} in every shard, {len(IN_COLLECT)} in the collect job,"
           f" {len([g for g, (w, _) in nr.items() if w == 'elf.yml'])} by elf.yml; {len(matrix)} shards")
     for r in toolchains.values():
@@ -260,7 +283,7 @@ def read_results(path):
         line = line.rstrip("\n")
         m = HEADER.match(line)
         if m and m.group(1) not in header:
-            header["sections" if m.group(1) == "clidiff sections" else m.group(1)] = m.group(2).strip()
+            header[m.group(1)] = m.group(2).strip()
         m = DRIFT.match(line)
         if m:
             drift[m.group(2)] = (m.group(1) == "drift", m.group(3))
@@ -342,23 +365,23 @@ def collect(base, elf_result, accept_drift):
             if ld != r["ld"] or sdk != r["sdk"]:
                 errors.append(f"shard {shard}: ran with ld {ld or 'unknown'} and SDK {sdk or 'unknown'},"
                               f" and its profile {r['name']} pins ld-{r['ld']} and SDK {r['sdk']}")
-        sl = [g for g in planned if g.startswith("clidiff:")]
-        if sl:
-            want = sl[0][len("clidiff:"):]
-            if header.get("sections") != want:
-                errors.append(f"shard {shard}: its results name the clidiff slice {header.get('sections')}, the plan {want}")
-            log = os.path.join(os.path.dirname(path), "logs", "clidiff.log")
+        for sl in [g for g in planned if sliced(g)]:
+            gate, want = sl.split(":", 1)
+            field, says = SLICED[gate]
+            if header.get(field) != want:
+                errors.append(f"shard {shard}: its results name the {gate} slice {header.get(field)}, the plan {want}")
+            log = os.path.join(os.path.dirname(path), "logs", f"{gate}.log")
             said = None
             if os.path.exists(log):
                 for line in open(log, errors="replace"):
-                    if line.startswith("sections: "):
-                        said = line.strip()[len("sections: "):]
+                    if line.startswith(says):
+                        said = line.strip()[len(says):]
                         break
             if said != want:
-                errors.append(f"shard {shard}: clidiff's log says it ran the sections {said}, the plan {want}")
+                errors.append(f"shard {shard}: {gate}'s log says it ran {says}{said}, the plan {want}")
         ran = {g for g, _, _ in rows}
         for g in planned:
-            g = "clidiff" if g.startswith("clidiff:") else g
+            g = sliced(g) or g
             if g not in ran:
                 errors.append(f"shard {shard}: {g} has no result line")
         if "litter" not in ran:
@@ -373,14 +396,14 @@ def collect(base, elf_result, accept_drift):
     notran = []
     elsewhere = []
     drifted = []
-    nslices = len([1 for gs in plan_shards.values() for g in gs if g.startswith("clidiff:")])
+    nslices = {b: len([1 for gs in plan_shards.values() for g in gs if sliced(g) == b]) for b in SLICED}
     for g in names:
         rows = results.get(g, [])
         where = nr.get(g, (None, None))[0]
         if g in PER_SHARD:
             want = len(plan_shards)
-        elif g == "clidiff":
-            want = nslices
+        elif g in SLICED:
+            want = nslices[g]
         elif where == "elf.yml":
             want = 0
         else:

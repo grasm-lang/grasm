@@ -69,6 +69,11 @@
 # `CONTROLS=a,b` runs only the controls named, for trying one; the floor of
 # 42 holds only on a whole run. `PLANT_RT=1` in a control's variables builds
 # its runtime object from the planted sources too.
+#
+# `CLICONTROLS_PART=k/n` runs every n-th control from the k-th: CI's shards
+# (scripts/ci/shards.txt), since the whole takes longer than the six hours a
+# job may last. The floor holds on each part: it counts all the controls it
+# passes over, and must have run its own share of them.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}
@@ -102,7 +107,19 @@ fi
 caught=0
 missed=0
 ran=0
+seen=0
 declare -a MISSED=()
+PART=${CLICONTROLS_PART:-}
+if [ -n "$PART" ]; then
+    if ! [[ "$PART" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || [ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ]; then
+        echo "error: CLICONTROLS_PART is $PART, not k/n with k from 1 to n"
+        exit 2
+    fi
+    part_k=${BASH_REMATCH[1]}
+    part_n=${BASH_REMATCH[2]}
+    [ -z "${CONTROLS:-}" ] || { echo "error: CONTROLS and CLICONTROLS_PART are both set"; exit 2; }
+    echo "part: $PART"
+fi
 
 # plant NAME FILE OLD NEW: the sources copied to $WORK/NAME, with OLD in FILE
 # (a path in the tree) replaced by NEW, exactly once; then the command built
@@ -148,6 +165,10 @@ control() {
     local name=$1 why=$2 envs=$3 file=$4 rc
     shift 4
     if [ -n "${CONTROLS:-}" ] && [[ ",$CONTROLS," != *",$name,"* ]]; then
+        return 0
+    fi
+    seen=$((seen + 1))
+    if [ -n "$PART" ] && [ $(((seen - 1) % part_n + 1)) -ne "$part_k" ]; then
         return 0
     fi
     ran=$((ran + 1))
@@ -493,4 +514,6 @@ if [ -n "${CONTROLS:-}" ]; then
     [ "$caught" = "$ran" ] && [ "$ran" -gt 0 ]
     exit
 fi
-[ "$ran" -ge 42 ] && [ "$caught" = "$ran" ] && [ "$clean_ok" = 1 ]
+want=$seen
+[ -n "$PART" ] && want=$(((seen - part_k + part_n) / part_n)) && echo "part $PART: $ran of the $seen controls, its share $want"
+[ "$seen" -ge 42 ] && [ "$ran" = "$want" ] && [ "$caught" = "$ran" ] && [ "$clean_ok" = 1 ]

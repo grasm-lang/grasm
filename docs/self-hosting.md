@@ -16053,6 +16053,53 @@ passed after those changes, found one more of the suite's own:
   SEED's) and Python's zipfile then raises zlib.error, which the harness did
   not catch -- now taken as the member's error, as BadZipFile is.
 
+- **The whole suite on one compiler.** `compiler/` and `crates/` are the same
+  on b6cdf72f (run 51372248828) and on 9628f70c (run 51539641984): between
+  them only allgates.yml, shards.txt, clidiff.sh, fuzz_front.py and three
+  documents changed. A pass of either run is counted for both. Neither run
+  ended whole: a shard that no macOS arm64 runner took is dropped by GitHub,
+  and a rerun of the run waits for its longest job. The shards still missing
+  were therefore run one to a workflow, on 9628f70c with that run's kit and
+  stage 2, from a branch that is never merged (ci-s9p4-rest). So this is the
+  whole suite on one compiler, and not one green run of allgates.yml; the
+  first of those is still to come. `coverage.py collect` over the shards'
+  results, with elf.yml green on both targets:
+
+  267 gates: 244 passed, 5 of them by elf.yml; 21 failed as the oracle's
+  drift; 1 failed as expected; 1 not run.
+
+  - Drift, each failing the same with GRASM= the kit's `grasm` on the same
+    runner, and so not counted as passed (the rule of 2026-12-10): b39diff to
+    b47diff, b49diff to b53diff, b56diff to b58diff, b60diff, b61diff, caldiff
+    and gostddiff. b44diff's is new: its seed, 713472957, drew three of the
+    Mac's fonts that fontTools cannot read, and too few cases were left.
+  - Expected to fail: `selfperf`, the bar of §6.31 (4b), which is part five's.
+  - NOT RUN: `bigio`, which needs 6,800 MiB of free memory; the runner had
+    4,218.
+  - `sitefacts` and `site` ran on the development machine, on the logs of
+    those shards; the site's figures are theirs.
+
+  - `clicontrols` whole was stopped by GitHub at 5 h 55 min with 34 of its 42
+    planted faults caught and none missed: no result. It was run again on
+    the same commit in three jobs of 14 by `CONTROLS=` (runs 51707108866,
+    51707108851 and 51707109032; 2 h 42 min, 2 h 9 min and 1 h 49 min): each
+    of the 42 caught, once. It is counted as passed on those.
+
+  The temporary `ci-s9p4` triggers are gone from ci.yml, nocargo.yml,
+  stage2.yml and allgates.yml; allgates.yml now runs when it is dispatched.
+
+- **clicontrols in three.** It was one shard, `clictl`, and the time above is
+  why no run of allgates.yml could have ended green. `clicontrols:<k>/<n>` in
+  shards.txt now gives a shard every n-th planted fault from the k-th
+  (`CLICONTROLS_PART`), as `clidiff:<sections>` gives it a slice, and
+  clictlA, clictlB and clictlC hold the three: 31 shards. Each part counts
+  all the controls it passes over, so the floor of 42 holds on every part,
+  and must have run its own share. `coverage.py plan` refuses a part left
+  out, given twice, two in one shard, or the gate whole; `collect` holds each
+  part's header and log to the plan. Tried here with the planting stubbed:
+  the three parts are the 42, each once, and a missed fault fails its part.
+  The new shards have not run on CI yet.
+
 ### 6.37 The TLS client checked no link of a certificate chain
 
 Written 2026-12-17. Not part of the self-hosting work: a defect in the

@@ -42,13 +42,6 @@ name: The whole suite without the Rust toolchain
 # A shard that fails, or whose runner never came, is run again alone with
 # `gh run rerun <run> --failed`; collect runs again after it.
 on:
-  push:
-    # ci-s9p4: temporary, while S9 part four is tried on CI; removed before
-    # the merge, as ci-procflake's was (docs/self-hosting.md §6.36).
-    branches: [ci-s9p4]
-    # A commit of words alone (a run's results written down) starts no day
-    # of runners.
-    paths-ignore: ["docs/**", "site/**", "*.md"]
   workflow_dispatch:
     inputs:
       accept_drift:

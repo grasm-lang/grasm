@@ -41,11 +41,16 @@ line=$(awk -v s="$SHARD" '$1 == s' scripts/ci/shards.txt)
 read -r -a words <<<"$line"
 declare -a pats=()
 sections=
+part=
 for w in "${words[@]:2}"; do
     case "$w" in
     clidiff:*)
         sections=${w#clidiff:}
         pats+=("=clidiff")
+        ;;
+    clicontrols:*)
+        part=${w#clicontrols:}
+        pats+=("=clicontrols")
         ;;
     *) pats+=("=$w") ;;
     esac
@@ -61,14 +66,16 @@ mkdir -p "$OUT/logs"
 {
     echo "shard: $SHARD"
     [ -n "$sections" ] && echo "clidiff sections: $sections"
+    [ -n "$part" ] && echo "clicontrols part: $part"
     echo "gates: ${pats[*]}"
     echo "bash: $(command -v bash) $(bash --version | head -1)"
     echo "ld: $(ld -v 2>&1 | sed -n 's/.*PROJECT:ld-\([0-9.]*\).*/\1/p' | head -1) ($(ld -v 2>&1 | head -1))"
     echo "sdk: $(xcrun --show-sdk-version 2>/dev/null) $(xcrun --show-sdk-path 2>/dev/null)"
     echo "xcode: $(xcode-select -p 2>/dev/null)${DEVELOPER_DIR:+ (DEVELOPER_DIR=$DEVELOPER_DIR)}; macOS $(sw_vers -productVersion 2>/dev/null)"
 } >"$OUT/results.txt"
-# CLIDIFF_SECTIONS names the slice to clidiff alone; no other gate reads it.
-CLIDIFF_SECTIONS=$sections LOGS="$OUT/logs" scripts/allgates.sh "${pats[@]}" 2>&1 | tee -a "$OUT/results.txt"
+# CLIDIFF_SECTIONS names the slice to clidiff alone, CLICONTROLS_PART the part
+# to clicontrols alone; no other gate reads either.
+CLIDIFF_SECTIONS=$sections CLICONTROLS_PART=$part LOGS="$OUT/logs" scripts/allgates.sh "${pats[@]}" 2>&1 | tee -a "$OUT/results.txt"
 rc=${PIPESTATUS[0]}
 for g in $(python3 scripts/ci/coverage.py leaves "$SHARD"); do
     grep -qE "^$g +FAIL " "$OUT/results.txt" || continue

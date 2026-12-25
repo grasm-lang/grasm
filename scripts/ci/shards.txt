@@ -4,7 +4,8 @@
 # and its gates, each the exact name `scripts/allgates.sh --list` prints, run
 # as `=name` so that no name matches another gate. `clidiff:<sections>` is
 # one slice of clidiff (CLIDIFF_SECTIONS); the slices partition clidiff's
-# sections. Every shard runs `litter` after its gates; `sitefacts` and `site`
+# sections. `clicontrols:<k>/<n>` is every n-th of clicontrols' planted
+# faults from the k-th (CLICONTROLS_PART). Every shard runs `litter` after its gates; `sitefacts` and `site`
 # run in the collect job, on the logs of the gates they read. A gate in no
 # shard is in scripts/ci/notrun.txt with where it runs and why, and
 # scripts/ci/coverage.py fails the plan otherwise.
@@ -24,7 +25,9 @@
 # whose llvm-mc encodetest_wasm and wasmcontrols read.
 
 fixpointctl base fixpointcontrols
-clictl base clicontrols
+clictlA base clicontrols:1/3
+clictlB base clicontrols:2/3
+clictlC base clicontrols:3/3
 playtest base playtest
 tirdiff base tirdiff tirrefuse frontsmoke tircontrols tokentest asttest parsediag frontcontrols loaddiff tomldiff
 diagdiff base diagdiff diagcontrols tirtest tirccall agreetest nativegaps fuzz_tir fuzz_front fuzz_diag
