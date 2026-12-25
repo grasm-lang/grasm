@@ -583,6 +583,7 @@ fn compile_object_scoped(
     cg.c_facts = analysis.c_facts;
     cg.map_get_value_kind = analysis.map_get_value_kind;
     cg.field_calls = analysis.field_calls;
+    cg.lent_calls = analysis.lent_calls;
     cg.iface_calls = analysis.iface_calls;
     cg.impl_fns = analysis.impl_fns;
     cg.fallible_closures = analysis.fallible_closures;
@@ -918,6 +919,8 @@ struct Codegen<'m> {
     /// Method calls the checker resolved to a struct field holding a function.
     /// See the UFCS branch of the method-call lowering.
     field_calls: grasm_sema::check::SpanSet,
+    /// See `Analysis::lent_calls`.
+    lent_calls: grasm_sema::check::SpanSet,
     /// `parallel` blocks the checker proved independent, by span start. Their
     /// tasks run on several cores; see `emit_parallel_threads`.
     parallel_ok: std::collections::HashSet<u32>,
@@ -1069,6 +1072,7 @@ impl<'m> Codegen<'m> {
             c_entries: HashMap::new(),
             map_get_value_kind: std::collections::HashMap::new(),
             field_calls: Default::default(),
+            lent_calls: Default::default(),
             iface_calls: Default::default(),
             impl_fns: Default::default(),
             parallel_ok: Default::default(),
@@ -9444,12 +9448,13 @@ impl FnCx<'_, '_> {
                         }
                     }
                 }
+                // The index before the value ([E-ORDER-LTR]).
+                let (iv, _) = self.index_value(index)?;
                 let (nv, _) = self.eval_expr_val(value)?;
                 // A temporary's words move in. A place's are copied, and its
                 // boxed fields gain their counts *before* the element's old
                 // fields are released -- `xs[i] = xs[i]` reads what it frees.
                 let owned = self.taken_val(nv, &s);
-                let (iv, _) = self.index_value(index)?;
                 let row = self.row_address(index.span(), self.val_stride(&VType::Val(s.clone())));
                 let at = if let Some(r) = row {
                     r
@@ -10299,6 +10304,16 @@ impl FnCx<'_, '_> {
     }
 
     fn eval_stmt(&mut self, s: &Stmt, is_last: bool) -> CResult<StmtOut> {
+        // An assignment keeps its place's indices, and gives the enclosing
+        // place its own back: `g[next(n)] = { m = 1  5 }` ran `next` again
+        // for the write, the inner statement having forgotten its value.
+        let outer = std::mem::take(&mut self.index_vals);
+        let done = self.eval_stmt_in(s, is_last);
+        self.index_vals = outer;
+        done
+    }
+
+    fn eval_stmt_in(&mut self, s: &Stmt, is_last: bool) -> CResult<StmtOut> {
         match s {
             // `let (a, b) = pair` — the tuple is a list underneath, so each
             // name is bound to one element read out of it.
@@ -10477,7 +10492,6 @@ impl FnCx<'_, '_> {
                 span,
                 ..
             } => {
-                self.index_vals.clear();
                 if let Some(done) = self.assign_val(target, *op, value, *span)? {
                     return Ok(done);
                 }
@@ -14967,6 +14981,14 @@ this case",
         args: &[Expr],
         span: Span,
     ) -> CResult<Option<(Value, VType)>> {
+        // `x.f(a)` where `f` takes its first parameter `inout` is `f(x, a)` to
+        // the letter: `x` is a place, whose index runs once, and it is lent
+        // when the call is made ([E-INOUT-WRITEBACK]). Every way below begins
+        // by reading the receiver, which ran the index a first time.
+        if self.cg.lent_calls.contains(&(span.start, span.end)) {
+            let all: Vec<Expr> = std::iter::once(recv).chain(args).cloned().collect();
+            return self.eval_call(&Expr::Ident(name.clone()), &all, span);
+        }
         // An inline field answers its own length: there is no list or string
         // value to make first.
         if let Some(got) = self.inline_field_method(recv, name, args)? {

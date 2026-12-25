@@ -244,6 +244,45 @@ for a built-in's, which writes none. Both names are known now, and an `impl`'s
 with them; there the checker lets no parameter be `inout`. 1.1.1 and 1.0.0 were
 not run for it. The Grasm toolchain is right. `panictest` holds both programs.
 
+**A method call reads its receiver too early, and runs its index twice --
+*closed 2026-12-26 for 1.1.2, was S1, the Rust command, natively and under
+`grasm run`*.**
+
+```
+fn next(inout n: i64) -> i64 {
+    n = n + 1
+    n
+}
+
+fn zap(inout xs: [i64], k: i64) -> i64 {
+    xs.push(k)
+    xs.len()
+}
+
+fn main() {
+    var n = 0
+    var g = [[1], [2], [3], [4]]
+    print("{g[next(n)].zap(next(n))} {n} {g}")
+    var h = [3, 1, 2]
+    print("{h.zap(h.zap(3))} {h}")
+}
+```
+
+prints `2 2 [[1], [2, 2], [3], [4]]` and `5 [3, 1, 2, 3, 4]`. `x.f(a)` is
+`f(x, a)` ([L-UFCS]), and `zap(g[next(n)], next(n))` was right; the method form
+read its receiver first, as it must for a built-in's, and then looked for the
+place again. So `next` ran three times, `grasm run` of the published 1.1.0
+pushing to the fourth list, and the inner `zap`'s push was lost under
+`grasm run`. A call of a function that takes its first parameter `inout` is now
+that function's call in both. And in a native build the index
+of `g[next(n)] = v`, `+=` or `g[next(n)].push(v)` ran again wherever `v` runs an
+assignment: a block that has one, `{ m = 1  5 }`, was enough, and so was a call
+of a small function whose body the build puts in place, `sum([4, 5])`. The
+write then went to another element, or read one and wrote the next. And the
+index of an element that is a struct kept as its
+words ran after the value ([E-ORDER-LTR]). 1.1.1 and 1.0.0 were not run for
+it. The Grasm toolchain is right. [E-ORDER-LTR] holds them.
+
 ## Found on 2026-12-24 and 2026-12-25 in what a native build keeps by a name
 
 The Rust command's native build keeps things about a variable, by the

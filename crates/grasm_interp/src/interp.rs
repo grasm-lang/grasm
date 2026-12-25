@@ -223,6 +223,8 @@ pub struct Interp<'a, W: Write> {
     /// Method calls the checker resolved to a struct field. See
     /// `set_field_calls`.
     field_calls: grasm_sema::check::SpanSet,
+    /// Method calls that lend their receiver. See `Analysis::lent_calls`.
+    lent_calls: grasm_sema::check::SpanSet,
     /// Method calls that resolve through an `impl`, and the impl table, from
     /// `Analysis` ([T-INTERFACE]). See `set_interfaces`.
     iface_calls: grasm_sema::check::SpanSet,
@@ -1034,6 +1036,7 @@ impl<'a, W: Write> Interp<'a, W> {
         me.c_facts = Rc::new(a.c_facts);
         me.ok_wrapped = a.ok_wrapped;
         me.field_calls = a.field_calls;
+        me.lent_calls = a.lent_calls;
         me.iface_calls = a.iface_calls;
         me.impl_fns = a.impl_fns;
         me.float_sums = a.float_sums;
@@ -1615,9 +1618,17 @@ impl<'a, W: Write> Interp<'a, W> {
     /// This engine resolves a method name by looking for a free function of
     /// that name, which is right for UFCS and wrong when the free function
     /// cannot take the receiver at all ([L-UFCS] requires that it can). Only
-    /// the checker knows, so it decides and this reads the decision.
-    pub fn set_field_calls(&mut self, spans: grasm_sema::check::SpanSet) {
+    /// the checker knows, so it decides and this reads the decision. `lent`
+    /// are the calls it resolved to a free function that takes the receiver
+    /// `inout`: decided before the receiver is touched, which this engine
+    /// evaluates first where it has to look for the method by its value.
+    pub fn set_field_calls(
+        &mut self,
+        spans: grasm_sema::check::SpanSet,
+        lent: grasm_sema::check::SpanSet,
+    ) {
         self.field_calls = spans;
+        self.lent_calls = lent;
     }
 
     /// The method calls the checker resolved through an `impl`, and which
@@ -1757,6 +1768,7 @@ impl<'a, W: Write> Interp<'a, W> {
             c_facts: Default::default(),
             mem: Default::default(),
             field_calls: Default::default(),
+            lent_calls: Default::default(),
             iface_calls: Default::default(),
             impl_fns: HashMap::new(),
             contract_mode: false,
@@ -1816,6 +1828,7 @@ impl<'a, W: Write> Interp<'a, W> {
             c_facts: self.c_facts.clone(),
             mem: self.mem.clone(),
             field_calls: self.field_calls.clone(),
+            lent_calls: self.lent_calls.clone(),
             iface_calls: self.iface_calls.clone(),
             impl_fns: self.impl_fns.clone(),
             contract_mode: false,
@@ -4402,6 +4415,17 @@ build links it, `grasm run` can only reach what is already loaded"
         args: &[Expr],
         span: grasm_syntax::Span,
     ) -> EResult {
+        // `x.f(a)` where `f` takes its first parameter `inout` is `f(x, a)` to
+        // the letter: `x` is a place, resolved once and first, and what it
+        // holds is read when the call is made ([E-INOUT-WRITEBACK]). Below,
+        // the receiver is a value before the arguments run.
+        if self.lent_calls.contains(&(span.start, span.end)) {
+            let qual = format!("{}::{}", self.current_module, name.name);
+            if let Some(f) = self.fns.get(&qual).copied() {
+                let module = self.current_module.clone();
+                return self.call_lending(f, &module, &with_receiver(recv, args), None);
+            }
+        }
         // Cross-module qualified call `utils.helper(...)`.
         if let Expr::Ident(tid) = recv {
             let is_local = self.scopes.iter().rev().any(|s| s.contains_key(&tid.name));

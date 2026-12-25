@@ -70,6 +70,14 @@ everything under 1.1.1 below as well.
   a method of an actor had moved the index, or replaced the buffer, that it was lent
   `inout`: it printed a number and left with 0, where `grasm run`
   stops. Shown in 1.1.0.
+- **`x.f(a)` differed from `f(x, a)` where `f` takes `x` `inout`.**
+  `g[next(n)].zap(next(n))` called `next` three times and wrote to another
+  element, natively and under `grasm run`; `h.zap(h.zap(3))` lost the inner
+  call's write under `grasm run`. Shown in 1.1.0.
+- **An assigned place's index ran twice, or late**, natively:
+  `xs[next(n)] = { m = 1  5 }`, whose value holds an assignment, called `next`
+  twice; and `ps[f()] = g()`, with `ps` a list of small structs, called `g`
+  first ([E-ORDER-LTR]). Shown in 1.1.0.
 - **A native build read and wrote outside a buffer in some loops.** A loop
   over `bytes` checks its bound once, before it, and one over a list may; a
   change of the index, the bound or the buffer that the check had not seen --

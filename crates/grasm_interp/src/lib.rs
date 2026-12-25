@@ -150,7 +150,7 @@ pub fn run_src_capturing_fault_with_stdin<W: Write + Send>(
             interp.set_mem_ops(analysis.mem_ops);
             interp.set_c_facts(analysis.c_facts);
             interp.set_ok_wrapped(analysis.ok_wrapped);
-            interp.set_field_calls(analysis.field_calls);
+            interp.set_field_calls(analysis.field_calls, analysis.lent_calls);
 
             interp.set_interfaces(analysis.iface_calls.clone(), analysis.impl_fns.clone());
             interp.set_fallible_closures(analysis.fallible_closures);
@@ -223,7 +223,7 @@ fn run_program_traced_here(
     interp.set_mem_ops(analysis.mem_ops);
     interp.set_c_facts(analysis.c_facts);
     interp.set_ok_wrapped(analysis.ok_wrapped);
-    interp.set_field_calls(analysis.field_calls);
+    interp.set_field_calls(analysis.field_calls, analysis.lent_calls);
 
     interp.set_interfaces(analysis.iface_calls.clone(), analysis.impl_fns.clone());
     interp.set_fallible_closures(analysis.fallible_closures);
@@ -263,7 +263,7 @@ fn run_program_here(
     interp.set_mem_ops(analysis.mem_ops);
     interp.set_c_facts(analysis.c_facts);
     interp.set_ok_wrapped(analysis.ok_wrapped);
-    interp.set_field_calls(analysis.field_calls);
+    interp.set_field_calls(analysis.field_calls, analysis.lent_calls);
 
     interp.set_interfaces(analysis.iface_calls.clone(), analysis.impl_fns.clone());
     interp.set_fallible_closures(analysis.fallible_closures);
@@ -314,7 +314,7 @@ fn test_program_here(
     interp.set_mem_ops(analysis.mem_ops);
     interp.set_c_facts(analysis.c_facts);
     interp.set_ok_wrapped(analysis.ok_wrapped);
-    interp.set_field_calls(analysis.field_calls);
+    interp.set_field_calls(analysis.field_calls, analysis.lent_calls);
 
     interp.set_interfaces(analysis.iface_calls.clone(), analysis.impl_fns.clone());
     interp.set_fallible_closures(analysis.fallible_closures);
@@ -673,7 +673,7 @@ fn run_examples_together(
         interp.set_mem_ops(analysis.mem_ops.clone());
         interp.set_c_facts(analysis.c_facts.clone());
         interp.set_ok_wrapped(analysis.ok_wrapped.clone());
-        interp.set_field_calls(analysis.field_calls.clone());
+        interp.set_field_calls(analysis.field_calls.clone(), analysis.lent_calls.clone());
         interp.set_interfaces(analysis.iface_calls.clone(), analysis.impl_fns.clone());
         interp.set_fallible_closures(analysis.fallible_closures.clone());
         interp.set_float_sums(analysis.float_sums.clone());
@@ -780,7 +780,7 @@ fn run_one_example(
         interp.set_mem_ops(analysis.mem_ops.clone());
         interp.set_c_facts(analysis.c_facts.clone());
         interp.set_ok_wrapped(analysis.ok_wrapped.clone());
-        interp.set_field_calls(analysis.field_calls.clone());
+        interp.set_field_calls(analysis.field_calls.clone(), analysis.lent_calls.clone());
         interp.set_interfaces(analysis.iface_calls.clone(), analysis.impl_fns.clone());
         interp.set_fallible_closures(analysis.fallible_closures.clone());
         interp.set_float_sums(analysis.float_sums.clone());
@@ -933,7 +933,7 @@ fn bench_program_here(
     interp.set_mem_ops(analysis.mem_ops);
     interp.set_c_facts(analysis.c_facts);
     interp.set_ok_wrapped(analysis.ok_wrapped);
-    interp.set_field_calls(analysis.field_calls);
+    interp.set_field_calls(analysis.field_calls, analysis.lent_calls);
 
     interp.set_interfaces(analysis.iface_calls.clone(), analysis.impl_fns.clone());
     interp.set_fallible_closures(analysis.fallible_closures);

@@ -25,6 +25,16 @@
 //! [[[1], [2]], [[3, 6], [4]]]
 //! 7 [4, 77, 78] 7 [9, 9] [2] [[5]] 7 [6, 7]
 //! 72021 8 [2, 77, 78]
+//! 2 2 [[1], [2, 2], [3], [4]]
+//! 3 6 [[1], [2, 2], [3, 5, 6], [4]]
+//! 5 [3, 1, 2, 3, 4] 1 [5, 2]
+//! 3 10 [[8], [1, 2, 9]]
+//! [0, 7, 0] [5, 0, 0] 2
+//! [[0], [0, 4], [0]] 1 [0, 0, 14] 2
+//! 0 21 2 0 4 | c4 5
+//! [0, 9, 10] 2 [2]
+//! [[18], [2, 9]] 3
+//! [5, 1] [2, 1, 4] 1 2 6 t2
 // Subexpressions evaluate left to right — including an assignment's target.
 //
 // The walk that writes a value is what evaluates the target's index, so doing
@@ -135,6 +145,87 @@ fn main() {
     }
     let p1 = p[(0..zap(p, 2) + 1).len()]
     print("{ps} {p1} {p}")
+    lent_receivers()
+    kept_places()
+    a_value_that_assigns()
+}
+
+// `x.f(a)` where `f` takes its first parameter `inout` is `f(x, a)`: the
+// receiver's indices run once, before the arguments, and what it holds is
+// taken when the call is made ([E-INOUT-WRITEBACK]).
+fn lent_receivers() {
+    var n = 0
+    var g = [[1], [2], [3], [4]]
+    print("{g[next(n)].add(next(n))} {n} {g}")
+    let r = g[next(n) - 1].add({
+        n = 5
+        n
+    })
+    let r2 = g[(g[next(n) - 5].len())].add(n)
+    print("{r2} {n} {g}")
+    var h = [3, 1, 2]
+    let h1 = h.add(h.add(3))
+    var k = [3]
+    let k1 = k.add(k.renew(5) + 1) - 1
+    print("{h1} {h} {k1} [{k[0]}, {k[1]}]")
+    var s = Held{ g: [[7], [1, 2]], n: 0 }
+    let s1 = s.g[next(s.n)].add(s.g[0].renew(8) + s.g[0][0])
+    print("{s1} {s.g[0][0] + 2} {s.g}")
+}
+
+// A place's indices run once too where the value is a block that assigns, or
+// the argument of a method that writes the place, and they run before it.
+fn kept_places() {
+    var n = 0
+    var m = 0
+    var xs = [0, 0, 0]
+    xs[next(n)] = {
+        m = 5
+        m + 2
+    }
+    var ys = [0, 0, 0]
+    ys[next(n) - 2] += {
+        m = 5
+        m
+    }
+    print("{xs} {ys} {n}")
+    var g = [[0], [0], [0]]
+    n = 0
+    g[next(n)].push({
+        m = 4
+        m
+    })
+    var zs = [0, 0, 0]
+    var at = 0
+    zs[next(at) + 1] = next(at) * 7
+    print("{g} {n} {zs} {at}")
+    // An element that is a struct of numbers, or of a text that is only read.
+    var ps = [Pt{ x: 0, y: 0 }, Pt{ x: 0, y: 0 }, Pt{ x: 0, y: 0 }]
+    var c = 0
+    ps[next(c)] = Pt{ x: next(c), y: next(c) * 7 }
+    ps[next(c) - 2] = Pt{ x: c, y: 0 }
+    var names = [Name{ of: "a", k: 0 }, Name{ of: "b", k: 0 }]
+    names[next(c) - 4] = Name{ of: "c{c - 1}", k: c }
+    print("{ps[0].x} {ps[1].y} {ps[1].x} {ps[2].y} {ps[2].x} | {names[1].of} {names[1].k}")
+}
+
+type Held = { g: [[i64]], n: i64 }
+type Pt = { x: i64, y: i64 }
+type Name = { of: str, k: i64 }
+
+fn next(inout n: i64) -> i64 {
+    n = n + 1
+    n
+}
+
+fn add(inout xs: [i64], k: i64) -> i64 {
+    xs.push(k)
+    xs.len()
+}
+
+fn renew(inout xs: [i64], k: i64) -> i64 {
+    xs = [k]
+    1
 }
 
 fn put(inout xs: [i64], k: i64) -> i64 {
@@ -172,4 +263,54 @@ fn step(inout n: i64) -> i64 {
     let was = n
     n = n + 1
     was
+}
+
+// What runs an assignment need not be written as one: an argument handed to a
+// small function is, where the build puts the function's body in place.
+fn a_value_that_assigns() {
+    var xs = [0, 5, 7]
+    var ys = [0]
+    var c = 0
+    xs[next(c) % 3] = {
+        ys[0] = 1
+        9
+    }
+    xs[next(c) % 3] += if c > 0 {
+        ys[0] = 2
+        3
+    } else {
+        4
+    }
+    print("{xs} {c} {ys}")
+    var vv = [[1], [2]]
+    var x = 0
+    vv[next(x) % 2].push(added([4, 5]))
+    vv[0][next(x) % 1] = added([4, 5])
+    vv[0][next(x) % 1] += added([4, 5])
+    print("{vv} {x}")
+    var ss = [mixed(1), mixed(2)]
+    var at = 0
+    ss[next(at) % 2].l.push({
+        ss[0] = mixed(5)
+        4
+    })
+    print("{ss[0].l} {ss[1].l} {at} {ss[1].a} {looked(ss[0]) - 6} {ss[1].t}")
+}
+
+type Mixed = { a: i64, l: [i64], t: str }
+
+fn mixed(k: i64) -> Mixed {
+    Mixed{ a: k, l: [k, 1], t: "t{k}" }
+}
+
+fn looked(s: Mixed) -> i64 {
+    s.a + s.l[0] + s.t.len()
+}
+
+fn added(l: [i64]) -> i64 {
+    var t = 0
+    for x in l {
+        t = t + x
+    }
+    t
 }

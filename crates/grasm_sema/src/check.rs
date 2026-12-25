@@ -147,6 +147,11 @@ pub struct Analysis {
     /// function, rather than to a method or a UFCS free function. The engines
     /// resolve by name and would otherwise disagree with the types.
     pub field_calls: SpanSet,
+    /// Method-call spans that are a call of a free function which takes its
+    /// first parameter `inout` ([L-UFCS]). The receiver of one is a place, to
+    /// be lent when the call is made ([E-INOUT-WRITEBACK]), and no value to be
+    /// computed first, which every other method call begins with.
+    pub lent_calls: SpanSet,
     /// Method-call spans that resolve through an `impl` ([T-INTERFACE]). The
     /// engines look the method up by the receiver's type in `impl_fns`
     /// rather than by name, since two types may each have one.
@@ -717,6 +722,7 @@ fn check_modules_in(
         value_rows: c.value_rows.clone(),
         callee_rows: c.callee_rows.clone(),
         field_calls: c.field_calls.clone(),
+        lent_calls: c.lent_calls.clone(),
         iface_calls: c.iface_calls.clone(),
         impl_fns: c
             .impls
@@ -911,6 +917,7 @@ struct Checker {
     /// whole span.
     callee_rows: SpanMap<std::collections::BTreeSet<String>>,
     field_calls: SpanSet,
+    lent_calls: SpanSet,
     /// Interfaces by name. They share the program-wide type namespace.
     interfaces: HashMap<String, grasm_syntax::ast::InterfaceDecl>,
     /// `(type, method)` -> (qualified lowered function, interface).
@@ -1303,6 +1310,7 @@ impl Checker {
             value_rows: SpanMap::default(),
             callee_rows: SpanMap::default(),
             field_calls: SpanSet::default(),
+            lent_calls: SpanSet::default(),
             interfaces: HashMap::new(),
             impls: HashMap::new(),
             impl_of: std::collections::HashSet::new(),
@@ -8593,6 +8601,9 @@ Perform the effect after the closing brace, or yield a number and do the work ou
             full_args.push(recv.clone());
             full_args.extend(args.iter().cloned());
             self.tir_method(span, crate::tirfacts::MethodRes::Ufcs);
+            if info.modes.first() == Some(&ParamMode::Inout) {
+                self.lent_calls.insert((span.start, span.end));
+            }
             return self.check_fn_call(&name.name, &info, &full_args, span);
         }
         // A field holding a function, called through the field. Storing one
