@@ -13439,12 +13439,11 @@ this case",
         let Some(first) = first else {
             // The checker resolved this one against the whole body, which is
             // the only place the answer exists: an empty literal has nothing
-            // to read a type off.
+            // to read a type off. What it recorded is the elements' type:
+            // `r = []` for a list of lists of numbers was made a list of
+            // numbers, and the next `r.push([1])` stopped the program.
             if let Some(vt) = self.empty_vtype(span) {
-                return Ok(match vt {
-                    VType::List(e) => *e,
-                    other => other,
-                });
+                return Ok(vt);
             }
             // The advice used to say "annotate via a function param", which
             // was both narrower than the truth and, for `[[]]`, useless: the
