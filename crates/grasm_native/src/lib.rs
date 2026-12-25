@@ -10,6 +10,7 @@
 //! dec their boxed locals; early `return` skips sibling decs (bounded leak,
 //! hardened later). Unsupported constructs produce file:line diagnostics.
 
+mod names;
 mod uses;
 mod values;
 
@@ -51,6 +52,16 @@ pub struct Unsupported {
 }
 
 type CResult<T> = Result<T, Unsupported>;
+
+/// A copy of a body whose names are not right. What the reader is told comes
+/// from `Names::wrong`, so that nobody who tries an expression and goes on
+/// without it goes on without this.
+fn wrong_copy(span: Span) -> Unsupported {
+    Unsupported {
+        span,
+        what: format!("{INTERNAL}a copy of a body has a name wrong"),
+    }
+}
 
 /// What one installed handler literal still owns: the stack slot its captures
 /// were copied into, and their names and types. A handler that arrived as a
@@ -360,7 +371,14 @@ pub fn compile_module_object(
 /// It reads the same switches as `compile_object_scoped`, so a build with
 /// value structs or inline fields turned off keys differently too.
 pub fn layout_fingerprint(program: &grasm_sema::loader::Program) -> String {
-    let analysis = grasm_sema::check::check_program(program);
+    let mut analysis = grasm_sema::check::check_program_tir(program);
+    // The names the compilation reads: a call of a local `set` is not one of
+    // a function of that name.
+    let modules = match one_name_each(program, &mut analysis) {
+        Ok((modules, _)) => modules,
+        // The compilation this is the key of refuses it too.
+        Err(why) => return why,
+    };
     // Which functions have a C entry, and under which name, is decided by
     // the whole program: a module emits the entry of a function another
     // module takes the address of ([T-FN-ADDR]).
@@ -379,7 +397,8 @@ pub fn layout_fingerprint(program: &grasm_sema::loader::Program) -> String {
     let views: Vec<(String, &AstModule, HashMap<String, String>)> = program
         .files
         .iter()
-        .map(|f| (f.name.clone(), &f.module, f.imports.clone()))
+        .zip(&modules)
+        .map(|(f, m)| (f.name.clone(), m, f.imports.clone()))
         .collect();
     let mut floor: Vec<String> = recursive_functions(&views).into_iter().collect();
     floor.sort();
@@ -398,7 +417,7 @@ pub fn layout_fingerprint(program: &grasm_sema::loader::Program) -> String {
         return format!("values off\n{entries}");
     }
     let types: HashMap<(u32, u32), String> = analysis.resolved_types.into_iter().collect();
-    let modules: Vec<&AstModule> = program.files.iter().map(|f| &f.module).collect();
+    let modules: Vec<&AstModule> = modules.iter().collect();
     let ok = values::eligible(&modules, &types);
     let mut out = format!(
         "values: {}\n{entries}",
@@ -413,6 +432,54 @@ pub fn layout_fingerprint(program: &grasm_sema::loader::Program) -> String {
         out.push_str(&shown.join(","));
     }
     out
+}
+
+/// The program's modules, in its files' order, with one name for one variable
+/// (`names`), and what makes the names of the copies this backend makes.
+fn one_name_each(
+    program: &grasm_sema::loader::Program,
+    analysis: &mut grasm_sema::check::Analysis,
+) -> Result<(Vec<AstModule>, names::Names), String> {
+    let facts = analysis.tir.take().unwrap_or_default();
+    let modules: Vec<&AstModule> = program.files.iter().map(|f| &f.module).collect();
+    names::renamed(&modules, &facts).map_err(|at| disagreement(program, at))
+}
+
+/// The refusal of a program whose names two readings do not agree about.
+fn disagreement(program: &grasm_sema::loader::Program, at: Span) -> String {
+    format!(
+        "{}: internal compiler error — two readings of the program disagree about which variable the name here is.
+  This is a bug in the backend, not a limitation of the language.
+  `grasm run` will still work. Please report it with this program.",
+        place(program, at)
+    )
+}
+
+/// Where in the source `at` is, as a report begins.
+fn place(program: &grasm_sema::loader::Program, at: Span) -> String {
+    let f = &program.files[program.file_of(at)];
+    let index = grasm_syntax::LineIndex::new(&f.src);
+    let lc = index.line_col(at.start.saturating_sub(f.base).min(f.src.len() as u32));
+    format!("{}:{}:{}", f.path, lc.line, lc.col)
+}
+
+/// What the reader is told about a program this backend does not compile.
+fn report(program: &grasm_sema::loader::Program, u: &Unsupported) -> String {
+    let at = place(program, u.span);
+    let what = names::shown(&u.what);
+    // A construct the backend has not implemented and a construct it
+    // implemented wrongly are different reports. The first names a
+    // feature and points at the interpreter; the second is a bug and
+    // should say so rather than sending the reader looking for a
+    // language limitation with no name.
+    if let Some(detail) = what.strip_prefix(INTERNAL) {
+        return format!(
+            "{at}: internal compiler error — the generated code did not verify.\n  This is a bug in the backend, not a limitation of the language.\n  `grasm run` will still work. Please report it with this program.\n{detail}"
+        );
+    }
+    format!(
+        "{at}: native backend does not yet support {what} — use `grasm run` (interpreter) for now"
+    )
 }
 
 fn compile_object_scoped(
@@ -447,7 +514,9 @@ fn compile_object_scoped(
     let mut module = ObjectModule::new(builder);
 
     let mut cg = Codegen::new(&mut module);
-    let analysis = grasm_sema::check::check_program(program);
+    let mut analysis = grasm_sema::check::check_program_tir(program);
+    let (modules, made) = one_name_each(program, &mut analysis)?;
+    cg.names = made;
     cg.float_literals = analysis.float_literals;
     cg.narrow = analysis.narrow_ints;
     cg.mem_ops = analysis.mem_ops;
@@ -465,7 +534,7 @@ fn compile_object_scoped(
     // Value structs (docs/values.md): on unless `GRASM_VALUES=0`, which keeps
     // every struct boxed -- the switch stays so either build can be had.
     if !std::env::var("GRASM_VALUES").is_ok_and(|v| v == "0") {
-        let modules: Vec<&AstModule> = program.files.iter().map(|f| &f.module).collect();
+        let modules: Vec<&AstModule> = modules.iter().collect();
         let ok = values::eligible(&modules, &cg.resolved_types);
         if std::env::var("GRASM_VALUES_REPORT").is_ok() {
             eprintln!(
@@ -495,7 +564,8 @@ fn compile_object_scoped(
     )> = program
         .files
         .iter()
-        .map(|f| (f.name.clone(), &f.module, f.imports.clone()))
+        .zip(&modules)
+        .map(|(f, m)| (f.name.clone(), m, f.imports.clone()))
         .collect();
     // A panic inside the code generator is a bug in the backend, and it used
     // to reach the user as raw Rust text — a Cranelift assertion, the file it
@@ -535,7 +605,8 @@ fn compile_object_scoped(
                 "error: internal compiler error \u{2014} the backend panicked while generating code.
   This is a bug in the backend, not a limitation of the language.
   `grasm run` will still work. Please report it with this program.
-  The panic was `{what}` at {at}."
+  The panic was `{}` at {at}.",
+                names::shown(&what)
             );
         }));
         previous
@@ -555,6 +626,10 @@ fn compile_object_scoped(
             );
         }
     };
+    // Whatever else came of it: a copy of a body whose names were wrong.
+    if let Some(at) = cg.names.wrong {
+        return Err(disagreement(program, at));
+    }
     // Step 4 of `docs/probe-removal.md`: how much of the backend's own type
     // inference is still reached. An arm the checker's answer always covers is
     // an arm that can be deleted; one that is still reached is a question the
@@ -568,31 +643,7 @@ fn compile_object_scoped(
     }
     match compiled {
         Ok(()) => {}
-        Err(u) => {
-            let idx = program.file_of(u.span);
-            let f = &program.files[idx];
-            let index = grasm_syntax::LineIndex::new(&f.src);
-            let local = Span::new(
-                u.span.start.saturating_sub(f.base),
-                u.span.end.saturating_sub(f.base),
-            );
-            let lc = index.line_col(local.start.min(f.src.len() as u32));
-            // A construct the backend has not implemented and a construct it
-            // implemented wrongly are different reports. The first names a
-            // feature and points at the interpreter; the second is a bug and
-            // should say so rather than sending the reader looking for a
-            // language limitation with no name.
-            if let Some(detail) = u.what.strip_prefix(INTERNAL) {
-                return Err(format!(
-                    "{}:{}:{}: internal compiler error — the generated code did not verify.\n  This is a bug in the backend, not a limitation of the language.\n  `grasm run` will still work. Please report it with this program.\n{}",
-                    f.path, lc.line, lc.col, detail
-                ));
-            }
-            return Err(format!(
-                "{}:{}:{}: native backend does not yet support {} — use `grasm run` (interpreter) for now",
-                f.path, lc.line, lc.col, u.what
-            ));
-        }
+        Err(u) => return Err(report(program, &u)),
     }
 
     let product = module.finish();
@@ -616,6 +667,8 @@ enum HandlerOpCode {
 struct Codegen<'m> {
     module: &'m mut ObjectModule,
     fns: HashMap<String, FnSig>,
+    /// Makes the names of a spliced body's or a pasted constant's variables.
+    names: names::Names,
     /// The bare name of every function the program declares, generic ones
     /// too.
     ///
@@ -701,7 +754,7 @@ struct Codegen<'m> {
     /// Bodies small enough and plain enough to splice into their callers.
     /// See `inline_candidate`; only these are kept, so an ordinary function's
     /// AST is not cloned for nothing.
-    inlinable: HashMap<String, (FnDecl, Vec<String>)>,
+    inlinable: HashMap<String, FnDecl>,
     /// Generic *type* declarations, kept whole until a use site fixes their
     /// parameters — the same treatment generic functions get, for the same
     /// reason: `type Pair[A, B]` describes a family, and a machine
@@ -870,6 +923,7 @@ impl<'m> Codegen<'m> {
         Codegen {
             module,
             fns: HashMap::new(),
+            names: names::Names::default(),
             declared_names: std::collections::HashSet::new(),
             runtime: HashMap::new(),
             strings: HashMap::new(),
@@ -1567,12 +1621,13 @@ impl<'m> Codegen<'m> {
             }
             for decl in &m.decls {
                 if let Decl::Fn(f) = decl {
-                    let params: Vec<String> =
-                        f.params.iter().map(|p| p.name.name.clone()).collect();
-                    let bound =
-                        uses::let_bound(&params, &f.body, &|e| self.is_handler_literal(e));
+                    let params: Vec<&Ident> = f.params.iter().map(|p| &p.name).collect();
+                    let bound = uses::let_bound(&params, &f.body, &|e| self.is_handler_literal(e));
                     match bound {
-                        Ok(at) => self.handler_lits.extend(at),
+                        Ok(at) => self.handler_lits.extend(
+                            at.into_iter()
+                                .map(|((at, n), lit)| ((at, names::plain(&n).to_string()), lit)),
+                        ),
                         Err(at) => {
                             return nope(Span::new(at, at + 1), "a handler named at this place")
                         }
@@ -2254,14 +2309,9 @@ arguments nor the type this is bound to",
                         },
                     );
                     if let Some(spliced) = inline_candidate(f).filter(|_| !values_cross) {
-                        let mut names: Vec<String> =
-                            f.params.iter().map(|p| p.name.name.clone()).collect();
-                        for st in &spliced {
-                            uses::bound(Part::Stmt(st), &mut names);
-                        }
                         let mut small = f.clone();
                         small.body.stmts = spliced;
-                        self.inlinable.insert(key_for_inline, (small, names));
+                        self.inlinable.insert(key_for_inline, small);
                     }
                 }
                 // A cell has no symbol: it is an offset into the thread's block
@@ -2863,7 +2913,8 @@ arguments nor the type this is bound to",
                     // one allocation per call, 100,000 of them for a loop of
                     // 100,000 -- while the interpreter dropped it.
                     if let VType::Fallible(ok_t, _) = &want {
-                        if **ok_t == VType::Unit && !matches!(vt, VType::Fallible(..) | VType::Unit) {
+                        if **ok_t == VType::Unit && !matches!(vt, VType::Fallible(..) | VType::Unit)
+                        {
                             if let VType::Val(st) = &vt {
                                 let st = st.clone();
                                 fcx.drop_val(v, &st);
@@ -2995,7 +3046,7 @@ arguments nor the type this is bound to",
             Expr::StructLit { .. } => Some(handler.clone()),
             Expr::Ident(id) => self
                 .handler_lits
-                .get(&(id.span.start, id.name.clone()))
+                .get(&(id.span.start, names::plain(&id.name).to_string()))
                 .cloned(),
             _ => None,
         }
@@ -3102,8 +3153,8 @@ operation's",
             // are recorded by name and typed at the `with` site.
             let mut free = Vec::new();
             collect_idents(cbody, &mut free);
-            free.retain(|n| !cparams.iter().any(|p| p.name == *n));
-            free.dedup();
+            let mut seen = std::collections::HashSet::new();
+            free.retain(|n| !cparams.iter().any(|p| p.name == *n) && seen.insert(n.clone()));
             self.pending_handlers.push(PendingHandler {
                 id,
                 module: self.current_module.clone(),
@@ -4299,8 +4350,10 @@ struct BuiltKeys {
     /// Each name with the place of its value, since a block may bind a name
     /// twice.
     eligible: Vec<(String, u32)>,
-    /// The builder each one's text was written into.
-    held: HashMap<String, Value>,
+    /// The builder each one's text was written into, in the order they were
+    /// made, which is the order they go back in: a map's order changes from
+    /// one build of the same program to the next.
+    held: Vec<(String, Value)>,
     /// How many scopes were open at the block: the same name bound in a
     /// deeper one is another variable.
     depth: usize,
@@ -4963,7 +5016,9 @@ fn scan_leave_block(b: &grasm_syntax::ast::Block, found: &mut bool, ways: Leave)
             Stmt::Return(..) => *found = *found || ways != Leave::Fail,
             Stmt::Break(_) => *found = *found || matches!(ways, Leave::Any | Leave::Body),
             Stmt::Continue(_) => *found = *found || ways == Leave::Any,
-            Stmt::Let { init, .. } | Stmt::LetTuple { init, .. } => scan_leave_expr(init, found, ways),
+            Stmt::Let { init, .. } | Stmt::LetTuple { init, .. } => {
+                scan_leave_expr(init, found, ways)
+            }
             Stmt::Assign { target, value, .. } => {
                 scan_leave_expr(target, found, ways);
                 scan_leave_expr(value, found, ways);
@@ -4977,7 +5032,9 @@ fn scan_leave_block(b: &grasm_syntax::ast::Block, found: &mut bool, ways: Leave)
                 scan_leave_expr(iter, found, ways);
                 scan_leave_block(body, found, ways.in_nested_loop());
             }
-            Stmt::Parallel { body, .. } | Stmt::Spawn { body, .. } => scan_leave_block(body, found, ways),
+            Stmt::Parallel { body, .. } | Stmt::Spawn { body, .. } => {
+                scan_leave_block(body, found, ways)
+            }
             Stmt::With { handler, body, .. } => {
                 scan_leave_expr(handler, found, ways);
                 scan_leave_block(body, found, ways);
@@ -7063,6 +7120,17 @@ impl FnCx<'_, '_> {
                 self.call_rt("grasm_val_dec", &[v]);
             }
         }
+        // Two variables in scope with one name, which no lookup could tell
+        // apart: a body was put in place twice without names of its own, or a
+        // variable of this backend's has a name it does not own.
+        let twice = self.vars.iter().any(|scope| {
+            scope
+                .get(name)
+                .is_some_and(|(v, _)| v.as_u32() != var.as_u32())
+        });
+        if twice {
+            self.cg.names.met(name);
+        }
         self.vars
             .last_mut()
             .unwrap()
@@ -7233,6 +7301,7 @@ impl FnCx<'_, '_> {
             };
             // A constant whose initializer this backend cannot compile is
             // left alone: the mention itself will report it, at its own span.
+            let init = self.cg.names.fresh_expr(&init).map_err(wrong_copy)?;
             let Ok((v, vt)) = self.eval_expr_val(&init) else {
                 continue;
             };
@@ -8725,7 +8794,7 @@ impl FnCx<'_, '_> {
         // Held where an early exit's releases find them until stored.
         self.push_scope();
         let mut words: Vec<(usize, Value)> = Vec::new();
-        for (fi, (fname, fexpr)) in fields.iter().enumerate() {
+        for (fname, fexpr) in fields {
             let Some(i) = decl.iter().position(|(n, _)| *n == fname.name) else {
                 self.pop_scope_no_decs();
                 return nope(span, format!("the field `{}` of `{s}`", fname.name));
@@ -8738,7 +8807,8 @@ impl FnCx<'_, '_> {
             let w = if ft.boxed() {
                 let hv = self.new_var(&VType::Str);
                 self.b.def_var(hv, v);
-                self.bind(&format!(" vfld{}_{}", span.start, fi), hv, VType::Str);
+                let held_as = self.cg.names.own(" vfld", span);
+                self.bind(&held_as, hv, VType::Str);
                 v
             } else if field_kind(&ft) != 0 {
                 self.scalar_bits_of(v, &ft)
@@ -9710,7 +9780,7 @@ impl FnCx<'_, '_> {
         let keyed = self.built_key_lets(blk);
         self.built_keys.push(BuiltKeys {
             eligible: keyed,
-            held: HashMap::new(),
+            held: Vec::new(),
             depth: self.vars.len(),
         });
         let mut hints = collect_block_hints(blk);
@@ -9753,7 +9823,7 @@ impl FnCx<'_, '_> {
         // is nothing to give back on that path.
         if let Some(BuiltKeys { held, .. }) = self.built_keys.pop() {
             if !terminated && !self.is_filled() {
-                for at in held.into_values() {
+                for (_, at) in held {
                     self.call_rt("grasm_str_build_discard", &[at]);
                 }
             }
@@ -9804,23 +9874,19 @@ impl FnCx<'_, '_> {
                 // A name that exists only to be a map key never becomes a
                 // string: the text stays in the builder and the table is
                 // probed from its bytes.
-                if self
-                    .built_keys
-                    .last()
-                    .is_some_and(|keys| {
-                        let at = init.span().start;
-                        keys.eligible
-                            .iter()
-                            .any(|(n, a)| *n == name.name && *a == at)
-                    })
-                {
+                if self.built_keys.last().is_some_and(|keys| {
+                    let at = init.span().start;
+                    keys.eligible
+                        .iter()
+                        .any(|(n, a)| *n == name.name && *a == at)
+                }) {
                     let at = self.call_rt("grasm_str_build", &[]).unwrap();
                     match init {
                         Expr::Str(pieces, _) => self.emit_pieces(at, pieces)?,
                         other => self.emit_concat_into(at, other)?,
                     }
                     if let Some(keys) = self.built_keys.last_mut() {
-                        keys.held.insert(name.name.clone(), at);
+                        keys.held.push((name.name.clone(), at));
                     }
                     return Ok(StmtOut::Value(None));
                 }
@@ -10559,7 +10625,7 @@ impl FnCx<'_, '_> {
                 // Bound in a scope of its own under a name the source cannot
                 // spell, so however the block is left the ordinary releases
                 // free the list and the tasks in it -- as `parallel` does.
-                let name = format!(" concurrent{}", self.var_count);
+                let name = self.cg.names.own(" concurrent", body.span);
                 self.push_scope();
                 self.bind(&name, list_var, list_t);
                 self.go_scopes.push(list_var);
@@ -10680,7 +10746,8 @@ impl FnCx<'_, '_> {
                         // released however the block is left — including by a
                         // `return` from inside it.
                         self.push_scope();
-                        self.bind(&format!(" with.handler{}", span.start), hvar, ht);
+                        let held_as = self.cg.names.own(" with.handler", *span);
+                        self.bind(&held_as, hvar, ht);
                         let out = self.with_handler_value(&ename, hvar, body, *span);
                         // The scope's releases belong in the block, and the
                         // block may already be closed: a `return` inside the
@@ -11897,7 +11964,8 @@ this case",
         if lent_list {
             self.borrowed_vars.insert(list_var.as_u32());
         }
-        self.bind(" for", list_var, list_t.clone());
+        let held_as = self.cg.names.own(" for", iter.span());
+        self.bind(&held_as, list_var, list_t.clone());
         let ivar = self.new_var(&VType::I64);
         let zero = self.b.ins().iconst(types::I64, 0);
         self.b.def_var(ivar, zero);
@@ -12459,7 +12527,8 @@ this case",
                 let held = self.new_var(&held_t);
                 self.b.def_var(held, m);
                 self.push_scope();
-                self.bind(&format!(" map{}", mspan.start), held, held_t);
+                let held_as = self.cg.names.own(" map", *mspan);
+                self.bind(&held_as, held, held_t);
                 let (mut kt, mut vt) = (VType::Any, VType::Any);
                 for (ke, ve) in entries {
                     let (kv, kvt) = self.eval_expr_val(ke)?;
@@ -12505,6 +12574,7 @@ this case",
                 // compiling it here is the whole of what the name means — no
                 // global, and the same rule the interpreter follows.
                 let init = self.const_of(&id.name).expect("just checked");
+                let init = self.cg.names.fresh_expr(&init).map_err(wrong_copy)?;
                 self.eval_expr(&init)
             }
             // A handler bound to a name, used as a value rather than installed.
@@ -12605,7 +12675,8 @@ this case",
                 let held = self.new_var(&list_t);
                 self.b.def_var(held, list);
                 self.push_scope();
-                self.bind(&format!(" list{}", span.start), held, list_t.clone());
+                let held_as = self.cg.names.own(" list", *span);
+                self.bind(&held_as, held, list_t.clone());
                 for item in items {
                     // The element type reaches every element, not only the
                     // annotated case: in `[double, |n| n + 1]` the named
@@ -12788,12 +12859,15 @@ this case",
                     .any(|a| matches!(a, Expr::Closure { body, .. } if closure_returns(body)))
                 {
                     let mut stmts = Vec::new();
-                    let place = matches!(&**recv, Expr::Ident(_) | Expr::Field { .. } | Expr::Index { .. });
+                    let place = matches!(
+                        &**recv,
+                        Expr::Ident(_) | Expr::Field { .. } | Expr::Index { .. }
+                    );
                     let recv_expr = if place {
                         (**recv).clone()
                     } else {
                         let id = Ident {
-                            name: format!(" receiver {}", span.start),
+                            name: self.cg.names.own(" receiver", recv.span()),
                             span: recv.span(),
                         };
                         stmts.push(Stmt::Let {
@@ -12806,11 +12880,11 @@ this case",
                         Expr::Ident(id)
                     };
                     let mut new_args = Vec::new();
-                    for (k, a) in args.iter().enumerate() {
+                    for a in args {
                         if let Expr::Closure { body, span: cs, .. } = a {
                             if closure_returns(body) {
                                 let id = Ident {
-                                    name: format!(" returning closure {} {k}", cs.start),
+                                    name: self.cg.names.own(" returning closure", *cs),
                                     span: *cs,
                                 };
                                 stmts.push(Stmt::Let {
@@ -12832,7 +12906,10 @@ this case",
                         args: new_args,
                         span: *span,
                     }));
-                    return self.eval_expr(&Expr::Block(grasm_syntax::ast::Block { stmts, span: *span }));
+                    return self.eval_expr(&Expr::Block(grasm_syntax::ast::Block {
+                        stmts,
+                        span: *span,
+                    }));
                 }
                 match self.cg.mem_ops.get(&(span.start, span.end)) {
                     Some(op) => self.eval_mem(*op, Some(recv), args, *span),
@@ -12963,7 +13040,8 @@ this case",
                 let held = self.new_var(&held_t);
                 self.b.def_var(held, list);
                 self.push_scope();
-                self.bind(&format!(" tuple{}", self.var_count), held, held_t);
+                let held_as = self.cg.names.own(" tuple", e.span());
+                self.bind(&held_as, held, held_t);
                 let mut ts = Vec::with_capacity(items.len());
                 for item in items {
                     let (v, vt) = self.eval_expr_val(item)?;
@@ -13342,11 +13420,10 @@ this case",
         let Expr::Ident(id) = e else {
             return None;
         };
-        let (at, depth) = self
-            .built_keys
-            .iter()
-            .rev()
-            .find_map(|keys| Some((*keys.held.get(&id.name)?, keys.depth)))?;
+        let (at, depth) = self.built_keys.iter().rev().find_map(|keys| {
+            let (_, at) = keys.held.iter().rev().find(|(n, _)| *n == id.name)?;
+            Some((*at, keys.depth))
+        })?;
         // `Some(w) -> m.get(w)` inside the block reads the pattern's `w`, as
         // does a parameter `w` of a function spliced there.
         let inner = self
@@ -13489,13 +13566,13 @@ this case",
     /// the push are the ones this backend already compiles and the differential
     /// gate already covers. The names carry the receiver's span, so a
     /// diagnostic inside points at the range the reader wrote.
-    fn range_to_list_expr(&self, range: &Expr, span: Span) -> Expr {
+    fn range_to_list_expr(&mut self, range: &Expr, span: Span) -> Expr {
         let acc = Ident {
-            name: "__range_list".to_string(),
+            name: self.cg.names.own("__range_list", span),
             span,
         };
         let item = Ident {
-            name: "__range_item".to_string(),
+            name: self.cg.names.own("__range_item", span),
             span,
         };
         let elem_ty = grasm_syntax::ast::TypeExpr::List(
@@ -13666,7 +13743,13 @@ this case",
         Some((*delta, *default))
     }
 
-    fn fused_range_build(&self, range: &Expr, which: &str, f: &Expr, span: Span) -> Option<Expr> {
+    fn fused_range_build(
+        &mut self,
+        range: &Expr,
+        which: &str,
+        f: &Expr,
+        span: Span,
+    ) -> Option<Expr> {
         let Expr::Closure { params, body, .. } = f else {
             return None;
         };
@@ -13704,7 +13787,7 @@ this case",
             span,
         );
         let acc = Ident {
-            name: "__fused_acc".to_string(),
+            name: self.cg.names.own("__fused_acc", span),
             span,
         };
         let item = params[0].clone();
@@ -13844,9 +13927,16 @@ this case",
             return Ok(None);
         }
         let key = format!("{}::{}", self.cg.current_module, name);
-        let Some((decl, bound)) = self.cg.inlinable.get(&key).cloned() else {
+        let Some(decl) = self.cg.inlinable.get(&key) else {
             return Ok(None);
         };
+        // One more copy of the body, so names of its own: two copies in one
+        // function are two sets of variables.
+        let decl = self.cg.names.fresh_fn(decl).map_err(wrong_copy)?;
+        let mut bound: Vec<String> = decl.params.iter().map(|p| p.name.name.clone()).collect();
+        for st in &decl.body.stmts {
+            uses::bound(Part::Stmt(st), &mut bound);
+        }
         // A spliced body keeps its own names, and several of this backend's
         // optimisations are keyed by name rather than by binding: a list
         // being filled in a loop is pinned under the name it is written as,
@@ -13872,7 +13962,7 @@ this case",
         let mut named = Vec::new();
         collect_idents_block(&decl.body, &mut named);
         if named.iter().any(|n| {
-            (self.lookup(n).is_some() || self.built_keys.iter().any(|k| k.held.contains_key(n)))
+            (self.lookup(n).is_some() || self.built_keys.iter().any(|k| k.held.iter().any(|(h, _)| h == n)))
                 && !decl.params.iter().any(|p| p.name.name == *n)
                 // Bound in the body, but it may be read before that.
                 && (!bound.contains(n) || self.const_of(n).is_some() || self.lookup_fn(n).is_some())
@@ -14460,7 +14550,7 @@ this case",
             // not on a value — take it from here unchanged.
             let tmp = self.new_var(&lt);
             self.b.def_var(tmp, list);
-            let hidden = format!("__range_list_{}", span.start);
+            let hidden = self.cg.names.own("__range_list", span);
             self.push_scope();
             self.bind(&hidden, tmp, lt);
             let call = Expr::MethodCall {
@@ -16194,11 +16284,11 @@ this case",
                         }
                         let sp = id.span;
                         let a = Ident {
-                            name: "__fold_acc".into(),
+                            name: self.cg.names.own("__fold_acc", sp),
                             span: sp,
                         };
                         let b = Ident {
-                            name: "__fold_elem".into(),
+                            name: self.cg.names.own("__fold_elem", sp),
                             span: sp,
                         };
                         let call = Expr::Call {
@@ -17750,7 +17840,8 @@ checker did",
             let tmp = self.new_var(&ft);
             self.b.def_var(tmp, fv);
             self.push_scope();
-            self.bind(&format!("__callee_{}", callee.span().start), tmp, ft);
+            let held_as = self.cg.names.own("__callee", callee.span());
+            self.bind(&held_as, tmp, ft);
             let out = self.call_fn_value(tmp, &param_ts, &ret_t, args, callee.span());
             self.pop_scope_with_decs();
             return out;
@@ -18613,7 +18704,8 @@ type parameters",
             if is_extern && matches!(want, VType::Str | VType::Bytes) {
                 let hold = self.new_var(&vt);
                 self.b.def_var(hold, v);
-                self.bind(&format!(" cptr{i}"), hold, vt.clone());
+                let held_as = self.cg.names.own(" cptr", a.span());
+                self.bind(&held_as, hold, vt.clone());
                 let boxed = self.b.use_var(hold);
                 let p = match want {
                     // A NUL-terminated copy: Grasm strings carry their length
@@ -18633,7 +18725,8 @@ type parameters",
             if vt.boxed() {
                 let hold = self.new_var(&vt);
                 self.b.def_var(hold, v);
-                self.bind(&format!(" arg{i}"), hold, vt.clone());
+                let held_as = self.cg.names.own(" arg", a.span());
+                self.bind(&held_as, hold, vt.clone());
                 v = self.b.use_var(hold);
                 if callee_borrowed.get(i).copied().unwrap_or(false) {
                     lent_temps.push(v);
@@ -18727,7 +18820,7 @@ type parameters",
         }
         let hold = self.new_var(&t);
         self.b.def_var(hold, v);
-        let name = format!(" hold{}", self.vars.last().map(|s| s.len()).unwrap_or(0));
+        let name = self.cg.names.own(" hold", Span::new(0, 0));
         self.bind(&name, hold, t.clone());
         (self.b.use_var(hold), t)
     }
@@ -19161,9 +19254,10 @@ fields, not the type this is bound to, not an enclosing generic",
             let bt = VType::Struct(sname.clone());
             let hv = self.new_var(&bt);
             self.b.def_var(hv, sv);
-            self.bind(&format!(" base{}", span.start), hv, bt);
+            let held_as = self.cg.names.own(" base", span);
+            self.bind(&held_as, hv, bt);
         }
-        for (fi, (fname, fexpr)) in fields.iter().enumerate() {
+        for (fname, fexpr) in fields {
             let ft = self.struct_field_type(&sname, &fname.name, span)?;
             let (mut fv, fvt) = self.eval_expr_expecting(fexpr, Some(&ft))?;
             if ft == VType::F64 && fvt == VType::I64 {
@@ -19192,7 +19286,8 @@ fields, not the type this is bound to, not an enclosing generic",
             {
                 let hv = self.new_var(&VType::Str);
                 self.b.def_var(hv, boxed);
-                self.bind(&format!(" fld{}_{}", span.start, fi), hv, VType::Str);
+                let held_as = self.cg.names.own(" fld", span);
+                self.bind(&held_as, hv, VType::Str);
             }
             if base.is_some() {
                 let (fp, fl) = self.str_ptr_len(&fname.name);
@@ -20227,16 +20322,17 @@ fields, not the type this is bound to, not an enclosing generic",
                 let init = self.const_of(&id.name).expect("just checked");
                 self.probe_type(&init)?
             }
-            Expr::Ident(_) if self.cg.handler_literal(e).is_some() => {
-                match self.cg.handler_of(e) {
-                    Some(eff) => VType::Handler(eff),
-                    None => return nope(e.span(), "a handler of an unknown effect"),
-                }
-            }
+            Expr::Ident(_) if self.cg.handler_literal(e).is_some() => match self.cg.handler_of(e) {
+                Some(eff) => VType::Handler(eff),
+                None => return nope(e.span(), "a handler of an unknown effect"),
+            },
             Expr::Ident(id) => match self.probed_name(&id.name) {
                 Some(Some(vt)) => vt,
                 Some(None) => {
-                    return nope(id.span, format!("the type of `{}`, bound in a block", id.name))
+                    return nope(
+                        id.span,
+                        format!("the type of `{}`, bound in a block", id.name),
+                    )
                 }
                 None => {
                     if let Some((parent, 0)) = self.cg.variant_owner(&id.name) {
@@ -21225,7 +21321,8 @@ fields, not the type this is bound to, not an enclosing generic",
         let svar = self.new_var(&st);
         self.b.def_var(svar, sv);
         // Bound under a name no source can write, so scope release covers it.
-        self.bind(" match", svar, st.clone());
+        let held_as = self.cg.names.own(" match", span);
+        self.bind(&held_as, svar, st.clone());
 
         let merge = self.b.create_block();
         // Merge param type discovered from the first value-producing arm; we
@@ -22246,7 +22343,11 @@ fields, not the type this is bound to, not an enclosing generic",
             let var = self.new_var(vt);
             let zero = self.zero_of(vt);
             self.b.def_var(var, zero);
-            self.bind(name, var, vt.clone());
+            // Not `bind`: the name stands twice while the body is asked its
+            // type, for nothing but that.
+            if let Some(scope) = self.vars.last_mut() {
+                scope.insert(name.clone(), (var, vt.clone()));
+            }
         }
         for (p, pt) in params.iter().zip(&param_types) {
             let var = self.new_var(pt);
@@ -22655,7 +22756,7 @@ binding, as in `let f: fn(i64) -> i64 = |x| x + 1`, or make it a top-level `fn`)
     /// is also exactly what the effect checker treats the two spellings as.
     ///
     /// Returns `None` when the argument is already a closure, or is neither.
-    fn desugar_fn_arg(&self, arg: &Expr, parallel: bool) -> Option<(Ident, Expr)> {
+    fn desugar_fn_arg(&mut self, arg: &Expr, parallel: bool) -> Option<(Ident, Expr)> {
         // `utils.helper` passed as a value is the same thing as a bare name,
         // wrapped one level deeper. Rewriting it to `|x| utils.helper(x)` is
         // exactly what a caller had to write by hand.
@@ -22669,7 +22770,7 @@ binding, as in `let f: fn(i64) -> i64 = |x| x + 1`, or make it a top-level `fn`)
                         .is_some_and(|m| m.contains_key(&tid.name))
                 {
                     let param = Ident {
-                        name: "__par_arg".to_string(),
+                        name: self.cg.names.own("__par_arg", *span),
                         span: *span,
                     };
                     let call = Expr::MethodCall {
@@ -22709,7 +22810,7 @@ binding, as in `let f: fn(i64) -> i64 = |x| x + 1`, or make it a top-level `fn`)
         }
         let span = id.span;
         let param = Ident {
-            name: "__par_arg".to_string(),
+            name: self.cg.names.own("__par_arg", span),
             span,
         };
         let call = Expr::Call {
@@ -23113,7 +23214,7 @@ binding, as in `let f: fn(i64) -> i64 = |x| x + 1`, or make it a top-level `fn`)
         // built and never freed, with the right answer printed (F64). This is
         // what a `with` does with the handler's own reference, for the same
         // reason.
-        let name = format!(" parallel{}", self.var_count);
+        let name = self.cg.names.own(" parallel", body.span);
         self.push_scope();
         self.bind(&name, list_var, list_t);
 
@@ -23592,8 +23693,10 @@ binding, as in `let f: fn(i64) -> i64 = |x| x + 1`, or make it a top-level `fn`)
         // input list and every element pushed before the failure.
         self.push_scope();
         let lt = VType::List(Box::new(elem_t.clone()));
-        self.bind(" transform.in", list_var, lt.clone());
-        self.bind(" transform.out", out_var, lt);
+        let held_as = self.cg.names.own(" transform.in", param.span);
+        self.bind(&held_as, list_var, lt.clone());
+        let held_as = self.cg.names.own(" transform.out", param.span);
+        self.bind(&held_as, out_var, lt);
 
         let header = self.b.create_block();
         let body_blk = self.b.create_block();
@@ -23761,11 +23864,7 @@ binding, as in `let f: fn(i64) -> i64 = |x| x + 1`, or make it a top-level `fn`)
 
     /// The type of one arm's body, with what its pattern binds in scope: a
     /// name bound there is not the outer variable of that name.
-    fn probe_arm(
-        &mut self,
-        arm: &grasm_syntax::ast::Arm,
-        of: Option<&VType>,
-    ) -> CResult<VType> {
+    fn probe_arm(&mut self, arm: &grasm_syntax::ast::Arm, of: Option<&VType>) -> CResult<VType> {
         self.push_scope();
         let typed = of.is_some_and(|t| self.bind_pattern_types(&arm.pattern, t).is_ok());
         if !typed {

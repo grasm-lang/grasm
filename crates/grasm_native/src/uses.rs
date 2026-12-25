@@ -16,7 +16,7 @@
 //! question is put the other way round: the forms a variable may appear in
 //! are named, and any other mention, at any depth, is a refusal.
 
-use grasm_syntax::ast::{Block, ElseBranch, Expr, Pattern, Stmt, StrPiece};
+use grasm_syntax::ast::{Block, ElseBranch, Expr, Ident, Pattern, Stmt, StrPiece};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// One thing directly inside an expression or a statement.
@@ -27,7 +27,7 @@ pub(crate) enum Part<'a> {
     /// A name bound here: a `let`, a `for` variable, a pattern, a parameter.
     /// The optimisations look a variable up by its name, so an inner variable
     /// of the same name is one more thing they must not meet.
-    Binds(&'a str),
+    Binds(&'a Ident),
 }
 
 fn block_parts<'a>(b: &'a Block, f: &mut dyn FnMut(Part<'a>)) {
@@ -41,7 +41,7 @@ fn pattern_parts<'a>(p: &'a Pattern, f: &mut dyn FnMut(Part<'a>)) {
         Pattern::Wildcard(_) | Pattern::Int(..) | Pattern::Bool(..) | Pattern::Str(..) => {}
         // Also a variant without fields, which binds nothing: refused with
         // the rest, since the syntax alone does not tell them apart.
-        Pattern::Bind(id) => f(Part::Binds(&id.name)),
+        Pattern::Bind(id) => f(Part::Binds(id)),
         Pattern::Variant { fields, .. } => {
             for p in fields {
                 pattern_parts(p, f);
@@ -148,7 +148,7 @@ pub(crate) fn expr_parts<'a>(e: &'a Expr, f: &mut dyn FnMut(Part<'a>)) {
         Expr::Block(b) | Expr::Region(b) | Expr::Unsafe(b) => block_parts(b, f),
         Expr::Closure { params, body, .. } => {
             for p in params {
-                f(Part::Binds(&p.name));
+                f(Part::Binds(p));
             }
             f(Part::Expr(body));
         }
@@ -159,12 +159,12 @@ pub(crate) fn expr_parts<'a>(e: &'a Expr, f: &mut dyn FnMut(Part<'a>)) {
 pub(crate) fn stmt_parts<'a>(st: &'a Stmt, f: &mut dyn FnMut(Part<'a>)) {
     match st {
         Stmt::Let { name, init, .. } => {
-            f(Part::Binds(&name.name));
+            f(Part::Binds(name));
             f(Part::Expr(init));
         }
         Stmt::LetTuple { names, init, .. } => {
             for n in names {
-                f(Part::Binds(&n.name));
+                f(Part::Binds(n));
             }
             f(Part::Expr(init));
         }
@@ -181,7 +181,7 @@ pub(crate) fn stmt_parts<'a>(st: &'a Stmt, f: &mut dyn FnMut(Part<'a>)) {
         Stmt::For {
             var, iter, body, ..
         } => {
-            f(Part::Binds(&var.name));
+            f(Part::Binds(var));
             f(Part::Expr(iter));
             block_parts(body, f);
         }
@@ -206,7 +206,7 @@ fn parts<'a>(p: Part<'a>, f: &mut dyn FnMut(Part<'a>)) {
 pub(crate) fn each_name<'a>(p: Part<'a>, f: &mut dyn FnMut(&'a str)) {
     match p {
         Part::Expr(Expr::Ident(id)) => f(&id.name),
-        Part::Binds(n) => f(n),
+        Part::Binds(id) => f(&id.name),
         Part::Expr(_) | Part::Stmt(_) => {}
     }
     parts(p, &mut |q| each_name(q, f));
@@ -223,9 +223,26 @@ pub(crate) fn idents(p: Part<'_>, out: &mut Vec<String>) {
 /// Every name `p` binds, at any depth.
 pub(crate) fn bound(p: Part<'_>, out: &mut Vec<String>) {
     if let Part::Binds(n) = p {
-        out.push(n.to_string());
+        out.push(n.name.clone());
     }
     parts(p, &mut |q| bound(q, out));
+}
+
+/// Every binding in `p`, at any depth, and the variants without fields its
+/// patterns name.
+pub(crate) fn each_binding<'a>(p: Part<'a>, f: &mut dyn FnMut(&'a Ident)) {
+    if let Part::Binds(id) = p {
+        f(id);
+    }
+    parts(p, &mut |q| each_binding(q, f));
+}
+
+/// Every name read or written in `p`, at any depth, and not those it binds.
+pub(crate) fn each_ident<'a>(p: Part<'a>, f: &mut dyn FnMut(&'a Ident)) {
+    if let Part::Expr(Expr::Ident(id)) = p {
+        f(id);
+    }
+    parts(p, &mut |q| each_ident(q, f));
 }
 
 /// Whether `p` names `name` anywhere inside it.
@@ -320,7 +337,7 @@ pub(crate) fn changed(p: Part<'_>, reads_only: &dyn Fn(&str) -> bool, out: &mut 
     };
     match p {
         Part::Binds(n) => {
-            out.insert(n.to_string());
+            out.insert(n.name.clone());
         }
         Part::Stmt(Stmt::Assign { target, .. }) => add(target),
         Part::Expr(Expr::Call { args, .. }) => args.iter().for_each(add),
@@ -370,7 +387,7 @@ impl ListUses {
     pub fn scan(&mut self, p: Part<'_>, calls: &Calls<'_>) {
         match p {
             Part::Binds(n) => {
-                self.refused.insert(n.to_string());
+                self.refused.insert(n.name.clone());
                 return;
             }
             // What a closure or a task holds is a reference of its own, and
@@ -461,7 +478,7 @@ impl PushUses {
                 self.refused.insert(id.name.clone());
             }
             Part::Binds(n) => {
-                self.refused.insert(n.to_string());
+                self.refused.insert(n.name.clone());
             }
             Part::Expr(_) | Part::Stmt(_) => {}
         }
@@ -500,7 +517,7 @@ impl AppendUses {
                 Stmt::For {
                     var, iter, body, ..
                 } => {
-                    self.refuse(Part::Binds(&var.name));
+                    self.refuse(Part::Binds(var));
                     self.refuse(Part::Expr(iter));
                     self.scan(body, pieces);
                 }
@@ -518,9 +535,10 @@ impl AppendUses {
     }
 }
 
-/// What an unscoped name means at one place: the literal a `let` bound it to,
-/// or something else.
-type Meaning<'a> = Option<&'a Expr>;
+/// What a name means at one place: where the binding it reads is, and the
+/// value that binding was given, when it was a `let` and the value was one
+/// asked for. `None` is a name nothing in the function binds.
+type Meaning<'a> = Option<(u32, Option<&'a Expr>)>;
 
 /// Which of a function's names stand, where they are read, for a value `want`
 /// accepts, bound by `let`: the place and name of each, with that value.
@@ -532,37 +550,72 @@ type Meaning<'a> = Option<&'a Expr>;
 /// An error names a place that would mean two things, which a name read twice
 /// at one place could; nothing is guessed then.
 pub(crate) fn let_bound(
-    params: &[String],
+    params: &[&Ident],
     body: &Block,
     want: &dyn Fn(&Expr) -> bool,
 ) -> Result<HashMap<(u32, String), Expr>, u32> {
-    let mut w = LetBound {
-        want,
-        scopes: vec![params.iter().map(|n| (n.as_str(), None)).collect()],
-        out: HashMap::new(),
-        clash: None,
-    };
-    w.block(body);
-    if let Some(at) = w.clash {
-        return Err(at);
-    }
-    Ok(w.out
+    let body: Vec<Part<'_>> = body.stmts.iter().map(Part::Stmt).collect();
+    let found = meanings(params, &body, want, &|_| true)?;
+    Ok(found
         .into_iter()
-        .filter_map(|(k, v)| v.map(|e| (k, e.clone())))
+        .filter_map(|(k, m)| Some((k, m?.1?.clone())))
         .collect())
 }
 
-struct LetBound<'a, 'w> {
+/// For every name read in a function, by its place: where the binding it
+/// reads is, or `None` for a name no variable has there. `binds` tells a
+/// pattern's variable from a variant without fields.
+pub(crate) fn resolved(
+    params: &[&Ident],
+    body: &[Part<'_>],
+    binds: &dyn Fn(&Ident) -> bool,
+) -> Result<HashMap<(u32, String), Option<u32>>, u32> {
+    let found = meanings(params, body, &|_| false, binds)?;
+    Ok(found
+        .into_iter()
+        .map(|(k, m)| (k, m.map(|(at, _)| at)))
+        .collect())
+}
+
+fn meanings<'a>(
+    params: &[&'a Ident],
+    body: &[Part<'a>],
+    want: &dyn Fn(&Expr) -> bool,
+    binds: &dyn Fn(&Ident) -> bool,
+) -> Result<HashMap<(u32, String), Meaning<'a>>, u32> {
+    let mut w = Scoped {
+        want,
+        binds,
+        scopes: vec![Vec::new()],
+        out: HashMap::new(),
+        clash: None,
+    };
+    for p in params {
+        w.bind(p, None);
+    }
+    w.scoped(|w| {
+        for p in body {
+            w.part(*p);
+        }
+    });
+    match w.clash {
+        Some(at) => Err(at),
+        None => Ok(w.out),
+    }
+}
+
+struct Scoped<'a, 'w> {
     want: &'w dyn Fn(&Expr) -> bool,
+    binds: &'w dyn Fn(&Ident) -> bool,
     scopes: Vec<Vec<(&'a str, Meaning<'a>)>>,
     out: HashMap<(u32, String), Meaning<'a>>,
     clash: Option<u32>,
 }
 
-impl<'a> LetBound<'a, '_> {
-    fn bind(&mut self, name: &'a str, to: Meaning<'a>) {
+impl<'a> Scoped<'a, '_> {
+    fn bind(&mut self, id: &'a Ident, init: Option<&'a Expr>) {
         if let Some(scope) = self.scopes.last_mut() {
-            scope.push((name, to));
+            scope.push((&id.name, Some((id.span.start, init))));
         }
     }
 
@@ -584,11 +637,15 @@ impl<'a> LetBound<'a, '_> {
         let mut inside = Vec::new();
         parts(p, &mut |q| inside.push(q));
         for q in inside {
-            match q {
-                Part::Expr(e) => self.expr(e),
-                Part::Stmt(s) => self.stmt(s),
-                Part::Binds(n) => self.bind(n, None),
-            }
+            self.part(q);
+        }
+    }
+
+    fn part(&mut self, p: Part<'a>) {
+        match p {
+            Part::Expr(e) => self.expr(e),
+            Part::Stmt(s) => self.stmt(s),
+            Part::Binds(id) => self.bind(id, None),
         }
     }
 
@@ -598,12 +655,12 @@ impl<'a> LetBound<'a, '_> {
             Stmt::Let { name, init, .. } => {
                 self.expr(init);
                 let to = (self.want)(init).then_some(init);
-                self.bind(&name.name, to);
+                self.bind(name, to);
             }
             Stmt::LetTuple { names, init, .. } => {
                 self.expr(init);
                 for n in names {
-                    self.bind(&n.name, None);
+                    self.bind(n, None);
                 }
             }
             Stmt::While { cond, body, .. } => {
@@ -615,7 +672,7 @@ impl<'a> LetBound<'a, '_> {
             } => {
                 self.expr(iter);
                 self.scoped(|w| {
-                    w.bind(&var.name, None);
+                    w.bind(var, None);
                     w.block(body);
                 });
             }
@@ -643,7 +700,7 @@ impl<'a> LetBound<'a, '_> {
                     .and_then(|(_, to)| *to);
                 let at = (id.span.start, id.name.clone());
                 if let Some(before) = self.out.insert(at, to) {
-                    let place = |m: Meaning<'_>| m.map(|x| x.span().start);
+                    let place = |m: Meaning<'_>| m.map(|(at, _)| at);
                     if place(before) != place(to) {
                         self.clash = Some(id.span.start);
                     }
@@ -671,8 +728,10 @@ impl<'a> LetBound<'a, '_> {
                 for a in arms {
                     self.scoped(|w| {
                         pattern_parts(&a.pattern, &mut |q| {
-                            if let Part::Binds(n) = q {
-                                w.bind(n, None);
+                            if let Part::Binds(id) = q {
+                                if (w.binds)(id) {
+                                    w.bind(id, None);
+                                }
                             }
                         });
                         if let Some(g) = &a.guard {
@@ -684,7 +743,7 @@ impl<'a> LetBound<'a, '_> {
             }
             Expr::Closure { params, body, .. } => self.scoped(|w| {
                 for p in params {
-                    w.bind(&p.name, None);
+                    w.bind(p, None);
                 }
                 w.expr(body);
             }),
