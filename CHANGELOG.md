@@ -55,6 +55,10 @@ everything under 1.1.1 below as well.
 
 ### Fixed
 
+- **A struct assigned from a variable or an element shared its text or its list
+  with it**, natively, where the program only reads that field: `q = p` or
+  `rows[0] = rows[2]` ended the program with exit 134, or left other text in
+  one of the two. Shown in 1.1.0.
 - **A native build read and wrote outside a buffer in some loops.** A loop
   over `bytes` checks its bound once, before it, and one over a list may; a
   change of the index, the bound or the buffer that the check had not seen --

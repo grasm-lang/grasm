@@ -27,6 +27,12 @@
 //! 4 axxxx
 //! 26579 [2, 3, 4] ax0x1x2
 //! [4, 41, 3, 2] [5, 41, 4, 2]
+//! first name, long enough 1 | first name, long enough 1
+//! first name, long enough 1 | first name, long enough 1 | first text made after 2, a long one
+//! name 2, a long one name 1, a long one
+//! name 2, a long one; name 1, a long one; name 0, a long one
+//! 0 name 0, a long one 0 | 2 name 2, a long one 2 | name 0, a long one
+//! name 0, a long one name 0, a long one 642
 
 // A value struct returned as a function's tail, with a second one alive.
 //
@@ -40,6 +46,74 @@ type Room = { conns: [i64] }
 
 fn joined(r: Room, h: i64) -> Room {
     Room{ conns: r.conns + [h] }
+}
+
+/// A struct with a text and a list that the program only reads, so that a
+/// build may keep both inside the struct. An assignment from a variable or an
+/// element copies them: each of the two then has its own to let go.
+type Titled = { name: str, n: i64 }
+type Entry = { n: i64, name: str, xs: [i64] }
+
+fn entries(k: i64) -> [Entry] {
+    var out: [Entry] = []
+    for i in 0..k {
+        out.push(Entry{ n: i, name: "name {i}, a long one", xs: [i, k] })
+    }
+    out
+}
+
+fn turned(rows: [Entry]) -> [Entry] {
+    var out = rows
+    var i = 0
+    while i < out.len() / 2 {
+        let j = out.len() - 1 - i
+        let kept = out[i]
+        out[i] = out[j]
+        out[j] = kept
+        i = i + 1
+    }
+    out
+}
+
+fn put(inout r: Entry, from: Entry) {
+    r = from
+}
+
+fn copied_over() / {io} {
+    let a = Titled{ name: "first name, long enough {1}", n: 1 }
+    var b = Titled{ name: "second name, long enough {2}", n: 2 }
+    b = a
+    print("{b.name} | {a.name}")
+    // What is made next must not land in what either of them still holds.
+    let next = "first text made after {b.n + a.n}, a long one"
+    b = b
+    print("{b.name} | {a.name} | {next}")
+
+    // An element from an element, from itself, and from a variable and back.
+    var rows = entries(3)
+    rows.push(rows[1])
+    rows[0] = rows[2]
+    rows[1] = rows[1]
+    let back = turned(entries(3))
+    print("{rows[0].name} {rows[3].name}")
+    print("{back[0].name}; {back[1].name}; {back[2].name}")
+    var one = back[2]
+    let zero = one
+    one = back[0]
+    rows = entries(1)
+    print("{zero.n} {zero.name} {zero.xs[0]} | {one.n} {one.name} {one.xs[0]} | {rows[0].name}")
+
+    // Each time round a loop, and through an `inout` parameter.
+    var last = back[0]
+    var sum = 0
+    for r in back {
+        last = r
+        sum = sum * 10 + last.n + last.xs[0] + last.xs.len()
+    }
+    var other = back[1]
+    put(other, last)
+    last = other
+    print("{last.name} {other.name} {sum}")
 }
 
 /// A local bound from a parameter, reassigned, and returned.
@@ -227,6 +301,7 @@ fn main() {
     filled_by_a_loop()
     named_again()
     print("{read_after_its_list(3)} {read_after_its_list(4)}")
+    copied_over()
 }
 
 // What another value holds of a list is the list as it was then, also where a

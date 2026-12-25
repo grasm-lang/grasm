@@ -146,6 +146,34 @@ other than the four release triples (CI's `cross-emit` writes riscv64 and
 s390x Linux objects with the Rust command), lost at the cutover unless it is
 ported -- the owner's to decide.**
 
+## Found on 2026-12-26 by a second review
+
+**A copied struct shares its text or its list with the one it was copied from
+-- *closed 2026-12-26 for 1.1.2, was S1, the Rust command's native builds*.**
+
+```
+type Node = { name: str, v: i64 }
+
+fn main() {
+    let p = Node{ name: "node name long enough {1}", v: 1 }
+    var q = Node{ name: "other name long enough {2}", v: 2 }
+    q = p
+    print("{q.name} {p.name}")
+}
+```
+
+prints the first name twice. The published 1.1.0 built it to do that and then
+stop with exit 134, or to print another text where either was read later; and so
+`rows[0] = rows[2]` in a list of such structs. A native build keeps a struct as
+its words where it can, and a `str`, `[i64]`, `[f64]` or `[bool]` field that
+the program only reads -- prints, compares, indexes, asks the length of --
+inside it. Such a field is duplicated when the struct is copied. The two
+assignments, to a variable and to an element, duplicated it where the source
+is and wrote the new words there, so that the target had the source's old ones
+and the two shared them. They copy first now, as an argument, a `let` and
+a `push` did. 1.1.1 and 1.0.0 were not run for it. `grasm run` was right, and
+so is the Grasm toolchain. [E-VALUE-SEMANTICS] holds it.
+
 ## Found on 2026-12-24 and 2026-12-25 in what a native build keeps by a name
 
 The Rust command's native build keeps things about a variable, by the

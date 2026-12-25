@@ -9060,7 +9060,10 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// Takes a count on each boxed field of the value at `at`.
+    /// Makes the value at `at` own what it holds: a count on each boxed field,
+    /// and a buffer of its own for each inline one, whose words are written
+    /// back at `at`. So `at` must be the copy, never the place it was copied
+    /// from, unless the type has no inline field (`taken_val`).
     fn inc_val_fields(&mut self, at: Value, s: &str) {
         // As `drop_val`: a copy of a value with an inline field copies the
         // buffer, which only the runtime can do from the descriptor.
@@ -9301,9 +9304,7 @@ impl FnCx<'_, '_> {
                 //
                 // Counts are taken on a copied value before the old one is
                 // released, so `p = p` and `p = q` sharing fields keep them.
-                if !self.fresh_vals.remove(&nv) {
-                    self.inc_val_fields(nv, &s);
-                }
+                let nv = self.taken_val(nv, &s);
                 let at = self.b.use_var(var);
                 self.drop_val(at, &s);
                 let flags = cranelift_codegen::ir::MemFlags::trusted();
@@ -9439,11 +9440,7 @@ impl FnCx<'_, '_> {
                 // A temporary's words move in. A place's are copied, and its
                 // boxed fields gain their counts *before* the element's old
                 // fields are released -- `xs[i] = xs[i]` reads what it frees.
-                let moving = self.fresh_vals.remove(&nv);
-                if !moving {
-                    self.inc_val_fields(nv, &s);
-                }
-                let owned = nv;
+                let owned = self.taken_val(nv, &s);
                 let (iv, _) = self.index_value(index)?;
                 let row = self.row_address(index.span(), self.val_stride(&VType::Val(s.clone())));
                 let at = if let Some(r) = row {
@@ -9515,6 +9512,23 @@ impl FnCx<'_, '_> {
         let dst = self.val_slot(s);
         self.move_or_copy_val(v, dst, s);
         dst
+    }
+
+    /// The words at `v`, owning what they hold, to be stored over a place
+    /// that is released first: `v` itself for a temporary, which moves, and
+    /// for a type of boxes and scalars, whose fields gain their counts where
+    /// they are. A type with an inline field is copied into a slot and its
+    /// buffers are duplicated there. Duplicated at `v` they were written over
+    /// the source's own, so that `q = p` left both holding one buffer and the
+    /// source's first one held by nobody.
+    fn taken_val(&mut self, v: Value, s: &str) -> Value {
+        if self.val_has_inline(s) {
+            return self.own_val(v, s);
+        }
+        if !self.fresh_vals.remove(&v) {
+            self.inc_val_fields(v, s);
+        }
+        v
     }
 
     /// `return v` from a function whose result is a value struct.
