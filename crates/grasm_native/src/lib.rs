@@ -5016,10 +5016,14 @@ fn scan_leave_expr(e: &Expr, found: &mut bool, ways: Leave) {
     }
 }
 
+/// Whether a closure's body can fail: a `fail` in it or a `try`, by the walk
+/// `elem_can_leave` makes. It had looked for the name `fail` alone, so
+/// `xs.par_map(|x| try f(x))` went to the workers, whose failure ended the
+/// program as `main`'s.
 fn body_can_fail(e: &Expr) -> bool {
-    let mut names = Vec::new();
-    collect_idents(e, &mut names);
-    names.iter().any(|n| n == "fail")
+    let mut found = false;
+    scan_leave_expr(e, &mut found, Leave::Fail);
+    found
 }
 
 fn collect_idents(e: &Expr, out: &mut Vec<String>) {
