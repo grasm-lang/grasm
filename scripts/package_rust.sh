@@ -24,6 +24,7 @@
 # BUILD-INFO then says so.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/lib/minos.sh
 TARGET=${1:-$(rustc -vV | sed -n 's/^host: //p')}
 case "$TARGET" in
     aarch64-apple-darwin) NAME=macos-arm64 ;;
@@ -54,13 +55,16 @@ else
 fi
 
 # The linker `--native` links with on arm64 macOS (compiler/link), built by
-# the compiler just built, linked by cc and then by itself; elsewhere `cc`
+# the compiler just built and linked by cc; elsewhere `cc`
 # links, and the archive has no linker of its own.
 LINKER=()
 if [ "$TARGET" = aarch64-apple-darwin ] && [ "$TARGET" = "$HOST" ]; then
-    GRASM_LINKER=cc "$OUT/grasm" build compiler/link/src/main.gr --native -o "$OUT/grasm-link.stage"
-    GRASM_LINKER="$PWD/$OUT/grasm-link.stage" "$OUT/grasm" build compiler/link/src/main.gr --native -o "$OUT/grasm-link"
-    rm -f "$OUT/grasm-link.stage"
+    # For the oldest macOS `grasm` itself starts on, read off it. With none
+    # named, the minimum is the runner's macOS: 26 on macos-latest, which
+    # an older Mac's `build --native` would have met. And linked by cc, which
+    # writes the fixups that macOS reads: grasm-link writes chained fixups for
+    # every minimum, and ld, on arm64, only for macOS 12 on.
+    MACOSX_DEPLOYMENT_TARGET=$(minos_of "$OUT/grasm") GRASM_LINKER=cc "$OUT/grasm" build compiler/link/src/main.gr --native -o "$OUT/grasm-link"
     LINKER=("$OUT/grasm-link")
 fi
 
@@ -76,6 +80,7 @@ cp "$OUT/grasm" "$OUT/libgrasm_rt_abi.a" ${LINKER[@]+"${LINKER[@]}"} README.md L
     echo "rustc: $(rustc -V)"
     echo "version: $("$OUT/grasm" --version 2>/dev/null || echo unknown)"
 } > "$DIR/BUILD-INFO"
+case "$NAME" in macos-*) minos_check "$DIR" ;; esac
 tar -czf "dist/grasm-$NAME.tar.gz" -C dist "grasm-$NAME"
 
 bash scripts/verify_release.sh "dist/grasm-$NAME.tar.gz"

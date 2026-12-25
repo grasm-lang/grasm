@@ -172,6 +172,8 @@ cp README.md LICENSE NOTICE dist/grasm-language-pack.md "$DIR/" || exit 1
     esac
     echo "version: grasm $(sed -n 's/^let VERSION = "\(.*\)"$/\1/p' compiler/grasm/src/main.gr)"
 } >"$DIR/BUILD-INFO"
+. scripts/lib/minos.sh
+case "$TRIPLE" in *-apple-darwin) minos_check "$DIR" || exit 1 ;; esac
 t=$SECONDS
 pack_archive "$W/pack" "$RUN" "$OUT" "grasm-$NAME" "$EPOCH" || { echo "error: the archive was not written"; exit 1; }
 echo "archive: $((SECONDS - t)) s"

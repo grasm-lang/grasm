@@ -335,6 +335,7 @@ run_gate gatecheck     scripts/gatecheck.sh
 # being tools/gfmt) -- are gone from here, and clippy and unittests run in
 # ci.yml's Rust job until part six removes the crates.
 run_gate rustfinal     scripts/rustfinaltest.sh
+run_gate minostest     scripts/minostest.sh
 run_gate conformance   python3 scripts/conformance.py
 run_gate kernel        python3 scripts/kernel.py
 run_gate selfperf      scripts/selfperf.sh

@@ -17286,3 +17286,31 @@ artifact name (`rust-final-refused`, `rust-final-ld1115-refused`), which no
 job reads: the new lines come from its log, and the playground's Rust module
 (`ProjectGold/web/grasm.wasm`), which the lexer and the interpreter are linked
 into, from the artifact.
+
+**The archives' minimum macOS.** 1.1.2 is the first release whose arm64
+macOS archive carries `grasm-link`. `scripts/package_rust.sh` linked it with
+no minimum named, and then the minimum is the linking machine's macOS: 15.2
+on this Mac, and by `default_minos` 26.0 on `macos-latest`, where the release
+is built (read, not run there). `grasm` itself says 11.0, 1.1.0's too. It is
+now linked for what `grasm` says, read off the binary, and by `cc`, not by
+itself: `grasm-link` writes chained fixups whatever the minimum, and ld on
+arm64 writes them only for 12.0 on (tried with ld-1115.7.3: `LC_DYLD_INFO_ONLY`
+at 11.0, `LC_DYLD_CHAINED_FIXUPS` at 12.0).
+
+| archive | `grasm` | `grasm-link` | the runtime |
+|---|---|---|---|
+| Rust-built, arm64 macOS | 11.0 | 11.0; was the runner's | 11.0 |
+| Rust-built, x86-64 macOS | 10.12, rustc's default | none in it | 10.12 |
+| stage 2, both macOS (`scripts/stage2_package.sh`) | 12.0, named | 12.0, named; arm64 only | 11.0 |
+
+`minos_check` (`scripts/lib/minos.sh`) refuses an archive in which any Mach-O
+file, or an object in the runtime archive, asks for a newer macOS than
+`grasm`. Both packaging scripts run it before they pack, and
+`verify_release.sh` on what is packed or downloaded. The gate `minostest`
+plants seven faults: `archives that are right: 3 of 3   controls: 7   caught:
+7   missed: 0`.
+
+What this does not mend: the programs `grasm-link` links have chained fixups
+too, so a native build made on macOS 11 for macOS 11 may not start there,
+where 1.1.0, which linked with `cc`, was right. `GRASM_LINKER=cc` is the way
+back. There is no macOS 11 here or on CI, so neither is tried.

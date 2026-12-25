@@ -33,7 +33,7 @@ tirdiff base tirdiff tirrefuse frontsmoke tircontrols tokentest asttest parsedia
 diagdiff base diagdiff diagcontrols tirtest tirccall agreetest nativegaps fuzz_tir fuzz_front fuzz_diag
 hostx64 base,llvm hostx64 encodetest encodetest_x64 encodetest_wasm objtest_x64
 linkld base,ld1115 linkdiff linkdiff_x64 linkcontrols x64controls
-reproarchive base,sysroot reproarchive rtlayout elfrtlayout rustfinal conformance kernel gatecheck grammar
+reproarchive base,sysroot reproarchive rtlayout elfrtlayout rustfinal minostest conformance kernel gatecheck grammar
 ddc base,sysroot ddc reprotest fmttest linttest findings
 hostarm64 base hostarm64 querytest
 s3controls base s3controls s3rc s3subset objtest

@@ -20,6 +20,7 @@
 # must list it. This is the check v1.0.0 never had.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+. "$ROOT/scripts/lib/minos.sh"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
@@ -87,6 +88,16 @@ for a in "${archives[@]}"; do
     if [ -e "$gd/$absent" ]; then
         echo "FAIL $n: the archive ($kind) holds $absent, which only the other kind holds"; fail=1; continue
     fi
+    # No file of it asks for a newer macOS than `grasm` does: on the Macs
+    # between the two `grasm run` would work and `build --native` not.
+    case "$n" in
+    *macos-*)
+        if ! minos_check "$gd" >"$d/minos.log" 2>&1; then
+            echo "FAIL $n: $(grep '^error: ' "$d/minos.log" | head -1)"; fail=1; continue
+        fi
+        sed "s/^/$n: /" "$d/minos.log"
+        ;;
+    esac
     cd "$d/project"
     printf 'fn main() {\n    let xs = [3, 1, 2]\n    print("release ok {xs.len()}")\n}\n' > check.gr
     # Nothing from the environment may point back at a build tree.
