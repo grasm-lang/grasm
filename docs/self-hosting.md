@@ -16723,10 +16723,17 @@ of the type now: whether a variable is left in it (`tys.undetermined`), in
 the three places of `sema.gr` and the three of `split.gr`, which carries the
 answer in place of the words (`Facts.el_open`, `gc_open`).
 
+As first committed, `undetermined` looked for the variable in the table of
+types as it was before `resolve` had added to it, both being operands of one
+call, and the checker panicked on programs with nothing wrong with them:
+`print("{Some(r)}")` with `r` a `ref`. The conformance gate found it, on
+`spec/conformance/L-DISPLAY.gr`. The type is resolved first now;
+`right/names-02` and the control `late-table` hold it.
+
 **What holds the three.** `scripts/fixtures/late` has the programs, right
 ones with what they print and refused ones with the whole diagnostic, and
 `latetest` runs the right ones interpreted and built. The answers were made
-by one checker and are the other's too, to the byte. Ten faults planted in
+by one checker and are the other's too, to the byte. Eleven faults planted in
 `diagcontrols` (`late-*`) are each caught by the program that names it.
 Open, and named in the gate: `let c = f(2).c` and then `c.len()`, where `f`
 waits, has no type at the call in either checker. It is accepted, `tir` has

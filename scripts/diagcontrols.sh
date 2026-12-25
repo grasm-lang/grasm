@@ -199,7 +199,10 @@ late_control late-arm-moves 'LATE FAILED: refused/arm-02-' sempat.gr \
     '        arm_states[a.at] = sema.moved_snapshot(c)
 ' ''
 late_control late-underscore 'LATE FAILED: right/names-01-' tys.gr \
-    '    has_open_var(t, resolve(t, x))' '    show(t, x).contains("_")'
+    '    has_open_var(t, r)' '    show(t, r).contains("_")'
+late_control late-table 'LATE FAILED: right/names-02-' tys.gr \
+    '    let r = resolve(t, x)
+    has_open_var(t, r)' '    has_open_var(t, resolve(t, x))'
 
 # The fuzzer, told to take every program as agreeing without running the
 # Grasm side, and told to skip an engine: its own counts must give it away.

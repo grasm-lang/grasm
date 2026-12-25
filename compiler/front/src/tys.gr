@@ -633,7 +633,9 @@ pub fn show(inout t: Tys, x: i64) -> str {
 /// left in what `show` prints of it, where it is a `_`. A type's own name
 /// may hold a `_` too, so the word is not asked.
 pub fn undetermined(inout t: Tys, x: i64) -> bool {
-    has_open_var(t, resolve(t, x))
+    // Bound first: `resolve` may add a type to `t`, which the call must see.
+    let r = resolve(t, x)
+    has_open_var(t, r)
 }
 
 fn has_open_var(t: Tys, x: i64) -> bool {

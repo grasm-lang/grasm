@@ -1,0 +1,7 @@
+type N = { v: i64 }
+fn main() {
+    let r = ref(N{ v: 1 })
+    let shown = "{Some(r)} {Some([r])}"
+    print(shown.contains("Some(ref#"))
+    release(r)
+}
