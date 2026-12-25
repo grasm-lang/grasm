@@ -6,6 +6,9 @@
 //! 2 100000
 //! 2 100000
 //! 2 100000
+//! 1 2 2
+//! 3000 6000 9000 9000 0 8999
+//! 7 7
 fn main() {
     // Tasks run one at a time, so a task always observes the previous
     // task's completed writes — never a partial interleaving.
@@ -64,6 +67,47 @@ fn main() {
 
     let t = ref(Cell{ v: 0 })
     print("{two(Held{ cell: t })} {t.v}")
+
+    // Nor where a task lends a variable `inout`, though the function it calls
+    // performs nothing and writes only what it was lent: the next task sees
+    // what this one left, in a number, in a list, and in its own target.
+    var n = 0
+    parallel {
+        spawn { a = next(n) }
+        spawn { b = next(n) }
+    }
+    print("{a} {b} {n}")
+    var v: [i64] = []
+    parallel {
+        spawn { a = filled(v, 3000) }
+        spawn { b = filled(v, 3000) }
+        spawn { c = filled(v, 3000) }
+    }
+    print("{a} {b} {c} {v.len()} {v[0]} {v[8999]}")
+    a = 0
+    b = 0
+    parallel {
+        spawn { a = kept(a, 7) }
+        spawn { b = kept(b, 7) }
+    }
+    print("{a} {b}")
+}
+
+fn next(inout n: i64) -> i64 {
+    n = n + 1
+    n
+}
+
+fn filled(inout v: [i64], k: i64) -> i64 {
+    for i in 0..k {
+        v.push(v.len())
+    }
+    v.len()
+}
+
+fn kept(inout n: i64, k: i64) -> i64 {
+    n = n + 1
+    k
 }
 
 type Cell = { v: i64 }

@@ -174,6 +174,36 @@ and the two shared them. They copy first now, as an argument, a `let` and
 a `push` did. 1.1.1 and 1.0.0 were not run for it. `grasm run` was right, and
 so is the Grasm toolchain. [E-VALUE-SEMANTICS] holds it.
 
+**Two tasks lend one variable `inout` at once -- *closed 2026-12-26 for 1.1.2,
+was S1, the Rust command's native builds*.**
+
+```
+fn next(inout n: i64) -> i64 {
+    n = n + 1
+    n
+}
+
+fn main() {
+    var n = 0
+    var a = 0
+    var b = 0
+    parallel {
+        spawn { a = next(n) }
+        spawn { b = next(n) }
+    }
+    print("{a} {b} {n}")
+}
+```
+
+prints `1 2 2`; the published 1.1.0 built it to print `1 1 0`, and with a list
+in place of the number what one task or all of them had pushed was lost. The
+tasks were proved independent ([E-NOT-PARALLEL]): `next` performs nothing, and
+that it writes what it is lent was not asked. A call to a function with an
+`inout` parameter, even of the task's own target, proves nothing now, and such
+tasks run in order. No program is refused. `grasm run` was right, and the Grasm
+toolchain runs every task in order. 1.1.1 was not run for it; 1.0.0 runs all tasks in order.
+[E-NOT-PARALLEL] holds a number, a list and a target.
+
 ## Found on 2026-12-24 and 2026-12-25 in what a native build keeps by a name
 
 The Rust command's native build keeps things about a variable, by the

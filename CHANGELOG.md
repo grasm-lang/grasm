@@ -59,6 +59,11 @@ everything under 1.1.1 below as well.
   with it**, natively, where the program only reads that field: `q = p` or
   `rows[0] = rows[2]` ended the program with exit 134, or left other text in
   one of the two. Shown in 1.1.0.
+- **Two tasks of a `parallel` block could change one variable at once**,
+  natively, where both pass it to a function that takes it `inout`:
+  `spawn { a = next(n) }` beside `spawn { b = next(n) }` gave `1 1 0` for
+  `1 2 2`, and a list lost what was pushed. Such tasks run in order now. Shown
+  in 1.1.0.
 - **A native build read and wrote outside a buffer in some loops.** A loop
   over `bytes` checks its bound once, before it, and one over a list may; a
   change of the index, the bound or the buffer that the check had not seen --

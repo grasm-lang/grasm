@@ -2646,11 +2646,12 @@ nothing says who owns it, how long it lives, or how long it is"
     /// The shape proved: the block holds nothing but two or more
     /// `spawn { v = e }`, each `v` a different outer `var`, all of one type;
     /// each `e` built from literals, names, arithmetic and calls to functions
-    /// whose effect row is empty; no name in an `e` can bring a `ref` with it
-    /// (`brings_no_ref`); and no `e` names another task's `v`. Then each task
-    /// reads only values no task writes and writes a place no other task
-    /// touches, and performs nothing -- so the only observable result, the
-    /// final values of the `v`s, is the same in any order.
+    /// whose effect row is empty and that take nothing `inout`; no name in an
+    /// `e` can bring a `ref` with it (`brings_no_ref`); and no `e` names
+    /// another task's `v`. Then each task reads only values no task writes and
+    /// writes a place no other task touches, and performs nothing -- so the
+    /// only observable result, the final values of the `v`s, is the same in
+    /// any order.
     fn parallel_independent(&self, body: &Block) -> bool {
         if body.stmts.len() < 2 {
             return false;
@@ -2736,7 +2737,7 @@ nothing says who owns it, how long it lives, or how long it is"
     }
 
     /// Literals, names whose type `brings_no_ref`, arithmetic, and calls to
-    /// functions with an empty row.
+    /// functions with an empty row and no `inout` parameter.
     fn pure_task_expr(&self, e: &Expr) -> bool {
         match e {
             Expr::Int(..) | Expr::Float(..) | Expr::Bool(..) => true,
@@ -2758,7 +2759,11 @@ nothing says who owns it, how long it lives, or how long it is"
                     return false;
                 }
                 let key = format!("{}::{}", self.current_module, f.name);
-                self.fns.contains_key(&key)
+                // An `inout` argument is written, whatever its type: two tasks
+                // that lent one variable so were run at once on it.
+                self.fns
+                    .get(&key)
+                    .is_some_and(|i| i.modes.iter().all(|m| *m != ParamMode::Inout))
                     && self.fn_rows.get(&key).is_some_and(|r| r.is_empty())
                     && args.iter().all(|a| self.pure_task_expr(a))
             }

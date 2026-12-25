@@ -391,8 +391,9 @@ it do not run.
 
 **[E-NOT-PARALLEL]** Tasks behave as if run one at a time, in order. A compiled
 build uses several cores only where that cannot be observed: every task is
-`v = e` with `e` pure, each `v` its own and read by no other task. Otherwise
-they run in order; multi-core work over *data* is `par_map`.
+`v = e` with `e` pure and passing nothing `inout`, each `v` its own and read by
+no other task. Otherwise they run in order; multi-core work over *data* is
+`par_map`.
 
 **[E-CONCURRENT]** `concurrent { … }` does not exit until every task a `go
 { … }` in it started has ended; `go` anywhere else is an error. A task sees its
