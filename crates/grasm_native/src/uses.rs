@@ -55,6 +55,13 @@ fn pattern_parts<'a>(p: &'a Pattern, f: &mut dyn FnMut(Part<'a>)) {
     }
 }
 
+/// The names a pattern binds, and the variants without fields it names.
+pub(crate) fn pattern_names(p: &Pattern) -> Vec<String> {
+    let mut out = Vec::new();
+    pattern_parts(p, &mut |q| bound(q, &mut out));
+    out
+}
+
 /// Everything directly inside `e`, in the order it is written.
 pub(crate) fn expr_parts<'a>(e: &'a Expr, f: &mut dyn FnMut(Part<'a>)) {
     match e {

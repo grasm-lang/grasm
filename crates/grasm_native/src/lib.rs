@@ -4171,8 +4171,11 @@ struct FnCx<'a, 'm> {
     tail_hint: Option<VType>,
     /// Types for names a *probe* knows about, kept apart from real bindings
     /// because a probe must not create a Cranelift variable — one declared and
-    /// never defined is read as garbage if anything later uses it.
-    probe_types: Vec<HashMap<String, VType>>,
+    /// never defined is read as garbage if anything later uses it. With each
+    /// set, how many scopes there were when the probe bound it, so that the
+    /// inner of two bindings is the one found (`probed_name`); `None` is a
+    /// name whose type it could not tell.
+    probe_types: Vec<(usize, HashMap<String, Option<VType>>)>,
     /// Guards the one retry `probe_arg_type` makes with the block's hints
     /// bound, so probing a hint cannot re-enter it.
     probing_args: bool,
@@ -7436,7 +7439,9 @@ impl FnCx<'_, '_> {
                         // One that can `continue` part-way would leave its
                         // first pieces in the buffer.
                         Expr::Str(pieces, _)
-                            if !elem_can_leave(r) && self.pieces_write_inline(pieces) => {}
+                            if !elem_can_leave(r)
+                                && !self.typed_too_early(pieces, body)
+                                && self.pieces_write_inline(pieces) => {}
                         _ => {
                             all_inline = false;
                             break;
@@ -7531,6 +7536,21 @@ impl FnCx<'_, '_> {
         self.b.ins().jump(cont, &[]);
         self.filled = true;
         self.goto_block(cont);
+    }
+
+    /// Whether a piece's type, asked for before the loop, could be that of
+    /// another variable: the checker has none for it, as in a generic
+    /// function, and it names what the loop's body binds. `let n = x` under an
+    /// outer integer `n` was written as one, and then not written at all.
+    fn typed_too_early(&mut self, pieces: &[StrPiece], body: &grasm_syntax::ast::Block) -> bool {
+        let mut bound = Vec::new();
+        for st in &body.stmts {
+            uses::bound(Part::Stmt(st), &mut bound);
+        }
+        pieces.iter().any(|p| {
+            let StrPiece::Expr(e) = p else { return false };
+            self.checked_type(e).is_none() && bound.iter().any(|n| mentions(Part::Expr(e), n))
+        })
     }
 
     /// Whether every piece is one this writes into a buffer directly.
@@ -19846,8 +19866,22 @@ fields, not the type this is bound to, not an enclosing generic",
         let Stmt::Expr(tail) = last else {
             return Ok(VType::Unit);
         };
-        let mut env: HashMap<String, VType> = HashMap::new();
+        let depth = self.vars.len();
+        let mut env: HashMap<String, Option<VType>> = HashMap::new();
         for st in rest {
+            if let Stmt::LetTuple { names, init, .. } = st {
+                let mut types = vec![None; names.len()];
+                if is_probe_safe(init) {
+                    self.probe_types.push((depth, env.clone()));
+                    let probed = self.probe_type(init);
+                    self.probe_types.pop();
+                    if let VType::Tuple(ts) = probed? {
+                        types = ts.into_iter().map(Some).collect();
+                        types.resize(names.len(), None);
+                    }
+                }
+                env.extend(names.iter().map(|n| n.name.clone()).zip(types));
+            }
             if let Stmt::Let { name, ty, init, .. } = st {
                 let t = match ty {
                     Some(te) => self.cg.vtype_of(te)?,
@@ -19856,20 +19890,43 @@ fields, not the type this is bound to, not an enclosing generic",
                     // yet provably so; restricting what is probed here keeps
                     // that unproven part out of the path.
                     None if is_probe_safe(init) => {
-                        self.probe_types.push(env.clone());
+                        self.probe_types.push((depth, env.clone()));
                         let probed = self.probe_type(init);
                         self.probe_types.pop();
                         probed?
                     }
-                    None => continue,
+                    // Known to be bound here, or the tail would be typed by
+                    // an outer variable of the name: `[{ let n = f(x) n }]`,
+                    // `n` an integer outside, was a list of integers.
+                    None => {
+                        env.insert(name.name.clone(), None);
+                        continue;
+                    }
                 };
-                env.insert(name.name.clone(), t);
+                env.insert(name.name.clone(), Some(t));
             }
         }
-        self.probe_types.push(env);
+        self.probe_types.push((depth, env));
         let out = self.probe_type(tail);
         self.probe_types.pop();
         out
+    }
+
+    /// What a probe finds a name bound to: the innermost of the variables in
+    /// scope and the names the probe itself has bound (`probe_types`).
+    fn probed_name(&self, name: &str) -> Option<Option<VType>> {
+        let real = self.vars.iter().rposition(|s| s.contains_key(name));
+        let probed = self
+            .probe_types
+            .iter()
+            .rev()
+            .find(|(_, env)| env.contains_key(name));
+        match (real, probed) {
+            (Some(at), Some((depth, env))) if *depth > at => Some(env[name].clone()),
+            (Some(at), _) => Some(Some(self.vars[at][name].1.clone())),
+            (None, Some((_, env))) => Some(env[name].clone()),
+            (None, None) => None,
+        }
     }
 
     /// The initializer of a module-level constant with this name, if any.
@@ -19878,6 +19935,17 @@ fields, not the type this is bound to, not an enclosing generic",
             .consts
             .get(&format!("{}::{}", self.cg.current_module, name))
             .map(|c| c.init.clone())
+    }
+
+    /// The type the checker settled for this very expression. Not of one a
+    /// rewrite made, nor in a generic function's body.
+    fn checked_type(&mut self, e: &Expr) -> Option<VType> {
+        let sp = (e.span().start, e.span().end);
+        if self.cg.synthesised_spans.borrow().contains(&sp) {
+            return None;
+        }
+        let te = grasm_syntax::parse_type_src(self.cg.resolved_types.get(&sp)?)?;
+        self.cg.vtype_of(&te).ok()
     }
 
     /// Static type probe without emitting code. Best-effort but covers the
@@ -19936,22 +20004,11 @@ fields, not the type this is bound to, not an enclosing generic",
         // A span the checker settled is trustworthy; a span a rewrite reused
         // is not, and the two cannot be told apart from the span alone. So the
         // synthesiser records what it reused, and this skips those.
-        let sp = e.span();
-        if !self
-            .cg
-            .synthesised_spans
-            .borrow()
-            .contains(&(sp.start, sp.end))
-        {
-            if let Some(text) = self.cg.resolved_types.get(&(sp.start, sp.end)).cloned() {
-                if let Some(te) = grasm_syntax::parse_type_src(&text) {
-                    if let Ok(t) = self.cg.vtype_of(&te) {
-                        self.cg.probe_hits.set(self.cg.probe_hits.get() + 1);
-                        return Ok(t);
-                    }
-                }
-            }
+        if let Some(t) = self.checked_type(e) {
+            self.cg.probe_hits.set(self.cg.probe_hits.get() + 1);
+            return Ok(t);
         }
+        let sp = e.span();
         self.cg.probe_misses.set(self.cg.probe_misses.get() + 1);
         if std::env::var("GRASM_PROBE_MISS").is_ok() {
             eprintln!("probe-miss: {}..{} {:?}", sp.start, sp.end, kind_of(e));
@@ -20035,12 +20092,12 @@ fields, not the type this is bound to, not an enclosing generic",
                 // never defined is read as garbage if anything later uses it,
                 // which is how probing a `let` init changed what a program
                 // computed.
-                let env: HashMap<String, VType> = params
+                let env = params
                     .iter()
                     .zip(&param_types)
-                    .map(|(p, pt)| (p.name.clone(), pt.clone()))
+                    .map(|(p, pt)| (p.name.clone(), Some(pt.clone())))
                     .collect();
-                self.probe_types.push(env);
+                self.probe_types.push((self.vars.len(), env));
                 let ret = self.probe_type(body);
                 self.probe_types.pop();
                 VType::Fn(param_types, Box::new(ret?))
@@ -20089,25 +20146,15 @@ fields, not the type this is bound to, not an enclosing generic",
                 }
             },
             Expr::Ident(id)
-                if self.lookup(&id.name).is_none() && self.const_of(&id.name).is_some() =>
+                if self.probed_name(&id.name).is_none() && self.const_of(&id.name).is_some() =>
             {
                 let init = self.const_of(&id.name).expect("just checked");
                 self.probe_type(&init)?
             }
-            Expr::Ident(id) => match self.lookup(&id.name) {
-                Some((_, vt)) => vt,
-                None if self
-                    .probe_types
-                    .iter()
-                    .rev()
-                    .any(|e| e.contains_key(&id.name)) =>
-                {
-                    self.probe_types
-                        .iter()
-                        .rev()
-                        .find_map(|e| e.get(&id.name))
-                        .cloned()
-                        .expect("just checked")
+            Expr::Ident(id) => match self.probed_name(&id.name) {
+                Some(Some(vt)) => vt,
+                Some(None) => {
+                    return nope(id.span, format!("the type of `{}`, bound in a block", id.name))
                 }
                 None => {
                     if let Some((parent, 0)) = self.cg.variant_owner(&id.name) {
@@ -20321,14 +20368,7 @@ fields, not the type this is bound to, not an enclosing generic",
                     // typed without typing its body, and its body calls the
                     // inner one. Capture or no capture, annotated or not
                     // (F51).
-                    let bound = self.lookup(&id.name).map(|(_, vt)| vt).or_else(|| {
-                        self.probe_types
-                            .iter()
-                            .rev()
-                            .find_map(|e| e.get(&id.name))
-                            .cloned()
-                    });
-                    if let Some(VType::Fn(_, ret)) = bound {
+                    if let Some(Some(VType::Fn(_, ret))) = self.probed_name(&id.name) {
                         return Ok(*ret);
                     }
                     // A generic call's type is its instantiation's return type,
@@ -20528,7 +20568,10 @@ fields, not the type this is bound to, not an enclosing generic",
                 VType::Fallible(ok, _) => *ok,
                 other => other,
             },
-            Expr::Match { arms, .. } => {
+            Expr::Match {
+                scrutinee, arms, ..
+            } => {
+                let of = self.probe_type(scrutinee).ok();
                 // Every arm that can say something, for the same reason as an
                 // `if`'s two branches: one arm's `Err(e)` and another's
                 // `Ok(v)` each know a different half.
@@ -20558,7 +20601,7 @@ fields, not the type this is bound to, not an enclosing generic",
                         continue;
                     }
                     live = true;
-                    let Ok(t) = self.probe_type(&arm.body) else {
+                    let Ok(t) = self.probe_arm(arm, of.as_ref()) else {
                         all_typed = false;
                         continue;
                     };
@@ -20991,9 +21034,8 @@ fields, not the type this is bound to, not an enclosing generic",
                             };
                             match (params.first(), elem) {
                                 (Some(p), Some(t)) => {
-                                    let env: HashMap<String, VType> =
-                                        std::iter::once((p.name.clone(), t)).collect();
-                                    self.probe_types.push(env);
+                                    let env = std::iter::once((p.name.clone(), Some(t))).collect();
+                                    self.probe_types.push((self.vars.len(), env));
                                     let out = self.probe_type(body);
                                     self.probe_types.pop();
                                     out?
@@ -22470,7 +22512,9 @@ own parameters cannot be annotated)",
                     env.insert(n, t);
                 }
             }
-            self.probe_types.push(env);
+            // Outside every scope: a hint is for a name nothing binds yet.
+            let env = env.into_iter().map(|(n, t)| (n, Some(t))).collect();
+            self.probe_types.push((0, env));
             let out = self.probe_type(a);
             self.probe_types.pop();
             self.probing_args = false;
@@ -23645,6 +23689,29 @@ binding, as in `let f: fn(i64) -> i64 = |x| x + 1`, or make it a top-level `fn`)
             }
             _ => false,
         }
+    }
+
+    /// The type of one arm's body, with what its pattern binds in scope: a
+    /// name bound there is not the outer variable of that name.
+    fn probe_arm(
+        &mut self,
+        arm: &grasm_syntax::ast::Arm,
+        of: Option<&VType>,
+    ) -> CResult<VType> {
+        self.push_scope();
+        let typed = of.is_some_and(|t| self.bind_pattern_types(&arm.pattern, t).is_ok());
+        if !typed {
+            let mut names = uses::pattern_names(&arm.pattern);
+            names.retain(|n| n != "None" && self.cg.variant_owner(n).is_none());
+            let env = names.into_iter().map(|n| (n, None)).collect();
+            self.probe_types.push((self.vars.len(), env));
+        }
+        let t = self.probe_type(&arm.body);
+        if !typed {
+            self.probe_types.pop();
+        }
+        self.pop_scope_no_decs();
+        t
     }
 
     /// Declares the *types* a pattern would bind, without emitting any code.
