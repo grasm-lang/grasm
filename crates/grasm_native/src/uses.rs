@@ -17,6 +17,7 @@
 //! are named, and any other mention, at any depth, is a refusal.
 
 use grasm_syntax::ast::{Block, ElseBranch, Expr, Pattern, Stmt, StrPiece};
+use std::collections::BTreeSet;
 
 /// One thing directly inside an expression or a statement.
 #[derive(Clone, Copy)]
@@ -204,6 +205,14 @@ pub(crate) fn each_name<'a>(p: Part<'a>, f: &mut dyn FnMut(&'a str)) {
     parts(p, &mut |q| each_name(q, f));
 }
 
+/// Every name `p` mentions, in order, and not the ones it binds.
+pub(crate) fn idents(p: Part<'_>, out: &mut Vec<String>) {
+    if let Part::Expr(Expr::Ident(id)) = p {
+        out.push(id.name.clone());
+    }
+    parts(p, &mut |q| idents(q, out));
+}
+
 /// Whether `p` names `name` anywhere inside it.
 pub(crate) fn mentions(p: Part<'_>, name: &str) -> bool {
     let mut found = false;
@@ -221,6 +230,10 @@ fn root(e: &Expr) -> Option<&str> {
             _ => return None,
         }
     }
+}
+
+fn is_ident(e: &Expr, name: &str) -> bool {
+    matches!(e, Expr::Ident(id) if id.name == name)
 }
 
 /// What the program's own functions may do to what they are handed.
@@ -279,4 +292,192 @@ pub(crate) fn keeps_value(p: Part<'_>, name: &str, calls: &Calls<'_>) -> bool {
     let mut ok = here;
     parts(p, &mut |q| ok = ok && keeps_value(q, name, calls));
     ok
+}
+
+/// Whether evaluating `e` leaves the list bound to `list` as it was, by the
+/// forms this names: every part of `e` that mentions it is a plain read or its
+/// own `len()`.
+pub(crate) fn keeps_list(e: &Expr, list: &str) -> bool {
+    if !mentions(Part::Expr(e), list) {
+        return true;
+    }
+    match e {
+        Expr::Ident(_) => true,
+        Expr::Field { recv, .. } => keeps_list(recv, list),
+        Expr::Index { recv, index, .. } => keeps_list(recv, list) && keeps_list(index, list),
+        Expr::Binary { lhs, rhs, .. } => keeps_list(lhs, list) && keeps_list(rhs, list),
+        Expr::Unary { expr, .. } => keeps_list(expr, list),
+        Expr::MethodCall { .. } => own_len(e, list),
+        _ => false,
+    }
+}
+
+/// `list.len()`. A list's own `len` is the built-in, whatever the program
+/// declares.
+fn own_len(e: &Expr, list: &str) -> bool {
+    matches!(e, Expr::MethodCall { recv, name, args, .. }
+        if name.name == "len" && args.is_empty() && is_ident(recv, list))
+}
+
+/// The lists a loop may hold a pointer into, and what each does.
+#[derive(Default)]
+pub(crate) struct ListUses {
+    /// Read or written by an index somewhere.
+    pub indexed: BTreeSet<String>,
+    /// Of those, the ones an element of is written.
+    pub written: BTreeSet<String>,
+    /// Named in any way but `xs[i]`, `xs[i] = v` and `xs.len()`.
+    pub refused: BTreeSet<String>,
+}
+
+impl ListUses {
+    pub fn scan(&mut self, p: Part<'_>, calls: &Calls<'_>) {
+        match p {
+            Part::Binds(n) => {
+                self.refused.insert(n.to_string());
+                return;
+            }
+            // What a closure or a task holds is a reference of its own, and
+            // the loop's writes would go to it too.
+            Part::Expr(Expr::Closure { .. }) | Part::Stmt(Stmt::Spawn { .. }) => {
+                each_name(p, &mut |n| {
+                    self.refused.insert(n.to_string());
+                });
+                return;
+            }
+            Part::Expr(Expr::Ident(id)) => {
+                self.refused.insert(id.name.clone());
+                return;
+            }
+            Part::Expr(Expr::Index { recv, index, .. }) => {
+                if let Expr::Ident(id) = &**recv {
+                    self.indexed.insert(id.name.clone());
+                    // `v[{ v[1] = 9 1 }]` reads the list as it was before the
+                    // index ran; written in place, that is gone.
+                    if !keeps_list(index, &id.name) {
+                        self.refused.insert(id.name.clone());
+                    }
+                    self.scan(Part::Expr(index), calls);
+                    return;
+                }
+            }
+            Part::Expr(e @ Expr::MethodCall { recv, .. }) => {
+                if let Expr::Ident(id) = &**recv {
+                    if own_len(e, &id.name) {
+                        return;
+                    }
+                }
+            }
+            Part::Stmt(Stmt::Assign { target, .. }) => {
+                if let (Some(r), false) = (root(target), matches!(target, Expr::Ident(_))) {
+                    self.written.insert(r.to_string());
+                }
+            }
+            Part::Expr(_) | Part::Stmt(_) => {}
+        }
+        // An element handed to a call that may write it: `bump(xs[i])`, or
+        // `xs[i].names.push(n)`.
+        if let Part::Expr(e) = p {
+            let (first, rest): (Option<&Expr>, &[Expr]) = match e {
+                Expr::Call { args, .. } => (None, args),
+                Expr::MethodCall { recv, args, .. } => (Some(recv), args),
+                _ => (None, &[]),
+            };
+            for a in first.into_iter().chain(rest) {
+                if let Some(r) = root(a) {
+                    if !call_keeps(e, r, calls) {
+                        self.refused.insert(r.to_string());
+                    }
+                }
+            }
+        }
+        parts(p, &mut |q| self.scan(q, calls));
+    }
+}
+
+/// The lists a loop only pushes to: `xs.push(v)`, `v` not naming `xs`, and
+/// nothing else.
+#[derive(Default)]
+pub(crate) struct PushUses {
+    pub pushed: BTreeSet<String>,
+    pub refused: BTreeSet<String>,
+}
+
+impl PushUses {
+    pub fn scan(&mut self, p: Part<'_>) {
+        match p {
+            Part::Expr(Expr::MethodCall {
+                recv, name, args, ..
+            }) if name.name == "push" && args.len() == 1 => {
+                if let Expr::Ident(id) = &**recv {
+                    self.pushed.insert(id.name.clone());
+                    self.scan(Part::Expr(&args[0]));
+                    return;
+                }
+            }
+            Part::Expr(Expr::Closure { .. }) | Part::Stmt(Stmt::Spawn { .. }) => {
+                each_name(p, &mut |n| {
+                    self.refused.insert(n.to_string());
+                });
+                return;
+            }
+            Part::Expr(Expr::Ident(id)) => {
+                self.refused.insert(id.name.clone());
+            }
+            Part::Binds(n) => {
+                self.refused.insert(n.to_string());
+            }
+            Part::Expr(_) | Part::Stmt(_) => {}
+        }
+        parts(p, &mut |q| self.scan(q));
+    }
+}
+
+/// The strings a loop does nothing to but append to: `s = s + ..` and
+/// `s += ..`, the right side not naming `s`, as statements of the loop or of a
+/// loop inside it. An append anywhere else refuses the name with the rest.
+#[derive(Default)]
+pub(crate) struct AppendUses {
+    pub appended: BTreeSet<String>,
+    pub refused: BTreeSet<String>,
+}
+
+impl AppendUses {
+    fn refuse(&mut self, p: Part<'_>) {
+        each_name(p, &mut |n| {
+            self.refused.insert(n.to_string());
+        });
+    }
+
+    /// `pieces` is what an assignment appends, if it is an append.
+    pub fn scan<'a>(
+        &mut self,
+        b: &'a Block,
+        pieces: &dyn Fn(&'a Stmt) -> Option<(&'a str, Vec<&'a Expr>)>,
+    ) {
+        for st in &b.stmts {
+            match st {
+                Stmt::While { cond, body, .. } => {
+                    self.refuse(Part::Expr(cond));
+                    self.scan(body, pieces);
+                }
+                Stmt::For {
+                    var, iter, body, ..
+                } => {
+                    self.refuse(Part::Binds(&var.name));
+                    self.refuse(Part::Expr(iter));
+                    self.scan(body, pieces);
+                }
+                _ => match pieces(st) {
+                    Some((name, rest)) => {
+                        self.appended.insert(name.to_string());
+                        for e in rest {
+                            self.refuse(Part::Expr(e));
+                        }
+                    }
+                    None => self.refuse(Part::Stmt(st)),
+                },
+            }
+        }
+    }
 }

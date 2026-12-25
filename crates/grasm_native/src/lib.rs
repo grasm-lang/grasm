@@ -13,7 +13,7 @@
 mod uses;
 mod values;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{types, AbiParam, Block, InstBuilder, Value};
@@ -25,7 +25,7 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 use grasm_syntax::ast::Module as AstModule;
 use grasm_syntax::ast::*;
 use grasm_syntax::span::Span;
-use uses::{keeps_value, Calls, Part};
+use uses::{keeps_list, keeps_value, mentions, AppendUses, Calls, ListUses, Part, PushUses};
 
 /// Marks an `Unsupported` that is really a backend bug, not a gap.
 const INTERNAL: &str = "\u{1}internal\u{1}";
@@ -4932,7 +4932,10 @@ fn scan_leave_expr(e: &Expr, found: &mut bool, ways: Leave) {
         return;
     }
     match e {
-        Expr::Try { .. } => *found = *found || ways != Leave::Return,
+        Expr::Try { expr, .. } => {
+            *found = ways != Leave::Return;
+            scan_leave_expr(expr, found, ways);
+        }
         Expr::Call { callee, args, .. } => {
             if ways != Leave::Return && matches!(&**callee, Expr::Ident(id) if id.name == "fail") {
                 *found = true;
@@ -5020,7 +5023,11 @@ fn scan_leave_expr(e: &Expr, found: &mut bool, ways: Leave) {
         Expr::Closure { body, .. } if ways != Leave::Return => {
             scan_leave_expr(body, found, Leave::Fail);
         }
-        _ => {}
+        Expr::Closure { .. }
+        | Expr::Int(..)
+        | Expr::Float(..)
+        | Expr::Bool(..)
+        | Expr::Ident(_) => {}
     }
 }
 
@@ -5035,119 +5042,12 @@ fn body_can_fail(e: &Expr) -> bool {
 }
 
 fn collect_idents(e: &Expr, out: &mut Vec<String>) {
-    match e {
-        Expr::Ident(id) => out.push(id.name.clone()),
-        Expr::Unary { expr, .. } | Expr::Try { expr, .. } => collect_idents(expr, out),
-        Expr::Binary { lhs, rhs, .. } => {
-            collect_idents(lhs, out);
-            collect_idents(rhs, out);
-        }
-        Expr::Call { callee, args, .. } => {
-            collect_idents(callee, out);
-            for a in args {
-                collect_idents(a, out);
-            }
-        }
-        Expr::MethodCall { recv, args, .. } => {
-            collect_idents(recv, out);
-            for a in args {
-                collect_idents(a, out);
-            }
-        }
-        Expr::Field { recv, .. } => collect_idents(recv, out),
-        Expr::Index { recv, index, .. } => {
-            collect_idents(recv, out);
-            collect_idents(index, out);
-        }
-        Expr::Range { start, end, .. } => {
-            collect_idents(start, out);
-            collect_idents(end, out);
-        }
-        Expr::List(items, _) | Expr::Tuple(items, _) => {
-            for i in items {
-                collect_idents(i, out);
-            }
-        }
-        Expr::Map(entries, _) => {
-            for (k, v) in entries {
-                collect_idents(k, out);
-                collect_idents(v, out);
-            }
-        }
-        Expr::Str(pieces, _) => {
-            for p in pieces {
-                if let StrPiece::Expr(inner) = p {
-                    collect_idents(inner, out);
-                }
-            }
-        }
-        Expr::Closure { body, .. } => collect_idents(body, out),
-        // A struct literal's field values were not walked at all, so
-        // `Box{ f: down }` mentioned nothing as far as this could tell.
-        Expr::StructLit { base, fields, .. } => {
-            if let Some(b) = base {
-                collect_idents(b, out);
-            }
-            for (_, v) in fields {
-                collect_idents(v, out);
-            }
-        }
-        Expr::Block(b) | Expr::Unsafe(b) | Expr::Region(b) => collect_idents_block(b, out),
-        Expr::If {
-            cond,
-            then_block,
-            else_branch,
-            ..
-        } => {
-            collect_idents(cond, out);
-            collect_idents_block(then_block, out);
-            match else_branch.as_deref() {
-                Some(grasm_syntax::ast::ElseBranch::Else(b)) => collect_idents_block(b, out),
-                Some(grasm_syntax::ast::ElseBranch::ElseIf(inner)) => collect_idents(inner, out),
-                None => {}
-            }
-        }
-        Expr::Match {
-            scrutinee, arms, ..
-        } => {
-            collect_idents(scrutinee, out);
-            for arm in arms {
-                if let Some(g) = &arm.guard {
-                    collect_idents(g, out);
-                }
-                collect_idents(&arm.body, out);
-            }
-        }
-        _ => {}
-    }
+    uses::idents(Part::Expr(e), out);
 }
 
 fn collect_idents_block(b: &grasm_syntax::ast::Block, out: &mut Vec<String>) {
-    for stmt in &b.stmts {
-        match stmt {
-            Stmt::Let { init, .. } | Stmt::LetTuple { init, .. } => collect_idents(init, out),
-            Stmt::Assign { target, value, .. } => {
-                collect_idents(target, out);
-                collect_idents(value, out);
-            }
-            Stmt::Return(Some(e), _) | Stmt::Expr(e) => collect_idents(e, out),
-            Stmt::While { cond, body, .. } => {
-                collect_idents(cond, out);
-                collect_idents_block(body, out);
-            }
-            Stmt::For { iter, body, .. } => {
-                collect_idents(iter, out);
-                collect_idents_block(body, out);
-            }
-            Stmt::Parallel { body, .. } | Stmt::Spawn { body, .. } => {
-                collect_idents_block(body, out)
-            }
-            Stmt::With { handler, body, .. } => {
-                collect_idents(handler, out);
-                collect_idents_block(body, out);
-            }
-            _ => {}
-        }
+    for st in &b.stmts {
+        uses::idents(Part::Stmt(st), out);
     }
 }
 
@@ -5713,14 +5613,40 @@ fn pieces_mention(pieces: &[StrPiece], name: &str) -> bool {
     names.iter().any(|n| n == name)
 }
 
-fn str_appended_only(block: &grasm_syntax::ast::Block) -> Vec<String> {
-    let mut appended: Vec<String> = Vec::new();
-    let mut other: Vec<String> = Vec::new();
-    scan_str_appends_block(block, &mut appended, &mut other);
-    appended.sort();
-    appended.dedup();
-    appended.retain(|n| !other.contains(n));
-    appended
+fn str_appended_only(block: &grasm_syntax::ast::Block) -> BTreeSet<String> {
+    let mut found = AppendUses::default();
+    found.scan(block, &appended_pieces);
+    found.appended.retain(|n| !found.refused.contains(n));
+    found.appended
+}
+
+/// What `st` appends, and to which name, if it is `s = s + a + ..` or
+/// `s += a` and no piece of several reads `s`.
+fn appended_pieces(st: &Stmt) -> Option<(&str, Vec<&Expr>)> {
+    let Stmt::Assign {
+        op,
+        target: Expr::Ident(id),
+        value,
+        ..
+    } = st
+    else {
+        return None;
+    };
+    match (op, value) {
+        (AssignOp::Add, v) => Some((&id.name, vec![v])),
+        (
+            AssignOp::Assign,
+            v @ Expr::Binary {
+                op: BinaryOp::Add, ..
+            },
+        ) => {
+            let (head, pieces) = concat_chain(v);
+            let reads_target =
+                pieces.len() > 1 && pieces.iter().any(|p| mentions(Part::Expr(p), &id.name));
+            (!reads_target && is_named(head, &id.name)).then_some((&id.name, pieces))
+        }
+        _ => None,
+    }
 }
 
 /// The right-hand side of every self-append to `name` in a block.
@@ -5766,108 +5692,13 @@ fn str_append_rhs<'a>(b: &'a grasm_syntax::ast::Block, name: &str, out: &mut Vec
     }
 }
 
-fn scan_str_appends_block(
-    b: &grasm_syntax::ast::Block,
-    appended: &mut Vec<String>,
-    other: &mut Vec<String>,
-) {
-    for st in &b.stmts {
-        match st {
-            Stmt::Assign {
-                op,
-                target: Expr::Ident(id),
-                value,
-                ..
-            } => {
-                let rest: Option<Vec<&Expr>> = match (op, value) {
-                    (AssignOp::Add, v) => Some(vec![v]),
-                    (
-                        AssignOp::Assign,
-                        v @ Expr::Binary {
-                            op: BinaryOp::Add, ..
-                        },
-                    ) => {
-                        let (head, pieces) = concat_chain(v);
-                        let reads_target = pieces.len() > 1
-                            && pieces.iter().any(|p| {
-                                let mut names = Vec::new();
-                                collect_idents(p, &mut names);
-                                names.contains(&id.name)
-                            });
-                        if !reads_target && matches!(head, Expr::Ident(l) if l.name == id.name) {
-                            Some(pieces)
-                        } else {
-                            None
-                        }
-                    }
-                    _ => None,
-                };
-                match rest {
-                    Some(rs) => {
-                        appended.push(id.name.clone());
-                        // The right-hand side reading the same name is an
-                        // alias, not an append.
-                        for r in rs {
-                            collect_idents(r, other);
-                        }
-                    }
-                    None => {
-                        other.push(id.name.clone());
-                        collect_idents(value, other);
-                    }
-                }
-            }
-            // A nested loop or branch may append to the same name, and that
-            // is still an append; anything else it does is not.
-            Stmt::While { cond, body, .. } => {
-                collect_idents(cond, other);
-                scan_str_appends_block(body, appended, other);
-            }
-            Stmt::For { iter, body, .. } => {
-                collect_idents(iter, other);
-                scan_str_appends_block(body, appended, other);
-            }
-            other_stmt => collect_idents_stmt_into(other_stmt, other),
-        }
+fn pushed_only_lists(block: &grasm_syntax::ast::Block) -> BTreeSet<String> {
+    let mut found = PushUses::default();
+    for st in &block.stmts {
+        found.scan(Part::Stmt(st));
     }
-}
-
-/// One statement's mentions, for the scanner above. `collect_idents_block`
-/// walks blocks; this is its per-statement half, which that function keeps
-/// private inside its own loop.
-fn collect_idents_stmt_into(st: &Stmt, out: &mut Vec<String>) {
-    let one = grasm_syntax::ast::Block {
-        stmts: vec![st.clone()],
-        span: st_span(st),
-    };
-    collect_idents_block(&one, out);
-}
-
-fn st_span(st: &Stmt) -> Span {
-    match st {
-        Stmt::Let { span, .. }
-        | Stmt::LetTuple { span, .. }
-        | Stmt::Assign { span, .. }
-        | Stmt::While { span, .. }
-        | Stmt::For { span, .. }
-        | Stmt::Parallel { span, .. }
-        | Stmt::Spawn { span, .. }
-        | Stmt::With { span, .. }
-        | Stmt::Break(span)
-        | Stmt::Continue(span)
-        | Stmt::Return(_, span) => *span,
-        Stmt::Expr(e) => e.span(),
-    }
-}
-
-fn pushed_only_lists(block: &grasm_syntax::ast::Block) -> Vec<String> {
-    let mut pushed: Vec<String> = Vec::new();
-    let mut bad: Vec<String> = Vec::new();
-    scan_pushes_block(block, &mut pushed, &mut bad);
-    pushed.sort();
-    pushed.dedup();
-    pushed.retain(|n| !bad.contains(n));
-    pushed
+    found.pushed.retain(|n| !found.refused.contains(n));
+    found.pushed
 }
 
 /// Whether a loop body can leave without reaching its own end.
@@ -5887,109 +5718,6 @@ fn body_leaves_early(block: &grasm_syntax::ast::Block) -> bool {
     let mut found = false;
     scan_leave_block(block, &mut found, Leave::Body);
     found
-}
-
-fn scan_pushes_block(
-    b: &grasm_syntax::ast::Block,
-    pushed: &mut Vec<String>,
-    bad: &mut Vec<String>,
-) {
-    for stmt in &b.stmts {
-        match stmt {
-            Stmt::Expr(e) => scan_pushes_expr(e, pushed, bad),
-            Stmt::Let { init, .. } => scan_pushes_expr(init, pushed, bad),
-            Stmt::Assign { target, value, .. } => {
-                scan_pushes_expr(target, pushed, bad);
-                scan_pushes_expr(value, pushed, bad);
-            }
-            Stmt::While { cond, body, .. } => {
-                scan_pushes_expr(cond, pushed, bad);
-                scan_pushes_block(body, pushed, bad);
-            }
-            Stmt::For { iter, body, .. } => {
-                scan_pushes_expr(iter, pushed, bad);
-                scan_pushes_block(body, pushed, bad);
-            }
-            Stmt::Return(Some(v), _) => scan_pushes_expr(v, pushed, bad),
-            _ => {}
-        }
-    }
-}
-
-fn scan_pushes_expr(e: &Expr, pushed: &mut Vec<String>, bad: &mut Vec<String>) {
-    match e {
-        Expr::MethodCall {
-            recv, name, args, ..
-        } if name.name == "push" => {
-            match &**recv {
-                Expr::Ident(id) => pushed.push(id.name.clone()),
-                other => scan_pushes_expr(other, pushed, bad),
-            }
-            for a in args {
-                scan_pushes_expr(a, pushed, bad);
-            }
-        }
-        Expr::Ident(id) => bad.push(id.name.clone()),
-        Expr::Index { recv, index, .. } => {
-            scan_pushes_expr(recv, pushed, bad);
-            scan_pushes_expr(index, pushed, bad);
-        }
-        Expr::Unary { expr, .. } | Expr::Try { expr, .. } => scan_pushes_expr(expr, pushed, bad),
-        Expr::Binary { lhs, rhs, .. } => {
-            scan_pushes_expr(lhs, pushed, bad);
-            scan_pushes_expr(rhs, pushed, bad);
-        }
-        Expr::Call { callee, args, .. } => {
-            scan_pushes_expr(callee, pushed, bad);
-            for a in args {
-                scan_pushes_expr(a, pushed, bad);
-            }
-        }
-        Expr::MethodCall { recv, args, .. } => {
-            scan_pushes_expr(recv, pushed, bad);
-            for a in args {
-                scan_pushes_expr(a, pushed, bad);
-            }
-        }
-        Expr::Field { recv, .. } => scan_pushes_expr(recv, pushed, bad),
-        Expr::List(items, _) | Expr::Tuple(items, _) => {
-            for i in items {
-                scan_pushes_expr(i, pushed, bad);
-            }
-        }
-        Expr::Str(pieces, _) => {
-            for p in pieces {
-                if let StrPiece::Expr(inner) = p {
-                    scan_pushes_expr(inner, pushed, bad);
-                }
-            }
-        }
-        Expr::If {
-            cond,
-            then_block,
-            else_branch,
-            ..
-        } => {
-            scan_pushes_expr(cond, pushed, bad);
-            scan_pushes_block(then_block, pushed, bad);
-            match else_branch.as_deref() {
-                Some(ElseBranch::Else(b)) => scan_pushes_block(b, pushed, bad),
-                Some(ElseBranch::ElseIf(e)) => scan_pushes_expr(e, pushed, bad),
-                None => {}
-            }
-        }
-        Expr::Match {
-            scrutinee, arms, ..
-        } => {
-            scan_pushes_expr(scrutinee, pushed, bad);
-            for arm in arms {
-                scan_pushes_expr(&arm.body, pushed, bad);
-            }
-        }
-        Expr::Block(b) => scan_pushes_block(b, pushed, bad),
-        Expr::Closure { body, .. } => scan_pushes_expr(body, pushed, bad),
-        _ => {}
-    }
 }
 
 /// A string a loop only appends to, with its buffer held open.
@@ -6018,17 +5746,22 @@ struct PinnedAppend {
     stride: i64,
 }
 
-/// The lists a block only indexes, and of those, the ones it writes an
-/// element of.
-fn indexed_only_lists(block: &grasm_syntax::ast::Block) -> (Vec<String>, Vec<String>) {
-    let mut indexed: Vec<String> = Vec::new();
-    let mut disqualified: Vec<String> = Vec::new();
-    let mut written: Vec<String> = Vec::new();
-    scan_uses_block(block, &mut indexed, &mut disqualified, &mut written);
-    indexed.sort();
-    indexed.dedup();
-    indexed.retain(|n| !disqualified.contains(n));
-    (indexed, written)
+/// The lists a loop only indexes, and of those, the ones it writes an element
+/// of. `header` is what the loop evaluates again on every trip.
+fn indexed_only_lists(
+    block: &grasm_syntax::ast::Block,
+    header: Option<&Expr>,
+    calls: &Calls<'_>,
+) -> (BTreeSet<String>, BTreeSet<String>) {
+    let mut found = ListUses::default();
+    if let Some(e) = header {
+        found.scan(Part::Expr(e), calls);
+    }
+    for st in &block.stmts {
+        found.scan(Part::Stmt(st), calls);
+    }
+    found.indexed.retain(|n| !found.refused.contains(n));
+    (found.indexed, found.written)
 }
 
 /// Whether a boxed parameter is only ever *read*, so that the caller need not
@@ -7037,144 +6770,6 @@ fn is_named(e: &Expr, name: &str) -> bool {
     matches!(e, Expr::Ident(id) if id.name == name)
 }
 
-fn scan_uses_block(
-    b: &grasm_syntax::ast::Block,
-    indexed: &mut Vec<String>,
-    bad: &mut Vec<String>,
-    written: &mut Vec<String>,
-) {
-    for stmt in &b.stmts {
-        match stmt {
-            Stmt::Let { init, .. } => scan_uses_expr(init, indexed, bad, written),
-            Stmt::Assign { target, value, .. } => {
-                // A write through an element -- `xs[i] = v`, `xs[i].f = v` --
-                // is what a pinned list of values has to be unshared for.
-                if let Some(root) = place_root(target) {
-                    if !matches!(target, Expr::Ident(_)) {
-                        written.push(root.to_string());
-                    }
-                }
-                // `xs[i] = v` keeps xs eligible; `xs = other` does not.
-                match target {
-                    Expr::Index { recv, index, .. } => {
-                        if let Expr::Ident(id) = &**recv {
-                            indexed.push(id.name.clone());
-                        } else {
-                            scan_uses_expr(recv, indexed, bad, written);
-                        }
-                        scan_uses_expr(index, indexed, bad, written);
-                    }
-                    other => scan_uses_expr(other, indexed, bad, written),
-                }
-                if let Expr::Ident(id) = target {
-                    bad.push(id.name.clone());
-                }
-                scan_uses_expr(value, indexed, bad, written);
-            }
-            Stmt::Return(Some(e), _) | Stmt::Expr(e) => scan_uses_expr(e, indexed, bad, written),
-            Stmt::While { cond, body, .. } => {
-                scan_uses_expr(cond, indexed, bad, written);
-                scan_uses_block(body, indexed, bad, written);
-            }
-            Stmt::For { iter, body, .. } => {
-                scan_uses_expr(iter, indexed, bad, written);
-                scan_uses_block(body, indexed, bad, written);
-            }
-            Stmt::Parallel { body, .. } | Stmt::Spawn { body, .. } => {
-                scan_uses_block(body, indexed, bad, written)
-            }
-            Stmt::With { handler, body, .. } => {
-                scan_uses_expr(handler, indexed, bad, written);
-                scan_uses_block(body, indexed, bad, written);
-            }
-            _ => {}
-        }
-    }
-}
-
-fn scan_uses_expr(
-    e: &Expr,
-    indexed: &mut Vec<String>,
-    bad: &mut Vec<String>,
-    written: &mut Vec<String>,
-) {
-    match e {
-        // The one shape that keeps a list eligible.
-        Expr::Index { recv, index, .. } => {
-            if let Expr::Ident(id) = &**recv {
-                indexed.push(id.name.clone());
-            } else {
-                scan_uses_expr(recv, indexed, bad, written);
-            }
-            scan_uses_expr(index, indexed, bad, written);
-        }
-        // Everything below is a use that could alias, resize, or retain.
-        Expr::Ident(id) => bad.push(id.name.clone()),
-        Expr::Unary { expr, .. } | Expr::Try { expr, .. } => {
-            scan_uses_expr(expr, indexed, bad, written)
-        }
-        Expr::Binary { lhs, rhs, .. } => {
-            scan_uses_expr(lhs, indexed, bad, written);
-            scan_uses_expr(rhs, indexed, bad, written);
-        }
-        Expr::Call { callee, args, .. } => {
-            scan_uses_expr(callee, indexed, bad, written);
-            for a in args {
-                scan_uses_expr(a, indexed, bad, written);
-            }
-        }
-        Expr::MethodCall { recv, args, .. } => {
-            scan_uses_expr(recv, indexed, bad, written);
-            for a in args {
-                scan_uses_expr(a, indexed, bad, written);
-            }
-        }
-        Expr::Field { recv, .. } => scan_uses_expr(recv, indexed, bad, written),
-        Expr::List(items, _) | Expr::Tuple(items, _) => {
-            for i in items {
-                scan_uses_expr(i, indexed, bad, written);
-            }
-        }
-        Expr::Str(pieces, _) => {
-            for p in pieces {
-                if let StrPiece::Expr(inner) = p {
-                    scan_uses_expr(inner, indexed, bad, written);
-                }
-            }
-        }
-        Expr::Closure { body, .. } => scan_uses_expr(body, indexed, bad, written),
-        Expr::Block(b) | Expr::Unsafe(b) | Expr::Region(b) => {
-            scan_uses_block(b, indexed, bad, written)
-        }
-        Expr::If {
-            cond,
-            then_block,
-            else_branch,
-            ..
-        } => {
-            scan_uses_expr(cond, indexed, bad, written);
-            scan_uses_block(then_block, indexed, bad, written);
-            match else_branch.as_deref() {
-                Some(ElseBranch::Else(b)) => scan_uses_block(b, indexed, bad, written),
-                Some(ElseBranch::ElseIf(inner)) => scan_uses_expr(inner, indexed, bad, written),
-                None => {}
-            }
-        }
-        Expr::Match {
-            scrutinee, arms, ..
-        } => {
-            scan_uses_expr(scrutinee, indexed, bad, written);
-            for arm in arms {
-                if let Some(g) = &arm.guard {
-                    scan_uses_expr(g, indexed, bad, written);
-                }
-                scan_uses_expr(&arm.body, indexed, bad, written);
-            }
-        }
-        _ => {}
-    }
-}
-
 /// The runtime tag for a type stored inline in a scalar list
 /// (0 = i64, 1 = f64, 2 = bool), or None when elements must be boxed.
 fn scalar_kind_i64(vt: &VType) -> Option<i64> {
@@ -7205,27 +6800,6 @@ fn pure_read(e: &Expr) -> bool {
         Expr::Index { recv, index, .. } => pure_read(recv) && pure_read(index),
         Expr::Binary { lhs, rhs, .. } => pure_read(lhs) && pure_read(rhs),
         Expr::Unary { expr, .. } => pure_read(expr),
-        _ => false,
-    }
-}
-
-/// Whether evaluating `e` leaves the list bound to `list` as it was: every
-/// part of `e` that names it is a plain read or its own `len()`. A part that
-/// does not name it cannot change it, since a closure may not assign what it
-/// captured. Anything else that names it -- a call, a block -- may.
-fn keeps_list(e: &Expr, list: &str) -> bool {
-    if !grasm_sema::check::expr_mentions(e, list) {
-        return true;
-    }
-    match e {
-        Expr::Ident(_) => true,
-        Expr::Field { recv, .. } => keeps_list(recv, list),
-        Expr::Index { recv, index, .. } => keeps_list(recv, list) && keeps_list(index, list),
-        Expr::Binary { lhs, rhs, .. } => keeps_list(lhs, list) && keeps_list(rhs, list),
-        Expr::Unary { expr, .. } => keeps_list(expr, list),
-        Expr::MethodCall {
-            recv, name, args, ..
-        } => name.name == "len" && args.is_empty() && matches!(&**recv, Expr::Ident(_)),
         _ => false,
     }
 }
@@ -7314,8 +6888,7 @@ fn place_root(e: &Expr) -> Option<&str> {
 
 /// Whether any of `args` names the variable `name`, to read it or write it.
 fn later_reads(args: &[Expr], name: &str) -> bool {
-    args.iter()
-        .any(|a| grasm_sema::check::expr_mentions(a, name))
+    args.iter().any(|a| mentions(Part::Expr(a), name))
 }
 
 #[derive(Clone, Copy)]
@@ -7772,9 +7345,24 @@ impl FnCx<'_, '_> {
         &mut self,
         body: &grasm_syntax::ast::Block,
         header: &[&Expr],
+        every_trip: bool,
     ) -> CResult<()> {
         let mut scope: HashMap<String, (Value, Value, VType)> = HashMap::new();
-        let (candidates, written) = indexed_only_lists(body);
+        // A `for`'s range is evaluated once, before anything is pinned; a
+        // `while`'s condition is part of the loop.
+        let again = if every_trip {
+            header.first().copied()
+        } else {
+            None
+        };
+        let (candidates, written) = indexed_only_lists(
+            body,
+            again,
+            &Calls {
+                writes_arg: &|f, i| self.writes_arg(f, i),
+                reads_only: &|m| self.cg.method_reads_only(m),
+            },
+        );
         for name in candidates {
             // A list an enclosing loop already pinned stays pinned to that
             // loop. Its buffer and its length cannot have moved — a name that
@@ -7875,14 +7463,10 @@ impl FnCx<'_, '_> {
         // leave the elements written but uncounted.
         let mut appending: HashMap<String, PinnedAppend> = HashMap::new();
         // Anything the header names is off limits, whatever it does with it.
-        let mut header_names: Vec<String> = Vec::new();
-        let mut header_bad: Vec<String> = Vec::new();
-        for e in header {
-            scan_pushes_expr(e, &mut header_names, &mut header_bad);
-        }
+        let in_header = |name: &str| header.iter().any(|e| mentions(Part::Expr(e), name));
         if !body_leaves_early(body) {
             for name in pushed_only_lists(body) {
-                if header_names.contains(&name) || header_bad.contains(&name) {
+                if in_header(&name) {
                     continue;
                 }
                 // A list an enclosing loop is already filling stays with that
@@ -7957,7 +7541,7 @@ impl FnCx<'_, '_> {
         let mut str_open: HashMap<String, PinnedStr> = HashMap::new();
         if !body_leaves_early(body) {
             for name in str_appended_only(body) {
-                if header_names.contains(&name) || header_bad.contains(&name) {
+                if in_header(&name) {
                     continue;
                 }
                 if self.str_append_state(&name).is_some() {
@@ -10728,7 +10312,7 @@ impl FnCx<'_, '_> {
                             // the name, the order `grasm run` gives a compound
                             // assignment. A pinned name is never mentioned
                             // here: the loop that pinned it refuses a right
-                            // side that mentions it (`scan_str_appends_block`).
+                            // side that mentions it (`AppendUses`).
                             if let Expr::Str(pieces, _) = piece {
                                 let mut done = false;
                                 if let Some(pin) = self.str_append_state(&id.name) {
@@ -11922,7 +11506,7 @@ this case",
         // Lists the body only indexes get a raw pointer for the whole
         // loop, turning each access from a call into a load.
         self.pin_loop_consts(body)?;
-        self.pin_loop_lists_with(body, &[cond])?;
+        self.pin_loop_lists_with(body, &[cond], true)?;
         let header = self.b.create_block();
         let body_blk = self.b.create_block();
         let exit = self.b.create_block();
@@ -12138,7 +11722,7 @@ this case",
             // Same as the while loop: lists the body only indexes are pinned
             // for its whole extent so each access is a load, not a call.
             self.reserve_for_pushes(body, s, e);
-            self.pin_loop_lists_with(body, &[start, end])?;
+            self.pin_loop_lists_with(body, &[start, end], false)?;
 
             // Versioned when every index into a pinned list is the loop
             // variable plus something the body cannot change: the bounds of
@@ -15909,7 +15493,7 @@ this case",
         };
         if args
             .iter()
-            .any(|a| !pure_read(a) && grasm_sema::check::expr_mentions(a, root))
+            .any(|a| !pure_read(a) && mentions(Part::Expr(a), root))
         {
             return Ok(None);
         }
