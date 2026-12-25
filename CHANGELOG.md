@@ -122,7 +122,8 @@ right, and `grasm run` is right for both.
   one (`docs/self-hosting.md` §6.29). The arm64
   macOS archive carries `grasm-link` from this release on. On macOS 11 set
   `GRASM_LINKER=cc`: `grasm-link` writes chained fixups, which Apple's linker
-  writes on arm64 only for macOS 12 and later (not tried on macOS 11).
+  writes on arm64 only for macOS 12 and later. This is
+  untested: there is no macOS 11 here or on CI.
 
 ## 1.1.1 — 2026-11-27
 
