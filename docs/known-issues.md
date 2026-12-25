@@ -1417,9 +1417,9 @@ whether a value was discarded, were the later moment's too. The body now
 sees what stood where it is written ([E-CLOSURE-CAPTURE]).
 
 **A match arm that is a map literal was checked outside its arm -- *S1 (S9
-part five, 2026-12-25), in every release: mended in `compiler/front`
-(docs/self-hosting.md §6.71); the Rust checker's mend is a commit of its
-own*.** An arm that is an integer, or a list, tuple, map, `Some`, `Ok` or
+part five, 2026-12-25), read in the sources of every release, v0.9.0 to
+v1.1.1: mended in `compiler/front` (docs/self-hosting.md §6.71); the Rust
+checker's mend is a commit of its own*.** An arm that is an integer, or a list, tuple, map, `Some`, `Ok` or
 `Err` of integers, is checked after the other arms, whose types say what
 its integers are. Of a map only the values were asked to be integers, so
 its keys could be any expression, and by then the names the pattern bound
@@ -1453,10 +1453,10 @@ is owed is counted when a scope closes, over the names still live in it.
 parameter of the same name -- *S1 (raised from S3 on 2026-12-25: with the
 closures the other way round, one that writes through a `ref` ran on several
 cores, and its total differed from run to run); mended in `compiler/front`
-with the entry above, which has the Rust checker's too*.** A parallel operation handed a bare name
-looks the name up in a table of closures bound by `let`
+with the entry above, which has the Rust checker's too*.** A parallel
+operation handed a bare name looked it up in a table of closures bound by `let`
 ([T-PAR-MAP-PURE]'s check that the closure reaches no `ref` from outside),
-and that table is keyed by the name alone and never emptied between
+and that table was keyed by the name alone and never emptied between
 functions or modules (`let_closure_span`, `crates/grasm_sema/src/check.rs`;
 `let_closure` in `compiler/front/src/sema.gr`, which copies it). So a
 parameter `g` handed to `par_map` is judged by a closure named `g` that an
@@ -1492,8 +1492,8 @@ fn main() {
 run in parallel" at `par_map(g)`; the same program with `h` declared before
 `f` has no errors, and `grasm run` of it prints `1` and `[2, 4, 6]`
 (checked 2026-11-26, the Rust command and the Grasm command's stage 1 alike).
-Which closure a name is, is now
-kept with its binding, and the table by name is gone.
+Which closure a name is, is now kept with its binding, and the table by name
+is gone.
 
 ## Found on 2026-11-23 by S8 part eight (the playground in Grasm)
 
