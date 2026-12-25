@@ -1,0 +1,27 @@
+fn slow(k: i64) -> i64 {
+    var s = 0
+    for i in 0..k * 100000 {
+        s = (s * 31 + i) % 1000003
+    }
+    s
+}
+
+fn a_task(n: i64) -> i64 {
+    if slow(40) >= 0 { panic("first {n}") }
+    1
+}
+
+fn b_task() -> i64 {
+    exit(4)
+    2
+}
+
+fn main() {
+    var a = 0
+    var b = 0
+    parallel {
+        spawn { a = a_task(7) }
+        spawn { b = b_task() }
+    }
+    print("{a} {b}")
+}

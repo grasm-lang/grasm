@@ -1,0 +1,12 @@
+fn work(k: i64) -> i64 {
+    if k > 299 { panic("element {k}") }
+    k
+}
+
+fn main() {
+    var xs: [i64] = []
+    for i in 0..20000 {
+        xs.push(i)
+    }
+    print(xs.par_map(|k| work(k)).len())
+}

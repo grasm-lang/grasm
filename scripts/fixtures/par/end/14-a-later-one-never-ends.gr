@@ -1,0 +1,22 @@
+fn slow(k: i64) -> i64 {
+    var s = 0
+    for i in 0..k * 100000 {
+        s = (s * 31 + i) % 1000003
+    }
+    s
+}
+
+fn work(k: i64) -> i64 {
+    if k == 1 {
+        var i = 0
+        while i >= 0 {
+            i = (i + 1) % 1000
+        }
+    }
+    if k == 30 and slow(k) >= 0 { exit(3) }
+    slow(k)
+}
+
+fn main() {
+    print([20, 30, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1].par_map(|k| work(k)).len())
+}

@@ -1,0 +1,19 @@
+fn slow(k: i64) -> i64 {
+    var s = 0
+    for i in 0..k * 100000 {
+        s = (s * 31 + i) % 1000003
+    }
+    s
+}
+
+fn keep(w: str) -> bool {
+    let s = slow(w.len())
+    if w.len() == 40 { exit(3) }
+    if w.len() == 1 { panic("later") }
+    s >= 0
+}
+
+fn main() {
+    let long = "0123456789012345678901234567890123456789"
+    print(["aaaaaaaaaaaaaaaaaa", long, "b", "cc", "d"].par_filter(|w| keep(w)).len())
+}

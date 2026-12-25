@@ -1,13 +1,41 @@
 //! tag: E-TASK-PANIC
 //! expect: panic
 //! task exploded
+// "A panicking task aborts the whole scope; tasks spawned after it do not
+// run." So the first panic is the program's, however long its task takes to
+// reach it. These two are independent, and a native build of the Rust command
+// runs them on two threads: the second task's panic came first there, and
+// ended the program with its own message.
+fn worked(k: i64) -> i64 {
+    var s = 0
+    for i in 0..k * 100000 {
+        s = (s * 31 + i) % 1000003
+    }
+    s
+}
+
+fn first() -> i64 {
+    if worked(40) >= 0 {
+        panic("task exploded")
+    }
+    1
+}
+
+fn second() -> i64 {
+    panic("must not be reached")
+    2
+}
+
 fn main() {
+    var a = 0
+    var b = 0
     parallel {
         spawn {
-            panic("task exploded")
+            a = first()
         }
         spawn {
-            print("must not run")
+            b = second()
         }
     }
+    print("{a} {b}")
 }

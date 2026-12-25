@@ -1,0 +1,20 @@
+fn slow(k: i64) -> i64 {
+    var s = 0
+    for i in 0..k * 100000 {
+        s = (s * 31 + i) % 1000003
+    }
+    s
+}
+
+fn inner(k: i64) -> i64 {
+    [k, k + 1, k + 2].par_map(|j| {
+        let s = slow(j)
+        if j == 32 { panic("inner of the first") }
+        if j == 2 { exit(9) }
+        s
+    }).sum()
+}
+
+fn main() {
+    print([10, 30, 1, 10, 1, 10].par_map(|k| inner(k)).len())
+}

@@ -88,6 +88,8 @@ static ALLOCATOR: System = System;
 /// the allocator failing, and a buffered writer would allocate to report it.
 #[panic_handler]
 fn panicked(info: &core::panic::PanicInfo<'_>) -> ! {
+    // In a worker of a parallel call, an earlier element's ending comes first.
+    grasm_rt::await_turn_to_end();
     unsafe {
         let lead = b"panic: ";
         write(2, lead.as_ptr(), lead.len());

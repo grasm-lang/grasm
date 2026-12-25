@@ -1,0 +1,13 @@
+fn slow(k: i64) -> i64 {
+    var s = 0
+    for i in 0..k * 100000 {
+        s = (s * 31 + i) % 1000003
+    }
+    s
+}
+
+fn main() {
+    print([20, 30, 1, 20].par_map(|k| slow(k)).len())
+    print([5, 6, 7].par_filter(|k| slow(k) >= 0))
+    panic("after them")
+}

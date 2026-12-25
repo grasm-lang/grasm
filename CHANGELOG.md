@@ -88,6 +88,11 @@ everything under 1.1.1 below as well.
   `many` writing through the `ref` `r`, lost writes, another number each run,
   or stopped with an internal error. Tasks that read a value which may reach a
   `ref` run in order now. Shown in 1.1.0.
+- **The wrong element or task could end a program**, natively. Where two
+  elements of a `par_map` or `par_filter`, or two tasks of a `parallel` block,
+  panic or call `exit`, the first in order ends the program now, however long
+  it takes; the first to get there did. A later element that never returns no
+  longer keeps an earlier one from being reached. Shown in 1.1.0.
 - **A `match` arm that is a map literal was checked outside its arm.**
   `Some(k) -> {k: 1}` was refused for want of `k`, or took an outer `k` of
   another type and panicked. Shown in 1.1.0.

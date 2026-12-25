@@ -65,7 +65,8 @@ inheriting that pipe, S1 were a program to reach it.
 **The Rust command only.** **Open S1: none.** **Open S2: one, `grasm dap`
 running a program without the checker's facts**, so that it computes other
 values than `grasm run` with no error; the Grasm adapter runs it as `grasm
-run` does. Open S3: eleven -- three closures the Cranelift build stops on ("did not verify");
+run` does. Open S3: twelve -- three closures the Cranelift build stops on ("did not verify");
+a generic function used at a type only inside a closure, which does not link;
 three uses of a closure or a handler's name it refuses; a function named `fill` refused where it is
 called as a method of a place; allocations left behind when a method's argument,
 the index of a temporary, a later argument of a call into another module, or
@@ -113,7 +114,9 @@ unequal by `contains` and `assert_eq`, natively; and eight found by reading
 what the native build keeps by a variable's name (below): reads and writes
 outside a buffer, a freed element read, and six kinds of wrong value; and ten
 found by asking of every table, there and in the checker, whether two things
-can meet in it, three of them the Grasm toolchain's too. What an `inout` argument is when a later one writes
+can meet in it, three of them the Grasm toolchain's too; and two tasks of a
+`parallel` block writing one `ref` from two threads, natively, and the wrong
+one of two tasks, or of two `par_map` elements, ending the program, natively. What an `inout` argument is when a later one writes
 its variable is in the specification now ([E-INOUT-WRITEBACK]).
 
 **Closed on 2026-12-19** (docs/self-hosting.md §6.38), in the Rust
@@ -705,6 +708,68 @@ effect, a constant cannot hold a `ref`, and an actor's handle reaches one.
 toolchain's builds, which run every task in order; its checker made the same
 wrong finding. [E-NOT-PARALLEL] holds a parameter, a struct, a function value
 and a type parameter.
+
+**The program ended by the wrong task or element -- *closed 2026-12-26 for
+1.1.2 in the Rust runtime, was S1, native builds: tasks of a `parallel` block
+with the Rust command, `par_map` and `par_filter` with both*.** `panic` and
+`exit` perform no effect, so elements and tasks that may call them run on
+several cores, and the one that got there first ended the program:
+
+```
+fn work(k: i64) -> i64 {
+    var s = 0
+    for i in 0..k * 1000000 {
+        s = (s * 31 + i) % 1000003
+    }
+    if k == 40 { exit(3) }
+    if k == 1 { exit(4) }
+    s
+}
+
+fn main() {
+    print([20, 40, 1, 20, 1, 20, 1, 20].par_map(|k| work(k)).len())
+}
+```
+
+exits 3 by `grasm run`, where 40 comes before 1, and exited 4 built, by 1.1.0
+and by the Grasm toolchain, three times of three each. With `panic` in the
+place of `exit` the later element's message was printed. Two tasks
+`a = slow()` and `b = quick()` did the same with the Rust command's build,
+against [E-TASK-PANIC]: tasks after a panicking one do not run. And where a
+later element never returned, a program that ends in order could hang, since
+the work was handed out from the last element to the first.
+
+A worker that is about to end the program, by `panic`, by `exit` or by an
+error of the runtime's own, waits now until everything before it is done, and
+only then writes anything: if something earlier ends the program meanwhile,
+that is its ending. Work is handed out from the first element to the last, so
+the earliest one not done is always with a worker that waits for nobody, or
+free for one that does not wait. A call that ends normally pays for one flag
+in each piece of the work, and `parmap` and `parwords` run as before.
+`net_workers` is left out: its first worker may serve until the program ends,
+and a later one's panic would never be seen; [L-LIB-NET-WORKERS] leaves the
+order of its workers open. `scripts/fixtures/par/end` holds sixteen programs,
+of which fourteen ended otherwise before, and [E-TASK-PANIC] is one more.
+
+**A generic function used at a type only inside a closure does not link --
+*open, S3, the Rust command's native builds only*.**
+
+```
+fn worked[T](x: T) -> i64 {
+    "{x}".len()
+}
+
+fn main() {
+    print([1, 2].par_map(|k| k + worked("abc")))
+}
+```
+
+stops with "Undefined symbols" for `worked` at `str`, and so does a plain
+`let f = |k| k + worked("abc")`, in the published 1.1.0 and now. `grasm run`
+and the Grasm toolchain's build print `[4, 5]`. The backend empties its list
+of the generic functions still to be compiled before it compiles the closures,
+which add to it. A call of `worked` at the same type outside any closure makes
+it link.
 
 ## Found on 2026-12-25 by fuzz_borrows' grid
 
@@ -1488,8 +1553,9 @@ unknown part is shown, in the type's printed words.
 
 **Tasks of a `parallel` block handed the same `ref` were run at once -- *S1
 (S9 part five, 2026-12-25), v1.1.0 and v1.1.1 as read in their sources and
-run on v1.1.0: mended in `compiler/front` (docs/self-hosting.md §6.73); the
-Rust checker's mend is a commit of its own*.** With `many(r: ref N)` writing
+run on v1.1.0: mended in `compiler/front` (docs/self-hosting.md §6.73), and in the
+Rust checker by its own commit (*Found on 2026-12-25 by asking what two tasks
+can share*)*.** With `many(r: ref N)` writing
 through `r`, `parallel { spawn { a = many(r) } spawn { b = many(r) } }` was
 taken for two independent tasks, since `many` performs no effect, and the
 Rust compiler runs those on threads. The built program lost writes, so its

@@ -40,8 +40,8 @@ use alloc::vec::Vec;
 // every call site: `crate::io::`, `crate::fs::` and the rest still resolve.
 pub use grasm_sys::{fs, io, net, process, sync, sys, thread, tls};
 
-use core::sync::atomic::AtomicI64;
 use core::sync::atomic::Ordering::{Acquire, Relaxed, Release};
+use core::sync::atomic::{AtomicBool, AtomicI64};
 /// The record-and-replay journal.
 ///
 /// Re-exported rather than defined here: the interpreter and the browser build
@@ -165,6 +165,7 @@ pub extern "C" fn grasm_out_nl() {
 // ---------------------------------------------------------------------------
 
 fn rt_panic(msg: &str) -> ! {
+    await_turn_to_end();
     // stdout is the program's output; a panic printed into it corrupts
     // whatever is reading ([E-PANIC-EXIT]). Flush stdout first so anything
     // already produced is not lost behind the exit.
@@ -3967,6 +3968,85 @@ thread_local! {
     static TASKS_NEXT: Cell<bool> = const { Cell::new(false) };
 }
 
+/// How many parallel calls are spread over threads right now, so that a panic
+/// anywhere else asks nothing of its thread.
+static SPREAD: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+thread_local! {
+    /// Which pieces of a parallel call must be done before this thread may
+    /// end the program: the flags of the call's pieces, and how many of them
+    /// come before the piece this thread is on.
+    static EARLIER: Cell<(*const AtomicBool, usize)> =
+        const { Cell::new((core::ptr::null(), 0)) };
+}
+
+/// The pieces of one parallel call, in the order of the elements, and which
+/// are done.
+///
+/// `panic` and `exit` are no effect, so a worker may reach one while an
+/// earlier element is still being worked on, and in order that element would
+/// have come first: it may end the program itself, or never return
+/// ([E-PAR-MAP-ORDER], [E-TASK-PANIC]). So whoever is about to end the program
+/// waits until every earlier piece is done (`await_turn_to_end`). If one of
+/// those ends the program meanwhile, that is the ending in order.
+///
+/// It cannot wait for ever unless the program in order would not have ended
+/// either, because pieces are handed out in rising order. Take the earliest
+/// piece not done. If a worker has it, that worker waits for nobody. If none
+/// has it, every piece handed out is earlier and so done, no worker waits,
+/// and the next one to ask is given it; the calling thread is a worker too,
+/// so there is always one. A worker is never inside another parallel call:
+/// what it meets there runs on its own thread (`IN_PARALLEL`).
+struct Pieces {
+    done: Vec<AtomicBool>,
+}
+
+impl Pieces {
+    fn new(n: usize) -> Pieces {
+        SPREAD.fetch_add(1, Relaxed);
+        Pieces {
+            done: (0..n).map(|_| AtomicBool::new(false)).collect(),
+        }
+    }
+
+    /// This thread works on piece `i` from here on.
+    fn begin(&self, i: usize) {
+        EARLIER.with(|e| e.set((self.done.as_ptr(), i)));
+    }
+
+    fn end(&self, i: usize) {
+        self.done[i].store(true, Release);
+    }
+}
+
+impl Drop for Pieces {
+    /// On the calling thread, with every worker joined.
+    fn drop(&mut self) {
+        EARLIER.with(|e| e.set((core::ptr::null(), 0)));
+        SPREAD.fetch_sub(1, Relaxed);
+    }
+}
+
+/// Called by whatever ends the program from inside it, before a word is
+/// written: returns once every earlier piece of the parallel call this thread
+/// works for is done, at once if there is none.
+///
+/// It looks again every fifth of a millisecond. An ending happens once, so
+/// nothing in a call that ends normally pays for a wake-up. No lock of this
+/// runtime may be held here, since an earlier piece may need it.
+pub fn await_turn_to_end() {
+    if SPREAD.load(Relaxed) == 0 {
+        return;
+    }
+    let (done, before) = EARLIER.with(|e| e.get());
+    for i in 0..before {
+        // Safety: the flags outlive every worker of the call, and this is one.
+        while !unsafe { &*done.add(i) }.load(Acquire) {
+            crate::thread::sleep(core::time::Duration::from_micros(200));
+        }
+    }
+}
+
 /// The next parallel map on this thread runs a `parallel` block's tasks.
 ///
 /// A `par_map` over data times its first element on the calling thread and
@@ -4091,17 +4171,23 @@ unsafe fn par_words(
         // Each on a worker's stack: the system's 512 KiB is below the
         // recursion floor, so a deep recursion in a task ended in SIGBUS
         // rather than the panic [E-RECURSION-DEPTH] promises.
+        let pieces = Pieces::new(n);
         crate::thread::scope(|scope| {
-            for (o, &x) in out.iter_mut().zip(words.iter()) {
+            for (i, (o, &x)) in out.iter_mut().zip(words.iter()).enumerate() {
                 let env_ref = env_owned;
+                let order = &pieces;
                 let spawned = crate::thread::Builder::new()
                     .stack_size(WORKER_STACK)
                     .spawn_scoped(scope, move || {
                         IN_PARALLEL.with(|f| f.set(true));
+                        order.begin(i);
                         *o = code(env_ref.as_ptr(), x);
+                        order.end(i);
                         hand_back_live();
                     });
                 if spawned.is_err() {
+                    // The tasks before this one may still end the program.
+                    pieces.begin(i);
                     rt_panic("parallel: cannot start a task");
                 }
             }
@@ -4131,10 +4217,14 @@ unsafe fn par_words(
         let input: &[i64] = &words[1..];
         let rest = &mut out[1..];
         let chunk = input.len().div_ceil(workers * 16).max(1);
-        let pieces: crate::sync::Mutex<Vec<(usize, &mut [i64])>> =
-            crate::sync::Mutex::new(rest.chunks_mut(chunk).enumerate().collect());
+        // Taken from the end, so the last is put in first: `Pieces` rests on
+        // the hand-out being in rising order.
+        let queued: Vec<(usize, &mut [i64])> = rest.chunks_mut(chunk).enumerate().rev().collect();
+        let pieces = Pieces::new(queued.len());
+        let queued = crate::sync::Mutex::new(queued);
         crate::thread::scope(|scope| {
-            let queue = &pieces;
+            let queue = &queued;
+            let order = &pieces;
             let env_ref = env_owned;
             let drain = move || {
                 IN_PARALLEL.with(|f| f.set(true));
@@ -4142,10 +4232,12 @@ unsafe fn par_words(
                     let Some((ci, slot)) = queue.lock().pop() else {
                         return;
                     };
+                    order.begin(ci);
                     let src = &input[ci * chunk..ci * chunk + slot.len()];
                     for (o, &x) in slot.iter_mut().zip(src.iter()) {
                         *o = code(env_ref.as_ptr(), x);
                     }
+                    order.end(ci);
                 }
             };
             for _ in 0..workers {
@@ -4597,10 +4689,14 @@ pub unsafe extern "C" fn grasm_par_filter_scalar(
         let input: &[i64] = &words[1..];
         let rest = &mut keep[1..];
         let chunk = input.len().div_ceil(workers * 16).max(1);
-        let pieces: crate::sync::Mutex<Vec<(usize, &mut [u8])>> =
-            crate::sync::Mutex::new(rest.chunks_mut(chunk).enumerate().collect());
+        // Taken from the end, so the last is put in first: `Pieces` rests on
+        // the hand-out being in rising order.
+        let queued: Vec<(usize, &mut [u8])> = rest.chunks_mut(chunk).enumerate().rev().collect();
+        let pieces = Pieces::new(queued.len());
+        let queued = crate::sync::Mutex::new(queued);
         crate::thread::scope(|scope| {
-            let queue = &pieces;
+            let queue = &queued;
+            let order = &pieces;
             let env_ref = &env_owned;
             let drain = move || {
                 IN_PARALLEL.with(|f| f.set(true));
@@ -4608,10 +4704,12 @@ pub unsafe extern "C" fn grasm_par_filter_scalar(
                     let Some((ci, slot)) = queue.lock().pop() else {
                         return;
                     };
+                    order.begin(ci);
                     let src = &input[ci * chunk..ci * chunk + slot.len()];
                     for (k, &x) in slot.iter_mut().zip(src.iter()) {
                         *k = u8::from(code(env_ref.as_ptr(), x) != 0);
                     }
+                    order.end(ci);
                 }
             };
             for _ in 0..workers {
@@ -11095,6 +11193,7 @@ unsafe fn grasm_env_now(name: *mut RtVal) -> *mut RtVal {
 
 #[no_mangle]
 pub extern "C" fn grasm_exit(code: i64) {
+    await_turn_to_end();
     let _ = crate::io::stdout().flush();
     // The low eight bits, which is what an operating system reports and what
     // C's `exit` does with the same number. Clamping to 0..=255 instead made
