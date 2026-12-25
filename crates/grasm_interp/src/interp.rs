@@ -768,10 +768,30 @@ fn mentioned_names(e: &Expr, out: &mut std::collections::HashSet<String>) {
 /// A closure here holds every variable whose name its body mentions, and one
 /// of those may be a name the body binds itself; only what is free in it is
 /// what it captured.
+///
+/// What has more than one holder is followed once: sixty values, each holding
+/// the one before it twice, are 2^60 ways down.
 fn reaches_ref(v: &Value) -> bool {
     use grasm_syntax::walk::{free_in_block, free_in_expr};
+    /// Where `rc` keeps what it holds, if it has another holder.
+    fn held<T>(rc: &Rc<T>) -> Option<*const ()> {
+        (Rc::strong_count(rc) > 1).then(|| Rc::as_ptr(rc).cast())
+    }
     let mut left = vec![v];
+    let mut seen = std::collections::HashSet::new();
     while let Some(v) = left.pop() {
+        let shared = match v {
+            Value::List(xs) | Value::Tuple(xs) => held(xs),
+            Value::Map(m) => held(m),
+            Value::Struct { fields, .. } => held(fields),
+            Value::Variant { fields, .. } => held(fields),
+            Value::Ok(x) | Value::Err(x) => held(x),
+            Value::Closure { env, .. } => held(env),
+            _ => None,
+        };
+        if shared.is_some_and(|at| !seen.insert(at)) {
+            continue;
+        }
         match v {
             Value::Ref(..) => return true,
             Value::List(xs) | Value::Tuple(xs) => left.extend(xs.iter()),

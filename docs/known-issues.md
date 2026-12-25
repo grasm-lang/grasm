@@ -330,6 +330,14 @@ variable of the index's name, not seeing that it might need the check. Each
 copy has its own name now. `scripts/fuzz_held.py` builds all of its cells, and
 [E-CLOSURE-CAPTURE] holds the three shapes.
 
+**`net_workers` never starts where its function holds a deeply shared value --
+*closed 2026-12-26, never published, S1, both of the Rust command's engines*.**
+The question whether a function reaches a `ref`, asked since the mend of
+2026-12-26 below, followed a value as often as there are ways to it: with
+`q = Two(q, q)` sixty times, 2^60. A box with more than one holder is
+followed once now. `par_map` gave up after four million and ran in order; it
+gets its answer. scripts/fixtures/par/ref holds it.
+
 ## Found on 2026-12-24 and 2026-12-25 in what a native build keeps by a name
 
 The Rust command's native build keeps things about a variable, by the

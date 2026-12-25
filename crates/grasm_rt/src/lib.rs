@@ -4130,8 +4130,12 @@ const LOOK_MAX: usize = 1 << 22;
 /// `CLEAN_FIELD`), and so is a list or a map whose first element is a number,
 /// a text, a struct of such fields or another value that holds nothing: its
 /// elements have one type. What it costs does not grow with those.
+///
+/// A box that has more than one holder is followed once: sixty values, each
+/// holding the one before it twice, are 2^60 ways down.
 unsafe fn reaches_ref(v: *mut RtVal, max: usize) -> Option<bool> {
     let mut left: Vec<*mut RtVal> = vec![v];
+    let mut seen: hashbrown::HashSet<*mut RtVal> = hashbrown::HashSet::new();
     let mut inline: Vec<(&'static StructTy, &[i64])> = Vec::new();
     let mut looked = 0;
     loop {
@@ -4163,6 +4167,10 @@ unsafe fn reaches_ref(v: *mut RtVal, max: usize) -> Option<bool> {
             return Some(false);
         };
         if v.is_null() {
+            continue;
+        }
+        let shared = (*v).rc.load(Relaxed) != 1 && !holds_nothing(&(*v).payload);
+        if shared && !seen.insert(v) {
             continue;
         }
         looked += 1;

@@ -1,0 +1,27 @@
+//! threads: some
+type N = { v: i64 }
+
+type Q = | Leaf(f: fn(i64) -> i64) | Two(a: Q, b: Q)
+
+fn plain(x: i64) -> i64 {
+    x
+}
+
+fn left(q: Q, x: i64) -> i64 {
+    match q {
+        Leaf(f) -> f(x)
+        Two(a, b) -> left(a, x)
+    }
+}
+
+fn main() {
+    // A `ref` elsewhere, which the function does not reach.
+    let other = ref(N{ v: 1 })
+    var q = Leaf(plain)
+    for i in 0..60 {
+        q = Two(q, q)
+    }
+    let t = q
+    print(net_workers(2, |i| left(t, i)))
+    print(other.v)
+}

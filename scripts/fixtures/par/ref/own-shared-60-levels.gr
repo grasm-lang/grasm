@@ -1,0 +1,23 @@
+//! threads: some
+// Sixty levels, each the one below twice over: 61 boxes, and 2^60 ways to them.
+type Q = | Leaf(f: fn(i64) -> i64) | Two(a: Q, b: Q)
+
+fn plain(x: i64) -> i64 {
+    x
+}
+
+fn left(q: Q, x: i64) -> i64 {
+    match q {
+        Leaf(f) -> f(x)
+        Two(a, b) -> left(a, x)
+    }
+}
+
+fn main() {
+    var q = Leaf(plain)
+    for i in 0..60 {
+        q = Two(q, q)
+    }
+    let t = q
+    print((0..400).map(|x| x).par_map(|i| left(t, i)).sum())
+}
