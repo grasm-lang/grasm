@@ -1,0 +1,42 @@
+// A write through an index outside its list, by every way there is: the shape
+// and the index are the input's two lines (scripts/panictest.sh).
+type P = { a: i64, xs: [i64] }
+
+fn say(n: i64) -> i64 {
+    print("said {n}")
+    n
+}
+
+fn bump(inout n: i64) {
+    n += 1
+}
+
+fn grow(inout xs: [i64]) {
+    print("given {xs}")
+    xs.push(0)
+}
+
+fn main() {
+    let shape = input()
+    let i = input().parse_int() ?? 0
+    var v = [1, 2]
+    var w = [[1], [2]]
+    var p = [P{ a: 1, xs: [1, 1] }, P{ a: 2, xs: [2, 2] }]
+    var t = ["a", "b"]
+    let r = ref(P{ a: 3, xs: [3, 3] })
+    match shape {
+        "set" -> v[i] = say(5)
+        "add" -> v[i] += say(5)
+        "inner" -> w[i][0] = say(5)
+        "last" -> p[1].xs[i] += say(5)
+        "push" -> w[i].push(say(5))
+        "field" -> p[i].a = say(5)
+        "deep" -> p[i].xs[0] = say(5)
+        "text" -> t[i] = "{say(5)}"
+        "ref" -> r.xs[i] = say(5)
+        "inout" -> bump(v[i])
+        "lent" -> grow(w[i])
+        _ -> print("no such shape")
+    }
+    print("went on: {v} {w} {p} {t} {r.xs}")
+}

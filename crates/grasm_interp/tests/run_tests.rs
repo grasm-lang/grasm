@@ -98,6 +98,17 @@ fn nested_place_assignment() {
     );
 }
 
+/// A function of the program's own with the name of a built-in that changes
+/// its receiver, called as a method on an element: the native build refuses
+/// the shape, so only this holds what it runs, each part once.
+#[test]
+fn a_function_named_like_a_mutating_method() {
+    run_expect(
+        "type U = { n: i64 }\n\nfn set(u: U, k: i64) -> i64 {\n    u.n + k\n}\n\nfn next(inout n: i64) -> i64 {\n    n = n + 1\n    print(\"{n}\")\n    n\n}\n\nfn main() {\n    var us = [U{ n: 10 }, U{ n: 20 }]\n    var n = -1\n    print(\"{us[next(n)].set(next(n))} {n}\")\n}\n",
+        "0\n1\n11 1\n",
+    );
+}
+
 #[test]
 fn sum_types_and_match() {
     run_expect(

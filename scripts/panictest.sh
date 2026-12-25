@@ -152,6 +152,33 @@ for name in message divzero assert after mainerr stepped shortened shadowed rere
     done
 done
 
+# A write through an index outside its list says what a read does, below zero
+# as past the end, and after what is on its right has run: the program is
+# scripts/fixtures/index/writes.gr.
+writes=scripts/fixtures/index/writes.gr
+if ! "$GRASM" build "$writes" --native -o "$WORK/writes" >/dev/null 2>&1; then
+    echo "writes: the native build did not build"; fail=1
+else
+    for shape in set add inner last push field deep text ref inout lent; do
+        for i in -1 -3 2; do
+            printf '%s\n%s\n' "$shape" "$i" > "$WORK/in.txt"
+            want_out="said 5"
+            case "$shape" in inout | lent) want_out="" ;; esac
+            for engine in interpreter native; do
+                case "$engine" in
+                    interpreter) set -- "$GRASM" run "$writes" ;;
+                    native)      set -- "$WORK/writes" ;;
+                esac
+                verdict=$(limited "$WORK/o" "$WORK/e" "$WORK/in.txt" "$@")
+                checked=$((checked + 1))
+                got="$verdict [$(cat "$WORK/o")] $(head -1 "$WORK/e")"
+                want="exit:101 [$want_out] panic: index $i out of bounds (len 2)"
+                [ "$got" = "$want" ] || { echo "writes, $shape at $i on the $engine: $got, not $want"; fail=1; }
+            done
+        done
+    done
+fi
+
 if [ "$fail" -eq 0 ]; then
     echo "panics: $checked runs, every one left with its own code, its line and clean stdout"
 else

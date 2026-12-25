@@ -6204,13 +6204,13 @@ pub unsafe extern "C" fn grasm_list_take(l: *mut RtVal, i: i64) -> *mut RtVal {
         // A scalar list holds no pointers to take.
         return core::ptr::null_mut();
     };
-    let n = items.len() as i64;
-    let i = if i < 0 { n + i } else { i };
-    if i < 0 || i >= n {
+    // None for an index outside the list, below zero too: the caller goes on
+    // to `grasm_list_get`, which says so. Taken from the end, `-1` lent a
+    // callee the last element, and only the write-back stopped the program.
+    let Some(slot) = usize::try_from(i).ok().and_then(|i| items.get_mut(i)) else {
         return core::ptr::null_mut();
-    }
-    let hole = interned_bool(false);
-    core::mem::replace(&mut items[i as usize], hole)
+    };
+    core::mem::replace(slot, interned_bool(false))
 }
 
 /// The same, by declared position rather than by name ([the reason is the same

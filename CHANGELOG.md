@@ -59,6 +59,14 @@ everything under 1.1.1 below as well.
   only the constant used it so: `[mk(1), mk(2)].contains(mk(1))` in a
   module-level `let` stopped with "expected a list", a `map` there with exit 133,
   and the compiler itself stopped on some. Shown in 1.1.0.
+- **`v[-1].push(5)` wrote to the last element** under `grasm run`, and a native
+  build called `f` on it in `f(v[-1])` with an `inout` parameter, before it
+  stopped. Both stop with "index -1 out of bounds (len 2)" now, in the words of
+  a read, and after the value on the right has run. Shown in 1.1.0.
+- **`grasm run` ran an index and an argument twice** in
+  `rs[0].g[next(n)].push(next(n))` with a `ref` in `rs`, and in a call, as a
+  method, of a function of your own named like a built-in that changes its
+  receiver: `set`, `push`, `remove`.
 - **A struct assigned from a variable or an element shared its text or its list
   with it**, natively, where the program only reads that field: `q = p` or
   `rows[0] = rows[2]` ended the program with exit 134, or left other text in

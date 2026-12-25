@@ -369,14 +369,30 @@ fn stack_exhausted() -> bool {
     sp < floor
 }
 
-/// One step of an assignment path.
+/// One step of a place's path.
+///
+/// Indices are values, not expressions, because walking to the slot needs a
+/// mutable borrow of the environment and evaluating an index needs the
+/// environment too. They are kept as the program computed them: whether one is
+/// in the list is asked when the walk gets there, after the value or the
+/// arguments, which is when a native build asks.
 #[derive(Clone)]
 enum Seg {
     Field(String),
-    Index(usize),
+    Index(i64),
 }
 
-/// Walks `segs` into `root` and stores `v` at the end, copy-on-write.
+/// The element `i` names in something `len` long, or the panic for one it does
+/// not have. Every index a program writes comes through here: a second way to
+/// ask took a negative one for a distance from the end, in a method's receiver
+/// only, and a third had other words for it.
+fn position(i: i64, len: usize) -> Result<usize, Flow> {
+    usize::try_from(i)
+        .ok()
+        .filter(|at| *at < len)
+        .ok_or_else(|| Flow::Panic(format!("index {i} out of bounds (len {len})")))
+}
+
 /// The deepest `ref` reachable along a path, and how many segments it took.
 ///
 /// `None` when the path holds no reference, or when it cannot be followed —
@@ -401,7 +417,7 @@ fn deepest_ref(root: &Value, segs: &[Seg]) -> Option<(usize, u32, u32)> {
                 &fields.iter().find(|(k, _)| k == f)?.1
             }
             (Value::Tuple(items), Seg::Field(f)) => items.get(f.parse::<usize>().ok()?)?,
-            (Value::List(items), Seg::Index(i)) => items.get(*i)?,
+            (Value::List(items), Seg::Index(i)) => &items[position(*i, items.len()).ok()?],
             _ => return None,
         };
     }
@@ -413,53 +429,99 @@ fn deepest_ref(root: &Value, segs: &[Seg]) -> Option<(usize, u32, u32)> {
     None
 }
 
-fn assign_into(root: &mut Value, segs: &[Seg], v: Value) -> Result<(), Flow> {
-    let mut slot = root;
-    for seg in segs {
-        match seg {
-            Seg::Field(fname) => match slot {
-                Value::Struct { fields, .. } => {
-                    let fields = Rc::make_mut(fields);
-                    match fields.iter_mut().find(|(k, _)| k == fname) {
-                        Some((_, fv)) => slot = fv,
-                        None => return Err(Flow::Panic(format!("no field `{fname}`"))),
-                    }
-                }
-                // `.value` writes what a reference points at, when that has
-                // no fields of its own ([T-REF-VALUE]). `slot` is already the
-                // pointee, so the write lands where it is: there is nothing to
-                // descend into past `.value`.
-                _ if fname == "value" && !matches!(slot, Value::Tuple(_)) => {}
-                other => {
-                    return Err(Flow::Panic(format!(
-                        "cannot access field `{fname}` of `{other}`"
-                    )))
-                }
-            },
-            Seg::Index(i) => match slot {
-                Value::List(items) => {
-                    let items = Rc::make_mut(items);
-                    let len = items.len();
-                    match items.get_mut(*i) {
-                        Some(iv) => slot = iv,
-                        None => {
-                            return Err(Flow::Panic(format!("index {i} out of bounds (len {len})")))
-                        }
-                    }
-                }
-                other => return Err(Flow::Panic(format!("cannot index into `{other}`"))),
-            },
+/// The next step of a walk to a place, from a value that is no reference.
+fn step<'v>(cur: &'v Value, seg: &Seg) -> Result<&'v Value, Flow> {
+    Ok(match (cur, seg) {
+        (Value::Struct { fields, .. }, Seg::Field(f)) => fields
+            .iter()
+            .find(|(k, _)| k == f)
+            .map(|(_, v)| v)
+            .ok_or_else(|| Flow::Panic(format!("no field `{f}`")))?,
+        (Value::Tuple(items), Seg::Field(f)) => f
+            .parse::<usize>()
+            .ok()
+            .and_then(|i| items.get(i))
+            .ok_or_else(|| Flow::Panic(format!("no field `{f}`")))?,
+        // `.value` is what a reference points at, when that has no fields of
+        // its own ([T-REF-VALUE]). The walk is there already.
+        (_, Seg::Field(f)) if f == "value" => cur,
+        (other, Seg::Field(f)) => {
+            return Err(Flow::Panic(format!(
+                "cannot access field `{f}` of `{other}`"
+            )))
         }
+        (Value::List(items), Seg::Index(i)) => &items[position(*i, items.len())?],
+        (other, Seg::Index(_)) => return Err(Flow::Panic(format!("cannot index into `{other}`"))),
+    })
+}
+
+/// The same, ready to be written through.
+///
+/// `Rc::make_mut` at each step is what keeps value semantics: a container
+/// shared with anything else is copied here, and one that is not is mutated
+/// where it lies.
+fn step_mut<'v>(cur: &'v mut Value, seg: &Seg) -> Result<&'v mut Value, Flow> {
+    Ok(match (cur, seg) {
+        (Value::Struct { fields, .. }, Seg::Field(f)) => Rc::make_mut(fields)
+            .iter_mut()
+            .find(|(k, _)| k == f)
+            .map(|(_, v)| v)
+            .ok_or_else(|| Flow::Panic(format!("no field `{f}`")))?,
+        (Value::Tuple(items), Seg::Field(f)) => f
+            .parse::<usize>()
+            .ok()
+            .and_then(|i| Rc::make_mut(items).get_mut(i))
+            .ok_or_else(|| Flow::Panic(format!("no field `{f}`")))?,
+        (cur, Seg::Field(f)) if f == "value" => cur,
+        (other, Seg::Field(f)) => {
+            return Err(Flow::Panic(format!(
+                "cannot access field `{f}` of `{other}`"
+            )))
+        }
+        (Value::List(items), Seg::Index(i)) => {
+            let at = position(*i, items.len())?;
+            &mut Rc::make_mut(items)[at]
+        }
+        (other, Seg::Index(_)) => return Err(Flow::Panic(format!("cannot index into `{other}`"))),
+    })
+}
+
+/// What calling a mutating built-in's name on a value came to.
+enum Mutated {
+    Done(Value),
+    /// It is no such call. The receiver, if it was evaluated for the question.
+    Not(Option<Value>),
+}
+
+/// The variable a place is rooted at.
+fn root_ident(place: &Expr) -> Option<&Ident> {
+    let mut root = place;
+    while let Expr::Field { recv, .. } | Expr::Index { recv, .. } = root {
+        root = recv;
     }
-    *slot = v;
-    Ok(())
+    match root {
+        Expr::Ident(id) => Some(id),
+        _ => None,
+    }
+}
+
+/// Whether `method` is one of the mutators `mutate_in_place` has for `v`.
+/// Asked before the arguments are evaluated: a function of the program may have
+/// such a name, and its call evaluates them itself.
+fn has_mutator(v: &Value, method: &str) -> bool {
+    match v {
+        Value::List(_) => matches!(method, "push" | "pop" | "sort" | "remove"),
+        Value::Map(_) => matches!(method, "set" | "delete"),
+        Value::Bytes(_) => matches!(method, "set" | "fill" | "copy_from"),
+        Value::StrBuf(_) => method == "push_str",
+        Value::ByteBuf(_) => matches!(method, "push_str" | "push_byte" | "push_bytes" | "set"),
+        _ => false,
+    }
 }
 
 /// Applies a mutating method to a value in place.
 ///
-/// `None` means "not a shape this handles" — the caller falls back to the
-/// read-modify-write path rather than reporting an error, because the set of
-/// mutators is checked elsewhere.
+/// `None` means "not a shape this handles"; `has_mutator` says which are.
 fn mutate_in_place(
     slot: &mut Value,
     method: &str,
@@ -528,14 +590,8 @@ fn mutate_in_place(
             let (Value::Int(i), Value::Int(v)) = (i, v) else {
                 return Err(Flow::Panic("set expects two integers".into()));
             };
-            let buf = Rc::make_mut(b);
-            if i < 0 || i as usize >= buf.len() {
-                return Err(Flow::Panic(format!(
-                    "index {i} out of bounds (len {})",
-                    buf.len()
-                )));
-            }
-            buf[i as usize] = byte_or_panic(v, "set")?;
+            let at = position(i, b.len())?;
+            Rc::make_mut(b)[at] = byte_or_panic(v, "set")?;
             Value::Unit
         }
         // Appending to a builder ([L-LIB-BUILDER]). Through `make_mut`, so a
@@ -583,14 +639,9 @@ fn mutate_in_place(
             let (Value::Int(i), Value::Int(v)) = (i, v) else {
                 return Err(Flow::Panic("set expects two integers".into()));
             };
-            if i < 0 || i as usize >= b.len() {
-                return Err(Flow::Panic(format!(
-                    "index {i} out of bounds (len {})",
-                    b.len()
-                )));
-            }
+            let at = position(i, b.len())?;
             let v = byte_or_panic(v, "set")?;
-            Rc::make_mut(b)[i as usize] = v;
+            Rc::make_mut(b)[at] = v;
             Value::Unit
         }
         (Value::Bytes(b), "fill") => {
@@ -894,17 +945,6 @@ fn mentions_ident(e: &Expr, name: &str) -> bool {
 /// A method call's arguments as the function's, the receiver first.
 fn with_receiver<'e>(recv: &'e Expr, args: &'e [Expr]) -> Vec<&'e Expr> {
     std::iter::once(recv).chain(args).collect()
-}
-
-/// One step of a place path, with any index already evaluated.
-///
-/// Indices are values, not expressions, because walking to the slot needs a
-/// mutable borrow of the environment and evaluating an index needs the
-/// environment too. Doing all the evaluation first is what lets the walk be a
-/// single borrow.
-enum PathSeg {
-    Field(String),
-    Index(i64),
 }
 
 /// Milliseconds since the Unix epoch, from whatever clock the host has.
@@ -2333,22 +2373,7 @@ impl<'a, W: Write> Interp<'a, W> {
                     let v = self.apply_binary(bop, old, new)?;
                     self.narrowed(*span, v)
                 };
-                match resolved {
-                    Some(segs) => {
-                        let mut root = target;
-                        while let Expr::Field { recv, .. } | Expr::Index { recv, .. } = root {
-                            root = recv;
-                        }
-                        match root {
-                            Expr::Ident(id) => {
-                                let id = id.clone();
-                                self.assign_rooted(&id, segs, final_v)?
-                            }
-                            _ => self.assign_place(target, final_v)?,
-                        }
-                    }
-                    None => self.assign_place(target, final_v)?,
-                }
+                self.write_place(target, resolved, final_v)?;
                 Ok(Value::Unit)
             }
             Stmt::Expr(e) => self.eval_expr(e),
@@ -2548,22 +2573,7 @@ impl<'a, W: Write> Interp<'a, W> {
                 if !is_place {
                     continue;
                 }
-                match paths.get(i).and_then(|p| p.clone()) {
-                    Some(segs) => {
-                        let mut root = *e;
-                        while let Expr::Field { recv, .. } | Expr::Index { recv, .. } = root {
-                            root = recv;
-                        }
-                        match root {
-                            Expr::Ident(id) => {
-                                let id = id.clone();
-                                self.assign_rooted(&id, segs, v)?
-                            }
-                            _ => self.assign_place(e, v)?,
-                        }
-                    }
-                    None => self.assign_place(e, v)?,
-                }
+                self.write_place(e, paths.get(i).and_then(|p| p.clone()), v)?;
             }
         }
         Ok(())
@@ -2575,67 +2585,29 @@ impl<'a, W: Write> Interp<'a, W> {
 
     /// Reads the value at a path already resolved to its root binding.
     fn read_rooted(&mut self, target: &Expr, segs: &[Seg]) -> Result<Value, Flow> {
-        let mut root = target;
-        while let Expr::Field { recv, .. } | Expr::Index { recv, .. } = root {
-            root = recv;
+        match root_ident(target) {
+            Some(id) if self.binding(&id.name).is_some() => self.slot(&id.name, segs).cloned(),
+            _ => self.eval_expr(target),
         }
-        let Expr::Ident(id) = root else {
-            return self.eval_expr(target);
-        };
-        let Some(mut cur) = self
-            .scopes
-            .iter()
-            .rev()
-            .find_map(|sc| sc.get(&id.name))
-            .cloned()
-        else {
-            return self.eval_expr(target);
-        };
-        for seg in segs {
-            cur = match (&cur, seg) {
-                (Value::Ref(i, g), _) => {
-                    let idx = *i as usize;
-                    let live = matches!(self.slab.get(idx), Some((Some(_), gen)) if *gen == *g);
-                    if !live {
-                        return Err(Flow::Panic(
-                            "stale reference: the value it pointed to was released".to_string(),
-                        ));
-                    }
-                    let inner = self.slab[idx].0.clone().expect("checked live");
-                    match (&inner, seg) {
-                        (Value::Struct { fields, .. }, Seg::Field(f)) => fields
-                            .iter()
-                            .find(|(k, _)| k == f)
-                            .map(|(_, v)| v.clone())
-                            .ok_or_else(|| Flow::Panic(format!("no field `{f}`")))?,
-                        (Value::List(items), Seg::Index(i)) => items
-                            .get(*i)
-                            .cloned()
-                            .ok_or_else(|| Flow::Panic(format!("index {i} out of bounds")))?,
-                        _ => return self.eval_expr(target),
-                    }
-                }
-                (Value::Struct { fields, .. }, Seg::Field(f)) => fields
-                    .iter()
-                    .find(|(k, _)| k == f)
-                    .map(|(_, v)| v.clone())
-                    .ok_or_else(|| Flow::Panic(format!("no field `{f}`")))?,
-                (Value::Tuple(items), Seg::Field(f)) => {
-                    let i: usize = f
-                        .parse()
-                        .map_err(|_| Flow::Panic(format!("no field `{f}`")))?;
-                    items
-                        .get(i)
-                        .cloned()
-                        .ok_or_else(|| Flow::Panic(format!("no component `{i}`")))?
-                }
-                (Value::List(items), Seg::Index(i)) => items.get(*i).cloned().ok_or_else(|| {
-                    Flow::Panic(format!("index {i} out of bounds (len {})", items.len()))
-                })?,
-                _ => return self.eval_expr(target),
-            };
+    }
+
+    /// Writes `v` at a place whose path `place_segs` resolved.
+    fn write_place(&mut self, target: &Expr, segs: Option<Vec<Seg>>, v: Value) -> Result<(), Flow> {
+        match (root_ident(target), segs) {
+            (Some(id), Some(segs)) => {
+                *self.slot_mut(&id.name, &segs)? = v;
+                Ok(())
+            }
+            _ => Err(Flow::Panic(format!(
+                "invalid assignment target at {:?}",
+                target.span()
+            ))),
         }
-        Ok(cur)
+    }
+
+    /// The variable `name`, in the innermost scope that has it.
+    fn binding(&self, name: &str) -> Option<&Value> {
+        self.scopes.iter().rev().find_map(|s| s.get(name))
     }
 
     /// The target's path, with its index expressions already evaluated.
@@ -2678,194 +2650,83 @@ impl<'a, W: Write> Interp<'a, W> {
                             return Err(Flow::Panic(format!("index must be an int, got `{other}`")))
                         }
                     };
-                    if idx < 0 {
-                        return Err(Flow::Panic(format!("negative index {idx}")));
-                    }
-                    segs.push(Seg::Index(idx as usize));
+                    segs.push(Seg::Index(idx));
                 }
             }
         }
         Ok(Some(segs))
     }
 
-    /// How many references one write may follow.
+    /// How many references one walk may follow.
     ///
     /// A bound rather than a cycle check: a path is written by hand and no
     /// real one is this long, while `ref(ref(...))` pointing back at itself
     /// would otherwise loop forever inside the interpreter.
     const REF_HOPS: u32 = 64;
 
-    /// Writes `v` at `segs`, starting from the value in slab slot `idx`.
+    /// Where the walk to a place leaves the scopes for good: the slab slot of
+    /// the last reference on the path, and how many steps come before it. A
+    /// path may cross more than one, at the root or anywhere on the way:
+    /// `rs[0].v`, `h.r.v`, `b.one.v` with a reference in `b` to a node whose
+    /// `one` is another ([T-REF-WRITE], [T-REF-GENERATIONAL]). Writing through
+    /// one does not modify what holds it, so the way there is only read.
     ///
-    /// A path may cross more than one reference: `b.one.v`, where `b` holds a
-    /// reference to a node whose `one` field is a reference to another. The
-    /// write used to descend into one slab value and panic the moment it met
-    /// the next — `cannot access field `v` of `ref#0.0`` — so a graph node
-    /// holding a reference to a graph node was write-once, which is every
-    /// graph. Reading the identical path worked, which is what
-    /// [T-REF-WRITE]'s "anywhere on the path, not only at the root" means.
-    fn assign_in_slab(
-        &mut self,
-        idx: usize,
-        gen: u32,
-        segs: &[Seg],
-        v: Value,
-        hops: u32,
-    ) -> Result<(), Flow> {
-        if hops > Self::REF_HOPS {
-            return Err(Flow::Panic(format!(
-                "a write followed more than {} references",
-                Self::REF_HOPS
-            )));
+    /// With no steps, `at = other` rebinds the variable, whatever it holds.
+    fn last_ref(&self, root: &str, segs: &[Seg]) -> Result<Option<(usize, usize)>, Flow> {
+        let Some(mut cur) = self.binding(root) else {
+            return Err(Flow::Panic(format!("unknown variable `{root}`")));
+        };
+        let mut found = None;
+        let mut from = 0;
+        let mut hops = 0;
+        while let Some((consumed, i, g)) = deepest_ref(cur, &segs[from..]) {
+            hops += 1;
+            if hops > Self::REF_HOPS {
+                return Err(Flow::Panic(format!(
+                    "a write followed more than {} references",
+                    Self::REF_HOPS
+                )));
+            }
+            from += consumed;
+            cur = match self.slab.get(i as usize) {
+                Some((Some(v), gen)) if *gen == g => v,
+                _ => {
+                    return Err(Flow::Panic(
+                        "stale reference: the value it pointed to was released".to_string(),
+                    ))
+                }
+            };
+            found = Some((i as usize, from));
         }
-        let live = matches!(self.slab.get(idx), Some((Some(_), g)) if *g == gen);
-        if !live {
-            return Err(Flow::Panic(
-                "stale reference: the value it pointed to was released".to_string(),
-            ));
-        }
-        let inner = self.slab[idx].0.take().expect("checked live");
-        // The next reference on what is left of the path, if any. Put this
-        // slot back before descending: the next one may be this one again.
-        if let Some((consumed, next, next_gen)) = deepest_ref(&inner, segs) {
-            let rest: Vec<Seg> = segs[consumed..].to_vec();
-            self.slab[idx].0 = Some(inner);
-            return self.assign_in_slab(next as usize, next_gen, &rest, v, hops + 1);
-        }
-        let mut inner = inner;
-        let r = assign_into(&mut inner, segs, v);
-        self.slab[idx].0 = Some(inner);
-        r
+        Ok(found)
     }
 
-    /// Writes `v` at a path already resolved to its root binding.
-    fn assign_rooted(&mut self, id: &Ident, segs: Vec<Seg>, v: Value) -> Result<(), Flow> {
-        // A `ref` root: the value lives in the slab, not in the
-        // binding, so it comes out, is written through, and goes
-        // back. Without this a write through a reference — the
-        // whole reason Tier 2 exists — typechecked and then
-        // panicked `cannot access field of ref#0.0`, which left a
-        // `ref` graph write-once and a cycle impossible to close.
-        // Only when there is a path to walk. `at = other` with
-        // no segments rebinds the *variable*; taking the reference
-        // path there overwrote the node `at` pointed at, which
-        // silently replaced a graph node with a reference to
-        // another one. The checker draws the same line.
-        // A `ref` anywhere on the path, not only at the root.
-        // Writing *through* a reference does not modify what
-        // holds it, so the way there is read-only and the write
-        // lands in the slab. Only the root was handled, so
-        // `rs[0].v = 5` and `h.r.v = 9` — a node in a list and a
-        // node in a field, which is the ordinary Tier 2 arena —
-        // typechecked and panicked `cannot access field 'v' of
-        // 'ref#0.0'` ([T-REF-WRITE], [T-REF-GENERATIONAL]).
-        let via = self
-            .scopes
-            .iter()
-            .rev()
-            .find_map(|sc| sc.get(&id.name))
-            .cloned()
-            .and_then(|rv| deepest_ref(&rv, &segs));
-        if let Some((consumed, i, g)) = via {
-            return self.assign_in_slab(i as usize, g, &segs[consumed..], v, 0);
-        }
-        let root_ref = self
-            .scopes
-            .iter()
-            .rev()
-            .filter(|_| !segs.is_empty())
-            .find_map(|sc| sc.get(&id.name))
-            .and_then(|rv| match rv {
-                Value::Ref(i, g) => Some((*i, *g)),
-                _ => None,
-            });
-        if let Some((i, g)) = root_ref {
-            return self.assign_in_slab(i as usize, g, &segs, v, 0);
-        }
-        // Find the binding.
-        let slot = self
-            .scopes
-            .iter_mut()
-            .rev()
-            .find_map(|s| s.get_mut(&id.name));
-        let Some(mut slot) = slot else {
-            return Err(Flow::Panic(format!("unknown variable `{}`", id.name)));
+    /// What the place `segs` from the variable `root` holds.
+    fn slot(&self, root: &str, segs: &[Seg]) -> Result<&Value, Flow> {
+        let (mut cur, from) = match self.last_ref(root, segs)? {
+            Some((i, from)) => (self.slab[i].0.as_ref().expect("live"), from),
+            None => (self.binding(root).expect("bound"), 0),
         };
-        // Descend with copy-on-write.
-        for seg in &segs {
-            match seg {
-                Seg::Field(fname) => match slot {
-                    Value::Struct { fields, .. } => {
-                        let fields = Rc::make_mut(fields);
-                        match fields.iter_mut().find(|(k, _)| k == fname) {
-                            Some((_, fv)) => slot = fv,
-                            None => return Err(Flow::Panic(format!("no field `{fname}`"))),
-                        }
-                    }
-                    other => {
-                        return Err(Flow::Panic(format!(
-                            "cannot access field `{fname}` of `{other}`"
-                        )))
-                    }
-                },
-                Seg::Index(i) => match slot {
-                    Value::List(items) => {
-                        let items = Rc::make_mut(items);
-                        let len = items.len();
-                        match items.get_mut(*i) {
-                            Some(iv) => slot = iv,
-                            None => {
-                                return Err(Flow::Panic(format!(
-                                    "index {i} out of bounds (len {len})"
-                                )))
-                            }
-                        }
-                    }
-                    other => return Err(Flow::Panic(format!("cannot index into `{other}`"))),
-                },
-            }
+        for seg in &segs[from..] {
+            cur = step(cur, seg)?;
         }
-        *slot = v;
-        Ok(())
+        Ok(cur)
     }
-    fn assign_place(&mut self, target: &Expr, v: Value) -> Result<(), Flow> {
-        // Collect the access path down to the root identifier.
-        //
-        // Already evaluated by `place_segs` when an assignment statement got
-        // here, so an index's side effects happen once and in source order.
-        let mut segs: Vec<Seg> = Vec::new();
-        let mut cur = target;
-        loop {
-            match cur {
-                Expr::Field { recv, name, .. } => {
-                    segs.push(Seg::Field(name.name.clone()));
-                    cur = recv;
-                }
-                Expr::Index { recv, index, .. } => {
-                    let idx = match self.eval_expr(index)? {
-                        Value::Int(i) => i,
-                        other => {
-                            return Err(Flow::Panic(format!("index must be an int, got `{other}`")))
-                        }
-                    };
-                    if idx < 0 {
-                        return Err(Flow::Panic(format!("negative index {idx}")));
-                    }
-                    segs.push(Seg::Index(idx as usize));
-                    cur = recv;
-                }
-                Expr::Ident(id) => {
-                    segs.reverse();
-                    return self.assign_rooted(id, segs, v);
-                }
-                other => {
-                    return Err(Flow::Panic(format!(
-                        "invalid assignment target at {:?}",
-                        other.span()
-                    )))
-                }
+
+    /// The same, ready to be written through ([E-COW]): as cheap through a
+    /// reference as in a local.
+    fn slot_mut(&mut self, root: &str, segs: &[Seg]) -> Result<&mut Value, Flow> {
+        let (mut cur, from) = match self.last_ref(root, segs)? {
+            Some((i, from)) => (self.slab[i].0.as_mut().expect("live"), from),
+            None => {
+                let var = self.scopes.iter_mut().rev().find_map(|s| s.get_mut(root));
+                (var.expect("bound"), 0)
             }
+        };
+        for seg in &segs[from..] {
+            cur = step_mut(cur, seg)?;
         }
+        Ok(cur)
     }
 
     // ------------------------------------------------------------------
@@ -3011,14 +2872,7 @@ impl<'a, W: Write> Interp<'a, W> {
                 let i = self.eval_expr(index)?;
                 match (r, i) {
                     (Value::List(items), Value::Int(idx)) => {
-                        if idx < 0 || idx as usize >= items.len() {
-                            Err(Flow::Panic(format!(
-                                "index {idx} out of bounds (len {})",
-                                items.len()
-                            )))
-                        } else {
-                            Ok(items[idx as usize].clone())
-                        }
+                        Ok(items[position(idx, items.len())?].clone())
                     }
                     (r, i) => Err(Flow::Panic(format!("cannot index `{r}` with `{i}`"))),
                 }
@@ -4572,57 +4426,49 @@ build links it, `grasm run` can only reach what is already loaded"
                 .unwrap_or_default();
             return self.call_lending(f, &module, &with_receiver(recv, args), Some(recv_v));
         }
+        // Resolved before, where a mutating method's name found no value to
+        // mutate: a function of the program has it, and its receiver is this.
+        let mut known = None;
         if name.name == "sort_by" {
             // Resolve the receiver's place once. Reading it with `eval_expr`
-            // and writing it back with `assign_place` walked the path twice,
-            // so `xs[next()].sort_by(f)` ran `next()` twice ([E-ORDER-LTR]).
+            // and writing it back walked the path twice, so
+            // `xs[next()].sort_by(f)` ran `next()` twice ([E-ORDER-LTR]).
             let segs = self.place_segs(recv)?;
             let current = match &segs {
                 Some(s) => self.read_rooted(recv, s)?,
                 None => self.eval_expr(recv)?,
             };
-            let Value::List(items) = current else {
-                return Err(Flow::Panic("sort_by on a non-list".into()));
-            };
-            let f = self.eval_expr(&args[0])?;
-            let mut keyed: Vec<(Value, Value)> = Vec::with_capacity(items.len());
-            for item in items.iter() {
-                let k = self.call_value(f.clone(), vec![item.clone()], "sort_by")?;
-                keyed.push((k, item.clone()));
-            }
-            // Stable, so equal keys keep their written order.
-            keyed.sort_by(|a, b| compare_values(&a.0, &b.0));
-            let sorted: Vec<Value> = keyed.into_iter().map(|(_, v)| v).collect();
-            let sorted = Value::List(Rc::new(sorted));
-            match segs {
-                Some(s) => {
-                    let mut root = recv;
-                    while let Expr::Field { recv, .. } | Expr::Index { recv, .. } = root {
-                        root = recv;
-                    }
-                    match root {
-                        Expr::Ident(id) => {
-                            let id = id.clone();
-                            self.assign_rooted(&id, s, sorted)?;
-                        }
-                        _ => self.assign_place(recv, sorted)?,
-                    }
+            if let Value::List(items) = current {
+                let f = self.eval_expr(&args[0])?;
+                let mut keyed: Vec<(Value, Value)> = Vec::with_capacity(items.len());
+                for item in items.iter() {
+                    let k = self.call_value(f.clone(), vec![item.clone()], "sort_by")?;
+                    keyed.push((k, item.clone()));
                 }
-                None => self.assign_place(recv, sorted)?,
+                // Stable, so equal keys keep their written order.
+                keyed.sort_by(|a, b| compare_values(&a.0, &b.0));
+                let sorted: Vec<Value> = keyed.into_iter().map(|(_, v)| v).collect();
+                let sorted = Value::List(Rc::new(sorted));
+                self.write_place(recv, segs, sorted)?;
+                return Ok(Value::Unit);
             }
-            return Ok(Value::Unit);
+            known = Some(current);
         }
         // The same list the checker's guards use, rather than a fourth copy.
-        // `sort_by` is in it and never arrives: the block above answers it
-        // and returns, because it has to call a closure per element and this
-        // path cannot. Entering here would cost nothing but would evaluate
-        // its argument and discard it.
-        if grasm_sema::builtins::MUTATING_METHODS.contains(&name.name.as_str()) {
-            if let Some(r) = self.try_mutating_method(recv, name, args)? {
-                return Ok(r);
+        // `sort_by` is in it and is answered above, because it has to call a
+        // closure per element and this path cannot.
+        if name.name != "sort_by"
+            && grasm_sema::builtins::MUTATING_METHODS.contains(&name.name.as_str())
+        {
+            match self.try_mutating_method(recv, name, args)? {
+                Mutated::Done(r) => return Ok(r),
+                Mutated::Not(v) => known = v,
             }
         }
-        let recv_v = self.eval_expr(recv)?;
+        let recv_v = match known {
+            Some(v) => v,
+            None => self.eval_expr(recv)?,
+        };
         if let Some(r) = self.int_width_method(recv, &recv_v, name, args)? {
             return Ok(r);
         }
@@ -4722,9 +4568,7 @@ build links it, `grasm run` can only reach what is already loaded"
         if let Err(flow) = done {
             for slot in taken.into_iter().rev() {
                 let v = std::mem::replace(&mut vs[slot], Value::Unit);
-                if let Some(home) = self.rooted_slot(args[slot], paths[slot].as_deref()) {
-                    *home = v;
-                }
+                self.write_place(args[slot], paths[slot].clone(), v)?;
             }
             return Err(flow);
         }
@@ -4756,7 +4600,6 @@ build links it, `grasm run` can only reach what is already loaded"
                     .any(|(j, other)| j != i && mentions_ident(other, &root))
             });
             let is_inout = modes.get(i) == Some(&ParamMode::Inout);
-            let takeable = is_inout && !mentioned_elsewhere;
             // An `inout` place is resolved once, whether or not the value is
             // moved out of it, and the writeback uses that. Resolving happens
             // here in order, so an index expression's own side effects still
@@ -4768,15 +4611,19 @@ build links it, `grasm run` can only reach what is already loaded"
                     deferred.push(i);
                     Value::Unit
                 } else {
-                    match segs {
-                        Some(segs) if takeable => match self.take_rooted(a, &segs) {
-                            Some(v) => {
-                                taken.push(i);
-                                v
-                            }
-                            None => self.eval_expr(a)?,
-                        },
-                        _ => self.eval_expr(a)?,
+                    let home = match (root_ident(a), &segs) {
+                        (Some(id), Some(segs)) => Some(self.slot_mut(&id.name, segs)),
+                        _ => None,
+                    };
+                    match home {
+                        Some(Ok(home)) => {
+                            taken.push(i);
+                            std::mem::replace(home, Value::Unit)
+                        }
+                        // No such element: said in the argument's turn, as
+                        // for one that is read.
+                        Some(Err(flow)) => return Err(flow),
+                        None => self.eval_expr(a)?,
                     }
                 }
             } else {
@@ -4798,250 +4645,40 @@ build links it, `grasm run` can only reach what is already loaded"
         Ok(())
     }
 
-    /// Moves the value out of an already-resolved place.
-    fn take_rooted(&mut self, target: &Expr, segs: &[Seg]) -> Option<Value> {
-        self.rooted_slot(target, Some(segs))
-            .map(|slot| std::mem::replace(slot, Value::Unit))
-    }
-
-    /// Where an already-resolved place keeps its value.
-    fn rooted_slot(&mut self, target: &Expr, segs: Option<&[Seg]>) -> Option<&mut Value> {
-        let segs = segs?;
-        let mut root = target;
-        while let Expr::Field { recv, .. } | Expr::Index { recv, .. } = root {
-            root = recv;
-        }
-        let Expr::Ident(id) = root else { return None };
-        let path: Vec<PathSeg> = segs
-            .iter()
-            .map(|s| match s {
-                Seg::Field(f) => PathSeg::Field(f.clone()),
-                Seg::Index(i) => PathSeg::Index(*i as i64),
-            })
-            .collect();
-        let name = id.name.clone();
-        self.slot_mut(&name, &path)
-    }
-
-    /// Resolves a place expression to a root binding and a path of steps.
-    ///
-    /// `None` when the expression is not a place rooted at a binding, or when
-    /// an index is not an integer — a map key is not a step this walk takes.
-    fn place_path(&mut self, e: &Expr) -> Result<Option<(String, Vec<PathSeg>)>, Flow> {
-        // Collected first, evaluated after, so the indices run root-to-leaf —
-        // left to right as written. Evaluating while walking inward ran
-        // `gg[outer][inner].push(x)` as `inner` then `outer` ([E-ORDER-LTR]).
-        enum Step<'e> {
-            Field(String),
-            Index(&'e Expr),
-        }
-        let mut steps: Vec<Step> = Vec::new();
-        let mut cur = e;
-        let root;
-        loop {
-            match cur {
-                Expr::Field { recv, name, .. } => {
-                    steps.push(Step::Field(name.name.clone()));
-                    cur = recv;
-                }
-                Expr::Index { recv, index, .. } => {
-                    steps.push(Step::Index(index));
-                    cur = recv;
-                }
-                Expr::Ident(id) => {
-                    root = id.name.clone();
-                    break;
-                }
-                _ => return Ok(None),
-            }
-        }
-        steps.reverse();
-        let mut segs: Vec<PathSeg> = Vec::with_capacity(steps.len());
-        for step in steps {
-            match step {
-                Step::Field(f) => segs.push(PathSeg::Field(f)),
-                Step::Index(ix) => {
-                    let Value::Int(i) = self.eval_expr(ix)? else {
-                        return Ok(None);
-                    };
-                    segs.push(PathSeg::Index(i));
-                }
-            }
-        }
-        Ok(Some((root, segs)))
-    }
-
-    /// The slot a path names, ready to be written through.
-    ///
-    /// `Rc::make_mut` at each step is what keeps value semantics: a container
-    /// shared with anything else is copied here, and one that is not is
-    /// mutated where it lies.
-    fn slot_mut(&mut self, root: &str, path: &[PathSeg]) -> Option<&mut Value> {
-        // A `ref` root lives in the slab, not in the binding. Reading the
-        // slot id first — it is two integers, and copying it ends the borrow
-        // on the scopes — is what lets the walk continue into the shared
-        // heap, so mutating through a reference is as cheap as mutating a
-        // local. Without it every `node.edges.push(e)` copied the list.
-        let via_ref = match self.scopes.iter().rev().find_map(|s| s.get(root)) {
-            Some(Value::Ref(i, g)) if !path.is_empty() => Some((*i, *g)),
-            _ => None,
-        };
-        let mut cur = match via_ref {
-            Some((i, g)) => {
-                let idx = i as usize;
-                match self.slab.get_mut(idx) {
-                    Some((Some(v), gen)) if *gen == g => v,
-                    // A stale reference is a panic, and this is not the place
-                    // that reports one — the slow path does, with its message.
-                    _ => return None,
-                }
-            }
-            None => self.scopes.iter_mut().rev().find_map(|s| s.get_mut(root))?,
-        };
-        for seg in path {
-            cur = match (cur, seg) {
-                (Value::Struct { fields, .. }, PathSeg::Field(f)) => Rc::make_mut(fields)
-                    .iter_mut()
-                    .find(|(n, _)| n == f)
-                    .map(|(_, v)| v)?,
-                (Value::Tuple(items), PathSeg::Field(f)) => {
-                    let i: usize = f.parse().ok()?;
-                    Rc::make_mut(items).get_mut(i)?
-                }
-                (Value::List(items), PathSeg::Index(i)) => {
-                    let items = Rc::make_mut(items);
-                    let n = items.len() as i64;
-                    // A negative index counts from the end, as everywhere else.
-                    let i = if *i < 0 { n + *i } else { *i };
-                    if i < 0 || i >= n {
-                        return None;
-                    }
-                    &mut items[i as usize]
-                }
-                _ => return None,
-            };
-        }
-        Some(cur)
-    }
-
+    /// A mutating built-in's name, called on a place rooted at a variable: the
+    /// path is resolved once, then the arguments, and the value is changed
+    /// where it lies ([E-ORDER-LTR], [E-COW]). That is what makes `xs.push(v)`
+    /// and `s.xs.push(v)` in a loop O(1) amortized, through a reference too.
     fn try_mutating_method(
         &mut self,
         recv: &Expr,
         name: &Ident,
         args: &[Expr],
-    ) -> Result<Option<Value>, Flow> {
-        // Only applies when the receiver is a place rooted at a variable
-        // holding a list.
-        let is_place = {
-            let mut cur = recv;
-            loop {
-                match cur {
-                    Expr::Field { recv, .. } | Expr::Index { recv, .. } => cur = recv,
-                    Expr::Ident(_) => break true,
-                    _ => break false,
-                }
-            }
+    ) -> Result<Mutated, Flow> {
+        let Some(root) = root_ident(recv).filter(|id| self.binding(&id.name).is_some()) else {
+            return Ok(Mutated::Not(None));
         };
-        if !is_place {
-            return Ok(None);
-        }
-        // Fast path: bare variable receiver — mutate the slot in place via
-        // copy-on-write (no clone when the value is uniquely owned). This is
-        // what makes `xs.push(v)` in a loop O(1) amortized instead of O(n).
-        if let Expr::Ident(id) = recv {
-            // Evaluate args first (needs &mut self before borrowing the slot).
-            let mut arg_vals = Vec::with_capacity(args.len());
-            for a in args {
-                arg_vals.push(self.eval_expr(a)?);
-            }
-            let slot = self
-                .scopes
-                .iter_mut()
-                .rev()
-                .find_map(|s| s.get_mut(&id.name));
-            // Same mutator table as the nested case below. It used to be a
-            // second, shorter copy that knew only `push`/`pop`/`sort`, so
-            // `xs.remove(i)` on a plain variable fell through to a
-            // read-modify-write that evaluated the receiver twice.
-            if let Some(slot) = slot {
-                if let Some(r) = mutate_in_place(slot, &name.name, &mut arg_vals)? {
-                    return Ok(Some(r));
-                }
-            }
-            return Ok(None);
-        }
-
-        // Nested place (`bag.items.push(v)` / `obj.cache.set(k, v)`).
-        //
-        // Walking to the slot and mutating it through `Rc::make_mut` is what
-        // makes this O(1) amortized like the bare-variable case above. It
-        // used to read the whole collection, clone it, and assign the clone
-        // back — so `s.xs.push(i)` in a loop was O(n) per push, and 40 000
-        // pushes took 3.5 seconds against 0.01 for the same loop on a plain
-        // variable. Value semantics are unaffected: `make_mut` copies exactly
-        // when the value is shared, which is the rule the fast path and the
-        // compiled backend already follow ([E-COW]).
-        if let Some(path) = self.place_path(recv)? {
-            let mut arg_vals = Vec::with_capacity(args.len());
-            for a in args {
-                arg_vals.push(self.eval_expr(a)?);
-            }
-            if let Some(slot) = self.slot_mut(&path.0, &path.1) {
-                if let Some(r) = mutate_in_place(slot, &name.name, &mut arg_vals)? {
-                    return Ok(Some(r));
-                }
-            }
-        }
-        // Anything the walk could not reach — a place rooted somewhere other
-        // than a binding, or a shape with no in-place mutator: read, modify,
-        // write back.
-        let current = self.eval_expr(recv)?;
-        if let Value::Map(entries) = &current {
-            let mut m = entries.as_ref().clone();
-            let result = match name.name.as_str() {
-                "set" => {
-                    let k = self.eval_expr(&args[0])?;
-                    let v = self.eval_expr(&args[1])?;
-                    let Some(key) = crate::value::MapKey::from_value(&k) else {
-                        return Err(Flow::Panic(format!("invalid map key `{k}`")));
-                    };
-                    m.insert(key, v);
-                    Value::Unit
-                }
-                "delete" => {
-                    let k = self.eval_expr(&args[0])?;
-                    let Some(key) = crate::value::MapKey::from_value(&k) else {
-                        return Err(Flow::Panic(format!("invalid map key `{k}`")));
-                    };
-                    Value::Bool(m.remove(&key).is_some())
-                }
-                _ => return Ok(None),
-            };
-            self.assign_place(recv, Value::Map(Rc::new(m)))?;
-            return Ok(Some(result));
-        }
-        let Value::List(items) = current else {
-            return Ok(None);
+        let Some(segs) = self.place_segs(recv)? else {
+            return Ok(Mutated::Not(None));
         };
-        let mut items_vec: Vec<Value> = items.as_ref().clone();
-        let result = match name.name.as_str() {
-            "push" => {
-                let v = self.eval_expr(&args[0])?;
-                items_vec.push(v);
-                Value::Unit
+        // A place that is not there is said after the arguments, as everywhere.
+        if let Ok(held) = self.slot(&root.name, &segs) {
+            if !has_mutator(held, &name.name) {
+                return Ok(Mutated::Not(Some(held.clone())));
             }
-            "pop" => match items_vec.pop() {
-                Some(v) => Value::some(v),
-                None => Value::none(),
-            },
-            "sort" => {
-                items_vec.sort_by(compare_values);
-                Value::Unit
-            }
-            _ => return Ok(None),
-        };
-        self.assign_place(recv, Value::List(Rc::new(items_vec)))?;
-        Ok(Some(result))
+        }
+        let mut vals = Vec::with_capacity(args.len());
+        for a in args {
+            vals.push(self.eval_expr(a)?);
+        }
+        let slot = self.slot_mut(&root.name, &segs)?;
+        match mutate_in_place(slot, &name.name, &mut vals)? {
+            Some(r) => Ok(Mutated::Done(r)),
+            None => Err(Flow::Panic(format!(
+                "no method `{}` on `{slot}`",
+                name.name
+            ))),
+        }
     }
 
     /// The integer methods that depend on the receiver's width
@@ -5695,13 +5332,7 @@ build links it, `grasm run` can only reach what is already loaded"
                 let Value::Int(i) = self.eval_expr(&args[0])? else {
                     return Err(Flow::Panic("at expects an integer".into()));
                 };
-                if i < 0 || i as usize >= b.len() {
-                    return Err(Flow::Panic(format!(
-                        "index {i} out of bounds (len {})",
-                        b.len()
-                    )));
-                }
-                Value::Int(i64::from(b[i as usize]))
+                Value::Int(i64::from(b[position(i, b.len())?]))
             }
             (Value::Bytes(b), "len") => Value::Int(b.len() as i64),
             (Value::Bytes(b), "is_empty") => Value::Bool(b.is_empty()),
@@ -5709,13 +5340,7 @@ build links it, `grasm run` can only reach what is already loaded"
                 let Value::Int(i) = self.eval_expr(&args[0])? else {
                     return Err(Flow::Panic("at expects an integer".into()));
                 };
-                if i < 0 || i as usize >= b.len() {
-                    return Err(Flow::Panic(format!(
-                        "index {i} out of bounds (len {})",
-                        b.len()
-                    )));
-                }
-                Value::Int(b[i as usize] as i64)
+                Value::Int(i64::from(b[position(i, b.len())?]))
             }
             // `slice(start, end)`, with `end` exclusive — the same shape as
             // `list.slice`. It took a length until F97: two methods with one

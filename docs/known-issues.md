@@ -433,6 +433,39 @@ map's key is looked up piece by piece and never made, and which calls take a
 key is told by the method's name alone. Written `get(b, k)`, or with another
 name, it builds. The Grasm toolchain builds it.
 
+**An index below zero counts from the end -- *closed 2026-12-26 for 1.1.2 in
+the Rust command and its runtime, was S1, natively and under `grasm run`*.**
+
+```
+fn below(k: i64) -> i64 {
+    k - 3
+}
+
+fn main() {
+    var v = [[1], [2]]
+    v[below(2)].push(5)
+    print("{v}")
+}
+```
+
+has to stop with "index -1 out of bounds (len 2)", as a native build does;
+`grasm run` of the published 1.1.0 prints `[[1], [2, 5]]`, and so with every
+method that changes its receiver. In a native build an element lent `inout` at
+-1 was the last one: the function ran on it, and the program stopped only when
+the element was written back, or never, if the function had called `exit`.
+Every other write under `grasm run` stopped with other words, "negative index
+-1", and before the value on the right had run, so that what it prints was
+lost. An index has one meaning and one message now, read or written, and is
+looked up when the write or the call is made. The same walk had three more
+faults, under `grasm run` alone and all shown in 1.1.0. A method on a place
+behind a `ref` in a list, `rs[0].g[next(n)].push(next(n))`, ran its index and
+its argument twice; so did a function of the program with the name of such a
+method, `us[next(n)].set(next(n))`; and `put(v[far()], 5)` ran `far` twice where
+the index it gives is outside the list.
+1.1.1 and 1.0.0 were not run for it. The Grasm toolchain had the words, the
+order and the element lent natively, and is mended with it. `panictest` holds
+eleven ways to write, at -1, -3 and past the end.
+
 ## Found on 2026-12-24 and 2026-12-25 in what a native build keeps by a name
 
 The Rust command's native build keeps things about a variable, by the

@@ -7,6 +7,7 @@
 //! [Pair{i: Inner{v: 5}, h: Holder{xs: [4, 9]}}]
 //! [4, 5, 2] [9, 9, 7] [1, 6, 6] [1, 6, 6] [8, 3]
 //! [[5, 6], [2]] 1 [[8], [9, 7]] 0 [[1], [2]] 1
+//! 7 [[1], [2], [0, 7]]
 fn bump(inout n: i64) {
     n += 1
 }
@@ -158,4 +159,13 @@ fn main() {
     var g3 = [[1], [2]]
     left(g3, k, true)
     print("{g1} {i} {g2} {j} {g3} {k}")
+
+    // And one that makes the element: it is there when the call is made.
+    var g4 = [[1], [2]]
+    print("{push(g4[2], one_more(g4))} {g4}")
+}
+
+fn one_more(inout g: [[i64]]) -> i64 {
+    g.push([0])
+    7
 }
