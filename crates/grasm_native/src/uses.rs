@@ -220,6 +220,14 @@ pub(crate) fn idents(p: Part<'_>, out: &mut Vec<String>) {
     parts(p, &mut |q| idents(q, out));
 }
 
+/// Every method `p` calls by name, at any depth, and the place of the call.
+pub(crate) fn methods(p: Part<'_>, out: &mut Vec<(String, (u32, u32))>) {
+    if let Part::Expr(Expr::MethodCall { name, span, .. }) = p {
+        out.push((name.name.clone(), (span.start, span.end)));
+    }
+    parts(p, &mut |q| methods(q, out));
+}
+
 /// Every name `p` binds, at any depth.
 pub(crate) fn bound(p: Part<'_>, out: &mut Vec<String>) {
     if let Part::Binds(n) = p {

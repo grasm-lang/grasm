@@ -382,8 +382,8 @@ pub fn layout_fingerprint(program: &grasm_sema::loader::Program) -> String {
     let mut analysis = grasm_sema::check::check_program_tir(program);
     // The names the compilation reads: a call of a local `set` is not one of
     // a function of that name.
-    let modules = match one_name_each(program, &mut analysis) {
-        Ok((modules, _)) => modules,
+    let (modules, methods) = match one_name_each(program, &mut analysis) {
+        Ok((modules, _, methods)) => (modules, methods),
         // The compilation this is the key of refuses it too.
         Err(why) => return why,
     };
@@ -408,7 +408,7 @@ pub fn layout_fingerprint(program: &grasm_sema::loader::Program) -> String {
         .zip(&modules)
         .map(|(f, m)| (f.name.clone(), m, f.imports.clone()))
         .collect();
-    let mut floor: Vec<String> = recursive_functions(&views).into_iter().collect();
+    let mut floor: Vec<String> = recursive_functions(&views, &methods).into_iter().collect();
     floor.sort();
     let entries = format!(
         "c entries: {} exports: {} cells: {}\nfloor: {}",
@@ -443,14 +443,65 @@ pub fn layout_fingerprint(program: &grasm_sema::loader::Program) -> String {
 }
 
 /// The program's modules, in its files' order, with one name for one variable
-/// (`names`), and what makes the names of the copies this backend makes.
+/// (`names`), what makes the names of the copies this backend makes, and the
+/// function each method call calls (`method_calls`).
 fn one_name_each(
     program: &grasm_sema::loader::Program,
     analysis: &mut grasm_sema::check::Analysis,
-) -> Result<(Vec<AstModule>, names::Names), String> {
+) -> Result<(Vec<AstModule>, names::Names, MethodCalls), String> {
     let facts = analysis.tir.take().unwrap_or_default();
     let modules: Vec<&AstModule> = program.files.iter().map(|f| &f.module).collect();
-    names::renamed(&modules, &facts).map_err(|at| disagreement(program, at))
+    let methods = method_calls(&modules, &facts);
+    let (renamed, names) =
+        names::renamed(&modules, &facts).map_err(|at| disagreement(program, at))?;
+    Ok((renamed, names, methods))
+}
+
+/// The function of the program each method call calls, by the call's place, or
+/// that it calls none (`method_calls`).
+type MethodCalls = HashMap<(u32, u32), Option<String>>;
+
+/// What the checker found each method call to be: a function of the program,
+/// by its own name, a module's, or an `impl`'s; or none, a built-in, a
+/// variant, an effect's operation or a function held in a field, so that
+/// `b.xs.push(x)` in the program's own `push` is no call of itself. Left out:
+/// a call through a bound, whose `impl` the type decides, one the checker has
+/// no record of, and one whose place a call of another name has too.
+fn method_calls(modules: &[&AstModule], facts: &grasm_sema::tirfacts::TirFacts) -> MethodCalls {
+    use grasm_sema::tirfacts::{CallRes, MethodRes};
+    let mut out: MethodCalls = HashMap::new();
+    for (at, r) in &facts.methods {
+        match (r, facts.calls.get(at)) {
+            (MethodRes::Bound(_), _) => {}
+            (
+                MethodRes::Module | MethodRes::Ufcs | MethodRes::Interface,
+                Some(CallRes::Fn(f, _)),
+            ) => {
+                out.insert(*at, Some(f.clone()));
+            }
+            (MethodRes::Module | MethodRes::Ufcs | MethodRes::Interface, _) => {}
+            _ => {
+                out.insert(*at, None);
+            }
+        }
+    }
+    let mut calls = Vec::new();
+    for d in modules.iter().flat_map(|m| &m.decls) {
+        match d {
+            Decl::Fn(f) => {
+                (f.body.stmts.iter()).for_each(|s| uses::methods(Part::Stmt(s), &mut calls))
+            }
+            Decl::Const(c) => uses::methods(Part::Expr(&c.init), &mut calls),
+            _ => {}
+        }
+    }
+    let mut name_at: HashMap<(u32, u32), &str> = HashMap::new();
+    for (name, at) in &calls {
+        if *name_at.entry(*at).or_insert(name) != name.as_str() {
+            out.remove(at);
+        }
+    }
+    out
 }
 
 /// The refusal of a program whose names two readings do not agree about.
@@ -523,8 +574,9 @@ fn compile_object_scoped(
 
     let mut cg = Codegen::new(&mut module);
     let mut analysis = grasm_sema::check::check_program_tir(program);
-    let (modules, made) = one_name_each(program, &mut analysis)?;
+    let (modules, made, methods) = one_name_each(program, &mut analysis)?;
     cg.names = made;
+    cg.method_calls = methods;
     cg.float_literals = analysis.float_literals;
     cg.narrow = analysis.narrow_ints;
     cg.mem_ops = analysis.mem_ops;
@@ -850,6 +902,8 @@ struct Codegen<'m> {
     /// checker. An address is an `I64` here, so these are found by span and
     /// never by a method's name.
     mem_ops: HashMap<(u32, u32), grasm_sema::mem::MemOp>,
+    /// The function each method call calls (`method_calls`).
+    method_calls: MethodCalls,
     /// See `Analysis::c_facts`: the C boundary ([T-FN-ADDR], [T-EXPORT]).
     c_facts: grasm_sema::mem::CFacts,
     /// The C entry of each Grasm function C reaches, by qualified name: its
@@ -994,6 +1048,7 @@ impl<'m> Codegen<'m> {
             float_literals: std::collections::HashSet::new(),
             narrow: std::collections::HashMap::new(),
             mem_ops: HashMap::new(),
+            method_calls: Default::default(),
             c_facts: Default::default(),
             c_entries: HashMap::new(),
             map_get_value_kind: std::collections::HashMap::new(),
@@ -1662,7 +1717,7 @@ impl<'m> Codegen<'m> {
         // Before the signatures, not after: whether a function can reach
         // itself decides whether it carries the hidden stack-floor argument,
         // and that is part of its ABI.
-        self.recursive = recursive_functions(views);
+        self.recursive = recursive_functions(views, &self.method_calls);
         for (name, m, _) in views {
             self.current_module = name.clone();
             self.declare_fns(m)?;
@@ -4599,6 +4654,7 @@ fn recursive_functions(
         &AstModule,
         std::collections::HashMap<String, String>,
     )],
+    methods: &MethodCalls,
 ) -> std::collections::HashSet<String> {
     let mut calls: HashMap<String, Vec<String>> = HashMap::new();
     let mut out: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -4627,12 +4683,49 @@ fn recursive_functions(
             _ => None,
         })
         .collect();
+    // `x.f(y)` is `f(x, y)` of the same module ([L-UFCS]), `f` of the module
+    // `x`, or the `f` an `impl` gives the receiver's type ([T-INTERFACE]).
+    // The checker found which (`method_calls`); where it has no answer, and
+    // for a bound, the module's `f` and each `impl` of that name count.
+    // Passing method calls over left a function that calls itself only so
+    // without the check, and it ran off the stack: SIGSEGV, where
+    // [E-RECURSION-DEPTH] promises a panic. Counting them all put the check
+    // on every small `push`, `get` and `add` that calls a list's own.
+    let mut impl_methods: HashMap<&str, Vec<String>> = HashMap::new();
+    for (module, m, _) in views {
+        for decl in &m.decls {
+            if let Decl::Impl(i) = decl {
+                for (method, f) in &i.methods {
+                    impl_methods
+                        .entry(method.name.as_str())
+                        .or_default()
+                        .push(format!("{module}::{f}"));
+                }
+            }
+        }
+    }
+    let by_method = |module: &str, parts: &mut dyn Iterator<Item = Part<'_>>| {
+        let mut names = Vec::new();
+        for p in parts {
+            uses::methods(p, &mut names);
+        }
+        let mut out: Vec<String> = Vec::new();
+        for (n, at) in names {
+            if let Some(known) = methods.get(&at) {
+                out.extend(known.clone());
+                continue;
+            }
+            out.extend(impl_methods.get(n.as_str()).into_iter().flatten().cloned());
+            out.push(format!("{module}::{n}"));
+        }
+        out
+    };
     for (module, m, imports) in views {
         for decl in &m.decls {
             if let Decl::Const(c) = decl {
                 let mut named: Vec<(String, Vec<Expr>)> = Vec::new();
                 collect_named_calls_expr(&c.init, &mut named);
-                let callees: Vec<String> = named
+                let mut callees: Vec<String> = named
                     .into_iter()
                     .map(|(name, _)| match name.split_once('.') {
                         Some((alias, callee)) => match imports.get(alias) {
@@ -4642,6 +4735,7 @@ fn recursive_functions(
                         None => format!("{module}::{name}"),
                     })
                     .collect();
+                callees.extend(by_method(module, &mut std::iter::once(Part::Expr(&c.init))));
                 calls.insert(const_node(module, &c.name.name), callees);
                 continue;
             }
@@ -4683,6 +4777,7 @@ fn recursive_functions(
                     None => format!("{module}::{name}"),
                 })
                 .collect();
+            callees.extend(by_method(module, &mut f.body.stmts.iter().map(Part::Stmt)));
             // Reading a constant runs its initializer, so the read is an edge.
             for id in &idents {
                 if const_names.contains(id) {
