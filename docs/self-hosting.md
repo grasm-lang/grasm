@@ -17288,6 +17288,124 @@ the list it indexes, `v[f(v)]`, which a native build read after the index
 two conformance programs that hold them; with either fix taken out its program
 fails natively. The whole corpus, clippy, x86-64 and Linux are CI's to run.
 
+**What the Rust command's native build keeps by a name.** Asked why the fix of
+`v[f(v)]` had to name the forms an index may take, the review of it found the
+scan beside it, which let a loop keep the address of a list's elements, to pass
+over a map literal. Every such decision was then read, and eight were wrong
+(docs/known-issues.md, *Found on 2026-12-24 and 2026-12-25*): two of them read
+memory the value does not own, and one of those writes it. All had one cause.
+An optimisation keeps something about a variable, finds it again by the
+variable's name, and rests on a walk of its own over the syntax that ended in
+`_ => {}`: a node it had not been told of was not a refusal but nothing at all.
+
+The rule since (`crates/grasm_native/src/uses.rs`): there is one walk, with no
+wildcard arm, so that a new kind of node does not compile until it is placed;
+every question names the forms a variable *may* appear in, and any other
+mention, at any depth, a header and a binding of the same name included, is a
+refusal. A name that has no variable is resolved where it is read. The sites, by
+what they leave out or keep:
+
+| site in `crates/grasm_native/src/lib.rs` | what it leaves out or keeps | what decides | on `uses.rs` |
+|---|---|---|---|
+| `while_bce_plan`, `bce_guard` | the bound of `b.at(i)` in a `while` | index, bound and buffer only read, one step, after the reads | yes, was wrong |
+| `version_guard` | the bound of `v[i]` in a `for`; the vector loop, `row_address` | no name of the loop bound again or changed in its body | yes, was wrong |
+| `pin_loop_lists_with` | the address and length of a list's elements | `ListUses`: indexed and nothing else, header included | yes, was wrong |
+| the write of a struct to `v[i]` | the count of the list's holders | the count is looked at before the loop, as for scalars | yes, was wrong |
+| `append_pinned`, `str_pin_*` | the open buffer of a list or a string | `PushUses`, `AppendUses`: pushed to and nothing else | yes, was wrong |
+| `typed_too_early` | the same, where a piece has no type from the checker | no name in it that the loop binds | yes, was wrong |
+| the list under an index, `keeps_list` | a hold on the list while the index runs | the index's forms by name | yes, was wrong (a range) |
+| `try_inline` | a call: the body stands in the caller | no name it does not bind is the caller's, or is being filled there | yes, was wrong |
+| elements lent by `let e = v[0]`, `fn_mutated` | the count of an element | `names_changed`: the list is bound once and neither changed nor handed over | yes, was wrong |
+| `built_key` | a map key's text, in its buffer | the use's scope is the one the key was bound in | no: the scope table, was wrong |
+| `handler_literal`, `handler_captured` | a handler literal, and what it captured | `let_bound`: each use of a name resolved to its `let` | yes, was wrong |
+| `probe_type`, `probe_arm` | the type of a value the checker left without one | the innermost of the scopes and the names bound on the way | in part, was wrong |
+| `tail_moves` | the count of a local read last | read once in the tail, by `idents` | yes |
+| `borrowed_read`, a `for`'s element | the count of a value a call or a loop only reads | the root not mentioned in the other arguments or the body | yes |
+| parameters and elements lent, `scan_borrow_*` | the count of a parameter | the forms it may appear in by name, anything else refused | no, the same rule |
+| `built_key_lets`, `only_map_key_uses` | a map key's string | the same scan | no, the same rule |
+| `bytes_at_fast`, `scalar_list_get`, `list_borrow_fast`, `take_or_get` | the call: the check is written out | nothing: the bound and the count are looked at there | not needed |
+| struct and value fields | the count and the bound of a word | the layout; there is no index | not needed |
+| `emit_list_transform`, `fused_range_build` | the push of a list being made | the list has no name yet | not needed |
+| `reserve_for_pushes`, `pin_loop_consts` | nothing: capacity, and constants read early | a constant no local hides | not needed |
+
+`crates/grasm_sema`'s `expr_mentions` had no arm for a range either. Of its
+callers one answered wrongly for it, `keeps_list`, which has its own rule now;
+`block_can_exit` and `block_float_literals` choose between two right
+compilations, and `collect_hof_closures` leads the checker to refuse a program
+(docs/known-issues.md). It is as it was.
+
+The Grasm toolchain has none of the eight. In `compiler/mir` a variable is its
+number in the TIR, so an inner one of the same name is another, and whether a
+node names it is asked by one walk over every node there is (`mentions_local`),
+which knows no kinds to forget. It drops no bounds check. Its askers (what is
+lent to a call, an appended text's pieces, a key that is only counted under)
+were read for the same shapes, and it was run on every program below, on arm64.
+
+**Every variable has a name of its own.** Eight mends of one cause leave the
+cause: that backend finds a variable by a word, and two variables may share
+one. So a program is renamed before the backend reads it
+(`crates/grasm_native/src/names.rs`): each binding, each generic parameter,
+each copy of a body the backend makes, and each variable it makes for itself is
+numbered, `x#0000012`, and `#` is in no name a program can write. A message, an
+interpolation, an assertion's text and a journal show `x`. Two readings that
+share no code with the renaming must agree with it. One is the checker's record
+of what each name is; it has no entry for a called function, a type or an
+ordering. The other is `uses.rs`, which resolves every name of the program and
+of each copy of a body for itself. Where they disagree the program is refused,
+as a compiler fault with its place, and not compiled. A name bound a second
+time in one block is a second variable, and the first's value is given back
+there, as it was before, only where nothing can still be reading it.
+
+With that done every table in the backend that is searched by a word was read
+once more, and so was every decision the checker makes late, with what it knows
+at that moment and not where the source stands. Ten more defects were in them
+(docs/known-issues.md, *Ten more, found on 2026-12-25*):
+
+- A type's word, by which an instance of a generic function is found and
+  linked, has each name's length and each list's count in it, so that it is
+  read back one way only. Text of the checker's that names a type is read in
+  one function, which knows that `T0` is a parameter there and not the
+  program's type.
+- A handler, a closure and a parallel closure in a generic function carry the
+  types of the use they are compiled for, and a handler's operations are
+  compiled once for each.
+- The graph that decides which functions check the stack has the callee of a
+  method call from the checker's record, where it was not in it at all. A call
+  through a bound, or one without a record, counts every function of its name.
+- The checker keeps a log of what each binding and each move changed. A
+  closure's body that waits for its first call is checked with the names in it
+  put back to the place it is written at, and so with the `unsafe` there. A
+  `match` arm that waits for the others' types keeps its scope and its moves.
+  The closure a variable was bound to is in the binding.
+- The walk over every kind of node is `crates/grasm_syntax/src/walk.rs`, which
+  the checker asks too.
+
+Sections 6.70 to 6.72 are the same decisions in the Grasm toolchain's checker.
+Its compiled code gives a rebound variable's value back at the end of the
+block, not where the name is bound again: a recursion that binds a list twice
+held 309 MB there, against 4 in 1.1.0 and 6 with the Rust command now. That is
+memory and no wrong answer; it is open, to be settled before the cutover.
+
+**How it is held.** `scripts/fuzz_held.py` is a grid: eleven loops that keep
+something, by every way of touching it, by every kind of syntax that touch can
+sit in, by where in the loop it is; the same loops by every way an inner
+variable takes the name and every way another value holds the list; functions
+put in their caller's place; elements read after their list is handed on; and
+handlers and keys by their names. An index out of bounds is compared too, a cell
+at a time. `--generic` puts every cell in a generic function, where the checker
+leaves no types.
+`panictest` has five programs that must stop at a bound, and [E-VALUE-SEMANTICS],
+[E-CONST], [E-ORDER-LTR], [T-GENERIC-FN], [E-HANDLER-SCOPE] and [G-PAT-BIND]
+hold the rest. `scripts/fuzz_names.py` writes programs whose variables have
+one, two or three names between them, and the same programs with a name of its
+own for each, and requires one answer of `grasm run` and of both native builds;
+`scripts/namescontrols.sh` builds the command without the renaming, from a copy
+of its source, and requires the generator to fail for shared names and not for
+own ones. `reprotest` builds six programs twice whose releases a hash map once
+ordered, `leakcheck` measures the rebinding, `depthtest` has nine kinds of
+recursion, and [E-CLOSURE-CAPTURE], [T-EMPTY-LIT], [T-GENERIC-TYPE] and
+[L-LIB-RANGE-OPS] hold the ten with those above.
+
 **The reference changes with them**, and with the version, which rustc puts
 in every crate's symbols: every line of `scripts/lib/rust-final.sha256` for
 both toolchains may be another. A kit whose bytes the manifest does not have is

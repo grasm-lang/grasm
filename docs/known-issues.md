@@ -14,7 +14,8 @@ toolchain alone, which go with the crates at part six unless their fix is
 shared.
 
 **The Grasm toolchain.** **Open S1: none.** **Open S2: none.**
-Open S3: seventeen -- a closure let through for a
+Open S3: nineteen -- a map literal's keys checked before its values, by both checkers; a text appended to what a closure returned, and a
+failing closure inside a range, each refused by both checkers; a closure let through for a
 program's own function named `each`, by both checkers; a string builder left behind each time an interpolation
 is left part-way, in both commands; one in `compiler/wasm32`, which no
 release ships yet, run by an engine without JS promise integration, a module refusing a recursion at
@@ -28,9 +29,7 @@ failed name lookup as `ENOENT`, not as the system describes it; four in `grasm l
 journal -- a replay leaving records unread in silence, a breakpoint by
 another path's spelling never stopping, positions as bytes, a diagnostic at
 the end of the buffer dropped; a block whose value is a map literal refused
-by both parsers; a closure bound by `let` in one function taken for another
-function's parameter of the same name, in both checkers, to be fixed in
-both at or after S9; and four in the manifest reader (`grasm_pkg::toml`,
+by both parsers; and four in the manifest reader (`grasm_pkg::toml`,
 and the Grasm toolchain's `packages/toml` with it): a string cut at an
 escaped quote, escapes not undone, a multi-line string read with its
 quotes, and text after a string taken into it. Open S4: twenty -- `bigio`
@@ -64,7 +63,8 @@ inheriting that pipe, S1 were a program to reach it.
 **The Rust command only.** **Open S1: none.** **Open S2: one, `grasm dap`
 running a program without the checker's facts**, so that it computes other
 values than `grasm run` with no error; the Grasm adapter runs it as `grasm
-run` does. Open S3: nine -- a function named `fill` refused where it is
+run` does. Open S3: eleven -- three closures the Cranelift build stops on ("did not verify");
+three uses of a closure or a handler's name it refuses; a function named `fill` refused where it is
 called as a method of a place; allocations left behind when a method's argument,
 the index of a temporary, a later argument of a call into another module, or
 a `fold`, `all` or `find` closure leaves the function, and a map key's builder left behind by `continue`, output right in
@@ -107,7 +107,11 @@ sign lost where two negated floats are multiplied, natively; and every
 command aborting on a `\u{...}` escape that has no `}` and whose sixth byte
 falls inside a character; and two found by the way, an index that changes the
 list it indexes reading the list it left, natively, and two equal ranges held
-unequal by `contains` and `assert_eq`, natively. What an `inout` argument is when a later one writes
+unequal by `contains` and `assert_eq`, natively; and eight found by reading
+what the native build keeps by a variable's name (below): reads and writes
+outside a buffer, a freed element read, and six kinds of wrong value; and ten
+found by asking of every table, there and in the checker, whether two things
+can meet in it, three of them the Grasm toolchain's too. What an `inout` argument is when a later one writes
 its variable is in the specification now ([E-INOUT-WRITEBACK]).
 
 **Closed on 2026-12-19** (docs/self-hosting.md §6.38), in the Rust
@@ -131,6 +135,526 @@ load, investigated since 2026-10-26, closed as not the toolchain's.
 other than the four release triples (CI's `cross-emit` writes riscv64 and
 s390x Linux objects with the Rust command), lost at the cutover unless it is
 ported -- the owner's to decide.**
+
+## Found on 2026-12-24 and 2026-12-25 in what a native build keeps by a name
+
+The Rust command's native build keeps things about a variable, by the
+variable's name: over a loop, that an index stays inside a buffer, where a
+list's elements are, the open buffer of a list or a string being filled; over
+a block, a list's element read in place, a map's key left in the buffer it was
+written into; over the program, the handler a name stands for. Each was
+decided by a scan of its own, and what the scan did not know -- a kind of
+syntax, a header, an `inout` argument, an inner variable of the same name -- it
+passed over in silence. The first was found by the review that found
+`v[f(v)]`; the others by reading every such scan, and by `scripts/fuzz_held.py`,
+which is a gate now. All eight are the Rust command's native builds only: `grasm
+run` keeps nothing, and the Grasm toolchain had each right. Each program
+below was run with the published 1.1.0 arm64 macOS binary, which has all
+eight. 1.1.1 is Linux only and was not run; its scans are the same text. 1.0.0
+was not run natively. By its source it checks every index, compiles no function
+into its caller and reads no element in place, so the first, fourth, fifth and
+eighth are not in it; it has the seventh, and a scan like the second's that
+also skips a tuple `let`. How it is mended is in docs/self-hosting.md §6.42.
+
+**A loop reads and writes outside a buffer -- *closed 2026-12-25 for 1.1.2,
+was S1, the Rust command's native builds only*.**
+
+```
+fn grow(inout n: i64) {
+    n = 64
+}
+
+fn main() {
+    let b = "abcd".to_bytes()
+    var n = 4
+    var i = 0
+    var sum = 0
+    while i < n {
+        sum += b.at(i)
+        if i == 0 {
+            grow(n)
+        }
+        i += 1
+    }
+    print("{i} {sum}")
+}
+```
+
+must stop with "index 4 out of bounds (len 4)", and printed `64` and a sum of
+the 60 bytes after the buffer. The bound of a loop over `bytes` is checked once,
+before it, when the loop only steps its index; `grow(n)` was not seen to change
+the bound. Nor was a change of the index or the buffer by an `inout` argument,
+in a guard, in the loop's own condition, or a read after the step:
+`i = i + 1` ahead of `b.at(i)` reads one byte past the end. A `for` over a
+list had the same through an inner variable of the loop variable's name, and
+wrote there too:
+
+```
+fn main() {
+    var v = [1, 2, 3, 4]
+    for i in 0..4 {
+        let i = i + 4
+        v[i] = 77
+    }
+    print("{v}")
+}
+```
+
+wrote `77` four times past the end of the list, printed `[1, 2, 3, 4]` and
+exited 0. [E-INDEX-OOB]'s panic is there again; `panictest` holds five of these
+programs.
+
+**What holds a list sees a loop's later writes to it -- *closed 2026-12-25 for
+1.1.2, was S1, the Rust command's native builds only*.**
+
+```
+fn main() {
+    var v = [1, 2, 3]
+    var kept: Map[str, [i64]] = {}
+    for i in 0..3 {
+        kept = {"a": v}
+        v[i] = 9
+    }
+    print("{kept} {v}")
+}
+```
+
+prints `{a: [9, 9, 3]} [9, 9, 9]`, and printed `{a: [9, 9, 9]}` first. A
+loop that only indexes a list keeps the address of its elements; the map
+literal was not seen. The same with a closure, a struct literal, a tuple `let`,
+a guard, a range or an `unsafe` block that names the list, and with an inner
+variable of its name; and where what was not seen replaced the list,
+`let (a, b) = (swap(v), 1)` with `swap` taking `v` `inout`, the loop went on
+writing to the freed one and crashed. A list of structs held by another variable went without
+any of them: `let was = v` and then `v[i] = P{ .. }` in a loop changed `was`.
+[E-VALUE-SEMANTICS] holds them.
+
+**A list or a string being filled is read as it was before the loop --
+*closed 2026-12-25 for 1.1.2, was S1, the Rust command's native builds only*.**
+
+```
+fn main() {
+    var v = [5]
+    var seen = 0
+    for i in 0..3 {
+        v.push(i)
+        seen = seen * 10 + (0..v.len()).len()
+    }
+    print("{seen}")
+}
+```
+
+prints `234`, and printed `111`. The same for a string that a loop appends to,
+and for a read in a guard, an `unsafe` block or the loop's own condition; and a
+small function put in its caller's place whose own `s` is the name of the
+string the caller's loop appends to changed that one.
+
+**A function answers with its caller's variable for a constant -- *closed
+2026-12-25 for 1.1.2, was S1, the Rust command's native builds only*.**
+
+```
+let limit = 1
+
+fn f(x: i64) -> i64 {
+    x + limit
+}
+
+fn main() {
+    let limit = 100
+    print("{f(1)} {limit}")
+}
+```
+
+prints `2 100`, and printed `101 100`: a small function's body is compiled where
+it is called, and `limit` there was the caller's. [E-CONST] holds it.
+
+**An element read in place is read after its list is freed -- *closed
+2026-12-25 for 1.1.2, was S1, the Rust command's native builds only*.**
+
+```
+type Item = { name: str, n: i64 }
+
+fn gone(items: [Item]) -> i64 {
+    items.len()
+}
+
+fn named(k: i64) -> [Item] {
+    [Item{ name: "item number {k}", n: k }]
+}
+
+fn last(k: i64) -> [i64] {
+    let items = named(k)
+    let e = items[0]
+    [gone(items), e.n, e.name.len()]
+}
+
+fn main() {
+    print("{last(3)}")
+}
+```
+
+prints `[1, 3, 13]`, and printed `[1, 0, 0]` or whatever the freed memory held.
+`last` is compiled into its caller, which hands `items` on for good to `gone`,
+while `e` was still a pointer into it. An element is read in place now only from a
+list that the function never binds again and that nothing takes.
+
+**In a generic function, a value has the type of an outer variable of its
+name -- *closed 2026-12-25 for 1.1.2, was S1, the Rust command's native builds
+only*.**
+
+```
+fn told[T](x: T, k: i64) -> str {
+    let n = k
+    var s = "a"
+    for i in 0..2 {
+        let n = x
+        s = s + "{n},"
+    }
+    s + "{n}"
+}
+
+fn main() {
+    print("{told("q", 1)}")
+}
+```
+
+prints `aq,q,1`, and printed `a1`. The checker leaves no types in a generic
+body, and the native build asks for a value's type itself, there before the
+inner `n` is bound. A list literal around a block or a `match` that binds such a name got
+elements of the wrong type, and printed bits or stopped. [T-GENERIC-FN] holds
+it.
+
+**A name bound to a handler stands for another function's -- *closed
+2026-12-25 for 1.1.2, was S1, the Rust command's native builds only*.**
+
+```
+effect Cfg {
+    fn value() -> i64
+}
+
+fn ask(h: CfgHandler) -> i64 {
+    var got = 0
+    with Cfg handled_by h {
+        got = Cfg.value()
+    }
+    got
+}
+
+fn first() -> i64 {
+    let h = CfgHandler{ value: || 1 }
+    ask(h)
+}
+
+fn second() -> i64 {
+    let h = CfgHandler{ value: || 2 }
+    ask(h)
+}
+
+fn main() {
+    print("{first()} {second()}")
+}
+```
+
+prints `1 2`, and printed `2 2`: a handler literal bound by `let` was found by
+that name over the whole program, so the last one written answered for all, in other
+modules too, and for a parameter or an inner variable of the name; some such
+programs crashed. A name that the handler captured was looked up again where the handler
+was used, and found an inner variable, or a closure's parameter.
+[E-HANDLER-SCOPE] holds it.
+
+**A map's key is another variable of its name -- *closed 2026-12-25 for
+1.1.2, was S1, the Rust command's native builds only*.**
+
+```
+fn main() {
+    let m = {"a0": 1, "a1": 2, "q": 500}
+    for i in 0..2 {
+        let w = "a{i}"
+        let x = m.get(w) ?? 0
+        let y = match Some("q") {
+            Some(w) -> m.get(w) ?? 0
+            None -> 0
+        }
+        print("{x} {y}")
+    }
+}
+```
+
+prints `1 500` and `2 500`, and printed `1 1` and `2 2`: a text that is only a
+map's key stays in the buffer it was written into, and was found there by its
+name, for a pattern's `w`, a closure's, or that of a function compiled in its
+caller's place. A `set` changed the wrong entry. [G-PAT-BIND] holds it.
+
+**Ten more, found on 2026-12-25 by asking of every table whether two things
+can meet in it.** The mend of the eight above left the question where else a
+word stands for a thing. So every table of `crates/grasm_native` whose key is
+a word was read, and what the checker decides late was read with it. Now each
+variable of a program has a name of its own before that build reads it
+(docs/self-hosting.md §6.42). All were S1, and all are in the published 1.1.0,
+where each program was run. Where an entry says so, the Grasm toolchain had
+it too.
+
+**A closure whose body waits means a later variable of a name it uses --
+*closed 2026-12-25, for 1.1.2 and in the Grasm toolchain, was S1*.**
+
+```
+type A = { n: i64, s: str }
+type B = { s: str, n: i64 }
+
+fn main() {
+    let v = A{ n: 3, s: "p" }
+    let f = |k| "{v.n} {v.s} {k}"
+    let v = B{ s: "q", n: 4 }
+    print("{f(1)} {v.n}")
+}
+```
+
+prints `3 p 1 4`, and printed `4 p 1 4`. A closure bound to a name with no types of
+its own is checked when a call has given them, and it was checked with the
+names of that moment: `v.n` was looked up in the second `v`'s type, and read at
+its place in the first. The Grasm toolchain's `grasm run` printed `p 3 1 4` and
+its native build crashed. The body now sees what was bound where it is
+written; whether a name had been given away with `own` goes by that place too,
+and so does being inside an `unsafe` block, which a body written outside one
+could pass. [E-CLOSURE-CAPTURE] holds it.
+
+**A closure handed to a parallel operation by its name is taken for another
+closure of that name -- *closed 2026-12-25, for 1.1.2 and in the Grasm
+toolchain, was S1*.** A parallel operation handed a bare name looks up the closure
+that a `let` bound to it, to see that it reaches no `ref` from outside
+([T-PAR-MAP-PURE]). The table was keyed by the name alone, and never emptied
+between blocks, functions or modules. So the answer could be another
+closure's:
+
+```
+type N = { v: i64 }
+
+fn main() {
+    let r = ref(N{ v: 0 })
+    var xs: [i64] = []
+    for i in 0..200000 {
+        xs.push(1)
+    }
+    let f = |x| {
+        r.v = r.v + x
+        x
+    }
+    if true {
+        let f = |x| x + 1
+        print(f(1))
+    }
+    print(xs.par_map(f).len())
+    print(r.v)
+}
+```
+
+is refused now, "`f` reaches a `ref` from outside itself, so it cannot run in
+parallel". It was accepted, by the inner `f`'s leave, and built natively two
+threads wrote one struct without a lock: the published 1.1.0 stopped with
+"internal error: entered unreachable code", or crashed, and the Grasm
+toolchain's build printed a sum that was short, or stopped. The other way
+round a valid program was refused: a parameter `g` handed to `par_map` in a
+function declared after one that binds such a `g`. Both checkers now keep the
+closure with the variable. It stood below as an S3,
+*Found on 2026-11-26*. [T-PAR-MAP-PURE] is the rule.
+
+**The last arms of a `match` to be checked do not see their pattern --
+*closed 2026-12-25, for 1.1.2 and in the Grasm toolchain, was S1*.**
+
+```
+fn main() {
+    let k = "outer"
+    let o: Option[i64] = Some(4)
+    let q = match o {
+        Some(k) -> {k: 1}
+        None -> {"none": 7}
+    }
+    print(q)
+    print(q.get("outer") ?? 0)
+    for (a, b) in q.entries() {
+        print("{a.len()} {b}")
+    }
+}
+```
+
+is refused now, "expected `i64`, found `str`" at `"none"`. It was accepted, and
+then printed `{4: 1}` and panicked; the Grasm toolchain's build crashed. An arm that is a literal, a
+map's among them, waits until the others have given a type, and a map's key can
+be any expression: it was checked when the pattern's names were gone. With no
+outer `k` a right program was refused, "unknown name `k`"; and a value that
+such an arm gave away with `own` could be used after the `match`. The arm is
+checked at the same moment as before, with its pattern's names and its moves.
+[G-PAT-BIND] holds it.
+
+**A type with `_` in its name is laid out wrong -- *closed 2026-12-25 for
+1.1.2, was S1, the Rust command's native builds*.**
+
+```
+type My_point = { x: i64 }
+
+fn main() {
+    let of = {"k": My_point{ x: 5 }}
+    print("{of}")
+}
+```
+
+prints `{k: My_point{x: 5}}`, and crashed. The checker writes a type it does
+not know as `_`, and asked whether one is known by looking for that letter in
+its text, so a list, a map or a tuple of a `My_point` was unknown to the
+backend, which kept the struct as a value where a pointer belongs. Both checkers also refused
+right programs for it, `Some(My_point{ x: 6 })` as "leaves a type parameter
+undetermined". [T-GENERIC-TYPE] holds it.
+
+**A handler written in a generic function has the types of another call --
+*closed 2026-12-25 for 1.1.2, was S1, the Rust command's native builds
+only*.**
+
+```
+effect Say {
+    fn say() -> str
+}
+
+fn told[T](x: T) -> str {
+    var got = ""
+    with Say handled_by SayHandler{ say: || "{x}" } {
+        got = Say.say()
+    }
+    got
+}
+
+fn main() {
+    print("{told(7)} {told("s")}")
+}
+```
+
+prints `7 s`, and printed `7 4308394384`: the handler's operations were compiled
+once, for the types of one use. [T-GENERIC-FN] holds it.
+
+**In a generic function, a type of the program called `T` is the parameter --
+*closed 2026-12-25 for 1.1.2, was S1, the Rust command's native builds
+only*.** Where `fn show[T](x: T)` uses a closure with a `let y: T = x` and the
+program has a `type T`, a right program stopped with a panic; through an alias, a constant
+or a small function it was refused. [T-GENERIC-FN] holds it.
+
+**A range's `map` inside another's fills the outer list -- *closed 2026-12-25
+for 1.1.2, was S1, the Rust command's native builds only*.**
+
+```
+fn main() {
+    print("{(0..4).map(|x| x + (0..3).map(|y| y + x).len())}")
+}
+```
+
+prints `[3, 4, 5, 6]`, and printed sixteen numbers: the list that the build
+makes for itself had one name for all. [L-LIB-RANGE-OPS] holds it.
+
+**A generic function named `e` or `pi` answers with the constant -- *closed
+2026-12-25 for 1.1.2, was S1, the Rust command's native builds only*.**
+
+```
+fn e[T](x: T) -> str {
+    "own {x}"
+}
+
+fn main() {
+    print("{e(1)}")
+}
+```
+
+prints `own 1`, and printed `2.718281828459045`. [T-GENERIC-FN] holds it.
+
+And two in the Rust command's native builds that are not about a name:
+
+**A recursion by method runs off the stack -- *closed 2026-12-25 for 1.1.2,
+was S1, the Rust command's native builds only*.**
+
+```
+fn down(n: i64) -> i64 {
+    if n == 0 { 0 } else { 1 + (n - 1).down() }
+}
+
+fn main() {
+    print("{down(100000000)}")
+}
+```
+
+stops with "stack overflow: recursion too deep" ([E-RECURSION-DEPTH]), and
+ended in SIGSEGV with no message. Only a function that can reach itself checks
+the stack, and a call by method, through an interface, or of another module
+that calls back through a bound was not seen as a call. `depthtest` has nine kinds.
+
+**An emptied list of lists stops at the next `push` -- *closed 2026-12-25 for
+1.1.2, was S1, the Rust command's native builds only*.**
+
+```
+fn main() {
+    var rows = [[1, 2]]
+    rows = []
+    rows.push([3])
+    print("{rows}")
+}
+```
+
+prints `[[3]]`, and panicked "scalar list element of the wrong type": the empty
+list was made for numbers. [T-EMPTY-LIT] holds it.
+
+**Refused by the Rust command's native build, and right now** (S3): a generic
+function used at two sets of types that its symbol wrote alike, `((1, "p"),
+(2.5, true, 7), 8)` and `((1, "p", (2.5, true)), 7, 8)`; the functions `c` of
+module `a_b` and `b_c` of module `a` in one program; a list of structs written
+as an argument of a generic function; a struct handed to a function whose name
+is generic in another module; the program's own `words(inout ..)` called on a field; a type
+called `T0`; and `x.f()` for a generic `f` of the program.
+
+**A map literal's keys are checked before its values -- *open, S3, both
+checkers*.** They run in the order they are written, a key and its value and then the next:
+
+```
+linear type Tx = { id: i64 }
+
+fn open(id: i64) -> Tx {
+    Tx{ id: id }
+}
+
+fn look(t: Tx) -> i64 {
+    t.id
+}
+
+fn commit(own t: Tx) -> i64 {
+    print("committed {t.id}")
+    t.id
+}
+
+fn main() {
+    let t = open(1)
+    print({1: commit(t), look(t): 3})
+}
+```
+
+is accepted, and reads `t` after it was given away. Nothing can be given away twice: `{1: commit(t), commit(t) +
+5: 3}` is refused; and no program was found in which it reads freed memory.
+`scripts/fuzz_names.py` does not write a map literal with an `own` argument in
+a key or a value for this reason.
+
+**Refused, not wrong, and still open** (S3, found by the same programs):
+
+- both checkers refuse `let h = |x| "{x}"`, `var out = h("q")`,
+  `out = out + h("r")`: "this closure produces `str` but `i64` is expected
+  here". `var out: str = h("q")` is accepted;
+- both checkers refuse a closure that fails inside a range,
+  `(0..xs.map(|x| try half(x)).sum()).len()`: "`try` used in a function that
+  declares no error type", in a function that declares one. Bound by a `let`
+  ahead of the range it is accepted;
+- the Rust command's native build stops with "internal compiler error -- the
+  generated code did not verify" on a closure called where it is written,
+  `acc += (|q| q + 1)(b.at(1))`, in a loop `while i < n` that also reads
+  `b.at(i)`; and on a second closure of one name in an inner block of a generic
+  function, called twice there with another type; and on a closure of a
+  generic function that is used at two types ("Duplicate definition");
+- the Rust command's native build refuses a closure with parameters called where it is
+  written in a generic function; a `var` bound to a handler literal and
+  assigned; and a handler that captured a variable, used by its name inside a
+  closure, which could answer with another variable before.
 
 ## Found on 2026-12-25 by fuzz_borrows' grid
 

@@ -41,7 +41,7 @@ everything under 1.1.1 below as well.
 - **An index that passes its own list to a function costs a little more in a
   native build**: about 6.5 ns a read on an M1 Pro for `v[at(v, k)]`, where
   `at` only reads `v`, 0.76 s before and 2.07 s now for 200 million of them.
-  It is the price of the first fix below; `v[k]` and `v[v.len() - 1 - k]`
+  It is the price of the fix for `v[f(v)]` below; `v[k]` and `v[v.len() - 1 - k]`
   compile to the same instructions as before.
 - **A long chain of `^` is refused with a message.** Each `^` counts towards
   the nesting cap ([G-NEST-LIMIT]), so a chain past it is "code is nested too
@@ -50,6 +50,63 @@ everything under 1.1.1 below as well.
 
 ### Fixed
 
+- **A native build read and wrote outside a buffer in some loops.** A loop
+  over `bytes` checks its bound once, before it, and one over a list may; a
+  change of the index, the bound or the buffer that the check had not seen --
+  by an `inout` argument, in a guard, by an inner variable of the same name,
+  or an `i = i + 1` ahead of the read -- left the reads, and in a `for` over a
+  list the writes, unchecked. A program that should stop with "index out of
+  bounds" printed what was in memory there, or changed it, and exited 0.
+  Shown in 1.1.0; `grasm run` checked every one.
+- **A native build changed a list that another value held.** A loop that
+  indexes `v` and also puts it in a map, a closure, a struct or a tuple `let`
+  wrote through to those copies; a list of structs did so to any other
+  variable that held it; and where the loop replaced the list it went on
+  using the freed one. Shown in 1.1.0.
+- **A native build read a list or a string it was filling as it was before
+  the loop**, where the read is in a range, a guard, an `unsafe` block or the
+  loop's own condition. Shown in 1.1.0.
+- **A native build confused two variables, or a variable and a constant, of
+  one name.** A small function that names the constant `limit` answered with
+  its caller's variable `limit`; a handler bound by `let h` answered for every
+  `h` in the program; a text used as a map's key was found again under a
+  pattern's or a closure's variable of its name, and a `set` changed the wrong
+  entry; and in a generic function an inner variable was given the type of an
+  outer one, which lost text or printed bits. Shown in 1.1.0.
+- **A closure kept in a variable was checked with the names of its first call,
+  not of the place it is written at.** With `let x = "a"`, `let f = |k| "{x}{k}"`
+  and then `let x = 7`, the `x` in `f` was taken for the number: a native
+  build read a field at another type's place, or printed an address as a
+  number, where `grasm run` was right; and a value that had been given away
+  could be used. Shown in 1.1.0.
+- **A `par_map` given a closure by name could take another closure of that
+  name for it**, from an inner block or another function, so that one that
+  writes a `ref` from outside ran in two threads, and a sound one was refused.
+  Shown in 1.1.0.
+- **A `match` arm that is a map literal was checked outside its arm.**
+  `Some(k) -> {k: 1}` was refused for want of `k`, or took an outer `k` of
+  another type and panicked. Shown in 1.1.0.
+- **A type with an underscore in its name could be taken for an unknown one.**
+  A map or a tuple of a struct named `My_point` crashed in a native build, and
+  `Some(My_point{ x: 6 })` was refused. Shown in 1.1.0.
+- **A handler in a generic function answered with the types of its first
+  use**, natively: a text printed as a number. Shown in 1.1.0.
+- **One range's `map` inside another's read the wrong range**, natively.
+  Shown in 1.1.0.
+- **A generic function named `e` or `pi` was answered with the constant**, and
+  a type named `T` was taken for a generic function's `T`, natively. Shown in
+  1.1.0.
+- **A list of lists set to `[]` stopped the program at the next `push`**,
+  natively, with "scalar list element of the wrong type". Shown in 1.1.0.
+- **A recursion through a method, an interface or another module had no stack
+  check in a native build**, and ended in a crash where
+  [E-RECURSION-DEPTH] promises a panic. Shown in 1.1.0.
+- **Programs refused by a native build for how they are named are built**: two
+  modules whose names run together, tuples whose types do, and a struct handed
+  to a function that is generic in another module.
+- **A native build read an element of a list after freeing the list**, where a
+  small function reads `items[0]`, hands `items` on, and then uses the
+  element. Shown in 1.1.0.
 - **A native build read the wrong list where an index changes the list it
   indexes.** `v[f(v)]`, with `f` taking `v` `inout`, or an index that is a
   block writing `v`, reads `v` as it was before the index ([E-ORDER-LTR]). A
