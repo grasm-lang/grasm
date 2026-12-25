@@ -211,8 +211,8 @@ fn main() { print("{f(100000000)}") }'
 # stack (docs/known-issues.md), so these two are asked of the Rust command's.
 if "$GRASM" build "$WORK/g.gr" --native -o "$WORK/g.native" 2>&1 | grep -q Cranelift; then
     deep "a call of a struct's field" 'type B = { f: fn(B, i64) -> i64 }
-fn f(b: B, n: i64) -> i64 { if n == 0 { 0 } else { 1 + (b.f)(b, n - 1) } }
-fn main() { print("{f(B{ f: f }, 100000000)}") }'
+fn go(b: B, n: i64) -> i64 { if n == 0 { 0 } else { 1 + (b.f)(b, n - 1) } }
+fn main() { print("{go(B{ f: go }, 100000000)}") }'
     deep "a call of a struct's field, as a method" 'type B = { f: fn(B, i64) -> i64 }
 fn go(b: B, n: i64) -> i64 { if n == 0 { 0 } else { 1 + b.f(b, n - 1) } }
 fn main() { print("{go(B{ f: go }, 100000000)}") }'
