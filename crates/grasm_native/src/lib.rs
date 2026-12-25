@@ -7334,6 +7334,19 @@ enum PlaceSeg<'e> {
     Index(&'e Expr),
 }
 
+/// An `inout` argument that names a place inside something: the slot the
+/// callee reads and writes, the place, and the parameter's type.
+struct InoutPlace<'e> {
+    slot: cranelift_codegen::ir::StackSlot,
+    var: Variable,
+    root_t: VType,
+    path: Vec<PlaceSeg<'e>>,
+    want: VType,
+    /// Read when the call is made and not at the argument's turn, with the
+    /// values its indices had then, by where each is written.
+    late: Option<Vec<(u32, (Value, VType))>>,
+}
+
 enum StmtOut {
     Value(Option<(Value, VType)>),
     Terminated,
@@ -15503,40 +15516,16 @@ this case",
                         // reads the place, calls, and writes back; this one
                         // refused, so a program the interpreter ran could not
                         // be built the moment the state lived in a list.
-                        let mut inout_places: Vec<(
-                            cranelift_codegen::ir::StackSlot,
-                            Variable,
-                            VType,
-                            Vec<PlaceSeg<'_>>,
-                            VType,
-                        )> = Vec::new();
+                        let mut inout_places: Vec<InoutPlace<'_>> = Vec::new();
                         // Value temporaries lent to the callee, released after.
                         let mut mod_val_temps: Vec<(Value, VType)> = Vec::new();
+                        self.push_scope();
                         for (i, (a, want)) in args.iter().zip(&params).enumerate() {
                             if modes.get(i).copied() == Some(ParamMode::Inout) {
                                 let Expr::Ident(aid) = a else {
-                                    let (root_id, path) = self.place_path(a)?;
-                                    let Some((var, root_t)) = self.lookup(&root_id.name) else {
-                                        return nope(root_id.span, "an unknown `inout` argument");
-                                    };
-                                    let cur = self.b.use_var(var);
-                                    // Taken rather than copied, so the callee
-                                    // mutates what it was handed instead of a
-                                    // copy of it.
-                                    let take = !later_reads(&args[i + 1..], &root_id.name);
-                                    let held = self.read_place_boxed(cur, &path, &root_t, take)?;
-                                    let (raw, _) = self.unbox(held, want)?;
-                                    let slot = self.b.create_sized_stack_slot(
-                                        cranelift_codegen::ir::StackSlotData::new(
-                                            cranelift_codegen::ir::StackSlotKind::ExplicitSlot,
-                                            8,
-                                            3,
-                                        ),
-                                    );
-                                    self.b.ins().stack_store(raw, slot, 0);
-                                    let addr = self.b.ins().stack_addr(ptr_ty, slot, 0);
-                                    vals.push(addr);
-                                    inout_places.push((slot, var, root_t, path, want.clone()));
+                                    let place = self.inout_place(a, want, &args[i + 1..])?;
+                                    vals.push(self.b.ins().stack_addr(ptr_ty, place.slot, 0));
+                                    inout_places.push(place);
                                     continue;
                                 };
                                 let Some((avar, avt)) = self.lookup(&aid.name) else {
@@ -15563,8 +15552,13 @@ this case",
                             if matches!(vt, VType::Val(_)) && self.fresh_vals.contains(&v) {
                                 mod_val_temps.push((v, vt.clone()));
                             }
-                            vals.push(v);
+                            // Held until the call is made, as the plain-call
+                            // path holds one: a later argument that leaves
+                            // releases it.
+                            vals.push(self.hold_operand((v, vt)).0);
                         }
+                        self.pop_scope_no_decs();
+                        self.fill_late_places(&inout_places)?;
                         // The hidden stack floor goes ahead of the declared
                         // arguments; see `floor_arg`.
                         // A parameter the callee only reads releases nothing
@@ -15616,15 +15610,7 @@ this case",
                             let updated = self.b.ins().stack_load(vt.cl(), slot, 0);
                             self.b.def_var(var, updated);
                         }
-                        for (slot, var, root_t, path, want) in inout_places {
-                            let updated = self.b.ins().stack_load(want.cl(), slot, 0);
-                            // Boxed again on the way back: a place holds a box.
-                            let updated = self.box_value(updated, &want);
-                            let cur = self.b.use_var(var);
-                            self.begin_write();
-                            let new_root = self.write_place(span, cur, &path, &root_t, updated)?;
-                            self.b.def_var(var, new_root);
-                        }
+                        self.write_inout_places(inout_places, span)?;
                         if let Some(at) = ret_slot {
                             self.fresh_vals.insert(at);
                             return Ok(Some((at, ret)));
@@ -17058,13 +17044,7 @@ this case",
                     // path does; this one refused to compile it, and the
                     // interpreter ran it, so a program that worked under
                     // `grasm run` could not be built.
-                    let mut inout_places: Vec<(
-                        cranelift_codegen::ir::StackSlot,
-                        Variable,
-                        VType,
-                        Vec<PlaceSeg<'_>>,
-                        VType,
-                    )> = Vec::new();
+                    let mut inout_places: Vec<InoutPlace<'_>> = Vec::new();
                     if modes.first().copied() == Some(ParamMode::Inout) {
                         if let Expr::Ident(rid) = recv {
                             let Some((rvar, rvt)) = self.lookup(&rid.name) else {
@@ -17086,32 +17066,10 @@ this case",
                             recv_slot = Some((slot, rvar, rvt));
                         } else {
                             let want = params[0].clone();
-                            let (root_id, path) = self.place_path(recv)?;
-                            let Some((var, root_t)) = self.lookup(&root_id.name) else {
-                                return nope(root_id.span, "an unknown `inout` receiver");
-                            };
                             self.dec_if_boxed(rv, &rt);
-                            let cur = self.b.use_var(var);
-                            // Taken rather than copied, so the callee's
-                            // mutation does not copy what it was handed --
-                            // unless an argument still to be evaluated reads
-                            // the same variable and would find the hole.
-                            let take = !args
-                                .iter()
-                                .any(|x| grasm_sema::check::expr_mentions(x, &root_id.name));
-                            let held = self.read_place_boxed(cur, &path, &root_t, take)?;
-                            let (raw, _) = self.unbox(held, &want)?;
-                            let slot = self.b.create_sized_stack_slot(
-                                cranelift_codegen::ir::StackSlotData::new(
-                                    cranelift_codegen::ir::StackSlotKind::ExplicitSlot,
-                                    8,
-                                    3,
-                                ),
-                            );
-                            self.b.ins().stack_store(raw, slot, 0);
-                            let addr = self.b.ins().stack_addr(ptr_ty, slot, 0);
-                            vals.push(addr);
-                            inout_places.push((slot, var, root_t, path, want));
+                            let place = self.inout_place(recv, &want, args)?;
+                            vals.push(self.b.ins().stack_addr(ptr_ty, place.slot, 0));
+                            inout_places.push(place);
                         }
                     } else if is_extern && matches!(params.first(), Some(VType::Str | VType::Bytes))
                     {
@@ -17141,25 +17099,9 @@ this case",
                     for (i, (a, want)) in args.iter().zip(params.iter().skip(1)).enumerate() {
                         if modes.get(i + 1).copied() == Some(ParamMode::Inout) {
                             let Expr::Ident(aid) = a else {
-                                let (root_id, path) = self.place_path(a)?;
-                                let Some((var, root_t)) = self.lookup(&root_id.name) else {
-                                    return nope(root_id.span, "an unknown `inout` argument");
-                                };
-                                let cur = self.b.use_var(var);
-                                let take = !later_reads(&args[i + 1..], &root_id.name);
-                                let held = self.read_place_boxed(cur, &path, &root_t, take)?;
-                                let (raw, _) = self.unbox(held, want)?;
-                                let slot = self.b.create_sized_stack_slot(
-                                    cranelift_codegen::ir::StackSlotData::new(
-                                        cranelift_codegen::ir::StackSlotKind::ExplicitSlot,
-                                        8,
-                                        3,
-                                    ),
-                                );
-                                self.b.ins().stack_store(raw, slot, 0);
-                                let addr = self.b.ins().stack_addr(ptr_ty, slot, 0);
-                                vals.push(addr);
-                                inout_places.push((slot, var, root_t, path, want.clone()));
+                                let place = self.inout_place(a, want, &args[i + 1..])?;
+                                vals.push(self.b.ins().stack_addr(ptr_ty, place.slot, 0));
+                                inout_places.push(place);
                                 continue;
                             };
                             let Some((avar, avt)) = self.lookup(&aid.name) else {
@@ -17214,6 +17156,7 @@ this case",
                         }
                         vals.push(v);
                     }
+                    self.fill_late_places(&inout_places)?;
                     if callee_floor {
                         let f = self.floor_arg();
                         vals.insert(0, f);
@@ -17244,15 +17187,7 @@ this case",
                         let updated = self.b.ins().stack_load(avt.cl(), slot, 0);
                         self.b.def_var(avar, updated);
                     }
-                    for (slot, var, root_t, path, want) in inout_places {
-                        let updated = self.b.ins().stack_load(want.cl(), slot, 0);
-                        // Boxed again on the way back: a place holds a box.
-                        let updated = self.box_value(updated, &want);
-                        let cur = self.b.use_var(var);
-                        self.begin_write();
-                        let new_root = self.write_place(span, cur, &path, &root_t, updated)?;
-                        self.b.def_var(var, new_root);
-                    }
+                    self.write_inout_places(inout_places, span)?;
                     // The C call is over: free the temporary copies and release
                     // the boxed values that backed the pointers.
                     for (boxed, vt, p) in c_args {
@@ -18959,13 +18894,7 @@ type parameters",
         let mut lent_temps: Vec<Value> = Vec::new();
         // (arg index, slot, root variable, root type, path) for an `inout`
         // argument that is a *place* rather than a plain variable.
-        let mut inout_places: Vec<(
-            cranelift_codegen::ir::StackSlot,
-            Variable,
-            VType,
-            Vec<PlaceSeg<'_>>,
-            VType,
-        )> = Vec::new();
+        let mut inout_places: Vec<InoutPlace<'_>> = Vec::new();
         for (i, (a, want)) in args.iter().zip(&params).enumerate() {
             if modes.get(i).copied() == Some(ParamMode::Inout) {
                 // `bump(s.xs)` — the argument names a place inside something,
@@ -18974,40 +18903,9 @@ type parameters",
                 // program the interpreter ran, which is the same read-modify-
                 // write the mutating methods already do through a place.
                 if !matches!(a, Expr::Ident(_)) {
-                    let (root_id, path) = self.place_path(a)?;
-                    let Some((var, root_t)) = self.lookup(&root_id.name) else {
-                        return nope(root_id.span, "an unknown `inout` argument");
-                    };
-                    let cur = self.b.use_var(var);
-                    // Taken rather than copied: the write-back below puts it
-                    // straight back, and a copy would make every `inout`
-                    // through a place O(n) in the thing it points at. Not when
-                    // a later argument reads the same variable, though: taking
-                    // leaves a hole until the write-back, and `put(s.xs, 1,
-                    // s.xs[1] + 1)` read the hole and panicked "index on
-                    // non-list" where `grasm run` printed the list. Copied
-                    // there, as the interpreter's left-to-right reading does.
-                    let take = !later_reads(&args[i + 1..], &root_id.name);
-                    let held = self.read_place_boxed(cur, &path, &root_t, take)?;
-                    // A place holds a *boxed* value; an `inout` parameter is a
-                    // pointer to a slot holding what the callee's type is —
-                    // a raw integer for `inout n: i64`. Stored boxed, the
-                    // callee incremented the address of the box and wrote the
-                    // result back into the field, and reading the field then
-                    // said `unbox: not an i64`. `grasm run` printed the answer,
-                    // so this was a disagreement, not a refusal.
-                    let (raw, _) = self.unbox(held, want)?;
-                    let slot =
-                        self.b
-                            .create_sized_stack_slot(cranelift_codegen::ir::StackSlotData::new(
-                                cranelift_codegen::ir::StackSlotKind::ExplicitSlot,
-                                8,
-                                3,
-                            ));
-                    self.b.ins().stack_store(raw, slot, 0);
-                    let addr = self.b.ins().stack_addr(ptr_ty, slot, 0);
-                    vals.push(addr);
-                    inout_places.push((slot, var, root_t, path, want.clone()));
+                    let place = self.inout_place(a, want, &args[i + 1..])?;
+                    vals.push(self.b.ins().stack_addr(ptr_ty, place.slot, 0));
+                    inout_places.push(place);
                     continue;
                 }
                 let Expr::Ident(id) = a else {
@@ -19097,6 +18995,7 @@ type parameters",
         }
         // The call is happening: ownership passes, so no release here.
         self.pop_scope_no_decs();
+        self.fill_late_places(&inout_places)?;
         if callee_floor {
             let f = self.floor_arg();
             vals.insert(0, f);
@@ -19141,15 +19040,7 @@ type parameters",
         }
         // An `inout` place is written back where it came from, the same way a
         // mutating method through a place is.
-        for (slot, var, root_t, path, want) in inout_places {
-            let updated = self.b.ins().stack_load(want.cl(), slot, 0);
-            // Boxed again on the way back, because that is what a place holds.
-            let updated = self.box_value(updated, &want);
-            let cur = self.b.use_var(var);
-            self.begin_write();
-            let new_root = self.write_place(id.span, cur, &path, &root_t, updated)?;
-            self.b.def_var(var, new_root);
-        }
+        self.write_inout_places(inout_places, id.span)?;
         // The C call is over, so the temporary string copies are freed and the
         // boxed values that backed the pointers are released. A Grasm callee
         // would have done the second half itself; C does not know how.
@@ -21911,6 +21802,117 @@ fields, not the type this is bound to, not an enclosing generic",
                 self.call_rt("grasm_val_dec", &[v]);
             }
         }
+    }
+
+    /// An `inout` argument `a` that names a place, at its turn; `rest` is the
+    /// arguments after it.
+    ///
+    /// The place is read here, and the write-back after the call puts what
+    /// the callee left into it. Taken rather than copied: a copy would make
+    /// every `inout` through a place O(n) in the thing it points at. Not when
+    /// a later argument reads the same variable, though: taking leaves a hole
+    /// until the write-back, and `put(s.xs, 1, s.xs[1] + 1)` read the hole
+    /// and panicked "index on non-list" where `grasm run` printed the list.
+    ///
+    /// Nor when a later argument can leave (`put(p.xs, try f(n))`): then there
+    /// is no call and no write-back, and the hole stayed -- `[false]` in the
+    /// caller's list. Such a place is read when the call is made
+    /// (`fill_late_places`), still taken and not copied; here its indices are
+    /// evaluated, once, and it is read and let go, so that an index out of
+    /// range panics before the arguments after it run ([E-ORDER-LTR]).
+    fn inout_place<'e>(
+        &mut self,
+        a: &'e Expr,
+        want: &VType,
+        rest: &[Expr],
+    ) -> CResult<InoutPlace<'e>> {
+        let (root_id, path) = self.place_path(a)?;
+        let Some((var, root_t)) = self.lookup(&root_id.name) else {
+            return nope(root_id.span, "an unknown `inout` argument");
+        };
+        let slot = self
+            .b
+            .create_sized_stack_slot(cranelift_codegen::ir::StackSlotData::new(
+                cranelift_codegen::ir::StackSlotKind::ExplicitSlot,
+                8,
+                3,
+            ));
+        let mut place = InoutPlace {
+            slot,
+            var,
+            root_t,
+            path,
+            want: want.clone(),
+            late: None,
+        };
+        if rest.iter().any(elem_can_leave) {
+            // Kept here and not in `index_vals`, which a statement inside a
+            // later argument clears.
+            let outer = std::mem::take(&mut self.index_vals);
+            self.pin_place_indices(&place.path)?;
+            if !self.index_vals.is_empty() {
+                let cur = self.b.use_var(var);
+                let seen = self.read_place_boxed(cur, &place.path, &place.root_t, false)?;
+                self.call_rt("grasm_val_dec", &[seen]);
+            }
+            let mut pins: Vec<_> = std::mem::replace(&mut self.index_vals, outer)
+                .into_iter()
+                .collect();
+            pins.sort_by_key(|(at, _)| *at);
+            place.late = Some(pins);
+        } else {
+            let take = !later_reads(rest, &root_id.name);
+            self.fill_inout_place(&place, take)?;
+        }
+        Ok(place)
+    }
+
+    /// The place's value put in the callee's slot.
+    fn fill_inout_place(&mut self, place: &InoutPlace<'_>, take: bool) -> CResult<()> {
+        let cur = self.b.use_var(place.var);
+        let held = self.read_place_boxed(cur, &place.path, &place.root_t, take)?;
+        // A place holds a *boxed* value; an `inout` parameter is a pointer to
+        // a slot holding what the callee's type is -- a raw integer for
+        // `inout n: i64`. Stored boxed, the callee incremented the address of
+        // the box and wrote the result back into the field, and reading the
+        // field then said `unbox: not an i64`.
+        let (raw, _) = self.unbox(held, &place.want)?;
+        self.b.ins().stack_store(raw, place.slot, 0);
+        Ok(())
+    }
+
+    /// The places left for when the call is made: every argument has run.
+    fn fill_late_places(&mut self, places: &[InoutPlace<'_>]) -> CResult<()> {
+        for place in places {
+            if let Some(pins) = &place.late {
+                let outer =
+                    std::mem::replace(&mut self.index_vals, pins.iter().cloned().collect());
+                self.fill_inout_place(place, true)?;
+                self.index_vals = outer;
+            }
+        }
+        Ok(())
+    }
+
+    /// After the call: what the callee left, back where each place is, the
+    /// same way a mutating method through a place writes.
+    fn write_inout_places(&mut self, places: Vec<InoutPlace<'_>>, at: Span) -> CResult<()> {
+        for place in places {
+            let updated = self.b.ins().stack_load(place.want.cl(), place.slot, 0);
+            // Boxed again on the way back, because that is what a place holds.
+            let updated = self.box_value(updated, &place.want);
+            let cur = self.b.use_var(place.var);
+            self.begin_write();
+            let outer = place.late.map(|pins| {
+                std::mem::replace(&mut self.index_vals, pins.into_iter().collect())
+            });
+            let new_root = self.write_place(at, cur, &place.path, &place.root_t, updated)?;
+            if let Some(outer) = outer {
+                self.index_vals = outer;
+            }
+            self.b.def_var(place.var, new_root);
+        }
+        Ok(())
     }
 
     /// Splits a place expression into its root variable and access path.

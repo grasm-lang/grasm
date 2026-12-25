@@ -17,6 +17,15 @@ So the axis is the construct crossed with the way out, and each program
 holds something boxed while it leaves, because a leak is what a missed
 release looks like and the output is right either way.
 
+A call owns its arguments until it is made, and an `inout` one was moved out
+of where it lives meanwhile. The second grid leaves from a later argument,
+and there the output is what is wrong: the caller's value was a placeholder,
+`()` under `grasm run` and `false` natively. Every engine had some of it
+wrong, so these programs are held to no engine but to the answer the
+specification gives, worked out here (`inout_program`): arguments are
+evaluated before the call ([E-ORDER-LTR]), so the callee never ran, and the
+caller's value is what it was ([E-INOUT-WRITEBACK], [E-INOUT-FAIL]).
+
     scripts/fuzz_exits.py [--keep]
 """
 
@@ -177,6 +186,167 @@ def build(bname, block, ename, exit_body, kind):
     )
 
 
+# What an `inout` argument can name: the parameter holding it, a value for
+# that, the place, the callee, and how the parameter prints once the callee
+# has run `k` times with 2 for its other argument.
+INOUT_PRELUDE = """type Box = {
+    xs: [i64],
+    s: str,
+}
+
+type Pair = {
+    b: Box,
+    n: i64,
+}
+
+fn may(n: i64) -> i64 ! str {
+    if n > 0 {
+        fail("no")
+    }
+    2
+}
+
+fn id(n: i64) -> i64 {
+    n
+}
+
+fn put(inout xs: [i64], k: i64) -> i64 {
+    xs.push(k)
+    k
+}
+
+fn mark(inout s: str, k: i64) -> i64 {
+    s = s + "!"
+    k
+}
+
+fn bump(inout n: i64, k: i64) -> i64 {
+    n += k
+    k
+}
+
+fn top_up(inout b: Box, k: i64) -> i64 {
+    b.xs.push(k)
+    b.s = b.s + "!"
+    k
+}
+
+fn put_mid(j: i64, inout xs: [i64], k: i64) -> i64 {
+    xs.push(k)
+    k + j
+}
+
+fn put_two(inout xs: [i64], inout s: str, k: i64) -> i64 {
+    xs.push(k)
+    s = s + "!"
+    k
+}
+
+"""
+
+
+def _list(k):
+    return "[" + ", ".join(["1"] + ["2"] * k) + "]"
+
+
+def _text(k):
+    return "ss" + "!" * k
+
+
+def _box(xs, s):
+    return f"Box{{xs: {_list(xs)}, s: {_text(s)}}}"
+
+
+BOX = 'Box{ xs: [1], s: "s".repeat(2) }'
+INOUT_CALLS = {
+    "variable": ("v: [i64]", "[1]", "put(v, X)", _list),
+    "variable, text": ("v: str", '"s".repeat(2)', "mark(v, X)", _text),
+    "variable, struct": ("v: Box", BOX, "top_up(v, X)", lambda k: _box(k, k)),
+    "variable, number": ("v: i64", "5", "bump(v, X)", lambda k: str(5 + 2 * k)),
+    "variable, method": ("v: [i64]", "[1]", "v.put(X)", _list),
+    "field": ("v: Box", BOX, "put(v.xs, X)", lambda k: _box(k, 0)),
+    "field, text": ("v: Box", BOX, "mark(v.s, X)", lambda k: _box(0, k)),
+    "field, method": ("v: Box", BOX, "v.xs.put(X)", lambda k: _box(k, 0)),
+    "field, number": (
+        "v: Pair", f"Pair{{ b: {BOX}, n: 5 }}", "bump(v.n, X)",
+        lambda k: f"Pair{{b: {_box(0, 0)}, n: {5 + 2 * k}}}",
+    ),
+    "field of a field": (
+        "v: Pair", f"Pair{{ b: {BOX}, n: 5 }}", "put(v.b.xs, X)",
+        lambda k: f"Pair{{b: {_box(k, 0)}, n: 5}}",
+    ),
+    "element": ("v: [[i64]]", "[[1], [1]]", "put(v[1], X)", lambda k: f"[[1], {_list(k)}]"),
+    "element, struct": ("v: [Box]", f"[{BOX}]", "top_up(v[0], X)", lambda k: f"[{_box(k, k)}]"),
+    "element, method": ("v: [Box]", f"[{BOX}]", "v[0].top_up(X)", lambda k: f"[{_box(k, k)}]"),
+    "field of an element": ("v: [Box]", f"[{BOX}]", "mark(v[0].s, X)", lambda k: f"[{_box(0, k)}]"),
+    "between two": ("v: [[i64]]", "[[1]]", "put_mid(0, v[0], X)", lambda k: f"[{_list(k)}]"),
+    "two of them": ("v: Box", BOX, "put_two(v.xs, v.s, X)", lambda k: _box(k, k)),
+    "two in one field": (
+        "v: Pair", f"Pair{{ b: {BOX}, n: 5 }}", "put_two(v.b.xs, v.b.s, X)",
+        lambda k: f"Pair{{b: {_box(k, k)}, n: 5}}",
+    ),
+}
+
+# How the later argument leaves; `C` is when. It is 2 when it does not.
+INOUT_EXITS = {
+    "return": "if C { return 9 } else { 2 }",
+    "fail": 'if C { fail("no") } else { 2 }',
+    "try": "try may(if C { 1 } else { 0 })",
+    "try, plain": "try may(n)",
+    "closure": "[n].map(|x| try may(x))[0]",
+    "nested call": "id(id(if C { return 9 } else { 2 }))",
+    "break": "if C { break } else { 2 }",
+    "continue": "if C { continue } else { 2 }",
+}
+
+
+def inout_program(exit_name):
+    """Every call left one way: the program, and what it must print.
+
+    Each with the value held once and held twice. Held once, it is moved out
+    of its container for the call, and lost if nothing puts it back; held
+    twice it is copied, and the other holder must not change.
+    """
+    arg = INOUT_EXITS[exit_name]
+    loop = exit_name in ("break", "continue")
+    fns, calls, want = [], [], []
+    for k, (label, (param, init, call, shown)) in enumerate(INOUT_CALLS.items()):
+        stmt = call.replace("X", arg.replace("C", "i == n" if loop else "n > 0"))
+        fns.append(f"// {label}\nfn f{k}(inout {param}, n: i64) -> i64 ! str {{\n")
+        if loop:
+            fns.append(f"    for i in 0..4 {{\n        {stmt}\n    }}\n    1\n}}\n\n")
+        else:
+            fns.append(f"    {stmt}\n}}\n\n")
+        calls.append(
+            f"        var v{k} = {init}\n"
+            f"        let r{k}: i64 ! str = f{k}(v{k}, n)\n"
+            f"        var w{k} = {init}\n        let kept{k} = w{k}\n"
+            f"        let q{k}: i64 ! str = f{k}(w{k}, n)\n"
+            f'        print("{{n}} {k} {{v{k}}} {{r{k} ?? 0 - 1}}")\n'
+            f'        print("{{n}} {k} kept {{w{k}}} {{q{k} ?? 0 - 1}} {{kept{k}}}")\n'
+        )
+    for n in (0, 1):
+        for k, (_label, (_param, _init, _call, shown)) in enumerate(INOUT_CALLS.items()):
+            if loop:
+                # Trips 0 to 3, left on trip `n`: before it, and after it too
+                # when it is only that trip that is left.
+                ran, answer = (n if exit_name == "break" else 3), 1
+            elif n == 0:
+                ran, answer = 1, 2
+            else:
+                ran, answer = 0, (9 if "return" in arg else -1)
+            want.append(f"{n} {k} {shown(ran)} {answer}\n")
+            want.append(f"{n} {k} kept {shown(ran)} {answer} {shown(0)}\n")
+    src = (
+        INOUT_PRELUDE
+        + "".join(fns)
+        + "fn main() / {io} {\n    for n in 0..2 {\n"
+        + "".join(calls)
+        + "    }\n}\n"
+    )
+    return src, "".join(want)
+
+
 TRACE = re.compile(
     r"^(stack trace \(innermost first\):"
     r"|  [A-Za-z_][A-Za-z0-9_:]* at "
@@ -237,6 +407,33 @@ def main():
                 if held:
                     bad.append(label)
                     print(f"LEAKS {label}: {held}\n{src}")
+        for ename in INOUT_EXITS:
+            src, want = inout_program(ename)
+            with open(path, "w") as f:
+                f.write(src)
+            label = f"inout/{ename}"
+            checked += 1
+            rc, out, err = run([GRASM, "run", path])
+            bp = build_native(GRASM, path, exe, "--native")
+            if bp.returncode != 0:
+                declined.append(f"{label}: {(bp.stdout + bp.stderr).strip().splitlines()[0]}")
+                continue
+            answers = [("run", rc, out), ("native",) + run([exe])[:2]]
+            s3.check(path, exe, label, interp=(0, want))
+            wrong = [(who, code, got) for who, code, got in answers if (code, got) != (0, want)]
+            for who, code, got in wrong:
+                print(f"WRONG {label}: {who}, exit {code}")
+                w, g = want.splitlines(), got.splitlines()
+                for i in range(max(len(w), len(g))):
+                    a = w[i] if i < len(w) else "<nothing>"
+                    b = g[i] if i < len(g) else "<nothing>"
+                    if a != b:
+                        print(f"  must print {a!r}, prints {b!r}")
+            held = leaked(exe)
+            if held:
+                print(f"LEAKS {label}: {held}")
+            if wrong or held:
+                bad.append(label)
         for d in declined:
             print(f"  DECLINED (every shape here should compile): {d}")
         s3_ok = s3.report()

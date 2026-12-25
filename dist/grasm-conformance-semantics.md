@@ -1020,6 +1020,8 @@ fn main() / {io} {
 //! 1 -1 [1, 2]
 //! -1 [1, 2]
 //! [7, 0, 1] 2 [7, 0, 1, 2] -1 [7, 0, 1, 2] 2 [7, 0, 1] 1
+//! [4, 1] 1 Box{xs: [5, 1]} 1 [[6, 1]] 1 [tt!] 1
+//! [4] -1 Box{xs: [5]} -1 [[6]] -9 [tt] -1
 // A function that *fails* still returns, and the writes it made before
 // failing happened.
 //
@@ -1113,6 +1115,41 @@ fn from_while(inout xs: [i64], n: i64) -> i64 {
     9
 }
 
+fn put(inout xs: [i64], k: i64) -> i64 {
+    xs.push(k)
+    k
+}
+
+fn mark(inout s: str, k: i64) -> i64 {
+    s = s + "!"
+    k
+}
+
+// A later argument that leaves -- past 1, here -- leaves before the call:
+// "Function arguments evaluate left to right before the call"
+// ([E-ORDER-LTR]). The callee never ran and wrote nothing, and neither did
+// the function that left, so its caller's value is what it was. These two
+// lines are worked out from that and from "the `inout` writes it made before
+// failing are visible to the caller", and were taken from no engine: every
+// one had some of them wrong. The value was moved out for the call and put
+// back only after it, so the caller was left `()` (`grasm run`) or `false`
+// (natively).
+fn lost_variable(inout xs: [i64], n: i64) -> i64 ! E {
+    put(xs, try check(n))
+}
+
+fn lost_field(inout b: Box, n: i64) -> i64 ! E {
+    put(b.xs, try check(n))
+}
+
+fn lost_element(inout xss: [[i64]], n: i64) -> i64 {
+    put(xss[0], if n > 1 { return 0 - 9 } else { n })
+}
+
+fn lost_text(inout ss: [str], n: i64) -> i64 ! E {
+    ss[0].mark(if n > 1 { fail(E{ m: "left" }) } else { n })
+}
+
 fn main() {
     var xs: [i64] = []
     let a = push_then_fail(xs, 1) ?? 0 - 1
@@ -1131,6 +1168,18 @@ fn main() {
     var c4 = [7]
     let d4 = from_while(c4, 1)
     print("{c1} {d1} {c2} {d2} {c3} {d3} {c4} {d4}")
+
+    for n in 1..3 {
+        var e1 = [4]
+        let f1 = lost_variable(e1, n) ?? 0 - 1
+        var e2 = Box{ xs: [5] }
+        let f2 = lost_field(e2, n) ?? 0 - 1
+        var e3 = [[6]]
+        let f3 = lost_element(e3, n)
+        var e4 = ["t".repeat(2)]
+        let f4 = lost_text(e4, n) ?? 0 - 1
+        print("{e1} {f1} {e2} {f2} {e3} {f3} {e4} {f4}")
+    }
 }
 ```
 

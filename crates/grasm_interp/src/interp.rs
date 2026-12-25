@@ -4599,6 +4599,10 @@ build links it, `grasm run` can only reach what is already loaded"
     /// `push_one(g[idx.remove(0)])` read one element and wrote another —
     /// leaving a `[[i64]]` with a `()` in it, which then failed `len`
     /// ([E-ORDER-LTR]).
+    ///
+    /// When a later argument leaves -- `put(xs, try f(n))` -- there is no call
+    /// and so no writeback, and what was moved out for it goes back before
+    /// the way out is taken: left where it was, the caller's list was `()`.
     fn eval_call_args_paths(
         &mut self,
         modes: &[ParamMode],
@@ -4608,9 +4612,34 @@ build links it, `grasm run` can only reach what is already loaded"
         let shift = usize::from(recv.is_some());
         let mut vs = Vec::with_capacity(args.len() + shift);
         let mut paths: Vec<Option<Vec<Seg>>> = vec![None; args.len() + shift];
+        let mut taken: Vec<usize> = Vec::new();
         if let Some(r) = recv {
             vs.push(r);
         }
+        let done = self.eval_call_args_into(modes, args, shift, &mut vs, &mut paths, &mut taken);
+        if let Err(flow) = done {
+            for slot in taken.into_iter().rev() {
+                let v = std::mem::replace(&mut vs[slot], Value::Unit);
+                if let Some(home) = self.rooted_slot(&args[slot - shift], paths[slot].as_deref()) {
+                    *home = v;
+                }
+            }
+            return Err(flow);
+        }
+        Ok((vs, paths))
+    }
+
+    /// The arguments of `eval_call_args_paths`, each pushed as it is
+    /// evaluated; `taken` names the ones moved out of their places.
+    fn eval_call_args_into(
+        &mut self,
+        modes: &[ParamMode],
+        args: &[Expr],
+        shift: usize,
+        vs: &mut Vec<Value>,
+        paths: &mut [Option<Vec<Seg>>],
+        taken: &mut Vec<usize>,
+    ) -> Result<(), Flow> {
         // Which `inout` arguments name a place another argument also writes
         // through. Reading those *now* would snapshot the place before the
         // other argument has changed it, and the writeback afterwards would
@@ -4639,7 +4668,10 @@ build links it, `grasm run` can only reach what is already loaded"
                 } else {
                     match segs {
                         Some(segs) if takeable => match self.take_rooted(a, &segs) {
-                            Some(v) => v,
+                            Some(v) => {
+                                taken.push(i + shift);
+                                v
+                            }
                             None => self.eval_expr(a)?,
                         },
                         _ => self.eval_expr(a)?,
@@ -4661,11 +4693,18 @@ build links it, `grasm run` can only reach what is already loaded"
                 None => self.eval_expr(a)?,
             };
         }
-        Ok((vs, paths))
+        Ok(())
     }
 
     /// Moves the value out of an already-resolved place.
     fn take_rooted(&mut self, target: &Expr, segs: &[Seg]) -> Option<Value> {
+        self.rooted_slot(target, Some(segs))
+            .map(|slot| std::mem::replace(slot, Value::Unit))
+    }
+
+    /// Where an already-resolved place keeps its value.
+    fn rooted_slot(&mut self, target: &Expr, segs: Option<&[Seg]>) -> Option<&mut Value> {
+        let segs = segs?;
         let mut root = target;
         while let Expr::Field { recv, .. } | Expr::Index { recv, .. } = root {
             root = recv;
@@ -4680,7 +4719,6 @@ build links it, `grasm run` can only reach what is already loaded"
             .collect();
         let name = id.name.clone();
         self.slot_mut(&name, &path)
-            .map(|slot| std::mem::replace(slot, Value::Unit))
     }
 
     /// Resolves a place expression to a root binding and a path of steps.
