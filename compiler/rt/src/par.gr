@@ -139,22 +139,31 @@ fn leaf(v: addr) -> bool {
 /// Whether box `v0` is or reaches a `ref`, through closures' captures too:
 /// those whose types leave it open (`funcs.captures_mask`), so that a large
 /// list of texts beside them is never walked. A walk over a list of pending
-/// boxes, as a release is, which answers yes after `most` of them. A kind of
-/// box this does not know the inside of answers yes.
+/// boxes, as a release is, each box once however many hold it, which answers
+/// yes after `most` of them. A kind of box this does not know the inside of
+/// answers yes.
 fn reaches_ref(v0: addr, most: i64) -> bool {
     var stack = unsafe { mem_addr(0) }
     var cap = 0
     var n = 0
     var looked = 0
     var found = false
+    var seen = unsafe { mem_addr(0) }
+    var room = 0
+    var held = 0
     release.push(stack, cap, n, v0)
     while n > 0 and not found {
         n -= 1
         let v = unsafe { stack.offset(8 * n).load_addr() }
-        looked += 1
         if unsafe { v.as_i64() } == 0 {
             continue
         }
+        // One owner's box is come to once; another may be come to by many
+        // ways, twice as many a level in `q = Two(q, q)`.
+        if unsafe { v.offset(layout.RC).load_i64() } != 1 and (leaf(v) or not add_seen(v, seen, room, held)) {
+            continue
+        }
+        looked += 1
         let tag = sysv.tag(v)
         if looked > most or tag == layout.TAG_REF or tag == layout.TAG_ENV or tag == layout.TAG_HANDLER {
             found = true
@@ -219,7 +228,57 @@ fn reaches_ref(v0: addr, most: i64) -> bool {
     if cap > 0 {
         sys.dealloc(stack)
     }
+    if room > 0 {
+        sys.dealloc(seen)
+    }
     found
+}
+
+/// Adds `v` to the set of addresses `seen`, a table of `room` words, a power
+/// of two, of which `held` are taken: whether it was not in it.
+fn add_seen(v: addr, inout seen: addr, inout room: i64, inout held: i64) -> bool {
+    if 2 * held >= room {
+        let old = seen
+        let was = room
+        room = if was == 0 { 64 } else { 4 * was }
+        seen = sys.alloc_zeroed(8 * room)
+        var i = 0
+        while i < was {
+            let x = unsafe { old.offset(8 * i).load_i64() }
+            if x != 0 {
+                let _ = place(x, seen, room)
+            }
+            i += 1
+        }
+        if was > 0 {
+            sys.dealloc(old)
+        }
+    }
+    if place(unsafe { v.as_i64() }, seen, room) {
+        held += 1
+        return true
+    }
+    false
+}
+
+/// Puts `x` in the table; whether it was not there.
+fn place(x: i64, seen: addr, room: i64) -> bool {
+    var i = x.shr(4).bit_xor(x.shr(17)).bit_and(room - 1)
+    while true {
+        let at = unsafe { seen.offset(8 * i) }
+        let y = unsafe { at.load_i64() }
+        if y == x {
+            return false
+        }
+        if y == 0 {
+            unsafe {
+                at.store_i64(x)
+            }
+            return true
+        }
+        i = (i + 1).bit_and(room - 1)
+    }
+    false
 }
 
 fn push_all(at: addr, k: i64, inout stack: addr, inout cap: i64, inout n: i64) {

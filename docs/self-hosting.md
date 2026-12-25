@@ -16938,6 +16938,40 @@ have changed.
 said: in `g[next(n)].zap(next(n))`, where both `zap` and `next` take their
 first parameter `inout`, the index is evaluated once and before the argument.
 
+### 6.78 The walk for a `ref` comes to a shared value once
+
+2026-12-26. The walk of §6.75 followed every way to a value, not every value.
+Sixty rounds of `q = Two(q, q)` make 61 boxes with 2^60 ways to the last, and
+`net_workers`, whose walk has no bound, did not start for a function that
+holds such a `q`; `par_map` looked at 4,194,304 of them and then gave up its
+threads.
+
+**Built**, the walk keeps the addresses it has been to, in a table, for the
+boxes that more than one holder counts; a box with one holder is come to once
+as it is. The bound of `par_map` counts boxes and no longer ways.
+
+**Under `grasm run`** two parts that are one value cannot be told from two
+that are equal. A program with no `ref` made is answered at once, which was
+always the answer. One with a `ref` is walked for 4,194,304 parts and then
+taken to reach none. The workers run one after another there, so what they
+compute is right either way; what may be missed is the refusal the built
+program gives, for a `ref` further in than that.
+
+| `net_workers` over a function in a value of depth | before, built | after, built | before, `run` | after, `run` |
+|---|---|---|---|---|
+| 25 | 0.99 s | 0.00 s | 8.24 s | 0.00 s |
+| 60 | stopped at 30 s | 0.00 s | stopped at 30 s | 0.00 s |
+
+User time, at a load of 9: provisional. With a `ref` elsewhere in the program,
+so that `grasm run` does walk to its bound, depth 60 takes it 0.35 s. A
+program that hands `par_map`, twenty times, a function beside a list of a
+million elements that are a thousand shared structs takes 0.42 of the cycles
+it took, since each struct is looked at once.
+
+`partest` has three programs of depth 60 (`own-shared-*`): the threads start,
+the workers start, and a `ref` at the far end is found. A sixth planted fault,
+`look-again`, forgets where the walk has been.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names

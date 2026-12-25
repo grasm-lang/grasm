@@ -53,10 +53,20 @@ pub fn take(inout slot: Value) -> Value {
     old
 }
 
+/// Parts looked at for a `ref` before the answer is that there is none.
+let LOOK_MAX = 4194304
+
 /// Whether a value is or holds a `ref`, through what a closure captured too.
+/// A part held in many places is looked at once for each, since nothing here
+/// says that two values are one: `q = Two(q, q)`, sixty times over, has 2^60.
+/// So this stops after `LOOK_MAX`, and says no: the workers it is asked for
+/// run one after another here, and are right with a `ref` too. What it can
+/// miss is the built program's refusal, for a `ref` that far in.
 pub fn reaches_ref(v0: Value) -> bool {
     var pending: [Value] = [v0]
-    while not pending.is_empty() {
+    var looked = 0
+    while not pending.is_empty() and looked < LOOK_MAX {
+        looked += 1
         let v = pending.pop() ?? VUnit
         match v {
             VRef(_, _) -> return true

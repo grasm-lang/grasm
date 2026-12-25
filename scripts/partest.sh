@@ -154,12 +154,14 @@ fault look-skipped '^ref/own-(ref-parameter|way-field)$' par.gr \
     'if reaches_ref(f, LOOK_MAX) or reaches_ref(l, LOOK_MAX) {' 'if false {'
 fault look-shallow '^ref/own-ref-(called-by-a-called|in-a-struct)$' par.gr \
     'let m = funcs.captures_mask(v)' 'let m = funcs.captures_mask(v).bit_and(if looked > 1 { 0 } else { -1 })'
+fault look-again '^ref/own-shared-60-levels$' par.gr \
+    '(leaf(v) or not add_seen(v, seen, room, held))' 'leaf(v)'
 fault net-unasked '^ref/own-net-fails$' par.gr \
     'if n > 1 and n <= NET_WORKERS_MAX and' 'if n < 0 and'
 
 echo "controls: $planted   caught: $caught"
 # A corpus or a list of faults that shrank has checked less than it says.
-if [ "$good" -ne 0 ] || [ "$caught" -ne "$planted" ] || [ "$planted" -ne 5 ] || [ "$all" -lt 90 ]; then
+if [ "$good" -ne 0 ] || [ "$caught" -ne "$planted" ] || [ "$planted" -ne 6 ] || [ "$all" -lt 93 ]; then
     echo "PARTEST FAILED"
     exit 1
 fi
