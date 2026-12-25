@@ -666,11 +666,14 @@ fn beside_threads() {
 // What a constant does with a struct counts as the program's use of it, for how
 // the struct may be kept, and so does what an effect's operation is given.
 // Nothing outside these constants compares an entry, maps over a list of them
-// or hands one to a generic function.
+// or hands one to a generic function. The effect has a type of its own, or
+// what it asks of an entry would hide what the constants do.
 type Entry = { name: str, at: i64 }
 
+type Asked = { of: str, at: i64 }
+
 effect Ask {
-    fn ask(e: Entry) -> i64
+    fn ask(e: Asked) -> i64
 }
 
 fn entry(k: i64) -> Entry {
@@ -691,7 +694,7 @@ let ASKED = {
     let h = AskHandler{ ask: |e| e.at + 2 }
     var r = 0
     with Ask handled_by h {
-        r = Ask.ask(entry(3))
+        r = Ask.ask(Asked{ of: "the {3}rd", at: 3 })
     }
     r
 }
