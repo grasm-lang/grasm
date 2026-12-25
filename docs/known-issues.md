@@ -66,7 +66,7 @@ inheriting that pipe, S1 were a program to reach it.
 **The Rust command only.** **Open S1: none.** **Open S2: one, `grasm dap`
 running a program without the checker's facts**, so that it computes other
 values than `grasm run` with no error; the Grasm adapter runs it as `grasm
-run` does. Open S3: fourteen -- three closures the Cranelift build stops on ("did not verify");
+run` does. Open S3: eleven --
 `par_map` refused with a function read from a field or a list;
 a generic function used at a type only inside a closure, which does not link;
 four uses of a closure or a handler's name it refuses; a function named `fill` refused where it is
@@ -319,6 +319,16 @@ in the field, and where a method of an interface calls the field. The Rust
 command did so too, until the entry above. A constant's list, a tuple, a map
 and `sort_by` are right there. It does not hold 1.1.2, whose command is the
 Rust one; it blocks the release in which the Grasm toolchain takes its place.
+
+**A closure in a loop, or in a generic function used at two types, stops the
+native build -- *closed 2026-12-26 for 1.1.2, was S3, the Rust command*.** A
+`while` over `b.at(i)` is compiled twice, once without the bound's check, and a
+generic function once for each type; a closure in either was compiled under one
+name each time: "internal compiler error -- the generated code did not verify",
+"Duplicate definition". 1.1.0 built the loop where an inner block has another
+variable of the index's name, not seeing that it might need the check. Each
+copy has its own name now. `scripts/fuzz_held.py` builds all of its cells, and
+[E-CLOSURE-CAPTURE] holds the three shapes.
 
 ## Found on 2026-12-24 and 2026-12-25 in what a native build keeps by a name
 
@@ -829,15 +839,6 @@ a key or a value for this reason.
   `(0..xs.map(|x| try half(x)).sum()).len()`: "`try` used in a function that
   declares no error type", in a function that declares one. Bound by a `let`
   ahead of the range it is accepted;
-- the Rust command's native build stops with "internal compiler error -- the
-  generated code did not verify" on a closure called where it is written,
-  `acc += (|q| q + 1)(b.at(1))`, or bound by a `let` inside the loop,
-  `let g = |c| c + 1`, in a loop `while i < n` that also reads `b.at(i)`
-  ("Duplicate definition": the loop is compiled twice, and the closure with
-  it; `scripts/fuzz_held.py` leaves its two cells of this out by name); and on
-  a second closure of one name in an inner block of a generic function, called
-  twice there with another type; and on a closure of a generic function that is
-  used at two types ("Duplicate definition");
 - the Rust command's native build refuses a closure with parameters called
   where it is written, in a generic function, with an argument of that
   function's type parameter, `(|z| "<{z}>")(zz)`; a `var` bound to a handler

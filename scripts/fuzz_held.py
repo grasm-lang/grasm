@@ -562,42 +562,6 @@ def by_name():
 
 Cell = collections.namedtuple("Cell", "keys body tail")
 
-# Cells the Rust command's native build refuses, and the words it does so with.
-# Open, S3: docs/known-issues.md, "Refused, not wrong, and still open". The loop
-# is compiled twice, with and without the bound's check, and the closure with it.
-# Each is built by itself in every pass. Refused in these words, it is left out
-# and counted; in others, or built by that command after all, it fails the run.
-# A command that is not the Rust one has no exception.
-REFUSED = {
-    ("bytes, read, step", "shadow", "closure", "head"): "Duplicate definition of identifier: gc_",
-    ("bytes, read, step", "shadow", "closure", "after"): "Duplicate definition of identifier: gc_",
-}
-RUST_BUILT = "Cranelift"  # in the line `grasm build --native` ends with
-
-
-def leave_out(every, generic, tmp):
-    """The cells to run, how many were left out, and how many of REFUSED are not as it says."""
-    keep_in, out, other = [], 0, 0
-    for c in every:
-        if c.keys in REFUSED:
-            src, exe = os.path.join(tmp, "one.gr"), os.path.join(tmp, "one.bin")
-            with open(src, "w") as f:
-                f.write(program([c], generic))
-            r = subprocess.run([GRASM, "build", src, "--native", "--no-incremental", "-o", exe], capture_output=True, text=True)
-            words = r.stdout + r.stderr
-            if r.returncode and REFUSED[c.keys] in words:
-                out += 1
-                continue
-            if r.returncode:
-                print(f"REFUSED IN OTHER WORDS: {' / '.join(c.keys)}: {words[:400]}")
-                other += 1
-                continue
-            if RUST_BUILT in words:
-                print(f"BUILT AFTER ALL, take it out of REFUSED: {' / '.join(c.keys)}")
-                other += 1
-        keep_in.append(c)
-    return keep_in, out, other
-
 
 def cells():
     for hname, h in HELD.items():
@@ -729,15 +693,11 @@ def one_pass(a, generic):
     print("every cell in a generic function" if generic else "every cell in a function of its own")
     grid = list(cells())
     every = grid + random_cells(random.Random(a.seed), a.count)
-    tmp = tempfile.mkdtemp(prefix="grasm_fuzz_held_")
-    planned = len(every)
-    known = {c.keys for c in every} & set(REFUSED)
-    every, left_out, other = leave_out(every, generic, tmp)
-    other += len(REFUSED) - len(known)  # a key of REFUSED that names no cell
     # Cells that write are the ones that may panic; together, they cost a run
     # apiece only where they are.
     calm = [c for c in every if c.keys[1] in LIST_T[0] or c.keys[1] in BYTES_T[0] or c.keys[1] in STR_T[0] or c.keys[1] in ("shadow", "holder")]
     rest = [c for c in every if c not in set(calm)]
+    tmp = tempfile.mkdtemp(prefix="grasm_fuzz_held_")
     ran, wrong, panicked = [collections.Counter() for _ in range(4)], 0, 0
     unbuilt = 0
     for group in (calm, rest):
@@ -777,16 +737,12 @@ def one_pass(a, generic):
             if bad:
                 print(f"   kept: {keep(src, tmp, f'wrong{at}')}")
                 if a.stop:
-                    report(ran, planned, wrong, unbuilt, panicked, left_out)
+                    report(ran, len(every), wrong, unbuilt, panicked)
                     return 1
-    missing = report(ran, planned, wrong, unbuilt, panicked, left_out)
-    if other:
-        print(f"not refused as REFUSED says: {other}")
+    missing = report(ran, len(every), wrong, unbuilt, panicked)
     if not a.keep and not wrong and not unbuilt:
         shutil.rmtree(tmp, ignore_errors=True)
-    # Every cell was compared, or left out by name.
-    short = sum(ran[0].values()) + left_out != planned
-    return 1 if wrong or unbuilt or missing or other or short else 0
+    return 1 if wrong or unbuilt or missing else 0
 
 
 def keep(src, tmp, name):
@@ -795,7 +751,7 @@ def keep(src, tmp, name):
     return to
 
 
-def report(ran, planned, wrong, unbuilt, panicked, left_out):
+def report(ran, planned, wrong, unbuilt, panicked):
     rows = [
         ("held", [*HELD, "a whole body", "a lent element, its list handed on", *NAMED]),
         ("touched", [*LIST_T[0], *LIST_T[1], *BYTES_T[0], *BYTES_T[1], *STR_T[0], *STR_T[1], "shadow", "holder", "splice", *GIVEN, *(u for n in NAMED.values() for u in n.uses)]),
@@ -809,7 +765,7 @@ def report(ran, planned, wrong, unbuilt, panicked, left_out):
             missing += not count[n]
             print(f"  {count[n]:5}  {n}")
     total = sum(ran[0].values())
-    print(f"cells: {total} of {planned}   wrong: {wrong}   left out, known to be refused: {left_out}   programs refused: {unbuilt}   cells that panic: {panicked}   empty rows: {missing}")
+    print(f"cells: {total} of {planned}   wrong: {wrong}   programs refused: {unbuilt}   cells that panic: {panicked}   empty rows: {missing}")
     return missing
 
 

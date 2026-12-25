@@ -809,6 +809,8 @@ struct Codegen<'m> {
     handler_taken: HashMap<u32, Vec<String>>,
     /// Lifted closure bodies, likewise.
     pending_closures: Vec<PendingClosure>,
+    /// How many copies of each closure are named, by the first one's symbol.
+    closure_copies: HashMap<String, u32>,
     /// Lifted `par_map` bodies, compiled with the scalar-bits ABI.
     pending_par_maps: Vec<PendingParMap>,
     /// Serial number for lifted `par_map` symbols. A span start is not unique
@@ -1054,6 +1056,7 @@ impl<'m> Codegen<'m> {
             handler_lits: HashMap::new(),
             handler_taken: HashMap::new(),
             pending_closures: Vec::new(),
+            closure_copies: HashMap::new(),
             pending_par_maps: Vec::new(),
             par_map_seq: 0,
             fn_wrappers: HashMap::new(),
@@ -22953,11 +22956,22 @@ fields, not the type this is bound to, not an enclosing generic",
         if ret != VType::Unit {
             sig.returns.push(AbiParam::new(ret.cl()));
         }
+        // By its place, and by which copy of it this is: a loop whose bound is
+        // proved beforehand is compiled twice, a generic function once for
+        // each type, and two copies are two functions, which may differ in
+        // what they capture and in their types. Under one name the second was
+        // refused ("Duplicate definition").
         let sym = format!(
             "gc_{}_{}",
             self.cg.current_module.replace('.', "_"),
             span.start
         );
+        let copies = self.cg.closure_copies.entry(sym.clone()).or_insert(0);
+        *copies += 1;
+        let sym = match *copies {
+            1 => sym,
+            n => format!("{sym}.{n}"),
+        };
         let id = self
             .cg
             .module

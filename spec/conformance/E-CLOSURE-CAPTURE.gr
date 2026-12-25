@@ -8,6 +8,9 @@
 //! 3 p 1 qw 5
 //! function 1 7
 //! 4 [1, 2] 2 6
+//! 293 594
+//! 121 aba 1.51.5
+//! 1<2><2> 1<z><z>
 // A closure captures values, at the moment it is created.
 //
 // A handler's operations are closures, so a handler cannot hold mutable
@@ -72,4 +75,61 @@ fn main() {
     let len = |k| ys.len() + k
     let kept = ys
     print("{len(2)} {kept} {take(ys)} {len(4)}")
+
+    print("{scanned("abc".to_bytes())} {scanned_twice("abc".to_bytes())}")
+    print("{picked([1, 2], 3)} {picked(["a", "b"], 3)} {picked([1.5], 2)}")
+    print("{shown(2)} {shown("z")}")
+}
+
+// A build may compile one closure more than once: in a loop it makes two of,
+// one that leaves out a check, and in a generic function, for each type.
+// Every copy has captures of its own.
+fn scanned(b: bytes) -> i64 {
+    let n = b.len()
+    var s = 0
+    var i = 0
+    while i < n {
+        if s > 100 {
+            var i = 0
+            i = i + 1
+            s = s - i
+        }
+        let add: fn(i64) -> i64 = |k| k + s
+        s = add(b.at(i))
+        i = i + 1
+    }
+    s
+}
+
+fn scanned_twice(b: bytes) -> i64 {
+    var acc = 0
+    var i = 0
+    let n = b.len()
+    while i < n {
+        acc += (|q| q + 1)(b.at(1))
+        let up = |c| c + 1
+        acc += up(b.at(i))
+        i = i + 1
+    }
+    acc
+}
+
+fn picked[T](xs: [T], n: i64) -> str {
+    let f = |k| "{xs[k % xs.len()]}"
+    var out = ""
+    for i in 0..n {
+        out = out + f(i)
+    }
+    out
+}
+
+fn shown[T](zz: T) -> str {
+    let f = |k| "{k}"
+    var out = f(1)
+    if out.len() > 0 {
+        let f = |k| "<{k}>"
+        out = out + f(zz)
+        out = out + f(zz)
+    }
+    out
 }

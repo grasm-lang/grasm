@@ -81,6 +81,9 @@ everything under 1.1.1 below as well.
 - **A recursion through a function kept in a struct, a list, a tuple, an option
   or a map crashed at the end of the stack**, natively, with exit 139 and no
   message, in place of the promised "stack overflow" panic. Shown in 1.1.0.
+- **A closure in a loop over `bytes`, or in a generic function used at two
+  types, stopped the native build** with "internal compiler error" and
+  "Duplicate definition". Shown in 1.1.0.
 - **A native build read and wrote outside a buffer in some loops.** A loop
   over `bytes` checks its bound once, before it, and one over a list may; a
   change of the index, the bound or the buffer that the check had not seen --
