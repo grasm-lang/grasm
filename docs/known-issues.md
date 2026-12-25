@@ -65,10 +65,10 @@ inheriting that pipe, S1 were a program to reach it.
 **The Rust command only.** **Open S1: none.** **Open S2: one, `grasm dap`
 running a program without the checker's facts**, so that it computes other
 values than `grasm run` with no error; the Grasm adapter runs it as `grasm
-run` does. Open S3: thirteen -- three closures the Cranelift build stops on ("did not verify");
+run` does. Open S3: fourteen -- three closures the Cranelift build stops on ("did not verify");
 `par_map` refused with a function read from a field or a list;
 a generic function used at a type only inside a closure, which does not link;
-three uses of a closure or a handler's name it refuses; a function named `fill` refused where it is
+four uses of a closure or a handler's name it refuses; a function named `fill` refused where it is
 called as a method of a place; allocations left behind when a method's argument,
 the index of a temporary, a later argument of a call into another module, or
 a `fold`, `all` or `find` closure leaves the function, and a map key's builder left behind by `continue`, output right in
@@ -657,14 +657,40 @@ a key or a value for this reason.
   ahead of the range it is accepted;
 - the Rust command's native build stops with "internal compiler error -- the
   generated code did not verify" on a closure called where it is written,
-  `acc += (|q| q + 1)(b.at(1))`, in a loop `while i < n` that also reads
-  `b.at(i)`; and on a second closure of one name in an inner block of a generic
-  function, called twice there with another type; and on a closure of a
-  generic function that is used at two types ("Duplicate definition");
-- the Rust command's native build refuses a closure with parameters called where it is
-  written in a generic function; a `var` bound to a handler literal and
-  assigned; and a handler that captured a variable, used by its name inside a
-  closure, which could answer with another variable before.
+  `acc += (|q| q + 1)(b.at(1))`, or bound by a `let` inside the loop,
+  `let g = |c| c + 1`, in a loop `while i < n` that also reads `b.at(i)`
+  ("Duplicate definition": the loop is compiled twice, and the closure with
+  it; `scripts/fuzz_held.py` leaves its two cells of this out by name); and on
+  a second closure of one name in an inner block of a generic function, called
+  twice there with another type; and on a closure of a generic function that is
+  used at two types ("Duplicate definition");
+- the Rust command's native build refuses a closure with parameters called
+  where it is written, in a generic function, with an argument of that
+  function's type parameter, `(|z| "<{z}>")(zz)`; a `var` bound to a handler
+  literal and assigned; and a handler that captured a variable, used by its
+  name inside a closure, which could answer with another variable before;
+- the Rust command's native build refuses, in a generic function, a closure
+  called with a variable that an inner block binds to a value of the type
+  parameter: "a closure with parameters whose types nothing here fixes".
+  1.1.0 refuses it in the same words. `x(zz)` in that block is accepted, and so
+  are the `let` and the call outside it. `scripts/fuzz_names.py` expects this
+  refusal, by its words and by the number of its programs.
+
+```
+fn g[T](zz: T) -> i64 {
+    let x = |z| "<{z}>"
+    var acc = 0
+    if acc == 0 {
+        let k = zz
+        acc = x(k).len()
+    }
+    acc
+}
+
+fn main() {
+    print("{g([8])}")
+}
+```
 
 ## Found on 2026-12-26 by asking what a map's key can be
 

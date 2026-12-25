@@ -755,6 +755,40 @@ def why(built):
     return re.sub(r"`[^`]*`", "`_`", re.sub(r"_\d+", "", line))[:300]
 
 
+# What is refused and does not fail the run: the words, as `why` gives them,
+# and how many programs of the pinned runs (seed 1, by --count) they are. Other
+# words fail it, and so does another number; a run of another seed or length is
+# held to the words alone.
+#
+# The Rust command's native build only, both spellings alike. Open, S3:
+# docs/known-issues.md, "Refused, not wrong, and still open", with a program:
+# the closure's argument is a variable an inner block of a generic function
+# binds to a value of its type parameter. Any other command builds every
+# program.
+NOT_BUILT = {
+    "error: : native backend does not yet support a closure with parameters whose types nothing here fixes "
+    "(annotate the binding, as in `_`, or make it a top-level `_`) \u2014 use `_` (interpreter) for now": {40: 8, 200: 32},
+}
+# `grasm run`, of either command. A type parameter that shares its name with a
+# declared type hides it, so only the shared spelling is refused: no program of
+# the language. The last is one, a block with a map literal in it, and open, S3:
+# "A block whose value is a map literal is refused".
+NOT_A_PROGRAM = {
+    "shared spelling: : error: type mismatch: expected `_`, found `_`": {40: 2, 200: 5},
+    "shared spelling: : error: `_` has unhandled effect(s) `_`": {40: 0, 200: 2},
+    "both spellings: : error: expected `_` but found `_`": {40: 0, 200: 1},
+}
+RUST_BUILT = "Cranelift"  # in the line `grasm build --native` ends with
+
+
+def not_as_said(got, known, pinned):
+    """The refusals that `known` does not name, or counts otherwise."""
+    out = [f"{n} refused, not said to be: {w}" for w, n in got.items() if w not in known]
+    if pinned:
+        out += [f"{got[w]} refused, said to be {of[pinned]}: {w}" for w, of in known.items() if got[w] != of[pinned]]
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--count", type=int, default=200, help="programs, each in two spellings")
@@ -763,7 +797,8 @@ def main():
     ap.add_argument("--stop", action="store_true", help="at the first wrong answer")
     a = ap.parse_args()
     tmp = tempfile.mkdtemp(prefix="grasm_fuzz_names_")
-    met, tally, reasons = collections.Counter(), collections.Counter(), collections.Counter()
+    met, tally, reasons, nones = (collections.Counter() for _ in range(4))
+    rust = False
     calls = met_calls = rebound = 0
     meets = [(f"meeting {k}", 0, Meet(random.Random(a.seed * 100019 + k))) for k in range(max(a.count // 5, 6))]
     for k, n, text in (*spliced(), *again(), *meets, *((k, 0, None) for k in range(a.count))):
@@ -799,8 +834,9 @@ def main():
         runs = [run([GRASM, "run", s]) for s in srcs]
         if any(r is None or r.returncode not in (0, 101) for r in runs):
             tally["not a program"] += 1
-            bad = next((r for r in runs if r and r.returncode not in (0, 101)), None)
-            reasons["not a program: " + (why(bad) if bad else "timed out")] += 1
+            whys = [why(r) if r and r.returncode not in (0, 101) else "" if r else "timed out" for r in runs]
+            which = "both spellings" if whys[0] and whys[1] else "shared spelling" if whys[0] else "own spelling"
+            nones[f"{which}: {whys[0] or whys[1]}"] += 1
             if a.keep:
                 keep(srcs, tmp, f"none{k}")
             continue
@@ -816,6 +852,7 @@ def main():
         exes, builds = [os.path.join(tmp, n) for n in ("shared.bin", "own.bin")], []
         for s, x in zip(srcs, exes):
             builds.append(subprocess.run([GRASM, "build", s, "--native", "--no-incremental", "-o", x], capture_output=True, text=True))
+        rust = rust or any(RUST_BUILT in b.stdout + b.stderr for b in builds if not b.returncode)
         wrong = False
         for n, b, x in zip(("shared", "own"), builds, exes):
             if b.returncode:
@@ -854,15 +891,20 @@ def main():
     rows = ["let", "var", "tuple let", "for", "pattern", "guarded pattern", "tuple pattern", "closure parameter", "parameter"]
     for r in rows:
         print(f"  {met[r]:6}  {r}")
-    for r, n in reasons.most_common(12):
-        print(f"  {n:4}  {r}")
+    for title, of in (("not built", reasons), ("not a program", nones)):
+        for r, n in of.most_common(12):
+            print(f"  {n:4}  {title}, {r}")
+    pinned = a.count if a.seed == 1 and a.count in (40, 200) and not a.stop else None
+    unsaid = not_as_said(reasons, NOT_BUILT if rust else {}, pinned) + not_as_said(nones, NOT_A_PROGRAM, pinned)
+    for u in unsaid:
+        print(f"NOT AS SAID: {u}")
     bad = sum(n for t, n in tally.items() if t.startswith("wrong") or t in ("refused for its names", "the spellings differ", "internal errors", "a made name shown"))
     empty = [r for r in rows if r != "parameter" and not met[r]]
-    print(f"programs: {tally['programs']}   wrong with shared names: {tally['wrong, shared names']}   wrong with own names: {tally['wrong, own names']}   refused for its names: {tally['refused for its names']}   both refused: {tally['both refused']}   internal errors: {tally['internal errors']}   spellings differ: {tally['the spellings differ']}   not a program: {tally['not a program']}   panicking: {tally['panicking']}   empty rows: {len(empty)}")
-    if not bad and not a.keep:
+    print(f"programs: {tally['programs']}   wrong with shared names: {tally['wrong, shared names']}   wrong with own names: {tally['wrong, own names']}   refused for its names: {tally['refused for its names']}   both refused: {tally['both refused']}   internal errors: {tally['internal errors']}   spellings differ: {tally['the spellings differ']}   not a program: {tally['not a program']}   panicking: {tally['panicking']}   empty rows: {len(empty)}   refusals not as said: {len(unsaid)}")
+    if not bad and not unsaid and not a.keep:
         shutil.rmtree(tmp, ignore_errors=True)
     # A gate that ran nothing has compared nothing.
-    return 1 if bad or empty or tally["programs"] - tally["both refused"] < len(KINDS) * len(CALLEES) + len(FIRST) * len(WITHIN) + len(meets) // 2 + a.count // 2 else 0
+    return 1 if bad or empty or unsaid or tally["programs"] - tally["both refused"] < len(KINDS) * len(CALLEES) + len(FIRST) * len(WITHIN) + len(meets) // 2 + a.count // 2 else 0
 
 
 def first(a, b):
