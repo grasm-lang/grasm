@@ -2021,7 +2021,11 @@ arguments nor the type this is bound to",
         let subst = self.infer_generic_subst(&decl, arg_types, span)?;
         // A type argument that keeps growing is polymorphic recursion, and
         // one machine copy per type means the worklist never empties.
-        if let Some(deep) = subst.values().find(|t| t.depth() > MAX_TYPE_DEPTH) {
+        if let Some(deep) = subst
+            .values()
+            .max_by_key(|t| t.depth())
+            .filter(|t| t.depth() > MAX_TYPE_DEPTH)
+        {
             return nope(
                 span,
                 format!(
@@ -7157,11 +7161,14 @@ impl FnCx<'_, '_> {
         let Some(scope) = self.vars.last() else {
             return Vec::new();
         };
-        scope
+        let mut new: Vec<(Variable, VType)> = scope
             .iter()
             .filter(|(n, (v, _))| before.get(*n) != Some(&v.as_u32()))
             .map(|(_, (v, t))| (*v, t.clone()))
-            .collect()
+            .collect();
+        // They are released in this order, so not in the map's.
+        new.sort_by_key(|(v, _)| v.as_u32());
+        new
     }
 
     /// Whether `e` is a name bound to a range.
@@ -18583,7 +18590,10 @@ checker did",
             // call does not: `Has(5)` says `T` is `i64`, and threading that
             // through the variant index is not done. Named, because "the
             // function `Has` here" says nothing about which shape was hit.
-            for (gkey, decl) in &self.cg.generic_types {
+            // By name, so that a program is refused in the same words twice.
+            let mut generic: Vec<_> = self.cg.generic_types.iter().collect();
+            generic.sort_by_key(|(name, _)| *name);
+            for (gkey, decl) in generic {
                 if let TypeBody::Sum(variants) = &decl.body {
                     if variants.iter().any(|v| v.name.name == id.name) {
                         let base = gkey.as_str();
@@ -21554,11 +21564,12 @@ fields, not the type this is bound to, not an enclosing generic",
     }
 
     fn release_current_scope_binds(&mut self) {
-        let binds: Vec<(Variable, VType)> = self
+        let mut binds: Vec<(Variable, VType)> = self
             .vars
             .last()
             .map(|s| s.values().cloned().collect())
             .unwrap_or_default();
+        binds.sort_by_key(|(v, _)| v.as_u32());
         for (var, vt) in binds {
             if vt.boxed() {
                 let v = self.b.use_var(var);
