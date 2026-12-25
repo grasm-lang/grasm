@@ -7321,8 +7321,7 @@ fn place_root(e: &Expr) -> Option<&str> {
     }
 }
 
-/// Whether any of `args` reads the variable `name` -- an argument evaluated
-/// after an `inout` place is taken from that variable would find the hole.
+/// Whether any of `args` names the variable `name`, to read it or write it.
 fn later_reads(args: &[Expr], name: &str) -> bool {
     args.iter()
         .any(|a| grasm_sema::check::expr_mentions(a, name))
@@ -7333,6 +7332,10 @@ enum PlaceSeg<'e> {
     Field(&'e str),
     Index(&'e Expr),
 }
+
+/// An `inout` argument that is a variable a later argument names: the slot
+/// the callee reads and writes, and the variable.
+type LateVar = (cranelift_codegen::ir::StackSlot, Variable);
 
 /// An `inout` argument that names a place inside something: the slot the
 /// callee reads and writes, the place, and the parameter's type.
@@ -15519,6 +15522,7 @@ this case",
                         let mut inout_places: Vec<InoutPlace<'_>> = Vec::new();
                         // Value temporaries lent to the callee, released after.
                         let mut mod_val_temps: Vec<(Value, VType)> = Vec::new();
+                        let mut late_vars: Vec<LateVar> = Vec::new();
                         self.push_scope();
                         for (i, (a, want)) in args.iter().zip(&params).enumerate() {
                             if modes.get(i).copied() == Some(ParamMode::Inout) {
@@ -15542,6 +15546,9 @@ this case",
                                 self.b.ins().stack_store(cur, slot, 0);
                                 let addr = self.b.ins().stack_addr(ptr_ty, slot, 0);
                                 vals.push(addr);
+                                if later_reads(&args[i + 1..], &aid.name) {
+                                    late_vars.push((slot, avar));
+                                }
                                 inout_args.push((slot, avar, avt));
                                 continue;
                             }
@@ -15558,6 +15565,7 @@ this case",
                             vals.push(self.hold_operand((v, vt)).0);
                         }
                         self.pop_scope_no_decs();
+                        self.fill_late_vars(&late_vars);
                         self.fill_late_places(&inout_places)?;
                         // The hidden stack floor goes ahead of the declared
                         // arguments; see `floor_arg`.
@@ -17045,6 +17053,7 @@ this case",
                     // interpreter ran it, so a program that worked under
                     // `grasm run` could not be built.
                     let mut inout_places: Vec<InoutPlace<'_>> = Vec::new();
+                    let mut late_vars: Vec<LateVar> = Vec::new();
                     if modes.first().copied() == Some(ParamMode::Inout) {
                         if let Expr::Ident(rid) = recv {
                             let Some((rvar, rvt)) = self.lookup(&rid.name) else {
@@ -17063,6 +17072,9 @@ this case",
                             self.b.ins().stack_store(cur, slot, 0);
                             let addr = self.b.ins().stack_addr(ptr_ty, slot, 0);
                             vals.push(addr);
+                            if later_reads(args, &rid.name) {
+                                late_vars.push((slot, rvar));
+                            }
                             recv_slot = Some((slot, rvar, rvt));
                         } else {
                             let want = params[0].clone();
@@ -17118,6 +17130,9 @@ this case",
                             self.b.ins().stack_store(cur, slot, 0);
                             let addr = self.b.ins().stack_addr(ptr_ty, slot, 0);
                             vals.push(addr);
+                            if later_reads(&args[i + 1..], &aid.name) {
+                                late_vars.push((slot, avar));
+                            }
                             arg_slots.push((slot, avar, avt));
                             continue;
                         }
@@ -17156,6 +17171,7 @@ this case",
                         }
                         vals.push(v);
                     }
+                    self.fill_late_vars(&late_vars);
                     self.fill_late_places(&inout_places)?;
                     if callee_floor {
                         let f = self.floor_arg();
@@ -18895,6 +18911,7 @@ type parameters",
         // (arg index, slot, root variable, root type, path) for an `inout`
         // argument that is a *place* rather than a plain variable.
         let mut inout_places: Vec<InoutPlace<'_>> = Vec::new();
+        let mut late_vars: Vec<LateVar> = Vec::new();
         for (i, (a, want)) in args.iter().zip(&params).enumerate() {
             if modes.get(i).copied() == Some(ParamMode::Inout) {
                 // `bump(s.xs)` — the argument names a place inside something,
@@ -18925,6 +18942,9 @@ type parameters",
                 self.b.ins().stack_store(cur, slot, 0);
                 let addr = self.b.ins().stack_addr(ptr_ty, slot, 0);
                 vals.push(addr);
+                if later_reads(&args[i + 1..], &id.name) {
+                    late_vars.push((slot, var));
+                }
                 inout_args.push((i, slot, var, vt));
                 continue;
             }
@@ -18995,6 +19015,7 @@ type parameters",
         }
         // The call is happening: ownership passes, so no release here.
         self.pop_scope_no_decs();
+        self.fill_late_vars(&late_vars);
         self.fill_late_places(&inout_places)?;
         if callee_floor {
             let f = self.floor_arg();
@@ -21809,17 +21830,19 @@ fields, not the type this is bound to, not an enclosing generic",
     ///
     /// The place is read here, and the write-back after the call puts what
     /// the callee left into it. Taken rather than copied: a copy would make
-    /// every `inout` through a place O(n) in the thing it points at. Not when
-    /// a later argument reads the same variable, though: taking leaves a hole
-    /// until the write-back, and `put(s.xs, 1, s.xs[1] + 1)` read the hole
-    /// and panicked "index on non-list" where `grasm run` printed the list.
+    /// every `inout` through a place O(n) in the thing it points at. Taking
+    /// leaves a hole until the write-back, though, so not when a later
+    /// argument could tell: one that names the same variable, which would
+    /// read the hole or have its write overwritten, or one that can leave
+    /// (`put(p.xs, try f(n))`), when there is no call and no write-back and
+    /// the hole stayed -- `[false]` in the caller's list.
     ///
-    /// Nor when a later argument can leave (`put(p.xs, try f(n))`): then there
-    /// is no call and no write-back, and the hole stayed -- `[false]` in the
-    /// caller's list. Such a place is read when the call is made
-    /// (`fill_late_places`), still taken and not copied; here its indices are
-    /// evaluated, once, and it is read and let go, so that an index out of
-    /// range panics before the arguments after it run ([E-ORDER-LTR]).
+    /// Such a place is read when the call is made (`fill_late_places`), still
+    /// taken and not copied, and is then what the arguments left there, as
+    /// under `grasm run`; the specification does not say. Here its indices
+    /// are evaluated, once. Unless a later argument names the variable it is
+    /// also read and let go, so that an index out of range panics before the
+    /// arguments after it run ([E-ORDER-LTR]).
     fn inout_place<'e>(
         &mut self,
         a: &'e Expr,
@@ -21845,12 +21868,13 @@ fields, not the type this is bound to, not an enclosing generic",
             want: want.clone(),
             late: None,
         };
-        if rest.iter().any(elem_can_leave) {
+        let named = later_reads(rest, &root_id.name);
+        if named || rest.iter().any(elem_can_leave) {
             // Kept here and not in `index_vals`, which a statement inside a
             // later argument clears.
             let outer = std::mem::take(&mut self.index_vals);
             self.pin_place_indices(&place.path)?;
-            if !self.index_vals.is_empty() {
+            if !named && !self.index_vals.is_empty() {
                 let cur = self.b.use_var(var);
                 let seen = self.read_place_boxed(cur, &place.path, &place.root_t, false)?;
                 self.call_rt("grasm_val_dec", &[seen]);
@@ -21861,16 +21885,15 @@ fields, not the type this is bound to, not an enclosing generic",
             pins.sort_by_key(|(at, _)| *at);
             place.late = Some(pins);
         } else {
-            let take = !later_reads(rest, &root_id.name);
-            self.fill_inout_place(&place, take)?;
+            self.fill_inout_place(&place)?;
         }
         Ok(place)
     }
 
     /// The place's value put in the callee's slot.
-    fn fill_inout_place(&mut self, place: &InoutPlace<'_>, take: bool) -> CResult<()> {
+    fn fill_inout_place(&mut self, place: &InoutPlace<'_>) -> CResult<()> {
         let cur = self.b.use_var(place.var);
-        let held = self.read_place_boxed(cur, &place.path, &place.root_t, take)?;
+        let held = self.read_place_boxed(cur, &place.path, &place.root_t, true)?;
         // A place holds a *boxed* value; an `inout` parameter is a pointer to
         // a slot holding what the callee's type is -- a raw integer for
         // `inout n: i64`. Stored boxed, the callee incremented the address of
@@ -21881,13 +21904,23 @@ fields, not the type this is bound to, not an enclosing generic",
         Ok(())
     }
 
+    /// The slots of variables a later argument named, filled again: one that
+    /// assigned its variable (`put(e, { e = [9, 9] ... })`) released what the
+    /// slot held, and the callee was handed a freed list.
+    fn fill_late_vars(&mut self, vars: &[LateVar]) {
+        for (slot, var) in vars {
+            let cur = self.b.use_var(*var);
+            self.b.ins().stack_store(cur, *slot, 0);
+        }
+    }
+
     /// The places left for when the call is made: every argument has run.
     fn fill_late_places(&mut self, places: &[InoutPlace<'_>]) -> CResult<()> {
         for place in places {
             if let Some(pins) = &place.late {
                 let outer =
                     std::mem::replace(&mut self.index_vals, pins.iter().cloned().collect());
-                self.fill_inout_place(place, true)?;
+                self.fill_inout_place(place)?;
                 self.index_vals = outer;
             }
         }

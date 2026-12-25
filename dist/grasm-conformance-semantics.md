@@ -1193,6 +1193,7 @@ fn main() {
 //! [1, 3, 3] [1, 3, 3, 4]
 //! [9, 2] [1, 2] [[7], [2]] [[1], [2]]
 //! [Pair{i: Inner{v: 5}, h: Holder{xs: [4, 9]}}]
+//! [4, 5, 2] [9, 9, 7] [1, 6, 6] [1, 6, 6] [8, 3]
 fn bump(inout n: i64) {
     n += 1
 }
@@ -1246,6 +1247,18 @@ fn both(inout n: i64, inout xs: [i64]) {
     xs.push(9)
 }
 
+// A later argument that names the variable an `inout` one lives in, to read
+// it or to write it. The callee is given what is there when the call is
+// made. The specification does not say so -- arguments "evaluate left to
+// right before the call" ([E-ORDER-LTR]), and an `inout` one is a place --
+// and this line follows the interpreters until it does. The native builds
+// handed the callee a list the later argument had released (`put(e, { e =
+// ... })`), or overwrote what it had written (`put(d.xs, put(d.xs, 6))`).
+fn push(inout xs: [i64], v: i64) -> i64 {
+    xs.push(v)
+    v
+}
+
 fn main() {
     var n = 2
     bump(n)
@@ -1282,6 +1295,25 @@ fn main() {
     var ps = [Pair{ i: Inner{ v: 4 }, h: Holder{ xs: [4] } }]
     both(ps[0].i.v, ps[0].h.xs)
     print("{ps}")
+
+    var r = [4, 5]
+    push(r, r.len())
+    var w = [1, 2, 3]
+    w.push(4)
+    push(w, {
+        w = [9, 9]
+        7
+    })
+    var c = [1]
+    push(c, push(c, 6))
+    var d = Holder{ xs: [1] }
+    push(d.xs, push(d.xs, 6))
+    var e = Holder{ xs: [1] }
+    push(e.xs, {
+        e = Holder{ xs: [8] }
+        3
+    })
+    print("{r} {w} {c} {d.xs} {e.xs}")
 }
 ```
 
