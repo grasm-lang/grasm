@@ -68,11 +68,13 @@ pub fn eligible(modules: &[&Module], types: &HashMap<(u32, u32), String>) -> BTr
             }
         }
     }
+    let (fns, generic) = declared_modes(modules);
     let mut out = Walk {
         candidates: candidates.clone(),
         types,
         bad: HashSet::new(),
-        fns: HashMap::new(),
+        fns,
+        generic,
         in_closure: 0,
     };
     // Declarations: where a candidate may appear in a type, and where not.
@@ -99,12 +101,6 @@ pub fn eligible(modules: &[&Module], types: &HashMap<(u32, u32), String>) -> BTr
                     TypeBody::Alias(te) => out.type_uses(te, false),
                 },
                 Decl::Fn(f) => {
-                    if f.generics.is_empty() {
-                        out.fns.insert(
-                            f.name.name.clone(),
-                            f.params.iter().map(|p| p.mode).collect(),
-                        );
-                    }
                     for p in &f.params {
                         out.type_uses(&p.ty, p.mode == ParamMode::Let);
                     }
@@ -143,13 +139,41 @@ pub fn eligible(modules: &[&Module], types: &HashMap<(u32, u32), String>) -> BTr
     candidates
 }
 
+/// The parameter modes of every function whose arguments may be values, by its
+/// name. Two modules may each have a function of one name, and a call here is
+/// not resolved to either: the name counts only when none of them is generic,
+/// and a parameter is `inout` when it is so in any of them. Taking the last
+/// one met kept a struct as a value that the other module's generic function
+/// was given.
+fn declared_modes(modules: &[&Module]) -> (HashMap<String, Vec<ParamMode>>, HashSet<String>) {
+    let mut out: HashMap<String, Vec<ParamMode>> = HashMap::new();
+    let mut generic: HashSet<&str> = HashSet::new();
+    for d in modules.iter().flat_map(|m| &m.decls) {
+        let Decl::Fn(f) = d else { continue };
+        if !f.generics.is_empty() {
+            generic.insert(&f.name.name);
+        }
+        let seen = out.entry(f.name.name.clone()).or_default();
+        for (i, p) in f.params.iter().enumerate() {
+            match seen.get_mut(i) {
+                Some(m) if p.mode == ParamMode::Inout => *m = ParamMode::Inout,
+                Some(_) => {}
+                None => seen.push(p.mode),
+            }
+        }
+    }
+    out.retain(|name, _| !generic.contains(name.as_str()));
+    (out, generic.into_iter().map(str::to_string).collect())
+}
+
 struct Walk<'a> {
     candidates: BTreeSet<String>,
     types: &'a HashMap<(u32, u32), String>,
     bad: HashSet<String>,
-    /// Non-generic user functions, whose arguments may be values, with the
-    /// mode of each parameter.
+    /// The functions whose arguments may be values (`declared_modes`).
     fns: HashMap<String, Vec<ParamMode>>,
+    /// The names of the generic ones.
+    generic: HashSet<String>,
     /// Inside a closure, a task or a handler: anything that reaches a value
     /// there captures it, which is a generic operation.
     in_closure: u32,
@@ -226,9 +250,12 @@ impl Walk<'_> {
                     }
                 }
             }
+            // The checker records no type for a literal handed straight to a
+            // generic function, so what the list may not hold is asked of its
+            // elements: `first([A{ v: "x" }])`.
             Expr::List(items, _) => {
                 for x in items {
-                    self.expr(x, true);
+                    self.expr(x, ok);
                 }
             }
             Expr::Map(entries, _) => {
@@ -287,7 +314,15 @@ impl Walk<'_> {
                 // holding no value type (`node.url.len()`) changes nothing,
                 // and refusing it kept the dirty-heap benchmark's `Node`
                 // boxed over a length.
+                // A function of the program may have such a name and change
+                // its receiver.
+                let own_writer = self
+                    .fns
+                    .get(&name.name)
+                    .is_some_and(|m| m.first() == Some(&ParamMode::Inout));
                 let reads_plain_field = READ_ONLY_METHODS.contains(&name.name.as_str())
+                    && !own_writer
+                    && !self.generic.contains(&name.name)
                     && self
                         .types
                         .get(&(recv.span().start, recv.span().end))
@@ -296,8 +331,17 @@ impl Walk<'_> {
                     self.disqualify_chain(recv);
                 }
                 self.expr(recv, allowed);
+                // A list written as an argument of a function that is generic
+                // in no module is a list of values, as in a call of it by its
+                // bare name: `url.build([Pair{ .. }])`.
+                let own = self.fns.contains_key(&name.name);
                 for a in args {
-                    self.expr(a, allowed && name.name == "push");
+                    match a {
+                        Expr::List(items, _) if own => {
+                            items.iter().for_each(|x| self.expr(x, true))
+                        }
+                        _ => self.expr(a, allowed && name.name == "push"),
+                    }
                 }
             }
             Expr::Field { recv, .. } => self.expr(recv, true),
