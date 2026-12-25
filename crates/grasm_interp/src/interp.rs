@@ -869,6 +869,11 @@ fn mentions_ident(e: &Expr, name: &str) -> bool {
     }
 }
 
+/// A method call's arguments as the function's, the receiver first.
+fn with_receiver<'e>(recv: &'e Expr, args: &'e [Expr]) -> Vec<&'e Expr> {
+    std::iter::once(recv).chain(args).collect()
+}
+
 /// One step of a place path, with any index already evaluated.
 ///
 /// Indices are values, not expressions, because walking to the slot needs a
@@ -4289,12 +4294,8 @@ build links it, `grasm run` can only reach what is already loaded"
                 let qual = format!("{}::{}", self.current_module, id.name);
                 if let Some(f) = self.fns.get(&qual).copied() {
                     let module = self.current_module.clone();
-                    let modes: Vec<ParamMode> = f.params.iter().map(|p| p.mode).collect();
-                    let (vs, paths) = self.eval_call_args_paths(&modes, args, None)?;
-                    let r = self.call_decl(f, &module, vs)?;
-                    let arg_refs: Vec<&Expr> = args.iter().collect();
-                    self.apply_writebacks_at(&arg_refs, &paths)?;
-                    return Ok(r);
+                    let args: Vec<&Expr> = args.iter().collect();
+                    return self.call_lending(f, &module, &args, None);
                 }
             }
         }
@@ -4413,12 +4414,8 @@ build links it, `grasm run` can only reach what is already loaded"
                 if let Some(target_mod) = target {
                     let qual = format!("{target_mod}::{}", name.name);
                     if let Some(f) = self.fns.get(&qual).copied() {
-                        let modes: Vec<ParamMode> = f.params.iter().map(|p| p.mode).collect();
-                        let (vs, paths) = self.eval_call_args_paths(&modes, args, None)?;
-                        let r = self.call_decl(f, &target_mod, vs)?;
-                        let arg_refs: Vec<&Expr> = args.iter().collect();
-                        self.apply_writebacks_at(&arg_refs, &paths)?;
-                        return Ok(r);
+                        let args: Vec<&Expr> = args.iter().collect();
+                        return self.call_lending(f, &target_mod, &args, None);
                     }
                     // Variant constructor through the module alias.
                     if let Some(tname) = self.variant_type_of(&name.name) {
@@ -4523,12 +4520,7 @@ build links it, `grasm run` can only reach what is already loaded"
                 .rsplit_once("::")
                 .map(|(m, _)| m.to_string())
                 .unwrap_or_default();
-            let mut vs = Vec::with_capacity(args.len() + 1);
-            vs.push(recv_v);
-            for a in args {
-                vs.push(self.eval_expr(a)?);
-            }
-            return self.call_decl(f, &module, vs);
+            return self.call_lending(f, &module, &with_receiver(recv, args), Some(recv_v));
         }
         if name.name == "sort_by" {
             // Resolve the receiver's place once. Reading it with `eval_expr`
@@ -4605,14 +4597,7 @@ build links it, `grasm run` can only reach what is already loaded"
         }
         if let (false, Some(f)) = (is_field_call, self.fns.get(&ufcs_qual).copied()) {
             let module = self.current_module.clone();
-            let modes: Vec<ParamMode> = f.params.iter().map(|p| p.mode).collect();
-            let (vs, paths) = self.eval_call_args_paths(&modes, args, Some(recv_v))?;
-            let r = self.call_decl(f, &module, vs)?;
-            let mut arg_refs: Vec<&Expr> = Vec::with_capacity(args.len() + 1);
-            arg_refs.push(recv);
-            arg_refs.extend(args.iter());
-            self.apply_writebacks_at(&arg_refs, &paths)?;
-            return Ok(r);
+            return self.call_lending(f, &module, &with_receiver(recv, args), Some(recv_v));
         }
         // A field holding a function, called through the field. The checker
         // accepts this, so refusing here would be a well-typed program failing
@@ -4644,7 +4629,25 @@ build links it, `grasm run` can only reach what is already loaded"
         )))
     }
 
-    /// The same, also returning each `inout` argument's resolved path.
+    /// Calls `f` with `args`, writing back what it lent `inout`. `recv` is the
+    /// first argument's value where a method call has it already; every way to
+    /// a declared function comes through here, an `impl`'s and an actor's
+    /// method too, which once lost what it wrote through an `inout` argument.
+    fn call_lending(
+        &mut self,
+        f: &'a FnDecl,
+        module: &str,
+        args: &[&Expr],
+        recv: Option<Value>,
+    ) -> EResult {
+        let modes: Vec<ParamMode> = f.params.iter().map(|p| p.mode).collect();
+        let (vs, paths) = self.eval_call_args_paths(&modes, args, recv)?;
+        let r = self.call_decl(f, module, vs)?;
+        self.apply_writebacks_at(args, &paths)?;
+        Ok(r)
+    }
+
+    /// The arguments' values, and each `inout` one's resolved path.
     ///
     /// The writeback must land where the snapshot came from. Re-walking the
     /// place ran its index expression a second time, so
@@ -4658,21 +4661,18 @@ build links it, `grasm run` can only reach what is already loaded"
     fn eval_call_args_paths(
         &mut self,
         modes: &[ParamMode],
-        args: &[Expr],
+        args: &[&Expr],
         recv: Option<Value>,
     ) -> Result<ArgsAndPlaces, Flow> {
-        let shift = usize::from(recv.is_some());
-        let mut vs = Vec::with_capacity(args.len() + shift);
-        let mut paths: Vec<Option<Vec<Seg>>> = vec![None; args.len() + shift];
+        let mut vs = Vec::with_capacity(args.len());
+        let mut paths: Vec<Option<Vec<Seg>>> = vec![None; args.len()];
         let mut taken: Vec<usize> = Vec::new();
-        if let Some(r) = recv {
-            vs.push(r);
-        }
-        let done = self.eval_call_args_into(modes, args, shift, &mut vs, &mut paths, &mut taken);
+        vs.extend(recv);
+        let done = self.eval_call_args_into(modes, args, &mut vs, &mut paths, &mut taken);
         if let Err(flow) = done {
             for slot in taken.into_iter().rev() {
                 let v = std::mem::replace(&mut vs[slot], Value::Unit);
-                if let Some(home) = self.rooted_slot(&args[slot - shift], paths[slot].as_deref()) {
+                if let Some(home) = self.rooted_slot(args[slot], paths[slot].as_deref()) {
                     *home = v;
                 }
             }
@@ -4682,12 +4682,12 @@ build links it, `grasm run` can only reach what is already loaded"
     }
 
     /// The arguments of `eval_call_args_paths`, each pushed as it is
-    /// evaluated; `taken` names the ones moved out of their places.
+    /// evaluated, after the ones `vs` has already; `taken` names the ones
+    /// moved out of their places.
     fn eval_call_args_into(
         &mut self,
         modes: &[ParamMode],
-        args: &[Expr],
-        shift: usize,
+        args: &[&Expr],
         vs: &mut Vec<Value>,
         paths: &mut [Option<Vec<Seg>>],
         taken: &mut Vec<usize>,
@@ -4699,13 +4699,13 @@ build links it, `grasm run` can only reach what is already loaded"
         // `g`'s write, and the compiled backend did not, so the two engines
         // disagreed about a program that type-checks (F90).
         let mut deferred: Vec<usize> = Vec::new();
-        for (i, a) in args.iter().enumerate() {
+        for (i, a) in args.iter().copied().enumerate().skip(vs.len()) {
             let mentioned_elsewhere = place_root_name(a).is_some_and(|root| {
                 args.iter()
                     .enumerate()
                     .any(|(j, other)| j != i && mentions_ident(other, &root))
             });
-            let is_inout = modes.get(i + shift) == Some(&ParamMode::Inout);
+            let is_inout = modes.get(i) == Some(&ParamMode::Inout);
             let takeable = is_inout && !mentioned_elsewhere;
             // An `inout` place is resolved once, whether or not the value is
             // moved out of it, and the writeback uses that. Resolving happens
@@ -4713,15 +4713,15 @@ build links it, `grasm run` can only reach what is already loaded"
             // run left to right ([E-ORDER-LTR]); only the *read* moves.
             let v = if is_inout {
                 let segs = self.place_segs(a)?;
-                paths[i + shift] = segs.clone();
+                paths[i] = segs.clone();
                 if mentioned_elsewhere {
-                    deferred.push(i + shift);
+                    deferred.push(i);
                     Value::Unit
                 } else {
                     match segs {
                         Some(segs) if takeable => match self.take_rooted(a, &segs) {
                             Some(v) => {
-                                taken.push(i + shift);
+                                taken.push(i);
                                 v
                             }
                             None => self.eval_expr(a)?,
@@ -4739,7 +4739,7 @@ build links it, `grasm run` can only reach what is already loaded"
         // call, which is what a reader expects and what the compiled backend
         // already did.
         for slot in deferred {
-            let a = &args[slot - shift];
+            let a = args[slot];
             vs[slot] = match paths[slot].clone() {
                 Some(segs) => self.read_rooted(a, &segs)?,
                 None => self.eval_expr(a)?,

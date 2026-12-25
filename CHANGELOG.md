@@ -64,6 +64,8 @@ everything under 1.1.1 below as well.
   `spawn { a = next(n) }` beside `spawn { b = next(n) }` gave `1 1 0` for
   `1 2 2`, and a list lost what was pushed. Such tasks run in order now. Shown
   in 1.1.0.
+- **`grasm run` lost what an actor's method wrote to an `inout` argument.** A
+  native build kept it. Shown in 1.1.0.
 - **A native build read and wrote outside a buffer in some loops.** A loop
   over `bytes` checks its bound once, before it, and one over a list may; a
   change of the index, the bound or the buffer that the check had not seen --

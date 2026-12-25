@@ -204,6 +204,33 @@ tasks run in order. No program is refused. `grasm run` was right, and the Grasm
 toolchain runs every task in order. 1.1.1 was not run for it; 1.0.0 runs all tasks in order.
 [E-NOT-PARALLEL] holds a number, a list and a target.
 
+**What an actor's method writes to an `inout` argument is lost -- *closed
+2026-12-26 for 1.1.2, was S1, the Rust command's `grasm run`*.**
+
+```
+actor A(k: i64) {
+    var n: i64 = k
+    fn add(inout self, inout b: [i64]) -> i64 {
+        b.push(9)
+        self.n = self.n + 1
+        self.n
+    }
+}
+
+fn main() {
+    let a = A(0)
+    var v = [1]
+    let r = a.add(v)
+    print("{r} {v}")
+}
+```
+
+prints `1 [1, 9]`, as a native build does; `grasm run` of the published 1.1.0
+printed `1 [1]`. The interpreter called a function by its name, a function of
+another module and a method in three ways, and the third did not write back.
+There is one way now. The Grasm toolchain is right. `panictest` holds it, with
+two programs whose method moves a loop's index and cuts its buffer.
+
 ## Found on 2026-12-24 and 2026-12-25 in what a native build keeps by a name
 
 The Rust command's native build keeps things about a variable, by the
