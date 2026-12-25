@@ -10,6 +10,7 @@
 //! dec their boxed locals; early `return` skips sibling decs (bounded leak,
 //! hardened later). Unsupported constructs produce file:line diagnostics.
 
+mod uses;
 mod values;
 
 use std::collections::HashMap;
@@ -24,6 +25,7 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 use grasm_syntax::ast::Module as AstModule;
 use grasm_syntax::ast::*;
 use grasm_syntax::span::Span;
+use uses::{keeps_value, Calls, Part};
 
 /// Marks an `Unsupported` that is really a backend bug, not a gap.
 const INTERNAL: &str = "\u{1}internal\u{1}";
@@ -614,7 +616,8 @@ enum HandlerOpCode {
 struct Codegen<'m> {
     module: &'m mut ObjectModule,
     fns: HashMap<String, FnSig>,
-    /// Which of `READS_ONLY` the program declares a function for.
+    /// The bare name of every function the program declares, generic ones
+    /// too.
     ///
     /// A method call can reach a free function by [L-UFCS], and that function
     /// may take its receiver `inout`, so a built-in that only reads stops
@@ -622,9 +625,9 @@ struct Codegen<'m> {
     /// used to mean collecting every key in `fns`, splitting each on `::` and
     /// allocating a `String` per name -- **once per function compiled**, which
     /// is O(n^2) in the size of the program and was 76% of a 75,000-line
-    /// build. Only these eighteen names can ever matter, so they are recorded
-    /// as functions are declared and the question is a hash lookup.
-    shadowed_builtins: std::collections::HashSet<String>,
+    /// build. So they are recorded as functions are declared and the question
+    /// is a hash lookup.
+    declared_names: std::collections::HashSet<String>,
     runtime: HashMap<&'static str, FuncId>,
     strings: HashMap<String, cranelift_module::DataId>,
     /// One type descriptor per struct shape, keyed by the type name and the
@@ -862,7 +865,7 @@ impl<'m> Codegen<'m> {
         Codegen {
             module,
             fns: HashMap::new(),
-            shadowed_builtins: std::collections::HashSet::new(),
+            declared_names: std::collections::HashSet::new(),
             runtime: HashMap::new(),
             strings: HashMap::new(),
             struct_descs: HashMap::new(),
@@ -2135,6 +2138,7 @@ arguments nor the type this is bound to",
                     if !f.generics.is_empty() {
                         // No signature until a call site says what the type
                         // parameters are.
+                        self.note_declared(&f.name.name);
                         self.generic_fns.insert(
                             format!("{}::{}", self.current_module, f.name.name),
                             f.clone(),
@@ -2570,9 +2574,13 @@ arguments nor the type this is bound to",
     /// stays answerable in O(1) however the program grows.
     fn note_declared(&mut self, key: &str) {
         let bare = key.rsplit("::").next().unwrap_or(key);
-        if Self::READS_ONLY.contains(&bare) {
-            self.shadowed_builtins.insert(bare.to_string());
-        }
+        self.declared_names.insert(bare.to_string());
+    }
+
+    /// Whether a method by this name can only be a built-in that reads its
+    /// receiver and its arguments (`Calls::reads_only`).
+    fn method_reads_only(&self, m: &str) -> bool {
+        !self.declared_names.contains(m) && !grasm_sema::builtins::MUTATING_METHODS.contains(&m)
     }
 
     fn compile_fn_as(&mut self, f: &FnDecl, key: &str) -> CResult<()> {
@@ -2721,7 +2729,7 @@ arguments nor the type this is bound to",
         // and it may take its receiver `inout`. Recorded at declaration, so
         // this is a lookup rather than a walk of every function in the
         // program for every function in the program.
-        let shadowed = &fcx.cg.shadowed_builtins;
+        let shadowed = &fcx.cg.declared_names;
         let reads_only = |m: &str| Self::READS_ONLY.contains(&m) && !shadowed.contains(m);
         fcx.fn_mutated = grasm_sema::check::possibly_mutated(&f.body, &reads_only);
         for (i, p) in f.params.iter().enumerate() {
@@ -6280,44 +6288,10 @@ fn inline_stmt_ok(st: &Stmt, budget: &mut i32, calls: &mut u32) -> bool {
     }
 }
 
-/// Whether `name` is assigned anywhere in `b`.
-fn assigns_name(b: &grasm_syntax::ast::Block, name: &str) -> bool {
-    fn expr_assigns(e: &Expr, name: &str) -> bool {
-        match e {
-            Expr::If {
-                then_block,
-                else_branch,
-                ..
-            } => {
-                assigns_name(then_block, name)
-                    || match else_branch.as_deref() {
-                        Some(ElseBranch::Else(x)) => assigns_name(x, name),
-                        Some(ElseBranch::ElseIf(x)) => expr_assigns(x, name),
-                        None => false,
-                    }
-            }
-            Expr::Block(x) | Expr::Region(x) | Expr::Unsafe(x) => assigns_name(x, name),
-            Expr::Match { arms, .. } => arms.iter().any(|a| expr_assigns(&a.body, name)),
-            _ => false,
-        }
-    }
-    b.stmts.iter().any(|st| match st {
-        Stmt::Assign { target, .. } => matches!(target, Expr::Ident(id) if id.name == name),
-        Stmt::While { body, .. }
-        | Stmt::For { body, .. }
-        | Stmt::With { body, .. }
-        | Stmt::Spawn { body, .. }
-        | Stmt::Parallel { body, .. } => assigns_name(body, name),
-        Stmt::Expr(e) | Stmt::Return(Some(e), _) => expr_assigns(e, name),
-        Stmt::Let { init, .. } | Stmt::LetTuple { init, .. } => expr_assigns(init, name),
-        _ => false,
-    })
-}
-
 /// Every `buf.at(i)` in `b` whose index is exactly `i`, as (buffer, span of
 /// the index). Anything else keeps its check.
-fn at_uses(b: &grasm_syntax::ast::Block, i: &str, out: &mut Vec<(String, Span)>) {
-    for st in &b.stmts {
+fn at_uses(stmts: &[Stmt], i: &str, out: &mut Vec<(String, Span)>) {
+    for st in stmts {
         match st {
             Stmt::Let { init, .. } | Stmt::LetTuple { init, .. } => at_in_expr(init, i, out),
             Stmt::Assign { target, value, .. } => {
@@ -6327,17 +6301,17 @@ fn at_uses(b: &grasm_syntax::ast::Block, i: &str, out: &mut Vec<(String, Span)>)
             Stmt::Expr(e) | Stmt::Return(Some(e), _) => at_in_expr(e, i, out),
             Stmt::While { cond, body, .. } => {
                 at_in_expr(cond, i, out);
-                at_uses(body, i, out);
+                at_uses(&body.stmts, i, out);
             }
             Stmt::For { iter, body, .. } => {
                 at_in_expr(iter, i, out);
-                at_uses(body, i, out);
+                at_uses(&body.stmts, i, out);
             }
             Stmt::With { handler, body, .. } => {
                 at_in_expr(handler, i, out);
-                at_uses(body, i, out);
+                at_uses(&body.stmts, i, out);
             }
-            Stmt::Spawn { body, .. } | Stmt::Parallel { body, .. } => at_uses(body, i, out),
+            Stmt::Spawn { body, .. } | Stmt::Parallel { body, .. } => at_uses(&body.stmts, i, out),
             _ => {}
         }
     }
@@ -6413,9 +6387,9 @@ fn at_in_expr(e: &Expr, i: &str, out: &mut Vec<(String, Span)>) {
             ..
         } => {
             at_in_expr(cond, i, out);
-            at_uses(then_block, i, out);
+            at_uses(&then_block.stmts, i, out);
             match else_branch.as_deref() {
-                Some(ElseBranch::Else(x)) => at_uses(x, i, out),
+                Some(ElseBranch::Else(x)) => at_uses(&x.stmts, i, out),
                 Some(ElseBranch::ElseIf(x)) => at_in_expr(x, i, out),
                 None => {}
             }
@@ -6431,10 +6405,37 @@ fn at_in_expr(e: &Expr, i: &str, out: &mut Vec<(String, Span)>) {
                 at_in_expr(&a.body, i, out);
             }
         }
-        Expr::Block(x) | Expr::Region(x) | Expr::Unsafe(x) => at_uses(x, i, out),
+        Expr::Block(x) | Expr::Region(x) | Expr::Unsafe(x) => at_uses(&x.stmts, i, out),
         Expr::Closure { body, .. } => at_in_expr(body, i, out),
         _ => {}
     }
+}
+
+/// `i = i + k` or `i += k`, `k` a positive literal.
+fn steps_up(st: &Stmt, i: &str) -> bool {
+    let Stmt::Assign {
+        target, op, value, ..
+    } = st
+    else {
+        return false;
+    };
+    let k = match (op, value) {
+        (AssignOp::Add, Expr::Int(k, _)) => *k,
+        (
+            AssignOp::Assign,
+            Expr::Binary {
+                op: BinaryOp::Add,
+                lhs,
+                rhs,
+                ..
+            },
+        ) if is_named(lhs, i) => match &**rhs {
+            Expr::Int(k, _) => *k,
+            _ => return false,
+        },
+        _ => return false,
+    };
+    is_named(target, i) && k > 0
 }
 
 /// A `while i < n` loop whose body advances `i` by a fixed positive step and
@@ -6447,7 +6448,16 @@ struct BcePlan {
     spans: Vec<Span>,
 }
 
-fn while_bce_plan(cond: &Expr, body: &grasm_syntax::ast::Block) -> Option<BcePlan> {
+///
+/// What it rests on is asked as an allow-list (`keeps_value`): the bound and
+/// every buffer are left alone by the whole body, and the index by all of it
+/// but the one step. And only an access *before* the step is covered: after
+/// it the index may be the bound itself.
+fn while_bce_plan(
+    cond: &Expr,
+    body: &grasm_syntax::ast::Block,
+    calls: &Calls<'_>,
+) -> Option<BcePlan> {
     let Expr::Binary {
         op: BinaryOp::Lt,
         lhs,
@@ -6460,67 +6470,20 @@ fn while_bce_plan(cond: &Expr, body: &grasm_syntax::ast::Block) -> Option<BcePla
     let (Expr::Ident(i), Expr::Ident(n)) = (&**lhs, &**rhs) else {
         return None;
     };
-    if n.name == i.name || assigns_name(body, &n.name) {
+    if n.name == i.name {
         return None;
     }
     // Exactly one `i = i + k`, k positive, at the top level and nowhere else:
     // that is what makes "every value `i` takes lies in `[start, n)`" true.
-    let mut step = None;
-    let mut writes = 0;
-    for st in &body.stmts {
-        let Stmt::Assign {
-            target, op, value, ..
-        } = st
-        else {
-            continue;
-        };
-        let Expr::Ident(t) = target else { continue };
-        if t.name != i.name {
-            continue;
-        }
-        writes += 1;
-        let k = match (op, value) {
-            (AssignOp::Add, Expr::Int(k, _)) => *k,
-            (
-                AssignOp::Assign,
-                Expr::Binary {
-                    op: BinaryOp::Add,
-                    lhs: a,
-                    rhs: bx,
-                    ..
-                },
-            ) => match (&**a, &**bx) {
-                (Expr::Ident(x), Expr::Int(k, _)) if x.name == i.name => *k,
-                _ => return None,
-            },
-            _ => return None,
-        };
-        if k <= 0 {
+    let step = body.stmts.iter().position(|st| steps_up(st, &i.name))?;
+    let keeps = |st: &Stmt, name: &str| keeps_value(Part::Stmt(st), name, calls);
+    for (k, st) in body.stmts.iter().enumerate() {
+        if !keeps(st, &n.name) || (k != step && !keeps(st, &i.name)) {
             return None;
         }
-        step = Some(k);
-    }
-    step?;
-    if writes != 1 {
-        return None;
-    }
-    // A write to `i` anywhere but that one statement -- in a branch, a nested
-    // loop -- and the step is not what the guard assumed.
-    let nested = body.stmts.iter().any(|st| {
-        !matches!(st, Stmt::Assign { target: Expr::Ident(t), .. } if t.name == i.name)
-            && assigns_name(
-                &grasm_syntax::ast::Block {
-                    stmts: vec![st.clone()],
-                    span: body.span,
-                },
-                &i.name,
-            )
-    });
-    if nested {
-        return None;
     }
     let mut spans = Vec::new();
-    at_uses(body, &i.name, &mut spans);
+    at_uses(&body.stmts[..step], &i.name, &mut spans);
     if spans.is_empty() {
         return None;
     }
@@ -6528,7 +6491,10 @@ fn while_bce_plan(cond: &Expr, body: &grasm_syntax::ast::Block) -> Option<BcePla
     bufs.sort();
     bufs.dedup();
     // A buffer the body replaces is not the one the guard measured.
-    if bufs.iter().any(|b| assigns_name(body, b)) {
+    if bufs
+        .iter()
+        .any(|b| !body.stmts.iter().all(|st| keeps(st, b)))
+    {
         return None;
     }
     Some(BcePlan {
@@ -7735,6 +7701,16 @@ impl FnCx<'_, '_> {
         self.cg
             .fns
             .get(&format!("{}::{}", self.cg.current_module, name))
+    }
+
+    /// Whether a call of `f` may write its argument at position `i`
+    /// (`Calls::writes_arg`). Only a declared function takes an `inout`
+    /// parameter: a closure, a built-in and a variant cannot.
+    fn writes_arg(&self, f: &str, i: usize) -> bool {
+        match self.lookup_fn(f) {
+            Some(sig) => sig.modes.get(i) != Some(&ParamMode::Let),
+            None => self.cg.declared_names.contains(f),
+        }
     }
 
     /// Looks up a pinned list, if `name` is one in the innermost loop.
@@ -10996,7 +10972,14 @@ impl FnCx<'_, '_> {
                     if self.in_bce_copy || std::env::var("GRASM_NO_BCE").is_ok_and(|v| v == "1") {
                         None
                     } else {
-                        while_bce_plan(cond, body)
+                        while_bce_plan(
+                            cond,
+                            body,
+                            &Calls {
+                                writes_arg: &|f, i| self.writes_arg(f, i),
+                                reads_only: &|m| self.cg.method_reads_only(m),
+                            },
+                        )
                     };
                 let guarded = match plan {
                     Some(p) => self.bce_guard(&p)?,
@@ -12030,6 +12013,10 @@ this case",
         let mut accesses: Vec<(String, Option<Expr>, (u32, u32))> = Vec::new();
         if !affine_block(body, &loop_var.name, &mut assigned, &mut accesses) || accesses.is_empty()
         {
+            return Ok(None);
+        }
+        // `let i = i + 50` in the body, and `v[i]` is another `i`.
+        if assigned.contains(&loop_var.name) {
             return Ok(None);
         }
         let mut lens: Vec<Value> = Vec::with_capacity(accesses.len());
