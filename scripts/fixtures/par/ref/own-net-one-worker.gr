@@ -1,0 +1,18 @@
+//! threads: some
+type N = { v: i64 }
+fn work(n: i64, f: fn(i64) -> i64) -> i64 {
+    net_workers(n, f).sum()
+}
+fn main() {
+    let r = ref(N{ v: 0 })
+    let f: fn(i64) -> i64 = |w| {
+        r.v = r.v + 1
+        w + 1
+    }
+    print(work(1, f))
+    print(work(0, f))
+    print(r.v)
+    let k = 2
+    let g: fn(i64) -> i64 = |w| w * k
+    print(work(8, g))
+}

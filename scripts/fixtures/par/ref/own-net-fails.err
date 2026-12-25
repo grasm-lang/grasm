@@ -1,0 +1,1 @@
+panic: cannot use this function in `net_workers` with more than one worker: it reaches a `ref` from outside, which every worker would share -- build the reference inside the function, one per worker, or return a value per worker and combine the results afterwards

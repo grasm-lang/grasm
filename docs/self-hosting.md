@@ -16850,6 +16850,14 @@ walk does go through a list of structs beside a function in one value, and
 after 4,194,304 boxes it answers that a `ref` is reached, which costs such a
 call its threads and no more.
 
+**`net_workers` stops.** Its workers cannot be run one after another, since one
+may serve until the program ends. So for more than one worker, a function that
+reaches a `ref` is a panic before any worker starts, in the program and under
+`grasm run`, recorded and replayed too, and the message says what to do. One
+worker runs as it did. The walk has no bound here: a clean program is never
+stopped for its size. A program that ran under `grasm run` with several such
+workers is stopped now; built, its workers wrote the slot at once.
+
 A thousand calls over ten numbers, of a closure that holds a list of a million
 texts and another closure, take 1.00 of the cycles they took before; `parmap`
 and `parwords` have the instructions they had, since their types settle it.
@@ -16860,9 +16868,9 @@ thread: a `parallel` block's independent tasks (§6.73) and no more. `go` tasks
 are fibers of one thread, and the runtime's writer for a child's input runs
 none of the program's code.
 
-`partest` holds 49 programs in `scripts/fixtures/par/ref`, each with whether it
-starts a thread, so that a call kept to one for nothing fails too, and two
-faults planted in the runtime: `look-skipped` and `look-shallow`.
+`partest` holds 51 programs in `scripts/fixtures/par/ref`, each with whether it
+starts a thread, so that a call kept to one for nothing fails too, and three
+faults planted in the runtime: `look-skipped`, `look-shallow` and `net-unasked`.
 
 ## 7. Bootstrap and trust
 

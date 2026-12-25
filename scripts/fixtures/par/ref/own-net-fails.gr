@@ -1,0 +1,14 @@
+//! threads: none
+type N = { v: i64 }
+fn work(n: i64, f: fn(i64) -> i64 ! str) -> i64 {
+    net_workers(n, f).len()
+}
+fn main() {
+    let r = ref(N{ v: 0 })
+    let f: fn(i64) -> i64 ! str = |w| {
+        r.v = r.v + 1
+        if w > 100 { Err("x") } else { Ok(w) }
+    }
+    print(work(1, f))
+    print(work(4, f))
+}

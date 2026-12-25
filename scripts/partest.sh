@@ -22,6 +22,7 @@
 #   panic-at-once  nor does a panic
 #   look-skipped   a parallel call does not ask what its function holds
 #   look-shallow   a closure held by a closure is not looked into
+#   net-unasked    `net_workers` does not ask
 #
 # `PARTEST_ONLY=<regex>` runs the programs whose names it matches, without the
 # planted faults; that is not the gate, and it says so.
@@ -153,10 +154,12 @@ fault look-skipped '^ref/own-(ref-parameter|way-field)$' par.gr \
     'if reaches_ref(f, LOOK_MAX) or reaches_ref(l, LOOK_MAX) {' 'if false {'
 fault look-shallow '^ref/own-ref-(called-by-a-called|in-a-struct)$' par.gr \
     'let m = funcs.captures_mask(v)' 'let m = funcs.captures_mask(v).bit_and(if looked > 1 { 0 } else { -1 })'
+fault net-unasked '^ref/own-net-fails$' par.gr \
+    'if n > 1 and n <= NET_WORKERS_MAX and' 'if n < 0 and'
 
 echo "controls: $planted   caught: $caught"
 # A corpus or a list of faults that shrank has checked less than it says.
-if [ "$good" -ne 0 ] || [ "$caught" -ne "$planted" ] || [ "$planted" -ne 4 ] || [ "$all" -lt 54 ]; then
+if [ "$good" -ne 0 ] || [ "$caught" -ne "$planted" ] || [ "$planted" -ne 5 ] || [ "$all" -lt 57 ]; then
     echo "PARTEST FAILED"
     exit 1
 fi

@@ -2125,6 +2125,11 @@ fn lower_net_workers(info: TirInfo, inout v: Vir, e: i64) -> i64 {
     let rte = fn_ret(t, fty)
     let n = value_of(info, v, ks[0])
     let f = value_of(info, v, ks[1])
+    if reach_of_function(info, v, ks[1]) != REACH_NONE {
+        // More than one worker, and the function reaches a `ref`: a panic,
+        // before any worker starts.
+        rt(v, "grasm_net_workers_look", [n, f], R_VOID)
+    }
     let l = rt(v, "grasm_net_workers_indices", [n], R_BOX)
     if ty_head(t, rte) == "fallible" or not crosses(t, rte) {
         // In order on this thread, as the Cranelift build falls back.

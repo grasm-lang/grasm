@@ -612,6 +612,17 @@ export fn grt_par_filter_boxed(l: addr, code: addr, env: addr, env_len: i64) -> 
     out
 }
 
+/// Before `net_workers(n, f)`: for more than one worker, a panic if `f`
+/// reaches a `ref`. The workers cannot be run one after another in place of
+/// it, since one may serve until the program ends. `tools/tirinterp` says the
+/// same (`run_net_workers`). Nor is the walk cut short, which would stop a
+/// program for no fault of its own.
+export fn grt_net_workers_look(n: i64, f: addr) {
+    if n > 1 and n <= NET_WORKERS_MAX and reaches_ref(f, 9223372036854775807) {
+        unsafe { panic.say(mem_static("cannot use this function in `net_workers` with more than one worker: it reaches a `ref` from outside, which every worker would share -- build the reference inside the function, one per worker, or return a value per worker and combine the results afterwards"), mem_static_len("cannot use this function in `net_workers` with more than one worker: it reaches a `ref` from outside, which every worker would share -- build the reference inside the function, one per worker, or return a value per worker and combine the results afterwards")) }
+    }
+}
+
 /// `[0, 1, ..., n - 1]`, the worker indices of `net_workers(n, f)`: empty
 /// for `n <= 0`, a panic past 256.
 export fn grt_net_workers_indices(n: i64) -> addr {

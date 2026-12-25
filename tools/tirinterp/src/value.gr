@@ -53,6 +53,39 @@ pub fn take(inout slot: Value) -> Value {
     old
 }
 
+/// Whether a value is or holds a `ref`, through what a closure captured too.
+pub fn reaches_ref(v0: Value) -> bool {
+    var pending: [Value] = [v0]
+    while not pending.is_empty() {
+        let v = pending.pop() ?? VUnit
+        match v {
+            VRef(_, _) -> return true
+            VList(xs) -> add_all(pending, xs)
+            VTuple(xs) -> add_all(pending, xs)
+            VStruct(_, xs) -> add_all(pending, xs)
+            VVariant(_, _, xs) -> add_all(pending, xs)
+            VClosure(_, _, xs) -> add_all(pending, xs)
+            VOk(x) -> pending.push(x)
+            VErr(x) -> pending.push(x)
+            VMap(kb, ki, ks, ku, kt) -> {
+                add_all(pending, kb.values())
+                add_all(pending, ki.values())
+                add_all(pending, ks.values())
+                add_all(pending, ku.values())
+                add_all(pending, kt.values())
+            }
+            _ -> ()
+        }
+    }
+    false
+}
+
+fn add_all(inout pending: [Value], xs: [Value]) {
+    for x in xs {
+        pending.push(x)
+    }
+}
+
 /// Which container a value is: 1 a list, 2 a map, 3 bytes, 4 a struct, 5 a
 /// `StrBuilder`, 6 a `ByteBuilder`, 0 anything else. Asked before a container is taken out of a value, rather than
 /// matching on the value and taking it inside the arm: the `match` keeps

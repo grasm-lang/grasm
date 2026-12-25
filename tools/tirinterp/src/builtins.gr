@@ -514,6 +514,11 @@ fn run_net_workers(inout cx: Cx, inout args: [Value]) -> Value {
     if n > 256 {
         return eval.fault(cx, "net_workers: at most 256 workers, asked for {n}")
     }
+    if n > 1 and value.reaches_ref(args[1]) {
+        // The built program's words, for what it could not run
+        // (compiler/rt/src/par.gr).
+        return eval.fault(cx, "cannot use this function in `net_workers` with more than one worker: it reaches a `ref` from outside, which every worker would share -- build the reference inside the function, one per worker, or return a value per worker and combine the results afterwards")
+    }
     var out: [Value] = []
     for i in 0..n.max(0) {
         let v = eval.call1(cx, args[1], VInt(i))
