@@ -254,7 +254,7 @@ pub fn release_work(inout stack: addr, inout cap: i64, inout pending: i64, inout
 
 /// The boxes a struct holds in its fields, and how many: four or fewer in
 /// the box itself, more in a `Vec`.
-fn struct_fields(v: addr) -> addr {
+pub fn struct_fields(v: addr) -> addr {
     unsafe {
         if v.offset(layout.STRUCT_DISC).load_u8().as_i64() != layout.STRUCT_INLINE {
             return v.offset(layout.STRUCT_VEC).offset(layout.VEC_PTR).load_addr()
@@ -263,7 +263,7 @@ fn struct_fields(v: addr) -> addr {
     }
 }
 
-fn struct_len(v: addr) -> i64 {
+pub fn struct_len(v: addr) -> i64 {
     unsafe {
         if v.offset(layout.STRUCT_DISC).load_u8().as_i64() != layout.STRUCT_INLINE {
             return v.offset(layout.STRUCT_VEC).offset(layout.VEC_LEN).load_i64()

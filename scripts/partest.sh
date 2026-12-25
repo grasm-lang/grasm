@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # A parallel call answers, and ends the program, as if its elements were run
-# in order on one thread (docs/self-hosting.md §6.74).
+# in order on one thread (docs/self-hosting.md §6.74, §6.75).
 #
-# Each program NAME.gr of scripts/fixtures/par/end is run once by `grasm run`
+# Each program NAME.gr of scripts/fixtures/par/end and /ref is run once by `grasm run`
 # and, built by `grasm build --native`, PARTEST_RUNS (6) times, since a race is
 # lost only sometimes. Every run must give what is stored beside it: NAME.out
 # its standard output, NAME.err the first line of its standard error (empty for
 # none), NAME.status its exit status. In `end`, several elements or tasks end
-# the program and an earlier one does so later than the rest.
+# the program and an earlier one does so later than the rest. In `ref`, the
+# function or the elements reach a `ref`, by every way a value can hold one, or
+# hold what does not.
 #
 # A first line `//! threads: some` or `none` says whether the built program
 # starts any thread, which scripts/fixtures/par/count.c, loaded into it, counts:
@@ -18,6 +20,8 @@
 #
 #   exit-at-once   `exit` in an element does not wait for the earlier ones
 #   panic-at-once  nor does a panic
+#   look-skipped   a parallel call does not ask what its function holds
+#   look-shallow   a closure held by a closure is not looked into
 #
 # `PARTEST_ONLY=<regex>` runs the programs whose names it matches, without the
 # planted faults; that is not the gate, and it says so.
@@ -145,10 +149,14 @@ fault exit-at-once '^end/own-(1|4)' io.gr $'export fn grt_exit(code: i64) {\n   
     $'export fn grt_exit(code: i64) {\n'
 fault panic-at-once '^end/own-(2|5)' io.gr $'pub fn panic_bytes(p: addr, n: i64) {\n    wait_for_earlier()\n' \
     $'pub fn panic_bytes(p: addr, n: i64) {\n'
+fault look-skipped '^ref/own-(ref-parameter|way-field)$' par.gr \
+    'if reaches_ref(f, LOOK_MAX) or reaches_ref(l, LOOK_MAX) {' 'if false {'
+fault look-shallow '^ref/own-ref-(called-by-a-called|in-a-struct)$' par.gr \
+    'let m = funcs.captures_mask(v)' 'let m = funcs.captures_mask(v).bit_and(if looked > 1 { 0 } else { -1 })'
 
 echo "controls: $planted   caught: $caught"
 # A corpus or a list of faults that shrank has checked less than it says.
-if [ "$good" -ne 0 ] || [ "$caught" -ne "$planted" ] || [ "$planted" -ne 2 ] || [ "$all" -lt 6 ]; then
+if [ "$good" -ne 0 ] || [ "$caught" -ne "$planted" ] || [ "$planted" -ne 4 ] || [ "$all" -lt 54 ]; then
     echo "PARTEST FAILED"
     exit 1
 fi

@@ -45,6 +45,24 @@ fn string_at(s: addr, p: addr, n: i64) {
 
 // ----- function values --------------------------------------------------------
 
+/// Which of a closure's captures may reach a `ref`: bit `i` for the `i`th,
+/// the last of `CAP_BITS` more bits for any past them, `CAP_REF` where one
+/// always does; 0 for none. The compiler says so where it makes the closure
+/// (`make_closure`), in the place of the name a closure has none of, and it is
+/// kept in the word of the name's address, which nothing reads where there is
+/// no name. No box of the Rust runtime comes here.
+pub let CAP_BITS = 61
+pub let CAP_REF = 4611686018427387904
+
+pub fn captures_mask(f: addr) -> i64 {
+    unsafe {
+        let name = f.offset(layout.FN_NAME)
+        if name.offset(layout.VEC_CAP).load_i64() == layout.FN_NAME_NONE { name.offset(layout.VEC_PTR).load_i64() } else { 0 }
+    }
+}
+
+/// `np` is the name's bytes where `nl` is above 0, and the captures' mask
+/// (`captures_mask`) where it is 0.
 export fn grt_fn_new(code: i64, env: addr, np: addr, nl: i64) -> addr {
     let f = alloc.take()
     unsafe {
@@ -56,7 +74,7 @@ export fn grt_fn_new(code: i64, env: addr, np: addr, nl: i64) -> addr {
             string_at(name, np, nl)
         } else {
             name.offset(layout.VEC_CAP).store_i64(layout.FN_NAME_NONE)
-            name.offset(layout.VEC_PTR).store_i64(0)
+            name.offset(layout.VEC_PTR).store_i64(np.as_i64())
             name.offset(layout.VEC_LEN).store_i64(0)
         }
     }

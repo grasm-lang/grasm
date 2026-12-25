@@ -1,0 +1,16 @@
+//! threads: none
+type N = { v: i64 }
+
+fn main() {
+    let r = ref(N{ v: 0 })
+    let f = |x| {
+        r.v = r.v + x
+        x
+    }
+    let m = { "f": f }
+    match m.get("f") {
+        Some(g) -> print((0..20000).map(|i| i % 7).par_map(g).len())
+        None -> ()
+    }
+    print(r.v)
+}

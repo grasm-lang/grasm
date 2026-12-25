@@ -1,0 +1,17 @@
+//! threads: none
+type N = { v: i64 }
+
+fn call(g: fn(i64) -> i64) -> i64 {
+    g(1)
+}
+
+fn main() {
+    let r = ref(N{ v: 0 })
+    let f = |x| {
+        r.v = r.v + x
+        x
+    }
+    let fs = (0..20000).map(|i| f)
+    print(fs.par_map(call).len())
+    print(r.v)
+}

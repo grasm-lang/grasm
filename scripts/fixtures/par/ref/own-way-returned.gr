@@ -1,0 +1,16 @@
+//! threads: none
+type N = { v: i64 }
+
+fn make(r: ref N) -> fn(i64) -> i64 {
+    |x| {
+        r.v = r.v + x
+        x
+    }
+}
+
+fn main() {
+    let r = ref(N{ v: 0 })
+    let f = make(r)
+    print((0..20000).map(|i| i % 7).par_map(f).len())
+    print(r.v)
+}

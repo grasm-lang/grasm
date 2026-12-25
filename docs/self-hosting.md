@@ -16819,6 +16819,51 @@ The new gate `partest` holds six programs in `scripts/fixtures/par/end` to
 stored answers, run and built, six times each, and two faults planted in the
 runtime, `exit-at-once` and `panic-at-once`, to be caught by them.
 
+### 6.75 A function that reaches a `ref` is kept to one thread
+
+2026-12-26. A `ref`'s slot has no lock, so `par_map` and `par_filter` refuse a
+function that reaches a `ref` from outside ([T-PAR-MAP-PURE]), and
+`net_workers` does ([L-LIB-NET-WORKERS]). The checker sees that only where the
+function is written there or is a name bound by `let` to a closure. One that
+came through a parameter, a field, a list, a map, another name or another
+closure was let through, and the threads wrote the one slot at once: `grasm
+run` gave the right answer and the built program a wrong one, or it stopped or
+crashed, from both compilers (docs/known-issues.md). A type `fn(i64) -> i64`
+does not say what the function captured, so the checker cannot refuse these
+and no others.
+
+**`par_map` and `par_filter` look when they are called.** Where the types
+settle it nothing is added: a function written in place whose captures' types
+hold no `ref` and no function, a function named there, elements of numbers or
+text. Where an element or a capture is a `ref` by its type the call is
+compiled as `map` or `filter`. Otherwise the program asks before the call
+(`grasm_par_look`), and if the function or an element reaches a `ref` the call
+takes its elements in order on its own thread, and so answers what `grasm run`
+answers. Nothing is refused that was accepted. Such a call is not faster for
+being parallel, and nothing says so.
+
+A closure is made with a mask of which captures may reach a `ref`, by their
+types; the walk goes to those alone, and past the first element of a list, or
+the first value of a map, only if it can hold something. So a closure with a
+list of a million texts beside a function is asked as fast as one without. The
+walk does go through a list of structs beside a function in one value, and
+after 4,194,304 boxes it answers that a `ref` is reached, which costs such a
+call its threads and no more.
+
+A thousand calls over ten numbers, of a closure that holds a list of a million
+texts and another closure, take 1.00 of the cycles they took before; `parmap`
+and `parwords` have the instructions they had, since their types settle it.
+Provisional, at a load of 10 to 40.
+
+Read once for every other place that runs a program's function on another
+thread: a `parallel` block's independent tasks (§6.73) and no more. `go` tasks
+are fibers of one thread, and the runtime's writer for a child's input runs
+none of the program's code.
+
+`partest` holds 49 programs in `scripts/fixtures/par/ref`, each with whether it
+starts a thread, so that a call kept to one for nothing fails too, and two
+faults planted in the runtime: `look-skipped` and `look-shallow`.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names

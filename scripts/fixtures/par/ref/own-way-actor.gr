@@ -1,0 +1,20 @@
+//! threads: none
+actor Acc(o: i64) {
+    var b: i64 = o
+    fn d(inout self, n: i64) {
+        self.b += n
+    }
+    fn get(self) -> i64 {
+        self.b
+    }
+}
+fn main() {
+    let a = Acc(0)
+    let f = |x| {
+        a.d(1)
+        x
+    }
+    let g = f
+    print((0..20000).to_list().par_map(g).len())
+    print(a.get())
+}

@@ -1,0 +1,46 @@
+//! threads: some
+type N = { v: i64 }
+type H = { f: fn(i64) -> i64, k: i64 }
+type HR = { r: ref N, k: i64 }
+type D = { xs: [str], m: Map[str, i64], o: Option[f64] }
+type E = | Leaf(k: i64) | With(f: fn(i64) -> i64) | Node(a: [E])
+type Link = { v: i64, next: Option[Link] }
+fn through(xs: [i64], f: fn(i64) -> i64) -> [i64] {
+    xs.par_map(f)
+}
+fn keep(xs: [i64], f: fn(i64) -> bool) -> [i64] {
+    xs.par_filter(f)
+}
+fn any[T](xs: [i64], t: T, f: fn(T, i64) -> i64) -> [i64] {
+    let g = |x| f(t, x)
+    xs.par_map(g)
+}
+fn dbl(x: i64) -> i64 {
+    x * 2
+}
+fn call(g: fn(i64) -> i64) -> i64 {
+    g(1)
+}
+fn use_h(h: H) -> i64 {
+    (h.f)(h.k)
+}
+fn words(w: str) -> i64 {
+    w.len()
+}
+fn main() {
+    let r = ref(N{ v: 0 })
+    let xs = (0..20000).to_list()
+    let dirty: fn(i64) -> i64 = |x| {
+        r.v = r.v + 1
+        x
+    }
+    let k = 3
+    let clean: fn(i64) -> i64 = |x| x * k
+    let d = D{ xs: ["a", "bc"], m: {"q": 4}, o: Some(1.5) }
+    let rs: [ref N] = []
+    let fs: [fn(i64) -> i64] = [clean]
+    let g: fn(i64) -> i64 = |x| x + fs.len()
+    let out = through(xs, g)
+    print("{out.len()} {out.sum()} {r.v}")
+    release(r)
+}

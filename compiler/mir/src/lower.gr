@@ -1981,6 +1981,87 @@ fn worker_for(inout v: Vir, f: i64, code: i64) -> (i64, i64) {
     (cv, slot_addr(v, slot))
 }
 
+/// What a type says of its values and `ref`s: none is or reaches one; some
+/// may, and only the value tells; every one does.
+let REACH_NONE = 0
+let REACH_LOOK = 1
+let REACH_REF = 2
+
+/// Whether a value of type element `te` can reach a `ref`. A function value
+/// may have captured one, whatever its type.
+fn reach_of(info: TirInfo, te: i64) -> i64 {
+    let t = info.t
+    if ty_head(t, te) == "ref" {
+        return REACH_REF
+    }
+    var r = REACH_NONE
+    var seen: Map[str, bool] = {}
+    var stack: [i64] = [te]
+    while not stack.is_empty() {
+        let x = stack.pop() ?? -1
+        if x < 0 or t.kind[x] != 2 {
+            continue
+        }
+        let k = sexp.kw(t, x)
+        if k == "ref" or k == "fn" {
+            r = REACH_LOOK
+            continue
+        }
+        if k == "named" {
+            let name = sexp.word(t, x, 1)
+            if name == "Chan" {
+                // What waits in a channel is out of a worker's reach: its
+                // function may not perform `async`.
+                continue
+            }
+            // A generic field is one of the type's arguments, which are
+            // looked at below wherever the type is written.
+            if not seen.has(name) {
+                seen.set(name, true)
+                stack.push(type_body(info, x))
+            }
+        }
+        for j in 1..t.count[x] {
+            stack.push(sexp.at(t, x, j))
+        }
+    }
+    r
+}
+
+/// Which of a closure's captures may reach a `ref`, by their types `tes`, as
+/// `grasm_fn_new` takes it: a bit for each of the first `CAP_BITS`, one more
+/// for any past them, and `CAP_REF` where one always does. 0 for none.
+let CAP_BITS = 61
+let CAP_REF = 4611686018427387904
+fn captures_mask(info: TirInfo, tes: [i64]) -> i64 {
+    var m = 0
+    for i in 0..tes.len() {
+        let k = reach_of(info, tes[i])
+        if k == REACH_REF {
+            m = m.bit_or(CAP_REF)
+        } else if k == REACH_LOOK {
+            m = m.bit_or(1.shl(if i < CAP_BITS { i } else { CAP_BITS }))
+        }
+    }
+    m
+}
+
+/// What the function `f` a parallel call is given says: a closure written
+/// there, by its captures; a function named there captures nothing; any
+/// other value is asked when it runs.
+fn reach_of_function(info: TirInfo, v: Vir, f: i64) -> i64 {
+    let k = sexp.kw(info.t, f)
+    if k == "fnref" {
+        return REACH_NONE
+    }
+    if k != "closure" {
+        return REACH_LOOK
+    }
+    let (_, tes) = typed_captures(info, v, f)
+    let m = captures_mask(info, tes)
+    if m == 0 { REACH_NONE } else if m >= CAP_REF { REACH_REF } else { REACH_LOOK }
+}
+
 /// `xs.par_map(f)` and `xs.par_filter(f)`.
 fn par_method(info: TirInfo, inout v: Vir, e: i64, name: str) -> i64 {
     let t = info.t
@@ -1995,8 +2076,19 @@ fn par_method(info: TirInfo, inout v: Vir, e: i64, name: str) -> i64 {
         // In order on this thread, as the Cranelift build falls back.
         return hof_method(info, v, e, if filter { "filter" } else { "map" })
     }
+    // A `ref`'s slot has no lock: a function or an element that reaches one
+    // keeps the call to this thread.
+    let rl = reach_of(info, ete)
+    let rf = reach_of_function(info, v, ks[1])
+    if rl == REACH_REF or rf == REACH_REF {
+        return hof_method(info, v, e, if filter { "filter" } else { "map" })
+    }
     let l = value_of(info, v, ks[0])
     let f = value_of(info, v, ks[1])
+    if rl != REACH_NONE or rf != REACH_NONE {
+        let z = konst(v, 0)
+        rt(v, "grasm_par_look", [if rf != REACH_NONE { f } else { z }, if rl != REACH_NONE { l } else { z }], R_VOID)
+    }
     let (cv, envp) = worker_for(v, f, worker_code(ty_kind(t, ete), if filter { ir.TY_BOOL } else { ty_kind(t, rte) }))
     let one = konst(v, 1)
     let isk = scalar_kind(t, ete)
@@ -2032,8 +2124,8 @@ fn lower_net_workers(info: TirInfo, inout v: Vir, e: i64) -> i64 {
     }
     let rte = fn_ret(t, fty)
     let n = value_of(info, v, ks[0])
-    let l = rt(v, "grasm_net_workers_indices", [n], R_BOX)
     let f = value_of(info, v, ks[1])
+    let l = rt(v, "grasm_net_workers_indices", [n], R_BOX)
     if ty_head(t, rte) == "fallible" or not crosses(t, rte) {
         // In order on this thread, as the Cranelift build falls back.
         let out = empty_list_for(v, t, rte)
@@ -7188,11 +7280,7 @@ fn fails_out(t: TirTree, body: i64) -> bool {
 /// closure of no arguments ([E-CONCURRENT]).
 fn make_closure(info: TirInfo, inout v: Vir, e: i64) -> i64 {
     let t = info.t
-    let (ids, tes0) = closure_captures(t, e)
-    var tes: [i64] = []
-    for k in 0..ids.len() {
-        tes.push(if tes0[k] >= 0 { tes0[k] } else { v.tvty.get(ids[k]) ?? -1 })
-    }
+    let (ids, tes) = typed_captures(info, v, e)
     for k in 0..ids.len() {
         if not held(ty_kind(t, tes[k])) {
             bad(v, "outside the subset: a closure capturing a value of a type this part does not hold {span_of(t, e)}")
@@ -7220,7 +7308,20 @@ fn make_closure(info: TirInfo, inout v: Vir, e: i64) -> i64 {
     emit(v, ir.M_FNADDR, code, -1, -1, li)
     forget_temp(v, env)
     let z = konst(v, 0)
-    rt(v, "grasm_fn_new", [code, env, z, z], R_BOX)
+    // No name, and in its place which captures may reach a `ref`.
+    let m = captures_mask(info, tes)
+    let c = if m == 0 { z } else { konst(v, m) }
+    rt(v, "grasm_fn_new", [code, env, c, z], R_BOX)
+}
+
+/// `closure_captures`, each with its type.
+fn typed_captures(info: TirInfo, v: Vir, e: i64) -> ([i64], [i64]) {
+    let (ids, tes0) = closure_captures(info.t, e)
+    var tes: [i64] = []
+    for k in 0..ids.len() {
+        tes.push(if tes0[k] >= 0 { tes0[k] } else { v.tvty.get(ids[k]) ?? -1 })
+    }
+    (ids, tes)
 }
 
 /// A named function as a value: its wrapper's address, an empty

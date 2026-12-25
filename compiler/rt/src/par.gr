@@ -46,6 +46,8 @@ import panic
 import sysv
 import journal
 import net
+import funcs
+import release
 
 extern fn pthread_attr_init(attr: addr) -> i32
 extern fn pthread_attr_setstacksize(attr: addr, size: i64) -> i32
@@ -60,6 +62,9 @@ type Lifted = fn(addr, i64) -> i64
 
 thread_local IN_PARALLEL: i64
 thread_local TASKS_NEXT: i64
+/// Set by `grt_par_look` where the next parallel call has to keep to this
+/// thread, and taken by that call before any of its elements runs.
+thread_local ALONE_NEXT: i64
 
 let WORKER_STACK = 8388608
 let PAR_MIN_ELEMS = 256
@@ -107,6 +112,166 @@ fn mono_ns() -> i64 {
 
 fn in_parallel() -> bool {
     unsafe { mem_tls(IN_PARALLEL).load_i64() != 0 }
+}
+
+// ----- closures and `ref`s ------------------------------------------------------
+//
+// A `ref`'s slot is read and written with no lock, which is sound while one
+// thread at a time does. A closure that captured a `ref`, or captured a
+// closure that did, brings it into every worker it is called on. Where the
+// types leave that open (`par_method`), the compiled program asks before the
+// call, and the call then takes its elements in order on this thread.
+
+/// Boxes looked at before a parallel call is kept to one thread, which costs
+/// it time and no more.
+let LOOK_MAX = 4194304
+
+/// Whether a box is of a kind that has nothing inside it. No box at all does
+/// not say what the others of its list are.
+fn leaf(v: addr) -> bool {
+    if unsafe { v.as_i64() } == 0 {
+        return false
+    }
+    let k = sysv.tag(v)
+    k == layout.TAG_STR or k == layout.TAG_I64 or k == layout.TAG_F64 or k == layout.TAG_BOOL or k == layout.TAG_U64 or k == layout.TAG_UNIT or k == layout.TAG_RANGE or k == layout.TAG_BYTES or k == layout.TAG_STRBUF or k == layout.TAG_BYTEBUF
+}
+
+/// Whether box `v0` is or reaches a `ref`, through closures' captures too:
+/// those whose types leave it open (`funcs.captures_mask`), so that a large
+/// list of texts beside them is never walked. A walk over a list of pending
+/// boxes, as a release is, which answers yes after `most` of them. A kind of
+/// box this does not know the inside of answers yes.
+fn reaches_ref(v0: addr, most: i64) -> bool {
+    var stack = unsafe { mem_addr(0) }
+    var cap = 0
+    var n = 0
+    var looked = 0
+    var found = false
+    release.push(stack, cap, n, v0)
+    while n > 0 and not found {
+        n -= 1
+        let v = unsafe { stack.offset(8 * n).load_addr() }
+        looked += 1
+        if unsafe { v.as_i64() } == 0 {
+            continue
+        }
+        let tag = sysv.tag(v)
+        if looked > most or tag == layout.TAG_REF or tag == layout.TAG_ENV or tag == layout.TAG_HANDLER {
+            found = true
+        } else if tag == layout.TAG_LIST_SCALAR {
+            found = lists.skind(v) == layout.SK_REF
+        } else if tag == layout.TAG_LIST or tag == layout.TAG_TUPLE {
+            var k = 0
+            let items = lists.items(v, k)
+            // A list's elements are of one type, so one that is a leaf tells
+            // for all; a tuple's are not.
+            if tag == layout.TAG_TUPLE or k > 0 and not leaf(unsafe { items.load_addr() }) {
+                push_all(items, k, stack, cap, n)
+            }
+        } else if tag == layout.TAG_FN {
+            let m = funcs.captures_mask(v)
+            if m >= funcs.CAP_REF {
+                found = true
+            } else if m != 0 {
+                var k = 0
+                let items = lists.items(unsafe { v.offset(layout.FN_ENV).load_addr() }, k)
+                var i = 0
+                while i < k {
+                    if m.shr(if i < funcs.CAP_BITS { i } else { funcs.CAP_BITS }).bit_and(1) != 0 {
+                        push_all(unsafe { items.offset(8 * i) }, 1, stack, cap, n)
+                    }
+                    i += 1
+                }
+            }
+        } else if tag == layout.TAG_VARIANT {
+            let k = unsafe { v.offset(layout.VARIANT_NFIELDS).load_i64() }
+            let at = unsafe { v.offset(layout.VARIANT_FIELDS) }
+            push_all(if k >= 2 { unsafe { at.load_addr() } } else { at }, k, stack, cap, n)
+        } else if tag == layout.TAG_MAP {
+            // A key is a number, a text, a truth value or a tuple of them.
+            let mask = unsafe { v.offset(layout.MAP_MASK).load_i64() }
+            if mask != 0 {
+                let ctrl = unsafe { v.offset(layout.MAP_CTRL).load_addr() }
+                var i = 0
+                while i <= mask {
+                    if unsafe { ctrl.offset(i).load_u8() }.as_i64() < 128 {
+                        let at = unsafe { ctrl.offset(-(i + 1) * layout.MAP_ENTRY + layout.MAP_ENTRY_VAL) }
+                        if leaf(unsafe { at.load_addr() }) {
+                            // Its values are of one type too.
+                            break
+                        }
+                        push_all(at, 1, stack, cap, n)
+                    }
+                    i += 1
+                }
+            }
+        } else if tag == layout.TAG_STRUCT or tag == layout.TAG_LIST_VALS {
+            let vals = tag == layout.TAG_LIST_VALS
+            let ty = unsafe { v.offset(if vals { layout.VALS_TY } else { layout.STRUCT_TY }).load_addr() }
+            let kinds = unsafe { ty.offset(layout.STRUCTTY_KINDS) }
+            let kp = unsafe { kinds.offset(layout.VEC_PTR).load_addr() }
+            let nk = unsafe { kinds.offset(layout.VEC_LEN).load_i64() }
+            let words = if vals { unsafe { v.offset(layout.VALS_VEC).offset(layout.VEC_PTR).load_addr() } } else { release.struct_fields(v) }
+            let nw = if vals { unsafe { v.offset(layout.VALS_VEC).offset(layout.VEC_LEN).load_i64() } } else { release.struct_len(v) }
+            found = nw > 0 and fields_reach(kp, nk, words, nw, stack, cap, n)
+        }
+    }
+    if cap > 0 {
+        sys.dealloc(stack)
+    }
+    found
+}
+
+fn push_all(at: addr, k: i64, inout stack: addr, inout cap: i64, inout n: i64) {
+    var i = 0
+    while i < k {
+        release.push(stack, cap, n, unsafe { at.offset(8 * i).load_addr() })
+        i += 1
+    }
+}
+
+/// `nw` words of values whose fields are of the `nk` kinds at `kp`: whether
+/// a field is a `ref`, or an inline list (whose elements the kinds do not
+/// tell; this compiler makes none); the boxes among them to the stack.
+fn fields_reach(kp: addr, nk: i64, words: addr, nw: i64, inout stack: addr, inout cap: i64, inout n: i64) -> bool {
+    var i = 0
+    while i < nk {
+        let k = release.kind_at(kp, 1, nk, i)
+        if k == layout.FK_REF or k == layout.FK_INLIST or k == layout.FK_INVALS or k == layout.FK_INSTR {
+            return true
+        }
+        i += 1
+    }
+    var w = 0
+    i = 0
+    while w < nw {
+        if release.kind_at(kp, 1, nk, i) == layout.FK_BOXED {
+            push_all(unsafe { words.offset(8 * w) }, 1, stack, cap, n)
+        }
+        w += 1
+        i += 1
+        if i >= nk {
+            i = 0
+        }
+    }
+    false
+}
+
+/// Before a parallel call: keeps it to this thread if the function `f` or
+/// the list `l` reaches a `ref`. Either may be null, where the types say it
+/// does not.
+export fn grt_par_look(f: addr, l: addr) {
+    if reaches_ref(f, LOOK_MAX) or reaches_ref(l, LOOK_MAX) {
+        unsafe { mem_tls(ALONE_NEXT).store_i64(1) }
+    }
+}
+
+fn alone() -> bool {
+    unsafe {
+        let a = mem_tls(ALONE_NEXT).load_i64() != 0
+        mem_tls(ALONE_NEXT).store_i64(0)
+        a
+    }
 }
 
 /// How many workers for `n` elements, one of which took `one` nanoseconds.
@@ -251,6 +416,7 @@ fn task_entry(t: addr) -> addr {
 /// answers, a buffer of `n` words the caller frees.
 fn par_words(words: addr, n: i64, code: addr, env: addr) -> addr {
     let out = sys.alloc_zeroed(8 * n + 8)
+    let single = alone()
     if n == 0 {
         return out
     }
@@ -292,7 +458,7 @@ fn par_words(words: addr, n: i64, code: addr, env: addr) -> addr {
     let began = mono_ns()
     unsafe { out.store_i64(code.call_c(Lifted, env, words.load_i64())) }
     let took = mono_ns() - began
-    let workers = workers_for(n, if took > 0 { took } else { 0 })
+    let workers = if single { 1 } else { workers_for(n, if took > 0 { took } else { 0 }) }
     if workers <= 1 {
         var i = 1
         while i < n {
@@ -387,11 +553,12 @@ export fn grt_par_filter_scalar(l: addr, code: addr, env: addr, env_len: i64) ->
     let envc = env_copy(env, env_len)
     let keep = sys.alloc_zeroed(n + 1)
     var workers = 1
+    let single = alone()
     if n > 0 {
         let began = mono_ns()
         unsafe { keep.store_u8(if code.call_c(Lifted, envc, words.load_i64()) != 0 { 1.as_u8() } else { 0.as_u8() }) }
         let took = mono_ns() - began
-        workers = workers_for(n, if took > 0 { took } else { 0 })
+        workers = if single { 1 } else { workers_for(n, if took > 0 { took } else { 0 }) }
     }
     if workers <= 1 {
         var i = 1

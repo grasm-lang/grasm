@@ -1,0 +1,12 @@
+//! threads: none
+type N = { v: i64 }
+
+fn main() {
+    let r = ref(N{ v: 0 })
+    let f = |x| {
+        r.v = r.v + x
+        x
+    }
+    print((0..20000).map(|i| i % 7).par_map(|y| f(y)).len())
+    print(r.v)
+}
