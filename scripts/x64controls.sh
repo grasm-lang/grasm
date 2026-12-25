@@ -73,8 +73,8 @@
 #   x-ld-sign    an x86-64 executable is signed, which ld does not do
 #                -> linkdiff_x64 (the load commands)
 #   x-ld-room    the room ld leaves after an x86-64 image's load commands is
-#                taken as arm64's 32 bytes, not 48 -> linkdiff_x64 (a program
-#                whose __TEXT then starts a page early)
+#                taken as arm64's 32 bytes, not 48 -> linkdiff_x64 (its program
+#                padded to that edge, whose text then starts a page early)
 #   x-ld-pages   the chained fixups describe every page of a segment, not up
 #                to the last with a fixup -> linkdiff_x64
 #   x-ld-tail    the empty atom a label at its section's end makes has no
@@ -268,7 +268,7 @@ control x-ld-sign $L/image.gr \
 
 control x-ld-room $L/layout.gr \
     "    let room = header_size + if l.x64 { 48 } else { 32 }" "    let room = header_size + 32" -- \
-    scripts/linkdiff_x64.sh "first difference"
+    scripts/linkdiff_x64.sh "the room after the load commands (moved)"
 
 control x-ld-pages $L/image.gr \
     "            let pg = (fx.addr[i] - start) / psz + 1" "            let pg = size / psz" -- \

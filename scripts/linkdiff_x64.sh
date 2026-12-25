@@ -230,6 +230,47 @@ else
     FAILED+=("the whole runtime — cc does not link its ${#members[@]} members: $(head -2 "$WORK/rt.log" | tr '\n' ' ')")
 fi
 
+# The room after the load commands, 48 bytes on x86-64 (compiler/link's
+# layout.gr): a program whose text leaves exactly that room or up to 15 bytes
+# more, and the same with 16 bytes more text, which must start a page earlier in
+# its segment. Its text is padded to the edge from where ld puts it unpadded, so
+# the case is met whatever the corpus's programs weigh.
+edge=0
+mkdir -p "$WORK/edge/o"
+edge_obj() { # PAD
+    printf '.section __TEXT,__text\n.p2align 4\n.globl _main\n_main:\n xorl %%eax, %%eax\n retq\n.space %d, 0x90\n' "$1" >"$WORK/edge/e.s"
+    cc -arch x86_64 -c "$WORK/edge/e.s" -o "$WORK/edge/e.o" && cc -arch x86_64 "$WORK/edge/e.o" -o "$WORK/edge/ref"
+}
+edge_room() { # between the load commands and the text, in ld's $WORK/edge/ref
+    local at cmds
+    at=$(nm "$WORK/edge/ref" | awk '$3 == "_main" { print $1 }')
+    cmds=$(otool -h "$WORK/edge/ref" | tail -1 | awk '{ print $7 }')
+    echo $((16#$at - 16#100000000 - 32 - cmds))
+}
+if edge_obj 14 >"$WORK/edge.log" 2>&1; then
+    pad=$((14 + ($(edge_room) - 48) / 16 * 16))
+    for want in near moved; do
+        [ $want = moved ] && pad=$((pad + 16))
+        if ! edge_obj $pad >"$WORK/edge.log" 2>&1; then
+            FAILED+=("the room after the load commands — cc does not link it: $(head -2 "$WORK/edge.log" | tr '\n' ' ')")
+            continue
+        fi
+        room=$(edge_room)
+        if [ $want = near ] && { [ "$room" -lt 48 ] || [ "$room" -ge 64 ]; } || [ $want = moved ] && [ "$room" -lt 4096 ]; then
+            FAILED+=("the room after the load commands — ld leaves $room bytes at the $want edge, so the edge is not where this gate has it")
+            continue
+        fi
+        if ! "$LINK" "$WORK/edge/e.o" -o "$WORK/edge/o/ref" >"$WORK/link.log" 2>&1; then
+            FAILED+=("the room after the load commands — compiler/link failed: $(head -2 "$WORK/link.log" | tr '\n' ' ')")
+        elif check_tools "$WORK/edge/ref" "$WORK/edge/o/ref" "the room after the load commands ($want)" &&
+            check_sections "$WORK/edge/ref" "$WORK/edge/o/ref" "the room after the load commands ($want)"; then
+            edge=$((edge + 1))
+        fi
+    done
+else
+    FAILED+=("the room after the load commands — cc does not link it: $(head -2 "$WORK/edge.log" | tr '\n' ' ')")
+fi
+
 considered=0
 sampled=0
 links=0
@@ -281,7 +322,7 @@ if [ "$n_cc" -ne "$n_refs" ] || [ "$n_ours" -ne "$n_refs" ]; then
 fi
 
 echo
-echo "target: $TARGET   sampled: $sampled of $considered programs, $links links   byte-identical to ld and strip -no_uuid: $identical   ld and strip's with ld's UUID: $cc_uuid   compiler/link's with its own: $our_uuid   distinct UUIDs: $n_ours of $n_refs   tools and sections agree: $compared   C fixtures agree: $fx of ${#LINK_FIXTURES[@]}   whole runtime (${#members[@]} members) agrees: $whole   (ld $LD_VERSION)"
+echo "target: $TARGET   sampled: $sampled of $considered programs, $links links   byte-identical to ld and strip -no_uuid: $identical   ld and strip's with ld's UUID: $cc_uuid   compiler/link's with its own: $our_uuid   distinct UUIDs: $n_ours of $n_refs   tools and sections agree: $compared   C fixtures agree: $fx of ${#LINK_FIXTURES[@]}   whole runtime (${#members[@]} members) agrees: $whole   the room after the load commands: $edge of 2   (ld $LD_VERSION)"
 if [ ${#FAILED[@]} -gt 0 ]; then
     echo
     echo "FAILED:"
@@ -289,7 +330,7 @@ if [ ${#FAILED[@]} -gt 0 ]; then
     exit 1
 fi
 if [ "$identical" -ne "$links" ] || [ "$cc_uuid" -ne "$links" ] || [ "$our_uuid" -ne "$links" ] ||
-    [ "$compared" -ne "$links" ] || [ "$fx" -ne ${#LINK_FIXTURES[@]} ] || [ "$whole" -ne 1 ]; then
+    [ "$compared" -ne "$links" ] || [ "$fx" -ne ${#LINK_FIXTURES[@]} ] || [ "$whole" -ne 1 ] || [ "$edge" -ne 2 ]; then
     echo "not every link was compared"
     exit 1
 fi
