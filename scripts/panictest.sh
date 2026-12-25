@@ -15,7 +15,7 @@
 # a defect, not a fixture. Its guard is scoped and `flush_all` skips a held
 # stream, which is the cover it has.
 #
-# An index out of bounds is a panic too, and five more programs are here for
+# An index out of bounds is a panic too, and seven more programs are here for
 # that: the exact line, natively, where a loop's bound was checked beforehand.
 #
 # So every run here has a timeout, and a timeout is a failure. That is the
@@ -54,6 +54,10 @@ prog() {
     shadowed) printf 'fn main() {\n    let b = "abcdefghijklmnopqrstuvwxyz".to_bytes()\n    let n = b.len()\n    var i = 0\n    var s = 0\n    while i < n {\n        let b = "xy".to_bytes()\n        s += b.at(i)\n        i = i + 1\n    }\n    print("{s}")\n}\n' ;;
     reread)   printf 'fn main() {\n    let v = [1, 2, 3]\n    var s = 0\n    for i in 0..3 {\n        let i = i + 50\n        s += v[i]\n    }\n    print("{s}")\n}\n' ;;
     rewrite)  printf 'fn main() {\n    var v = [1, 2, 3]\n    var w = [4, 5, 6]\n    for i in 0..3 {\n        let i = i + 4\n        v[i] = 77\n    }\n    print("{v} {w}")\n}\n' ;;
+    # The same where a method of an actor writes what it is lent: the index in
+    # the first, the buffer in the second.
+    moved)    printf 'actor A(k: i64) {\n    var n: i64 = k\n    fn far(inout self, inout i: i64) -> i64 {\n        i = i + 1000000\n        self.n\n    }\n}\n\nfn main() {\n    let a = A(0)\n    let b = "abcdefghijklmnopqrstuvwxyz".to_bytes()\n    let n = b.len()\n    var i = 0\n    var s = 0\n    while i < n {\n        if i == 3 {\n            s += a.far(i)\n        }\n        s += b.at(i)\n        i = i + 1\n    }\n    print("{s}")\n}\n' ;;
+    handed)   printf 'actor A(k: i64) {\n    var n: i64 = k\n    fn cut(self, inout b: bytes) -> i64 {\n        b = "xy".to_bytes()\n        self.n\n    }\n}\n\nfn main() {\n    let a = A(0)\n    var b = "abcdefghijklmnopqrstuvwxyz".to_bytes()\n    let n = b.len()\n    var i = 0\n    var s = 0\n    while i < n {\n        s += b.at(i)\n        if i == 3 {\n            s += a.cut(b)\n        }\n        i = i + 1\n    }\n    print("{s}")\n}\n' ;;
   esac
 }
 
@@ -94,6 +98,8 @@ expected() {
     shadowed) echo "101|panic: index 2 out of bounds (len 2)" ;;
     reread) echo "101|panic: index 50 out of bounds (len 3)" ;;
     rewrite) echo "101|panic: index 4 out of bounds (len 3)" ;;
+    moved) echo "101|panic: index 1000003 out of bounds (len 26)" ;;
+    handed) echo "101|panic: index 4 out of bounds (len 2)" ;;
     named) echo "101|panic: P{x: 2, y: why} 2 [3]" ;;
     *)       echo "101|panic: " ;;
   esac
@@ -101,7 +107,7 @@ expected() {
 
 fail=0
 checked=0
-for name in message divzero assert after mainerr stepped shortened shadowed reread rewrite named; do
+for name in message divzero assert after mainerr stepped shortened shadowed reread rewrite named moved handed; do
     src="$WORK/$name.gr"
     prog "$name" > "$src"
     : > "$WORK/in.txt"

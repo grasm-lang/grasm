@@ -2844,8 +2844,16 @@ arguments nor the type this is bound to",
 
     /// Called wherever a function enters `fns`, so the read-only question
     /// stays answerable in O(1) however the program grows.
+    ///
+    /// A method of an actor or of an `impl` is the function `far@A`, and what
+    /// a call of it says is `far`: both names are declared. Known by the first
+    /// alone, `a.far(i)` was taken for a built-in, which writes no argument,
+    /// so a loop kept its bound check out over an `i` that `far` had moved.
     fn note_declared(&mut self, key: &str) {
         let bare = key.rsplit("::").next().unwrap_or(key);
+        if let Some((method, _)) = bare.split_once('@') {
+            self.declared_names.insert(method.to_string());
+        }
         self.declared_names.insert(bare.to_string());
     }
 

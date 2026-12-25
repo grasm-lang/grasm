@@ -66,6 +66,10 @@ everything under 1.1.1 below as well.
   in 1.1.0.
 - **`grasm run` lost what an actor's method wrote to an `inout` argument.** A
   native build kept it. Shown in 1.1.0.
+- **A native build's loop over `bytes` missed its "index out of bounds"** where
+  a method of an actor had moved the index, or replaced the buffer, that it was lent
+  `inout`: it printed a number and left with 0, where `grasm run`
+  stops. Shown in 1.1.0.
 - **A native build read and wrote outside a buffer in some loops.** A loop
   over `bytes` checks its bound once, before it, and one over a list may; a
   change of the index, the bound or the buffer that the check had not seen --

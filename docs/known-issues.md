@@ -231,6 +231,19 @@ another module and a method in three ways, and the third did not write back.
 There is one way now. The Grasm toolchain is right. `panictest` holds it, with
 two programs whose method moves a loop's index and cuts its buffer.
 
+**A loop misses its "index out of bounds" after an actor's method has moved the
+index -- *closed 2026-12-26 for 1.1.2, was S1, the Rust command's native
+builds*.** In a
+`while` over `b.at(i)`, a call `a.far(i)` of an actor's method that takes `i`
+`inout` and adds a million to it has to end in "index out of bounds", as under
+`grasm run`; the published 1.1.0 built a program that printed a number and left
+with 0, and so where the method replaces `b`. The compiler asks which of a
+call's arguments may be written, and knew an actor's method by the name it
+gives the function, `far@A`, not by the one the call says, so it took the call
+for a built-in's, which writes none. Both names are known now, and an `impl`'s
+with them; there the checker lets no parameter be `inout`. 1.1.1 and 1.0.0 were
+not run for it. The Grasm toolchain is right. `panictest` holds both programs.
+
 ## Found on 2026-12-24 and 2026-12-25 in what a native build keeps by a name
 
 The Rust command's native build keeps things about a variable, by the
