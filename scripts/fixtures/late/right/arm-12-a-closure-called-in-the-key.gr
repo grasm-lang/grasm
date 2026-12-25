@@ -1,0 +1,21 @@
+fn twice(f: fn(i64) -> i64, n: i64) -> i64 {
+    f(f(n))
+}
+
+fn main() {
+    let k = "outer"
+    let o: Option[i64] = Some(4)
+    let q = match o {
+        Some(k) -> { twice(|x| x * k, 2): 1 }
+        None -> { 9: 7 }
+    }
+    for a in q.keys() {
+        print("{k} {a + 1}")
+    }
+    let f = |j| j + 1
+    let r = match o {
+        Some(k) -> { f(k): 1 }
+        None -> { f(0): 7 }
+    }
+    print(r)
+}

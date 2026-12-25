@@ -1,0 +1,5 @@
+refused/05-the-closures-own-name.gr:2:40: error: unknown name `f`
+        let f = |k| if k == 0 { 0 } else { f(k - 1) }
+                                           ^
+  help: check the spelling, or declare it with `let` first
+1 error(s) found

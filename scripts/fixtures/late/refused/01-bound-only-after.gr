@@ -1,0 +1,5 @@
+fn main() {
+    let f = |k| y + k
+    let y = 3
+    print("{f(1)}")
+}

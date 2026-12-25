@@ -1,0 +1,11 @@
+type My_point = { x: i64 }
+type _Res[T, E] = | Good_(v: T) | _Bad(e: E)
+fn main() {
+    var many: [(My_point, str)] = []
+    many.push((My_point{ x: 1 }, "p"))
+    let some = Some(My_point{ x: 6 })
+    let of = {"k": My_point{ x: 5 }}
+    let r: _Res[My_point, str] = Good_(My_point{ x: 7 })
+    let f = |p| p.x + 1
+    print("{many} {some} {of} {r} {f(My_point{ x: 1 })}")
+}

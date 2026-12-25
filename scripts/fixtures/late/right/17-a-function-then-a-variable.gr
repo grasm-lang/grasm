@@ -1,0 +1,13 @@
+fn name(n: i64) -> str {
+    "function {n}"
+}
+fn main() {
+    let f = |k| name(k)
+    let name = 7
+    print("{f(1)} {name}")
+    let g = |k| "{name + k}"
+    if true {
+        let name = "text"
+        print("{g(1).len()} {name}")
+    }
+}

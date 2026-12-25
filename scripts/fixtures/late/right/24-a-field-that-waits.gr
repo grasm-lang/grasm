@@ -1,0 +1,11 @@
+type S = { c: str }
+type R = { c: i64 }
+fn main() {
+    let x = "a"
+    let f = |k| S{ c: "{x}{k}" }
+    let x = 1
+    let c = f(2).c
+    let f = |k| R{ c: x + k }
+    let d = f(2).c + 1
+    print("{c} {c.len()} {d}")
+}

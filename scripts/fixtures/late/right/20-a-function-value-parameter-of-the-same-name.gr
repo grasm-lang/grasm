@@ -1,0 +1,9 @@
+fn apply(f: fn(i64) -> str, x: i64) -> str {
+    let g = |k| "{f(k)} {x}"
+    let f = 2.5
+    let x = "x"
+    "{g(1)} {f} {x}"
+}
+fn main() {
+    print(apply(|n| "n{n}", 3))
+}

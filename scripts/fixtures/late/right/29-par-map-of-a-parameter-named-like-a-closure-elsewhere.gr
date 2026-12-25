@@ -1,0 +1,16 @@
+type Acc = { n: i64 }
+fn one() -> i64 {
+    let acc = ref(Acc{ n: 0 })
+    let f = |x| {
+        acc.n = acc.n + x
+        x
+    }
+    let ys = [1, 2].map(f)
+    acc.n + ys.len()
+}
+fn two(f: fn(i64) -> i64, xs: [i64]) -> [i64] {
+    xs.par_map(f)
+}
+fn main() {
+    print("{one()} {two(|x| x * 2, [1, 2, 3])}")
+}

@@ -1,0 +1,5 @@
+refused/arm-04-another-arm-s-name.gr:5:19: error: unknown name `k`
+            None -> { k: 2 }
+                      ^
+  help: check the spelling, or declare it with `let` first
+1 error(s) found

@@ -1,0 +1,5 @@
+refused/15-bound-after-the-outer-one-named-in-the-inner.gr:3:21: error: unknown name `z`
+            let g = |b| z + a + b
+                        ^
+  help: check the spelling, or declare it with `let` first
+1 error(s) found

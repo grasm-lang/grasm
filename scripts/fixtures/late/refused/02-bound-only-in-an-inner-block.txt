@@ -1,0 +1,5 @@
+refused/02-bound-only-in-an-inner-block.gr:2:19: error: unknown name `y`
+        let f = |k| "{y} {k}"
+                      ^
+  help: check the spelling, or declare it with `let` first
+1 error(s) found

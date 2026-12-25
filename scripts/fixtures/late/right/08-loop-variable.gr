@@ -1,0 +1,9 @@
+type P = { v: i64, w: str }
+type Q = { w: str, v: str }
+fn main() {
+    let y = P{ v: 3, w: "p" }
+    let f = |k| "{y.v} {y.w} {k}"
+    for y in [Q{ v: "qv", w: "qw" }] {
+        print("{f(1).len()} {y.v}")
+    }
+}

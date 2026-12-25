@@ -1,0 +1,11 @@
+type Acc = { n: i64 }
+fn main() {
+    let acc = ref(Acc{ n: 0 })
+    let f = |x| {
+        acc.n = acc.n + x
+        x
+    }
+    let go = |k| (0..100000).map(|i| i + k).par_map(f).len()
+    let f = |x| x + 1
+    print("{go(1)} {f(1)} {acc.n}")
+}

@@ -1,0 +1,9 @@
+fn main() {
+    let k = 3
+    let o: Option[str] = Some("in")
+    let q = match o {
+        Some(k) -> {"{k} {k.len()}": 1}
+        None -> {"none {k + 1}": 7}
+    }
+    print("{k} {q}")
+}

@@ -1,0 +1,8 @@
+type P = { v: i64, w: str }
+type Q = { w: str, v: str }
+fn main() {
+    let p = P{ v: 3, w: "p" }
+    let f = |k| p.v + k
+    let p = Q{ v: "qv", w: "qw" }
+    print("{f("a")} {p.v}")
+}

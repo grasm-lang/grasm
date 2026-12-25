@@ -1,0 +1,13 @@
+fn main() {
+    let o: Option[i64] = Some(4)
+    let m: Map[i64, i64] = match o {
+        Some(k) -> { k: 1 }
+        None -> map()
+    }
+    print(m)
+    let q = match o {
+        Some(k) -> { k + 1: 1, k: 2 }
+        None -> { 3: 7 }
+    }
+    print("{q} {q.get(5) ?? 0}")
+}

@@ -1,0 +1,19 @@
+linear type Tx = { id: i64 }
+
+fn open(id: i64) -> Tx {
+    Tx{ id: id }
+}
+
+fn commit(own t: Tx) -> i64 {
+    t.id
+}
+
+fn main() {
+    let t = open(1)
+    let o: Option[i64] = Some(4)
+    let m = match o {
+        Some(k) -> { commit(t): 1 }
+        None -> { 2: 2 }
+    }
+    print(m)
+}

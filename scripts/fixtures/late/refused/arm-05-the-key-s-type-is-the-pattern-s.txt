@@ -1,0 +1,4 @@
+refused/arm-05-the-key-s-type-is-the-pattern-s.gr:6:18: error: type mismatch: expected `i64`, found `str`
+            None -> {"none": 7}
+                     ^^^^^^
+1 error(s) found

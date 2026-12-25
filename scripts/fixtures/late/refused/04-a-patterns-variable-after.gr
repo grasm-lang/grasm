@@ -1,0 +1,7 @@
+fn main() {
+    let f = |k| n + k
+    match Some(7) {
+        Some(n) -> print("{f(n) + 1}")
+        None -> print("none")
+    }
+}

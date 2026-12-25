@@ -1,0 +1,5 @@
+refused/09-given-away-before-then-bound-again.gr:7:17: error: use of moved value `s`
+        let f = |k| s[0] + k
+                    ^
+  help: ownership was transferred with `own` — the value is gone here
+1 error(s) found

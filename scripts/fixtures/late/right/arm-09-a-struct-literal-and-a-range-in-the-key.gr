@@ -1,0 +1,13 @@
+type P = { x: i64, y: i64 }
+
+fn main() {
+    let k = "outer"
+    let o: Option[i64] = Some(4)
+    let q = match o {
+        Some(k) -> { (k, (1..k).len() + P{ x: k, y: 1 }.x): 1 }
+        None -> { (0, 0): 7 }
+    }
+    for (n, m) in q.keys() {
+        print("{k} {n + 1} {m}")
+    }
+}

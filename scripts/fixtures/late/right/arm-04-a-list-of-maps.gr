@@ -1,0 +1,13 @@
+fn main() {
+    let k = "outer"
+    let o: Option[i64] = Some(4)
+    let q = match o {
+        Some(k) -> [{ k: 1 }, { k + 1: 2 }]
+        None -> [{ 0: 7 }]
+    }
+    for m in q {
+        for a in m.keys() {
+            print("{k} {a + 1}")
+        }
+    }
+}

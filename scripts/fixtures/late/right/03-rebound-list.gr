@@ -1,0 +1,7 @@
+fn main() {
+    let xs = [1, 2]
+    let f = |k| "{xs[0]} {k}"
+    let xs = [1.5]
+    print(f(1))
+    print("{xs}")
+}

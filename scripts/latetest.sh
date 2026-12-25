@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# What the checker decides late, it decides as if it had not waited
+# (docs/self-hosting.md §6.70 to §6.72).
+#
+# A closure whose parameter types nothing says where it is written, and a
+# match arm that is a literal, are checked after what follows them. The
+# programs in scripts/fixtures/late fix what their names mean then:
+#
+#   right/NAME.gr    is accepted, and prints right/NAME.out interpreted and
+#                    built (`grasm run`, `grasm build --native`);
+#   refused/NAME.gr  is refused with refused/NAME.txt, every word and place.
+#
+# The answers are stored, so no reference command is asked. Two programs are
+# known not to get through one command each, by name and by what it says
+# (`KNOWN`); they are counted apart, and one that gets through after all must
+# print its answer like the others.
+#
+# `FRONT=` names a prebuilt frontend and holds it alone to what the checker
+# says of each program, which is all a planted fault needs
+# (scripts/diagcontrols.sh).
+set -uo pipefail
+cd "$(dirname "$0")/.."
+GRASM=${GRASM:-./target/release/grasm}
+. "$(dirname "$0")/lib/fresh.sh"
+fresh_or_stop "./target/release/grasm"
+case $GRASM in
+    /*) ;;
+    *) GRASM="$PWD/$GRASM" ;;
+esac
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+cd scripts/fixtures/late || exit 1
+
+# NAME<tab>HOW<tab>what the command says of it. `both` is run and built.
+KNOWN='right/24-a-field-that-waits	both	hole how `.len` dispatched
+right/16-in-a-generic-function	built	the generated code did not verify'
+
+failed=0
+checked=0
+ran=0
+built=0
+known=0
+refused=0
+
+bad() {
+    failed=$((failed + 1))
+    echo "LATE FAILED: $*"
+}
+
+# known NAME HOW FILE: whether this program is known not to get through so.
+known() {
+    local name how said
+    while IFS=$'\t' read -r name how said; do
+        if [ "$name" = "$1" ] && { [ "$how" = both ] || [ "$how" = "$2" ]; } && grep -qF -- "$said" "$3"; then
+            known=$((known + 1))
+            echo "known: $1 is not $2 by this command: $said"
+            return 0
+        fi
+    done <<<"$KNOWN"
+    return 1
+}
+
+for f in right/*.gr; do
+    n=${f%.gr}
+    if [ ! -s "$n.out" ]; then
+        bad "$n.out is missing or empty"
+        continue
+    fi
+    if [ -n "${FRONT:-}" ]; then
+        if "$FRONT" check "$f" >"$WORK/c" 2>&1; then
+            checked=$((checked + 1))
+        else
+            bad "$f is refused: $(head -1 "$WORK/c")"
+        fi
+        continue
+    fi
+    "$GRASM" run "$f" >"$WORK/i" 2>"$WORK/i.err"
+    code=$?
+    if [ "$code" -eq 0 ] && cmp -s "$WORK/i" "$n.out"; then
+        ran=$((ran + 1))
+    elif ! known "$n" run "$WORK/i.err"; then
+        bad "$f run, exit $code: $(diff "$n.out" "$WORK/i" | head -4 | tr '\n' ' ') $(head -2 "$WORK/i.err" | tr '\n' ' ')"
+    fi
+    rm -f "$WORK/n"
+    if ! "$GRASM" build "$f" --native --no-incremental -o "$WORK/n" >"$WORK/b" 2>&1; then
+        known "$n" built "$WORK/b" || bad "$f does not build: $(head -2 "$WORK/b" | tr '\n' ' ')"
+        continue
+    fi
+    "$WORK/n" >"$WORK/o" 2>"$WORK/o.err"
+    code=$?
+    if [ "$code" -eq 0 ] && cmp -s "$WORK/o" "$n.out"; then
+        built=$((built + 1))
+    else
+        bad "$f built, exit $code: $(diff "$n.out" "$WORK/o" | head -4 | tr '\n' ' ') $(head -2 "$WORK/o.err" | tr '\n' ' ')"
+    fi
+done
+for f in refused/*.gr; do
+    n=${f%.gr}
+    if [ ! -s "$n.txt" ]; then
+        bad "$n.txt is missing or empty"
+        continue
+    fi
+    "${FRONT:-$GRASM}" check "$f" >"$WORK/c" 2>&1
+    code=$?
+    if [ "$code" -ne 0 ] && cmp -s "$WORK/c" "$n.txt"; then
+        refused=$((refused + 1))
+    else
+        bad "$f, exit $code: $(diff "$n.txt" "$WORK/c" | head -4 | tr '\n' ' ')"
+    fi
+done
+
+if [ -n "${FRONT:-}" ]; then
+    echo "right: $checked accepted   refused: $refused"
+else
+    echo "right: $ran run, $built built, $known known not to be   refused: $refused"
+fi
+# A corpus that shrank has checked less than it says.
+if [ $((checked + ran + refused)) -lt 60 ]; then
+    bad "too few programs"
+fi
+if [ "$failed" -ne 0 ]; then
+    echo "LATE FAILED: $failed"
+    exit 1
+fi
+echo "LATE PASSED"

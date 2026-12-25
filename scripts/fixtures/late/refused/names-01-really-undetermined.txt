@@ -1,0 +1,9 @@
+refused/names-01-really-undetermined.gr:4:13: error: `_Res[My_point, _]` leaves a type parameter undetermined
+        let r = Good_(My_point{ x: 1 })
+                ^^^^^^^^^^^^^^^^^^^^^^^
+  help: a constructor fixes only the parameters its arguments mention; annotate the binding, as in `let r: Res[i64, str] = Good(1)`
+refused/names-01-really-undetermined.gr:5:14: error: this empty literal's element type is not determined by anything
+        let xs = []
+                 ^^
+  help: annotate it, as in `let xs: [i64] = []` or `let m: Map[str, i64] = map()`, or use it somewhere that says what it holds
+2 error(s) found

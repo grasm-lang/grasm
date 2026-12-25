@@ -1,0 +1,4 @@
+refused/07-the-type-is-the-first-ones.gr:3:21: error: type mismatch: expected `str`, found `i64`
+        let f = |k| x + k
+                        ^
+1 error(s) found

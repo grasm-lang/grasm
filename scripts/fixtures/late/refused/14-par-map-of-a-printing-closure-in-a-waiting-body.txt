@@ -1,0 +1,5 @@
+refused/14-par-map-of-a-printing-closure-in-a-waiting-body.gr:8:17: error: this parallel operation needs an effect-free function, but the one given performs `io`
+        let g = |k| [1, 2, 3].par_map(f).len() + k
+                    ^^^^^^^^^^^^^^^^^^^^
+  help: elements are processed on several cores, so an effect would interleave differently between runs — use `map` for effectful work
+1 error(s) found

@@ -1,0 +1,6 @@
+fn main() {
+    let f = |k| "first {k}"
+    let g = |k| "second then {f(k)}"
+    let f = 7
+    print("{g(1)} {f}")
+}

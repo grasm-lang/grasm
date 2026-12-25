@@ -1,0 +1,12 @@
+fn main() {
+    let k = 1234567
+    let o: Option[str] = Some("a text of more than thirty-eight bytes, kept in a box")
+    let q = match o {
+        Some(k) -> { k: 1 }
+        None -> {"none": 7}
+    }
+    print("{k} {q}")
+    for a in q.keys() {
+        print("{a.len()} {a}")
+    }
+}

@@ -16,6 +16,14 @@
 #   added           a second diagnostic made beside an unknown name's      diagdiff
 #   sites-dropped   a ceiling breach's "performed: ... at ..." left out    diagdiff
 #   manifest-words  the manifest reader's "expected `key = value`" reworded diagdiff
+#   late-*          a closure's body checked late (§6.70) sees names made
+#                   since, does not see one replaced since, is read with the
+#                   later moment's moves, `unsafe` or discarding, or forgets
+#                   what was hidden where it is written; a parallel operation
+#                   does not know the closure a name holds; a match arm that
+#                   waits (§6.71) has not its pattern's names, or its moves
+#                   are lost; a type with `_` in its name is taken for one
+#                   nothing settles (§6.72)                                latetest
 #   fuzz-nocompare  the fuzzer takes every program as agreeing without
 #                   running the Grasm side                                 fuzz_diag
 #   fuzz-skips      the fuzzer skips one of its engines                    fuzz_diag
@@ -133,6 +141,65 @@ control sites-dropped 'rust: +performed: `' ceiling.gr \
 control manifest-words 'front: .*grasm\.toml: line 2: expected a key' packages/toml/src/main.gr \
     'return refused("{at}: expected `key = value`")' \
     'return refused("{at}: expected a key")'
+
+# late_control NAME WHY FILE OLD NEW...: plant, then latetest against the
+# planted build must fail with a line matching WHY.
+late_control() {
+    local name=$1 why=$2 file=$3
+    shift 3
+    ran=$((ran + 1))
+    if ! plant "$name" "$file" "$@"; then
+        missed=$((missed + 1))
+        MISSED+=("$name: could not be planted: $(tail -3 "$WORK/$name.log" 2>/dev/null | tr '\n' ' ')")
+        echo "MISSED: $name could not be planted"
+    elif FRONT="$WORK/$name" scripts/latetest.sh >"$WORK/$name.out" 2>&1; then
+        missed=$((missed + 1))
+        MISSED+=("$name: latetest passed")
+        echo "MISSED: $name (latetest passed)"
+    elif grep -E "$why" "$WORK/$name.out" >/dev/null; then
+        caught=$((caught + 1))
+        echo "caught: $name -- $(grep -hE "$why" "$WORK/$name.out" | head -1 | cut -c1-160)"
+    else
+        missed=$((missed + 1))
+        MISSED+=("$name: latetest failed, but not for its reason: $(grep -m2 'LATE FAILED' "$WORK/$name.out" | tr '\n' ' ' | cut -c1-240)")
+        echo "MISSED: $name failed for another reason"
+    fi
+}
+late_control late-names 'LATE FAILED: refused/01-' sema.gr \
+    '    c.hide_from.push(d.mark)
+' '    c.hide_from.push(c.b_name.len())
+'
+late_control late-replaced 'LATE FAILED: right/.*unknown name' sema.gr \
+    '(c.b_dead[i] < 0 or c.b_dead[i] >= seen)' 'c.b_dead[i] < 0'
+late_control late-inner 'LATE FAILED: refused/15-' sema.gr \
+    '    c.hide_from = d.hide_from
+    c.hide_to = d.hide_to
+' '    c.hide_from = []
+    c.hide_to = []
+'
+late_control late-moves 'LATE FAILED: .*moved' sema.gr \
+    '    let turned = moved_as_of(c, d.mark, d.moved)
+' '    let turned: [i64] = []
+'
+late_control late-unsafe 'LATE FAILED: refused/11-' sema.gr \
+    '    c.unsafe_depth = d.in_unsafe
+' ''
+late_control late-discard 'LATE FAILED: right/28-' sema.gr \
+    '    c.discarding = false
+    let turned' '    let turned'
+late_control late-parallel 'LATE FAILED: refused/12-' sema.gr \
+    '            c.b_closure[c.b_closure.len() - 1] = prog.s(p, init)
+' '            let _ = prog.s(p, init)
+'
+late_control late-arm-names 'LATE FAILED: right/arm-01-.*unknown name `k`' sema.gr \
+    '    for i in 0..a.name.len() {
+        insert_binding(' '    for i in 0..0 {
+        insert_binding('
+late_control late-arm-moves 'LATE FAILED: refused/arm-02-' sempat.gr \
+    '        arm_states[a.at] = sema.moved_snapshot(c)
+' ''
+late_control late-underscore 'LATE FAILED: right/names-01-' tys.gr \
+    '    has_open_var(t, resolve(t, x))' '    show(t, x).contains("_")'
 
 # The fuzzer, told to take every program as agreeing without running the
 # Grasm side, and told to skip an engine: its own counts must give it away.

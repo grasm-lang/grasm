@@ -1,0 +1,9 @@
+fn go[T](t: T) -> str {
+    let x = t
+    let f = |k| "{x} {k}"
+    let x = 7
+    "{f(1)} {x} {f(2).len()}"
+}
+fn main() {
+    print("{go("s")} {go(2.5)} {go([1, 2])}")
+}

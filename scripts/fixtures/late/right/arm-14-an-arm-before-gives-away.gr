@@ -1,0 +1,18 @@
+fn give(own xs: [i64]) -> i64 {
+    xs.len()
+}
+
+fn main() {
+    let xs = [1, 2]
+    let o: Option[i64] = None
+    let q = match o {
+        None -> { xs.len(): 1 }
+        Some(k) -> {
+            let n = give(xs)
+            var m: Map[i64, i64] = map()
+            m.set(n + k, 2)
+            m
+        }
+    }
+    print(q)
+}

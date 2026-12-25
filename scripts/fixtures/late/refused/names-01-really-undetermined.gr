@@ -1,0 +1,7 @@
+type My_point = { x: i64 }
+type _Res[T, E] = | Good_(v: T) | _Bad(e: E)
+fn main() {
+    let r = Good_(My_point{ x: 1 })
+    let xs = []
+    print("{My_point{ x: 1 }}")
+}

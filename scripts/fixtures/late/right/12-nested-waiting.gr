@@ -1,0 +1,12 @@
+fn main() {
+    let x = "one"
+    let f = |a| {
+        let y = "in {x}"
+        let g = |b| "{x} {y} {a} {b}"
+        let y = 5
+        let x = 2.5
+        "{g(1)} {x} {y}"
+    }
+    let x = 7
+    print("{f("a")} {x}")
+}

@@ -1,0 +1,8 @@
+fn main() {
+    for i in 0..2 {
+        let f = |k| if k > 1 { k } else { 0 }
+        [i, 2].map(f)
+        let g = |k| if k > 1 { Ok(k) } else { Err("no") }
+        print("{[i, 2].map(g)}")
+    }
+}

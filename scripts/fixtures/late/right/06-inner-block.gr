@@ -1,0 +1,8 @@
+fn main() {
+    let x = "text"
+    let f = |k| "{x} {k}"
+    if true {
+        let x = 7
+        print("{f(1).len()} {x}")
+    }
+}

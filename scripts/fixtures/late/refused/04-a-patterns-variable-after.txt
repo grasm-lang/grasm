@@ -1,0 +1,5 @@
+refused/04-a-patterns-variable-after.gr:2:17: error: unknown name `n`
+        let f = |k| n + k
+                    ^
+  help: check the spelling, or declare it with `let` first
+1 error(s) found

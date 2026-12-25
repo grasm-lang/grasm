@@ -1,0 +1,10 @@
+fn main() {
+    let y = "text"
+    let f = |k| "{y} {k}"
+    match Some(7) {
+        Some(y) -> print("{f(1).len()} {y}")
+        None -> print("none")
+    }
+    let (y, z) = (2, 3)
+    print("{f(z)} {y}")
+}

@@ -1,0 +1,7 @@
+fn main() {
+    let x = 250
+    let f = |k| x + k
+    let x: u8 = 3
+    print("{f(10)}")
+    print("{x}")
+}

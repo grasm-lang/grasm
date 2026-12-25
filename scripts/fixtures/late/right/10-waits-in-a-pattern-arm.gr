@@ -1,0 +1,10 @@
+fn main() {
+    match Some("arm") {
+        Some(n) -> {
+            let g = |k| "{n} {k}"
+            let n = 7
+            print("{g(1)} {n}")
+        }
+        None -> print("none")
+    }
+}

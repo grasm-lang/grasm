@@ -1,0 +1,5 @@
+fn main() {
+    let f = |k| k + pi()
+    let pi = "mine"
+    print("{f(1.0) > 4.1} {pi}")
+}

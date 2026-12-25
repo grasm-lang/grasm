@@ -1,0 +1,9 @@
+fn main() {
+    var n = 1
+    let f = |k| n + k
+    n = 10
+    print("{f(1)} {n}")
+    var n = "text"
+    n = n + "!"
+    print("{f(1)} {n}")
+}

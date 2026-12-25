@@ -1,0 +1,5 @@
+fn main() {
+    let x = "text"
+    let x = |k| "{x} {k}"
+    print(x(1))
+}

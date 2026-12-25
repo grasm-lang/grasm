@@ -1,0 +1,4 @@
+fn main() {
+    let f = |k| i + k
+    for i in 0..2 { print("{f(i) + 1}") }
+}

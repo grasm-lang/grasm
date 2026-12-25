@@ -1,0 +1,5 @@
+refused/11-unsafe-only-where-it-is-used.gr:4:17: error: `abs` is a C function, so it can only be used inside `unsafe`
+        let f = |k| abs(k)
+                    ^^^
+  help: wrap the use in `unsafe { ... }`; the package must then declare the `unsafe` capability, which is what makes it visible to everyone who depends on you
+1 error(s) found

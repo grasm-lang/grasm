@@ -1,0 +1,18 @@
+type Pair =
+    | Both(a: i64, b: str)
+    | One(a: i64)
+
+fn main() {
+    let a = "outer"
+    let b = 7
+    for p in [Both(4, "in"), One(5), One(50)] {
+        let q = match p {
+            Both(a, b) if b.len() == 2 -> { a + b.len(): 1 }
+            One(a) if a < 10 -> { a: 2 }
+            _ -> { b: 3 }
+        }
+        for k in q.keys() {
+            print("{a} {k + 1} {q}")
+        }
+    }
+}

@@ -1,0 +1,5 @@
+refused/12-par-map-after-an-inner-block-rebinds.gr:12:46: error: `f` reaches a `ref` from outside itself, so it cannot run in parallel
+        let out = (0..100000).map(|i| i).par_map(f)
+                                                 ^
+  help: elements are processed on several cores, so two of them reaching the same slot would race — use `map` or `filter`, or build the reference inside the function, one per element
+1 error(s) found

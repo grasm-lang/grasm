@@ -1,0 +1,5 @@
+refused/03-a-loops-variable-after.gr:2:17: error: unknown name `i`
+        let f = |k| i + k
+                    ^
+  help: check the spelling, or declare it with `let` first
+1 error(s) found

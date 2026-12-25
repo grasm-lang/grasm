@@ -1,0 +1,14 @@
+type Acc = { n: i64 }
+fn main() {
+    let acc = ref(Acc{ n: 0 })
+    let f = |x| {
+        acc.n = acc.n + x
+        x
+    }
+    if true {
+        let f = |x| x + 1
+        print("{[1, 2].map(f)}")
+    }
+    let out = (0..100000).map(|i| i).par_map(f)
+    print("{out.len()} {acc.n}")
+}

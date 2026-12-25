@@ -1,0 +1,7 @@
+fn main() {
+    let x = "text"
+    let f = |k| "{x} {k}"
+    let x = 7
+    print(f(1))
+    print("{x}")
+}

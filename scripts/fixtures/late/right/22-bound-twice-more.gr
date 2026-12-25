@@ -1,0 +1,10 @@
+fn main() {
+    let x = "a"
+    let f = |k| "{x} {k}"
+    let x = 1
+    let g = |k| "{x + k}"
+    let x = [2.5]
+    let h = |k| "{x[0] + k}"
+    let x = true
+    print("{f(1)} {g(1)} {h(1.0)} {x}")
+}

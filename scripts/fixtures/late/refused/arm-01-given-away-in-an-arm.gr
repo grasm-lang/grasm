@@ -1,0 +1,17 @@
+fn give(own xs: [i64]) -> i64 {
+    xs.len()
+}
+
+fn main() {
+    let xs = [1, 2]
+    let o: Option[i64] = Some(4)
+    let q = match o {
+        Some(k) -> { give(xs): k }
+        None -> { 5: 7 }
+    }
+    let r = match o {
+        Some(k) -> { give(xs): 1 }
+        None -> { 5: 7 }
+    }
+    print("{q} {r} {xs}")
+}

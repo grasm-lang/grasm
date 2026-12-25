@@ -1,0 +1,8 @@
+extern fn abs(x: i32) -> i32
+
+fn main() {
+    unsafe {
+        let f = |k| abs(k)
+        print(f((0 - 3).as_i32()).as_i64())
+    }
+}

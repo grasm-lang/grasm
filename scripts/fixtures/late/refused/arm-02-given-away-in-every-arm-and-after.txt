@@ -1,0 +1,5 @@
+refused/arm-02-given-away-in-every-arm-and-after.gr:20:18: error: use of moved value `t`
+        print(commit(t))
+                     ^
+  help: ownership was transferred with `own` — the value is gone here
+1 error(s) found

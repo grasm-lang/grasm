@@ -1,0 +1,14 @@
+effect Cfg {
+    fn value() -> i64
+}
+fn main() {
+    let v = "outer"
+    let f = |k| "{v} {k}"
+    with Cfg handled_by CfgHandler{ value: || 5 } {
+        let v = Cfg.value()
+        for i in 0..2 {
+            let v = v + i
+            print("{f(i).len()} {v}")
+        }
+    }
+}

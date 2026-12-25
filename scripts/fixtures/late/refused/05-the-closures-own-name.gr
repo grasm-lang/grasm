@@ -1,0 +1,4 @@
+fn main() {
+    let f = |k| if k == 0 { 0 } else { f(k - 1) }
+    print("{f(3)}")
+}

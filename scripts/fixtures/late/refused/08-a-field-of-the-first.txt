@@ -1,0 +1,4 @@
+refused/08-a-field-of-the-first.gr:5:23: error: type mismatch: expected `i64`, found `str`
+        let f = |k| p.v + k
+                          ^
+1 error(s) found

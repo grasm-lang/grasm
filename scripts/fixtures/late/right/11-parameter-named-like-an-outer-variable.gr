@@ -1,0 +1,8 @@
+fn main() {
+    let k = "outer"
+    let x = "x"
+    let f = |k| "{x} {k + 1}"
+    let x = 1
+    let k = 2.5
+    print("{f(1)} {x} {k}")
+}

@@ -1,0 +1,9 @@
+refused/arm-01-given-away-in-an-arm.gr:13:27: error: use of moved value `xs`
+            Some(k) -> { give(xs): 1 }
+                              ^^
+  help: ownership was transferred with `own` — the value is gone here
+refused/arm-01-given-away-in-an-arm.gr:16:21: error: use of moved value `xs`
+        print("{q} {r} {xs}")
+                        ^^
+  help: ownership was transferred with `own` — the value is gone here
+2 error(s) found

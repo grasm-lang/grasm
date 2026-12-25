@@ -1,0 +1,8 @@
+fn main() {
+    let x = "one"
+    let f = |k| "{x} {k}"
+    let x = 2
+    let g = |k| "{f(k).len()} {x + k}"
+    let x = 1.5
+    print("{g(3)} {f(4)} {x}")
+}

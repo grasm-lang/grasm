@@ -1,0 +1,7 @@
+fn main() {
+    let f = |k| "{y} {k}"
+    if true {
+        let y = 3
+        print("{f(1).len()} {y}")
+    }
+}

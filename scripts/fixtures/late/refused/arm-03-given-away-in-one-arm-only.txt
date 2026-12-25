@@ -1,0 +1,5 @@
+refused/arm-03-given-away-in-one-arm-only.gr:14:13: error: linear value `t` is consumed on one path here and not on another
+        let m = match o {
+                ^^^^^^^^^
+  help: every way through must consume it, or none may ([T-LINEAR])
+1 error(s) found

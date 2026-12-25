@@ -1,0 +1,11 @@
+fn loud(k: i64) -> i64 {
+    print("loud {k}")
+    k
+}
+
+fn main() {
+    let f = |x| loud(x)
+    let g = |k| [1, 2, 3].par_map(f).len() + k
+    let f = |x| x + 1
+    print(g(1) + f(1))
+}

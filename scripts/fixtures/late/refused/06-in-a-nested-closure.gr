@@ -1,0 +1,8 @@
+fn main() {
+    let f = |a| {
+        let g = |b| z + a + b
+        let z = 1
+        g(1) + z
+    }
+    print("{f(1)}")
+}

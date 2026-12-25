@@ -1,0 +1,9 @@
+fn eat(own s: [i64]) -> i64 {
+    s.len()
+}
+fn main() {
+    let s = [1, 2]
+    let f = |k| s[0] + k
+    let n = eat(s)
+    print("{f(1)} {n}")
+}

@@ -1,0 +1,5 @@
+refused/13-par-map-in-a-waiting-body.gr:8:53: error: `f` reaches a `ref` from outside itself, so it cannot run in parallel
+        let go = |k| (0..100000).map(|i| i + k).par_map(f).len()
+                                                        ^
+  help: elements are processed on several cores, so two of them reaching the same slot would race — use `map` or `filter`, or build the reference inside the function, one per element
+1 error(s) found

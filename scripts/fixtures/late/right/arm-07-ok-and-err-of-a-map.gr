@@ -1,0 +1,18 @@
+fn pick(k: str, o: Option[i64]) -> Map[i64, i64] ! Map[i64, i64] {
+    match o {
+        Some(k) -> Ok({ k: 1 })
+        None -> Err({ k.len(): 2 })
+    }
+}
+
+fn show(k: str, o: Option[i64]) {
+    match pick(k, o) {
+        Ok(m) -> print("ok {m} {m.get(4) ?? 0}")
+        Err(m) -> print("err {m} {m.get(5) ?? 0}")
+    }
+}
+
+fn main() {
+    show("outer", Some(4))
+    show("outer", None)
+}

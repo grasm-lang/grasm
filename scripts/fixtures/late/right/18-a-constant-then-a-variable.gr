@@ -1,0 +1,6 @@
+let limit = "constant"
+fn main() {
+    let f = |k| "{limit} {k}"
+    let limit = 7
+    print("{f(1)} {limit}")
+}

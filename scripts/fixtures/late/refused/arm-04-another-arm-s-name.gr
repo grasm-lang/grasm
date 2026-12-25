@@ -1,0 +1,8 @@
+fn main() {
+    let o: Option[i64] = Some(4)
+    let m = match o {
+        Some(k) -> { k: 1 }
+        None -> { k: 2 }
+    }
+    print(m)
+}
