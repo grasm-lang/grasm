@@ -66,8 +66,8 @@ inheriting that pipe, S1 were a program to reach it.
 **The Rust command only.** **Open S1: none.** **Open S2: one, `grasm dap`
 running a program without the checker's facts**, so that it computes other
 values than `grasm run` with no error; the Grasm adapter runs it as `grasm
-run` does. Open S3: fourteen -- a constant's function refused where it is called by the constant's name;
-a field of a constant that is a struct, refused; a function named `get` or `set` refused
+run` does. Open S3: fifteen -- a constant's function refused where it is called by the constant's name;
+a field of a constant that is a struct, refused; `+=` on a text in a struct, refused; a function named `get` or `set` refused
 where it is given a text built just before;
 `par_map` refused with a function read from a field or a list;
 a generic function used at a type only inside a closure, which does not link;
@@ -407,6 +407,24 @@ prints "origin" under `grasm run`, and the native build says it "does not yet
 support field access on non-structs", in 1.1.0 and now; not where the program
 keeps `P` in a box for another reason. `let o = ORIGIN` and `o.name` build. The
 Grasm toolchain builds both.
+
+**`+=` on a text in a struct is refused natively -- *open, S3, the
+Rust command*.**
+
+```
+type H = { s: str, k: i64 }
+
+fn main() {
+    var h = H{ s: "a", k: 1 }
+    h.s += "{h.k}"
+    print(h.s)
+}
+```
+
+prints "a1" under `grasm run`, and the native build says it does not yet support
+"a compound assignment to a boxed field of a value", in 1.1.0 and now, where it
+keeps the struct as its words. `h.s = h.s + "{h.k}"` builds. Found on
+2026-12-26 by fuzz_writes. The Grasm toolchain builds it.
 
 **A method named `get` or `set` is refused with a text built just before --
 *open, S3, the Rust command*.**

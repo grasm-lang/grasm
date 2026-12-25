@@ -17679,6 +17679,24 @@ programs of the first two, for the command it is given; the Rust command does
 not pass it, since it refuses three of them ("does not yet support": a `par_map`
 over a field's or an element's function, a generic function as a value).
 
+**What is changed while it is used** is the second review's question (thirteen
+more in docs/known-issues.md). Most were about a place and not a name. A struct
+taken over another copies its texts and its lists. `x.f(a)` lends `x` as
+`f(x, a)` does, and an actor's method is known by the name a call says. An
+index is evaluated once, before the value written there, and one below zero is
+in no list, whichever way the place is walked. A function that calls what a
+value holds may be calling any function of the program, so it checks the
+stack. A task that lends a variable is not independent of the others. A
+constant's value counts with the functions' bodies where the backend asks what
+a type is used for, and is computed among its own module's names. A function
+with an `inout` parameter is no value ([T-FN-VALUE-INOUT]).
+`scripts/fuzz_writes.py` holds these: four generators, by the order of effects,
+by structs copied over one another, by actors' methods and by texts and lists
+built in place, each program run by `grasm run` and by its native build with
+freed memory written over, and counted for what it leaves. With the published
+1.1.0 as the command it finds 31 wrong answers and leaks in twelve programs of
+each of the first three; the fourth's have a builder 1.1.0 does not know.
+
 **The reference changes with them**, and with the version, which rustc puts
 in every crate's symbols: every line of `scripts/lib/rust-final.sha256` for
 both toolchains may be another. A kit whose bytes the manifest does not have is
