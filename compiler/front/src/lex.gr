@@ -906,6 +906,11 @@ fn lex_string(inout lx: LexState, inout pos: i64, inout tb: [i64], inout out: Le
                 while pos < lx.n and peek(lx, pos) != 125 and peek(lx, pos) != 34 and peek(lx, pos) != 10 and pos - digits_at < 6 {
                     pos += 1
                 }
+                // Six is a count of bytes; the rest of a character it ends
+                // inside goes with it.
+                while peek(lx, pos) >= 128 and peek(lx, pos) < 192 {
+                    pos += 1
+                }
                 if pos >= lx.n or peek(lx, pos) != 125 {
                     drop_parts(out, first_part)
                     push_error(tb, out, start, pos, "unterminated `\\u\{...}` escape — write up to six hex digits, then `}`")

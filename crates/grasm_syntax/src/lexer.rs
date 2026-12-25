@@ -446,6 +446,13 @@ impl<'a> Lexer<'a> {
                             {
                                 self.bump();
                             }
+                            // Six is a count of bytes, so it can end inside a
+                            // character: `\u{12ok皐`. The rest of that one
+                            // goes with it, or the next token would start on
+                            // a continuation byte.
+                            while self.peek() & 0xC0 == 0x80 {
+                                self.bump();
+                            }
                             if self.pos >= self.bytes.len() || self.peek() != b'}' {
                                 return self.tok(
                                     TokenKind::Error(
@@ -826,6 +833,24 @@ mod tests {
         // An invisible one is rendered, not pasted.
         let toks = lex("\"\\\u{200b}\"");
         assert_eq!(toks[0].kind, Error("unknown escape `\\\\u{200b}`".to_string()));
+    }
+
+    #[test]
+    fn unterminated_code_point_ending_inside_a_character() {
+        // The escape is read for six bytes; the sixth is inside `皐`, or is
+        // its last, or the character after the six is whole.
+        for digits in ["12ok皐", "12345皐", "123456皐", "123皐", "皐皐皐", "é1é2é"] {
+            for end in ["\"", "", "a\"", "}\""] {
+                let toks = lex(&format!("\"\\u{{{digits}{end}"));
+                assert!(
+                    matches!(&toks[0].kind, Error(m) if m.starts_with("unterminated `\\u{...}` escape")
+                        || m.ends_with("not a surrogate")),
+                    "{digits}{end}: {:?}",
+                    toks[0].kind
+                );
+                assert_eq!(toks.last().map(|t| &t.kind), Some(&Eof));
+            }
+        }
     }
 
     #[test]
