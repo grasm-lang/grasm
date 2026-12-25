@@ -14,7 +14,9 @@ toolchain alone, which go with the crates at part six unless their fix is
 shared.
 
 **The Grasm toolchain.** **Open S1: none.** **Open S2: none.**
-Open S3: nineteen -- a map literal's keys checked before its values, by both checkers; a text appended to what a closure returned, and a
+Open S3: twenty-one -- a map literal's keys checked before its values, a struct inside a tuple
+taken as a map's key, and a linear value whose name is bound again dropped without a word,
+each by both checkers; a text appended to what a closure returned, and a
 failing closure inside a range, each refused by both checkers; a closure let through for a
 program's own function named `each`, by both checkers; a string builder left behind each time an interpolation
 is left part-way, in both commands; one in `compiler/wasm32`, which no
@@ -1404,8 +1406,8 @@ text-stub fixture.
 
 **A closure's body checked late meant other names than the ones it was
 written with -- *S1 (the coordinator's, 2026-12-25): mended in
-`compiler/front` (docs/self-hosting.md §6.70); the Rust checker's mend is a
-commit of its own*.** A closure whose parameter types nothing says where it
+`compiler/front` (docs/self-hosting.md §6.70), and in the Rust checker for
+1.1.2 ("Ten more", above)*.** A closure whose parameter types nothing says where it
 is written (`let f = |k| ...`) has its body checked later, and the body's
 names were looked up among the bindings of that later moment. So a `let` of
 the same name written after the closure, or in a block opened since, gave
@@ -1418,8 +1420,8 @@ sees what stood where it is written ([E-CLOSURE-CAPTURE]).
 
 **A match arm that is a map literal was checked outside its arm -- *S1 (S9
 part five, 2026-12-25), read in the sources of every release, v0.9.0 to
-v1.1.1: mended in `compiler/front` (docs/self-hosting.md §6.71); the Rust
-checker's mend is a commit of its own*.** An arm that is an integer, or a list, tuple, map, `Some`, `Ok` or
+v1.1.1: mended in `compiler/front` (docs/self-hosting.md §6.71), and in the
+Rust checker for 1.1.2, as the one before*.** An arm that is an integer, or a list, tuple, map, `Some`, `Ok` or
 `Err` of integers, is checked after the other arms, whose types say what
 its integers are. Of a map only the values were asked to be integers, so
 its keys could be any expression, and by then the names the pattern bound
@@ -1430,7 +1432,7 @@ with `own` was forgotten after the match.
 
 **A type with `_` in its name was taken for one nothing determines -- *S3
 (S9 part five, 2026-12-25): mended in `compiler/front` (docs/self-hosting.md
-§6.72); the Rust checker's mend is a commit of its own*.** With `type My_T`,
+§6.72), and in the Rust checker for 1.1.2, where native builds made it an S1*.** With `type My_T`,
 `let xs: [My_T] = []` and `let o: Option[My_T] = None` were refused, "this
 empty literal's element type is not determined by anything" and "leaves a
 type parameter undetermined": the check looked for a `_`, which is how an
