@@ -7243,6 +7243,27 @@ fn pure_read(e: &Expr) -> bool {
     }
 }
 
+/// Whether evaluating `e` leaves the list bound to `list` as it was: every
+/// part of `e` that names it is a plain read or its own `len()`. A part that
+/// does not name it cannot change it, since a closure may not assign what it
+/// captured. Anything else that names it -- a call, a block -- may.
+fn keeps_list(e: &Expr, list: &str) -> bool {
+    if !grasm_sema::check::expr_mentions(e, list) {
+        return true;
+    }
+    match e {
+        Expr::Ident(_) => true,
+        Expr::Field { recv, .. } => keeps_list(recv, list),
+        Expr::Index { recv, index, .. } => keeps_list(recv, list) && keeps_list(index, list),
+        Expr::Binary { lhs, rhs, .. } => keeps_list(lhs, list) && keeps_list(rhs, list),
+        Expr::Unary { expr, .. } => keeps_list(expr, list),
+        Expr::MethodCall {
+            recv, name, args, ..
+        } => name.name == "len" && args.is_empty() && matches!(&**recv, Expr::Ident(_)),
+        _ => false,
+    }
+}
+
 /// The multiplier and shift that divide by `d` (|d| >= 2, not a power of
 /// two) with a multiply-high: Hacker's Delight, figure 10-1, for 64 bits.
 fn signed_magic(d: i64) -> (i64, u32) {
@@ -13155,7 +13176,19 @@ this case",
                 // The variable holds a reference for the whole of the read, so
                 // the increment and the release around it cancel exactly. Any
                 // other receiver produced a temporary this expression owns.
+                //
+                // Not when the index can replace the list (`keeps_list`):
+                // `v[zap(v, 4)]`, `zap` taking `v` `inout`, released the
+                // borrowed list and then read it. The read is of the list as
+                // it was ([E-ORDER-LTR]), so it takes a reference of its own,
+                // held while the index runs so that an index that leaves
+                // releases it.
+                let mut hold = false;
                 let borrowed = match &**recv {
+                    Expr::Ident(id) if !keeps_list(index, &id.name) => {
+                        hold = true;
+                        None
+                    }
                     Expr::Ident(id) => match self.lookup(&id.name) {
                         Some((var, vt @ VType::List(_))) => Some((var, vt)),
                         _ => None,
@@ -13172,7 +13205,15 @@ this case",
                 let VType::List(elem_t) = rt else {
                     return nope(*span, "indexing non-lists");
                 };
-                let (iv, it) = self.eval_expr_val(index)?;
+                let (rv, (iv, it)) = if hold {
+                    self.push_scope();
+                    let (rv, _) = self.hold_operand((rv, VType::List(elem_t.clone())));
+                    let i = self.eval_expr_val(index)?;
+                    self.pop_scope_no_decs();
+                    (rv, i)
+                } else {
+                    (rv, self.eval_expr_val(index)?)
+                };
                 if it != VType::I64 {
                     return nope(index.span(), "non-integer index");
                 }

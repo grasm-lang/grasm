@@ -2283,6 +2283,7 @@ fn main() {
 //! row
 //! column
 //! [[[1], [2]], [[3, 6], [4]]]
+//! 7 [4, 77, 78] 7 [9, 9] [2] [[5]] 7 [6, 7]
 // Subexpressions evaluate left to right — including an assignment's target.
 //
 // The walk that writes a value is what evaluates the target's index, so doing
@@ -2362,11 +2363,41 @@ fn main() {
         at = note("column", 0)
         at }], 6)
     print("{u}")
+    // The list is read before its index is computed, so an index that
+    // replaces the list -- through `inout`, or in a block -- reads an element
+    // of the one that was there. The Rust command's native build borrowed the
+    // variable's list, and read it after the index had released it.
+    var v = [6, 7]
+    let v1 = v[zap(v, 4)]
+    var w = [6, 7]
+    let w1 = w[{
+        w = [9, 9]
+        1
+    }]
+    var n = [[1], [2]]
+    let n1 = n[{
+        n = [[5]]
+        1
+    }]
+    var q = [6, 7]
+    let q1 = last_or_leave(q, 1) + last_or_leave(q, 5)
+    print("{v1} {v} {w1} {w} {n1} {n} {q1} {q}")
 }
 
 fn put(inout xs: [i64], k: i64) -> i64 {
     xs.push(k)
     k
+}
+
+fn zap(inout b: [i64], k: i64) -> i64 {
+    b = [k, 77, 78]
+    1
+}
+
+// An index that leaves the function, after the list has been read for it.
+fn last_or_leave(xs: [i64], n: i64) -> i64 {
+    var ys = xs
+    ys[if ys.len() < n { return 0 } else { n }]
 }
 
 // `n` is also a name `main` binds; `v + v` mentions the parameter twice.
