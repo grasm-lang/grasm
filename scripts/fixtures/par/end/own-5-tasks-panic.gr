@@ -1,0 +1,23 @@
+fn slow(k: i64) -> i64 {
+    var s = 0
+    for i in 0..k * 20000 {
+        s = (s * 31 + i) % 1000003
+    }
+    s
+}
+
+fn ends(k: i64, code: i64) -> i64 {
+    let s = slow(k)
+    if s >= 0 { panic("task {code}") }
+    s
+}
+
+fn main() {
+    var a = 0
+    var b = 0
+    parallel {
+        spawn { a = ends(60, 3) }
+        spawn { b = ends(1, 4) }
+    }
+    print("{a} {b}")
+}

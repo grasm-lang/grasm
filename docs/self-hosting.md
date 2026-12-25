@@ -16774,6 +16774,51 @@ program of the corpus with a `parallel` block, twelve files, has a changed
 verdict. The verdict is in the TIR, so the two checkers have to change
 together, and `tirdiff` differs on the eight until both have.
 
+### 6.74 Of several elements that end the program, the earliest does
+
+2026-12-26. An element of `par_map` or `par_filter`, or a task run on a thread,
+may end the program, by a panic or by `exit`. Run in order the earliest one
+that does is the program's end ([E-NOT-PARALLEL]); on threads it was whichever
+came to it first. With a slow second element that calls `exit(3)` and a quick
+third that calls `exit(4)`, `grasm run` exited 3 and the built program 4, from
+both compilers and in every release that has these threads
+(docs/known-issues.md). Two panics printed the wrong one's message.
+
+A thread about to end the program now waits first until everything that comes
+before its own part of the call is done; only then does it write the output
+out, say the message and exit (`io.wait_for_earlier`). If an earlier part ends
+the program meanwhile, the wait is never over and that ending is the only one.
+
+Whoever waits must not be waited for in a ring. A part is a chunk of the
+elements, or a task, and parts are begun in their order: a chunk is taken from
+the first to the last, where it was from the last to the first. So each part
+before the waiting one is done or has a thread on it, and the thread on the
+earliest part that is not done has none before it to wait for. In the old
+order, elements that never end could also have kept every thread from an
+earlier one that would have ended the program. No lock of the runtime is held
+by a thread that waits: the two streams' are taken after the wait, and the
+others, of the sockets and of the journal's names, by effects alone.
+
+What it costs a call in which nothing ends the program: one store for each
+chunk, that it is done, and two to the thread's own cells, of where the marks
+are and how many come before it. An element costs nothing more.
+Instructions, before to after: `parmap` 1.000 and `parwords` 1.000. Cycles:
+`parmap` 1.000; `parwords`, built in five placements of its code, 0.96 to 1.09
+with the middle at 1.05, where the same file against itself moved by 1.01, at a
+load of 13 to 15. Provisional: to be taken again on a quiet machine.
+
+`net_workers` do not wait. An earlier worker may serve for as long as the
+program runs, and a later one's panic must still end it.
+
+This compiler runs a `parallel` block's tasks in order and starts no thread for
+them, but the Rust compiler does, through either runtime; its objects linked
+with this runtime were run by hand, three programs of two tasks, eight times
+each, all right, and all wrong before.
+
+The new gate `partest` holds six programs in `scripts/fixtures/par/end` to
+stored answers, run and built, six times each, and two faults planted in the
+runtime, `exit-at-once` and `panic-at-once`, to be caught by them.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names

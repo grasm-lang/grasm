@@ -742,7 +742,7 @@ fi
 
 # The parallel workers (§6.12).
 if control par-skip; then
-    plant par-skip src/par.gr 'job.offset(J_LEFT).atomic_store_i64((nin + chunk - 1) / chunk, Release)' 'job.offset(J_LEFT).atomic_store_i64((nin + chunk - 1) / chunk - 1, Release)' ||
+    plant par-skip src/par.gr 'job.offset(J_TAKEN).atomic_store_i64(0, Release)' 'job.offset(J_TAKEN).atomic_store_i64(1, Release)' ||
         { echo "error: par-skip does not build"; exit 1; }
     expect par-skip 'parfuzz [0-9]+ [0-9]+: the two runtimes differ' env RTPAR_SEEDS=4 RTPAR_ROUNDS=40 bash scripts/fuzz_rtpar.sh
 fi

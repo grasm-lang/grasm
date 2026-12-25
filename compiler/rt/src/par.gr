@@ -15,10 +15,17 @@
 // as many workers as the machine has cores, each with an 8 MiB stack (the
 // recursion floor sits 6 MiB below where a thread first asks, so it must
 // fit), taking chunks of the rest -- a sixteenth of each worker's share --
-// from the last chunk to the first, and the calling thread taking them too,
+// from the first chunk to the last, and the calling thread taking them too,
 // so a worker that cannot start costs time and never an element. A
 // `parallel` block's tasks (`par_tasks_next`) each get a thread at once,
 // with a worker's stack too, and a task that cannot start is a panic.
+//
+// A closure may end the program, by a panic or by `exit`, and of several
+// that do, the earliest element's ending is the program's, as run in order.
+// So each chunk, and each task, has a flag, set when it is done, and a thread
+// about to end the program waits for those before its own
+// (`io.wait_for_earlier`). `net_workers` do not wait: an earlier worker may
+// serve for as long as the program runs.
 //
 // A thread running a parallel region's work is marked as inside one
 // (`IN_PARALLEL`), and a `par_map` reached from it runs its elements one
@@ -30,6 +37,7 @@
 import layout
 import sys
 import os
+import io
 import alloc
 import display
 import lists
@@ -60,27 +68,32 @@ let NET_WORKERS_MAX = 256
 
 // A data job, shared by its threads: the body, the captured words, the
 // elements (past the first), how many, the answers (words, or bytes for a
-// filter), the chunk size, how many chunks are left to take, whether a
-// filter.
+// filter), the chunk size, how many chunks there are, how many are taken,
+// whether a filter, and the chunks' flags.
 let J_CODE = 0
 let J_ENV = 8
 let J_IN = 16
 let J_NIN = 24
 let J_OUT = 32
 let J_CHUNK = 40
-let J_LEFT = 48
-let J_FILTER = 56
-let J_SIZE = 64
+let J_CHUNKS = 48
+let J_TAKEN = 56
+let J_FILTER = 64
+let J_PARTS = 72
+let J_SIZE = 80
 
 // A task or a network worker, one thread each: the body, the captured
-// words, its element, where its answer goes, and its thread's name (or 0).
+// words, its element, where its answer goes, and its thread's name (or 0);
+// a task's flags and which is its own.
 let T_CODE = 0
 let T_ENV = 8
 let T_X = 16
 let T_OUT = 24
 let T_NAME = 32
 let T_NET = 40
-let T_SIZE = 48
+let T_PARTS = 48
+let T_I = 56
+let T_SIZE = 64
 
 fn mono_ns() -> i64 {
     let ts = sys.alloc_zeroed(16)
@@ -149,12 +162,15 @@ fn drain(job: addr) {
         let out = job.offset(J_OUT).load_addr()
         let chunk = job.offset(J_CHUNK).load_i64()
         let filter = job.offset(J_FILTER).load_i64() != 0
+        let chunks = job.offset(J_CHUNKS).load_i64()
+        let parts = job.offset(J_PARTS).load_addr()
         while true {
-            let left = job.offset(J_LEFT).atomic_add_i64(-1, AcqRel)
-            if left <= 0 {
+            let c = job.offset(J_TAKEN).atomic_add_i64(1, AcqRel)
+            if c >= chunks {
                 break
             }
-            let start = (left - 1) * chunk
+            io.part_begins(parts, c)
+            let start = c * chunk
             let end = if start + chunk < nin { start + chunk } else { nin }
             var i = start
             while i < end {
@@ -166,7 +182,9 @@ fn drain(job: addr) {
                 }
                 i += 1
             }
+            io.part_done(parts, c)
         }
+        io.part_begins(parts, 0)
     }
 }
 
@@ -183,6 +201,8 @@ fn spread(code: addr, env: addr, input: addr, nin: i64, out: addr, filter: bool,
         chunk = 1
     }
     let job = sys.alloc(J_SIZE)
+    let chunks = (nin + chunk - 1) / chunk
+    let parts = sys.alloc_zeroed(8 * chunks)
     unsafe {
         job.offset(J_CODE).store_addr(code)
         job.offset(J_ENV).store_addr(env)
@@ -190,7 +210,9 @@ fn spread(code: addr, env: addr, input: addr, nin: i64, out: addr, filter: bool,
         job.offset(J_NIN).store_i64(nin)
         job.offset(J_OUT).store_addr(out)
         job.offset(J_CHUNK).store_i64(chunk)
-        job.offset(J_LEFT).atomic_store_i64((nin + chunk - 1) / chunk, Release)
+        job.offset(J_CHUNKS).store_i64(chunks)
+        job.offset(J_PARTS).store_addr(parts)
+        job.offset(J_TAKEN).atomic_store_i64(0, Release)
         job.offset(J_FILTER).store_i64(if filter { 1 } else { 0 })
     }
     let handles = sys.alloc(8 * workers)
@@ -208,14 +230,19 @@ fn spread(code: addr, env: addr, input: addr, nin: i64, out: addr, filter: bool,
     unsafe { mem_tls(IN_PARALLEL).store_i64(0) }
     join_all(handles, started)
     sys.dealloc(handles)
+    sys.dealloc(parts)
     sys.dealloc(job)
 }
 
 fn task_entry(t: addr) -> addr {
     unsafe {
         mem_tls(IN_PARALLEL).store_i64(1)
+        let parts = t.offset(T_PARTS).load_addr()
+        let i = t.offset(T_I).load_i64()
+        io.part_begins(parts, i)
         let w = t.offset(T_CODE).load_addr().call_c(Lifted, t.offset(T_ENV).load_addr(), t.offset(T_X).load_i64())
         t.offset(T_OUT).load_addr().store_i64(w)
+        io.part_done(parts, i)
         mem_addr(0)
     }
 }
@@ -235,6 +262,7 @@ fn par_words(words: addr, n: i64, code: addr, env: addr) -> addr {
         // recursion in a task ended in SIGBUS rather than the panic.
         let recs = sys.alloc(T_SIZE * n)
         let handles = sys.alloc(8 * n)
+        let parts = sys.alloc_zeroed(8 * n)
         var started = 0
         var i = 0
         while i < n {
@@ -244,7 +272,11 @@ fn par_words(words: addr, n: i64, code: addr, env: addr) -> addr {
                 t.offset(T_ENV).store_addr(env)
                 t.offset(T_X).store_i64(words.offset(8 * i).load_i64())
                 t.offset(T_OUT).store_addr(out.offset(8 * i))
+                t.offset(T_PARTS).store_addr(parts)
+                t.offset(T_I).store_i64(i)
                 if not spawn(mem_fn_addr(task_entry), t, WORKER_STACK, handles.offset(8 * started)) {
+                    // An earlier task may be about to end the program itself.
+                    io.part_begins(parts, i)
                     panic.say(mem_static("parallel: cannot start a task"), mem_static_len("parallel: cannot start a task"))
                 }
                 started += 1
@@ -252,6 +284,7 @@ fn par_words(words: addr, n: i64, code: addr, env: addr) -> addr {
             i += 1
         }
         join_all(handles, started)
+        sys.dealloc(parts)
         sys.dealloc(handles)
         sys.dealloc(recs)
         return out

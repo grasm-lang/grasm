@@ -20,6 +20,11 @@
 // and its bytes, as the Rust runtime's `flush_all` keeps them (F101) -- and
 // calls the C library's `exit`. A write that fails drops what it was
 // writing, as the Rust runtime's does, and nothing reports it.
+//
+// On a thread that runs part of a parallel call, both first wait for what
+// comes before that part (`wait_for_earlier`), so that the program ends as it
+// does run in order: by the earliest element that ends it ([E-PAR-MAP-ORDER],
+// docs/self-hosting.md §6.74).
 import sys
 import os
 
@@ -27,6 +32,7 @@ extern fn write(fd: i32, p: addr, n: i64) -> i64
 extern fn dlsym(handle: addr, name: addr) -> addr
 extern fn __error() -> addr
 extern fn sched_yield() -> i32
+extern fn nanosleep(want: addr, left: addr) -> i32
 
 /// The C library's `exit`, which runs what `atexit` registered (the `leaks`
 /// tool's check among them) where `_exit` would not. Its name is the
@@ -55,6 +61,12 @@ process_local ERR_LEN: i64
 
 /// Whether this thread's `print` pieces go to standard error.
 thread_local TO_STDERR: i64
+
+/// Of the parallel call this thread runs a part of: its parts' flags, a word
+/// for each in the order they come in, set when the part is done; and how
+/// many come before this thread's part, 0 where it runs none.
+thread_local PARTS: i64
+thread_local EARLIER: i64
 
 pub fn errno() -> i64 {
     unsafe { __error().load_u32().as_i64() }
@@ -259,6 +271,60 @@ pub fn err_line2(a: addr, an: i64, b: addr, bn: i64) {
     unsafe { err_pieces(a, an, b, bn, mem_static("\n"), 1) }
 }
 
+// ----- a parallel call's parts --------------------------------------------------
+
+/// This thread begins the part with `n` before it, of the call whose flags
+/// are at `parts`; `n` of 0 also says that it has left the call.
+pub fn part_begins(parts: addr, n: i64) {
+    unsafe {
+        mem_tls(PARTS).store_i64(parts.as_i64())
+        mem_tls(EARLIER).store_i64(n)
+    }
+}
+
+pub fn part_done(parts: addr, i: i64) {
+    unsafe { parts.offset(8 * i).atomic_store_i64(1, Release) }
+}
+
+/// Before this thread ends the program: waits until every part before its own
+/// is done. If one of them ends the program instead, its flag is never set,
+/// and this does not return.
+///
+/// It ends: parts are begun in their order, so each part before this one is
+/// done or has a thread on it, and the thread on the earliest that is not
+/// done has none to wait for.
+fn wait_for_earlier() {
+    let n = unsafe { mem_tls(EARLIER).load_i64() }
+    if n == 0 {
+        return
+    }
+    let parts = unsafe { mem_addr(mem_tls(PARTS).load_i64()) }
+    var i = 0
+    var tries = 0
+    while i < n {
+        if unsafe { parts.offset(8 * i).atomic_load_i64(Acquire) } != 0 {
+            i += 1
+        } else if tries < 64 {
+            tries += 1
+            unsafe {
+                let _ = sched_yield()
+            }
+        } else {
+            nap()
+        }
+    }
+}
+
+/// A tenth of a millisecond asleep.
+fn nap() {
+    unsafe {
+        let ts = sys.alloc_zeroed(16)
+        ts.offset(8).store_i64(100000)
+        let _ = nanosleep(ts, mem_addr(0))
+        sys.dealloc(ts)
+    }
+}
+
 /// Whichever stream is free written out, then the C library's `exit` with
 /// `code`. A stream another thread holds keeps its bytes: waiting on it
 /// from here could wait forever.
@@ -280,6 +346,7 @@ pub fn leave(code: i64) {
 /// A panic with the `n` bytes at `p` as its message, valid UTF-8: standard
 /// output flushed, `panic: <message>` to standard error, exit 101.
 pub fn panic_bytes(p: addr, n: i64) {
+    wait_for_earlier()
     flush_out()
     unsafe { err_pieces(mem_static("panic: "), mem_static_len("panic: "), p, n, mem_static("\n"), 1) }
     leave(101)
@@ -319,6 +386,7 @@ export fn grt_out_to_stderr(on: i8) {
 /// `exit(code)`: standard output flushed, and the code's low eight bits --
 /// what C's `exit` makes of it -- so `exit(-1)` fails rather than succeeds.
 export fn grt_exit(code: i64) {
+    wait_for_earlier()
     flush_out()
     leave(code.bit_and(255))
 }

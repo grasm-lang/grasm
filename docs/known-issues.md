@@ -1624,6 +1624,15 @@ answer changed from run to run, or it stopped with an internal error;
 `grasm run` was right. An actor, and a closure that captured a `ref`, did
 the same. Such tasks run in order now, as they did before v1.1.0.
 
+**Of several elements of a `par_map` that end the program, any could win --
+*S1 (S9 part five, 2026-12-26), both runtimes: mended in `compiler/rt`
+(docs/self-hosting.md §6.74); the Rust runtime's mend is a commit of its
+own*.** A slow second element that calls `exit(3)` and a quick third that
+calls `exit(4)`: `grasm run` exits 3, the built program exited 4. With two
+panics the later one's message was printed. `par_filter`, and a `parallel`
+block's tasks run on threads, did the same. The earliest one's ending is the
+program's now, as it is run in order ([E-NOT-PARALLEL]).
+
 **A struct inside a tuple is taken as a map key -- *open, S3 (S9 part five,
 2026-12-25), both checkers*.** A map's key is a type with an order
 ([T-MAP-KEY]) and a struct is refused as one, but not inside a tuple whose

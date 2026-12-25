@@ -1,0 +1,19 @@
+//! threads: some
+fn slow(k: i64) -> i64 {
+    var s = 0
+    for i in 0..k * 20000 {
+        s = (s * 31 + i) % 1000003
+    }
+    s
+}
+
+fn work(k: i64) -> i64 {
+    let s = slow(if k % 7 == 6 { 30 } else { 1 })
+    if k % 7 == 6 { return 10 / (s - s) }
+    if k > 6 { panic("later, {k}") }
+    s
+}
+
+fn main() {
+    print((0..64).to_list().par_map(|k| work(k)).len())
+}
