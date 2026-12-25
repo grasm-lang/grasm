@@ -17,7 +17,7 @@
 //! are named, and any other mention, at any depth, is a refusal.
 
 use grasm_syntax::ast::{Block, ElseBranch, Expr, Pattern, Stmt, StrPiece};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 /// One thing directly inside an expression or a statement.
 #[derive(Clone, Copy)]
@@ -213,6 +213,14 @@ pub(crate) fn idents(p: Part<'_>, out: &mut Vec<String>) {
     parts(p, &mut |q| idents(q, out));
 }
 
+/// Every name `p` binds, at any depth.
+pub(crate) fn bound(p: Part<'_>, out: &mut Vec<String>) {
+    if let Part::Binds(n) = p {
+        out.push(n.to_string());
+    }
+    parts(p, &mut |q| bound(q, out));
+}
+
 /// Whether `p` names `name` anywhere inside it.
 pub(crate) fn mentions(p: Part<'_>, name: &str) -> bool {
     let mut found = false;
@@ -292,6 +300,27 @@ pub(crate) fn keeps_value(p: Part<'_>, name: &str, calls: &Calls<'_>) -> bool {
     let mut ok = here;
     parts(p, &mut |q| ok = ok && keeps_value(q, name, calls));
     ok
+}
+
+/// Every name `p` might change: assigned to or into, bound, the receiver of a
+/// method that may write, or an argument (which could be `inout`). A name not
+/// in it is left alone for the whole of `p`.
+pub(crate) fn changed(p: Part<'_>, reads_only: &dyn Fn(&str) -> bool, out: &mut HashSet<String>) {
+    let mut add = |e: &Expr| {
+        if let Some(r) = root(e) {
+            out.insert(r.to_string());
+        }
+    };
+    match p {
+        Part::Binds(n) => {
+            out.insert(n.to_string());
+        }
+        Part::Stmt(Stmt::Assign { target, .. }) => add(target),
+        Part::Expr(Expr::Call { args, .. }) => args.iter().for_each(add),
+        Part::Expr(Expr::MethodCall { recv, name, .. }) if !reads_only(&name.name) => add(recv),
+        Part::Expr(_) | Part::Stmt(_) => {}
+    }
+    parts(p, &mut |q| changed(q, reads_only, out));
 }
 
 /// Whether evaluating `e` leaves the list bound to `list` as it was, by the

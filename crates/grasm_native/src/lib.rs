@@ -2241,7 +2241,7 @@ arguments nor the type this is bound to",
                         let mut names: Vec<String> =
                             f.params.iter().map(|p| p.name.name.clone()).collect();
                         for st in &spliced {
-                            inline_bound_stmt(st, &mut names);
+                            uses::bound(Part::Stmt(st), &mut names);
                         }
                         let mut small = f.clone();
                         small.body.stmts = spliced;
@@ -2577,6 +2577,31 @@ arguments nor the type this is bound to",
         self.declared_names.insert(bare.to_string());
     }
 
+    /// Every name `b` might change, or binds (`uses::changed`). What is not
+    /// in it is a parameter or a capture the body only reads, whose list may
+    /// lend an element: a `let` is, and a `let` alone is moved from by the
+    /// last read of it (`tail_moves`).
+    fn names_changed(&self, b: &grasm_syntax::ast::Block) -> std::collections::HashSet<String> {
+        let mut out = std::collections::HashSet::new();
+        for st in &b.stmts {
+            self.add_names_changed(Part::Stmt(st), &mut out);
+        }
+        out
+    }
+
+    fn add_names_changed(&self, p: Part<'_>, out: &mut std::collections::HashSet<String>) {
+        let reads_only =
+            |m: &str| Self::READS_ONLY.contains(&m) && !self.declared_names.contains(m);
+        uses::changed(p, &reads_only, out);
+    }
+
+    /// The same of a closure's body, compiled as a function of its own.
+    fn names_changed_in(&self, e: &Expr) -> std::collections::HashSet<String> {
+        let mut out = std::collections::HashSet::new();
+        self.add_names_changed(Part::Expr(e), &mut out);
+        out
+    }
+
     /// Whether a method by this name can only be a built-in that reads its
     /// receiver and its arguments (`Calls::reads_only`).
     fn method_reads_only(&self, m: &str) -> bool {
@@ -2729,9 +2754,7 @@ arguments nor the type this is bound to",
         // and it may take its receiver `inout`. Recorded at declaration, so
         // this is a lookup rather than a walk of every function in the
         // program for every function in the program.
-        let shadowed = &fcx.cg.declared_names;
-        let reads_only = |m: &str| Self::READS_ONLY.contains(&m) && !shadowed.contains(m);
-        fcx.fn_mutated = grasm_sema::check::possibly_mutated(&f.body, &reads_only);
+        fcx.fn_mutated = fcx.cg.names_changed(&f.body);
         for (i, p) in f.params.iter().enumerate() {
             let vt = sig_params[i].clone();
             if sig_modes[i] == ParamMode::Inout {
@@ -3400,6 +3423,7 @@ operation's",
 
         let mut fbcx = FunctionBuilderContext::new();
         let builder = FunctionBuilder::new(&mut ctx.func, &mut fbcx);
+        let fn_mutated = self.names_changed_in(&c.body);
         let mut fcx = FnCx {
             cg: self,
             b: builder,
@@ -3445,7 +3469,7 @@ operation's",
             ptr_rows_next: Vec::new(),
             ptr_row_origin: Vec::new(),
             hoisted_floats: HashMap::new(),
-            fn_mutated: std::collections::HashSet::new(),
+            fn_mutated,
             sret: None,
             fresh_vals: std::collections::HashSet::new(),
             vectorize_next: false,
@@ -3526,6 +3550,7 @@ operation's",
         }
         let mut fbcx = FunctionBuilderContext::new();
         let builder = FunctionBuilder::new(&mut ctx.func, &mut fbcx);
+        let fn_mutated = self.names_changed_in(&c.body);
         let mut fcx = FnCx {
             cg: self,
             b: builder,
@@ -3571,7 +3596,7 @@ operation's",
             ptr_rows_next: Vec::new(),
             ptr_row_origin: Vec::new(),
             hoisted_floats: HashMap::new(),
-            fn_mutated: std::collections::HashSet::new(),
+            fn_mutated,
             sret: None,
             fresh_vals: std::collections::HashSet::new(),
             vectorize_next: false,
@@ -3695,6 +3720,7 @@ operation's",
         }
         let mut fbcx = FunctionBuilderContext::new();
         let builder = FunctionBuilder::new(&mut ctx.func, &mut fbcx);
+        let fn_mutated = self.names_changed_in(&h.body);
         let mut fcx = FnCx {
             cg: self,
             b: builder,
@@ -3740,7 +3766,7 @@ operation's",
             ptr_rows_next: Vec::new(),
             ptr_row_origin: Vec::new(),
             hoisted_floats: HashMap::new(),
-            fn_mutated: std::collections::HashSet::new(),
+            fn_mutated,
             sret: None,
             fresh_vals: std::collections::HashSet::new(),
             vectorize_next: false,
@@ -4219,7 +4245,7 @@ struct FnCx<'a, 'm> {
     ptr_row_origin: Vec<(Value, i64)>,
     /// Float literals of a versioned loop's fast copy, made once before it.
     hoisted_floats: HashMap<u64, Value>,
-    /// Every name the function body might change (`possibly_mutated`).
+    /// Every name the function body might change (`uses::changed`).
     fn_mutated: std::collections::HashSet<String>,
     /// Where a function returning a value struct writes it: the caller's slot.
     sret: Option<Value>,
@@ -5842,156 +5868,6 @@ fn inline_candidate(f: &FnDecl) -> Option<Vec<Stmt>> {
         return None;
     }
     Some(stmts)
-}
-
-/// Every name a spliced body binds, so a call site can tell whether any of
-/// them would collide with something the caller already has. Mirrors
-/// `inline_stmt_ok`: only the constructs that scan accepts can appear.
-fn inline_bound_stmt(st: &Stmt, out: &mut Vec<String>) {
-    match st {
-        Stmt::Let { name, init, .. } => {
-            out.push(name.name.clone());
-            inline_bound_expr(init, out);
-        }
-        Stmt::LetTuple { names, init, .. } => {
-            out.extend(names.iter().map(|n| n.name.clone()));
-            inline_bound_expr(init, out);
-        }
-        Stmt::Assign { target, value, .. } => {
-            inline_bound_expr(target, out);
-            inline_bound_expr(value, out);
-        }
-        Stmt::Expr(e) => inline_bound_expr(e, out),
-        Stmt::While { cond, body, .. } => {
-            inline_bound_expr(cond, out);
-            for s in &body.stmts {
-                inline_bound_stmt(s, out);
-            }
-        }
-        Stmt::For {
-            var, iter, body, ..
-        } => {
-            out.push(var.name.clone());
-            inline_bound_expr(iter, out);
-            for s in &body.stmts {
-                inline_bound_stmt(s, out);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn inline_bound_pattern(p: &grasm_syntax::ast::Pattern, out: &mut Vec<String>) {
-    match p {
-        grasm_syntax::ast::Pattern::Bind(id) => out.push(id.name.clone()),
-        grasm_syntax::ast::Pattern::Variant { fields, .. } => {
-            for f in fields {
-                inline_bound_pattern(f, out);
-            }
-        }
-        grasm_syntax::ast::Pattern::Tuple(ps, _) => {
-            for f in ps {
-                inline_bound_pattern(f, out);
-            }
-        }
-        // `A | B` may not bind names.
-        _ => {}
-    }
-}
-
-fn inline_bound_expr(e: &Expr, out: &mut Vec<String>) {
-    match e {
-        Expr::Str(pieces, _) => {
-            for p in pieces {
-                if let grasm_syntax::ast::StrPiece::Expr(x) = p {
-                    inline_bound_expr(x, out);
-                }
-            }
-        }
-        Expr::List(items, _) | Expr::Tuple(items, _) => {
-            for i in items {
-                inline_bound_expr(i, out);
-            }
-        }
-        Expr::Map(pairs, _) => {
-            for (k, v) in pairs {
-                inline_bound_expr(k, out);
-                inline_bound_expr(v, out);
-            }
-        }
-        Expr::StructLit { fields, base, .. } => {
-            if let Some(b) = base {
-                inline_bound_expr(b, out);
-            }
-            for (_, v) in fields {
-                inline_bound_expr(v, out);
-            }
-        }
-        Expr::Index { recv, index, .. } => {
-            inline_bound_expr(recv, out);
-            inline_bound_expr(index, out);
-        }
-        Expr::Field { recv, .. } => inline_bound_expr(recv, out),
-        Expr::Unary { expr, .. } => inline_bound_expr(expr, out),
-        Expr::Binary { lhs, rhs, .. } => {
-            inline_bound_expr(lhs, out);
-            inline_bound_expr(rhs, out);
-        }
-        Expr::Range { start, end, .. } => {
-            inline_bound_expr(start, out);
-            inline_bound_expr(end, out);
-        }
-        Expr::Block(b) => {
-            for s in &b.stmts {
-                inline_bound_stmt(s, out);
-            }
-        }
-        Expr::If {
-            cond,
-            then_block,
-            else_branch,
-            ..
-        } => {
-            inline_bound_expr(cond, out);
-            for s in &then_block.stmts {
-                inline_bound_stmt(s, out);
-            }
-            match else_branch.as_deref() {
-                None => {}
-                Some(grasm_syntax::ast::ElseBranch::Else(b)) => {
-                    for s in &b.stmts {
-                        inline_bound_stmt(s, out);
-                    }
-                }
-                Some(grasm_syntax::ast::ElseBranch::ElseIf(x)) => inline_bound_expr(x, out),
-            }
-        }
-        Expr::Match {
-            scrutinee, arms, ..
-        } => {
-            inline_bound_expr(scrutinee, out);
-            for a in arms {
-                inline_bound_pattern(&a.pattern, out);
-                if let Some(g) = &a.guard {
-                    inline_bound_expr(g, out);
-                }
-                inline_bound_expr(&a.body, out);
-            }
-        }
-        Expr::Call { callee, args, .. } => {
-            inline_bound_expr(callee, out);
-            for a in args {
-                inline_bound_expr(a, out);
-            }
-        }
-        Expr::MethodCall { recv, args, .. } => {
-            inline_bound_expr(recv, out);
-            for a in args {
-                inline_bound_expr(a, out);
-            }
-        }
-        _ => {}
-    }
 }
 
 fn inline_stmt_ok(st: &Stmt, budget: &mut i32, calls: &mut u32) -> bool {
@@ -13886,10 +13762,25 @@ this case",
         // binding; it is the two name-keyed caches that have to agree, so a
         // body is called rather than spliced when one of its names is pinned
         // or is a loop's append target here.
-        if bound
-            .iter()
-            .any(|n| self.pinned_list(n).is_some() || self.append_state(n).is_some())
-        {
+        if bound.iter().any(|n| {
+            self.pinned_list(n).is_some()
+                || self.append_state(n).is_some()
+                || self.str_append_state(n).is_some()
+        }) {
+            return Ok(None);
+        }
+        // Everything else the body names is the module's: a constant, a
+        // function. A local of the caller by that name would be found first,
+        // and `let limit = 100` in the caller changed what a callee that adds
+        // the constant `limit` answered.
+        let mut named = Vec::new();
+        collect_idents_block(&decl.body, &mut named);
+        if named.iter().any(|n| {
+            self.lookup(n).is_some()
+                && !decl.params.iter().any(|p| p.name.name == *n)
+                // Bound in the body, but it may be read before that.
+                && (!bound.contains(n) || self.const_of(n).is_some() || self.lookup_fn(n).is_some())
+        }) {
             return Ok(None);
         }
         if decl.params.len() != args.len() {
@@ -14026,9 +13917,15 @@ this case",
                 return Err(e);
             }
         };
+        // What the body changes is not in the caller's `fn_mutated`: `let node
+        // = nodes[1]` in it lent an element of a list it then replaced.
+        let changed = self.cg.names_changed(&decl.body);
+        let mutated = self.fn_mutated.clone();
+        self.fn_mutated.extend(changed);
         self.inline_depth += 1;
         let out = self.eval_expr_expecting_opt(&block, Some(&declared));
         self.inline_depth -= 1;
+        self.fn_mutated = mutated;
         // Only borrowed bindings live here, so there is nothing to release.
         self.pop_scope_no_decs();
         let Some((v, vt)) = out? else {
