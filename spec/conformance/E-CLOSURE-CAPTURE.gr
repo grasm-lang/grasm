@@ -3,6 +3,11 @@
 //! 2 one
 //! 2 one
 //! 3 two
+//! text 1 8 a1
+//! 3 p 1 qv
+//! 3 p 1 qw 5
+//! function 1 7
+//! 4 [1, 2] 2 6
 // A closure captures values, at the moment it is created.
 //
 // A handler's operations are closures, so a handler cannot hold mutable
@@ -11,6 +16,20 @@
 // so the binding looked unshared, copy-on-write never fired, and the handler
 // saw every later mutation — a wrong answer, and a crash when the binding was
 // reassigned and freed what the handler still pointed at.
+//
+// What a name in it means is settled there too, although the types of its
+// parameters are not known before it is called. The checker gave such a body
+// the variables of the place it was called at: a field was read where another
+// type keeps it, a text printed as a number.
+type P = { v: i64, w: str }
+type Q = { w: str, v: str }
+fn name(n: i64) -> str {
+    "function {n}"
+}
+fn take(own xs: [i64]) -> i64 {
+    xs.len()
+}
+
 effect Snap {
     fn size() -> i64
     fn text() -> str
@@ -26,4 +45,31 @@ fn main() {
         print("{Snap.size()} {Snap.text()}")
     }
     print("{xs.len()} {s}")
+
+    let x = "text"
+    let f = |k| "{x} {k}"
+    let x = 7
+    let g = |k| "{x + k}"
+    let x = "a"
+    print("{f(1)} {g(1)} {x}1")
+
+    let p = P{ v: 3, w: "p" }
+    let show = |k| "{p.v} {p.w} {k}"
+    let p = Q{ v: "qv", w: "qw" }
+    print("{show(1)} {p.v}")
+    let p = P{ v: 3, w: "p" }
+    let show = |k| "{p.v} {p.w} {k}"
+    for p in [Q{ v: "qv", w: "qw" }] {
+        print("{show(1)} {p.w} {show(1).len()}")
+    }
+
+    let called = |k| name(k)
+    let name = 7
+    print("{called(1)} {name}")
+
+    // Its copy is its own, so the variable may be given away after.
+    let ys = [1, 2]
+    let len = |k| ys.len() + k
+    let kept = ys
+    print("{len(2)} {kept} {take(ys)} {len(4)}")
 }

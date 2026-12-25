@@ -235,6 +235,36 @@ if [ "$leaked" -gt 0 ]; then
     echo "All of them are known. No new leak."
 fi
 
+# What a program gives back, it has to give back in time. The first `xs` of
+# `let xs = big()`, `let xs = [xs.len()]` cannot be named after the second, and
+# held to the end of the block it lives as long as whatever the block calls:
+# this recursion held 309 MB for the 4 it needs.
+again="$WORK/again"
+cat > "$again.gr" <<'GR'
+fn big(n: i64) -> [i64] {
+    var out: [i64] = []
+    for i in 0..n { out.push(i) }
+    out
+}
+fn go(d: i64) -> i64 {
+    if d == 0 { return 0 }
+    let xs = big(200000)
+    let xs = [xs.len()]
+    xs[0] + go(d - 1)
+}
+fn main() { print("{go(200)}") }
+GR
+"$GRASM" build "$again.gr" --native -o "$again" >/dev/null 2>&1
+got=$(python3 scripts/lib/memcap.py 48 -- "$again" 2>&1)
+if [ "$got" = 40000000 ]; then
+    echo
+    echo "a value bound over by a second \`let\` is given back there (48 MB is enough)"
+else
+    echo
+    echo "a value bound over by a second \`let\` is held: ${got:-no answer}"
+    exit 1
+fi
+
 # A program that did not compile is a program this gate did not run. §11's
 # list is one entry long and nothing in the corpus is on it, so a skip is a
 # defect rather than a fact about the language.

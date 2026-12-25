@@ -9,6 +9,12 @@
 //! str text
 //! none
 //! good 1
+//! 4702111234474983745 (Pair_i64{v: 4702111234474983745}, t)
+//! 4702111234474983745 (1, Pair_i64{v: 4702111234474983745}, [2])
+//! Pair_i64{v: 5} {k: Pair_i64{v: 5}}
+//! 2 [(Pair_i64{v: 0}, p0), (Pair_i64{v: 1}, p1), (Pair_i64{v: 2}, p2)]
+//! Some(Pair_i64{v: 6})
+//! 6 Box{items: [5], n: 1} s 6 Box{items: [5], n: 1} 2.5
 // A generic type declares a family; a use fixes its parameters.
 //
 // The two-instantiations case is the one that has to work and the one that
@@ -57,4 +63,31 @@ fn main() {
         Good(v) -> print("good {v}")
         Bad(e) -> print("bad {e}")
     }
+    // A name that begins with another's, or has the character that stands for
+    // a type nobody settled, is a name like any other.
+    let pair = (Pair_i64{ v: 4702111234474983745 }, "t")
+    print("{pair.0.v} {pair}")
+    let three = (1, Pair_i64{ v: 4702111234474983745 }, [2])
+    print("{three.1.v} {three}")
+    let of = {"k": Pair_i64{ v: 5 }}
+    print("{of.get("k") ?? Pair_i64{ v: 0 }} {of}")
+    var many: [(Pair_i64, str)] = []
+    for i in 0..3 {
+        many.push((Pair_i64{ v: i }, "p{i}"))
+    }
+    print("{many[2].0.v} {many}")
+    let some = Some(Pair_i64{ v: 6 })
+    print("{some}")
+    print("{boxed("s")} {boxed(2.5)}")
+}
+
+type Pair_i64 = { v: i64 }
+
+// The parameter of `Box` is `i64` here, though the function has one of the
+// same letter that is not.
+type Box[T] = { items: [T], n: i64 }
+fn boxed[T](x: T) -> str {
+    var b = Box{ items: [], n: 1 }
+    b.items.push(5)
+    "{b.items[0] + 1} {b} {x}"
 }

@@ -88,6 +88,13 @@ jobs:
         # --all-targets so test files are linted too; a lint that only fires in
         # a test still fires on someone's machine.
         run: cargo clippy --release --workspace --all-targets -- -D warnings
+      - name: Variables by their names, and the planted fault
+        # scripts/fuzz_names.py against the command, and against one built
+        # without crates/grasm_native/src/names.rs, which it must catch
+        # (docs/self-hosting.md §6.42). Here and not in allgates.sh, whose
+        # shards run without cargo. arm64 macOS only: one host checks it.
+        if: matrix.name == 'macos-arm64'
+        run: python3 scripts/fuzz_names.py --count 40 && ./scripts/namescontrols.sh
       - name: Differential test (native vs interpreter)
         run: ./scripts/difftest.sh
       - name: Specification conformance

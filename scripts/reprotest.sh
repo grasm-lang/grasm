@@ -189,6 +189,17 @@ for src in $(corpus_programs); do
     leg keep "$src" GRASM_KEEP_SYMBOLS=1
     leg "cc keep" "$src" GRASM_LINKER=cc GRASM_KEEP_SYMBOLS=1
 done
+# What is released several at a time, with the corpus or without it: which
+# programs the corpus has, and which every fourth of them is, changes.
+if [ -z "${LINK_PROGRAMS:-}" ]; then
+    twice build scripts/fixtures/repro/releases.gr
+    if [ $? = 1 ]; then
+        differ=$((differ + 1))
+        echo "the build fails: scripts/fixtures/repro/releases.gr"
+    else
+        built=$((built + 1))
+    fi
+fi
 rm -rf "$WORK/a" "$WORK/b" "$WORK/c" "$WORK/d"
 
 if [ -n "$RTO" ]; then

@@ -24,6 +24,7 @@
 //! column
 //! [[[1], [2]], [[3, 6], [4]]]
 //! 7 [4, 77, 78] 7 [9, 9] [2] [[5]] 7 [6, 7]
+//! 72021 8 [2, 77, 78]
 // Subexpressions evaluate left to right — including an assignment's target.
 //
 // The walk that writes a value is what evaluates the target's index, so doing
@@ -122,6 +123,18 @@ fn main() {
     var q = [6, 7]
     let q1 = last_or_leave(q, 1) + last_or_leave(q, 5)
     print("{v1} {v} {w1} {w} {n1} {n} {q1} {q}")
+    // The same where the index writes the list in place, in a loop that
+    // does nothing with the list but index it.
+    var p = [6, 7, 8]
+    var ps = 0
+    for i in 0..3 {
+        ps = ps * 100 + p[{
+            p[1] = 20 + i
+            1
+        }]
+    }
+    let p1 = p[(0..zap(p, 2) + 1).len()]
+    print("{ps} {p1} {p}")
 }
 
 fn put(inout xs: [i64], k: i64) -> i64 {

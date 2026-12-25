@@ -15,6 +15,9 @@
 # a defect, not a fixture. Its guard is scoped and `flush_all` skips a held
 # stream, which is the cover it has.
 #
+# An index out of bounds is a panic too, and five more programs are here for
+# that: the exact line, natively, where a loop's bound was checked beforehand.
+#
 # So every run here has a timeout, and a timeout is a failure. That is the
 # point of the gate as much as the exit code is: `rt_panic` held the stderr
 # lock across `crate::sys::exit`, which flushes stderr again, so every panic in
@@ -38,8 +41,19 @@ prog() {
     message)  printf 'fn boom() -> i64 {\n    panic("mid")\n}\n\nfn main() {\n    print("{boom()}")\n}\n' ;;
     divzero)  printf 'fn main() {\n    let n = input().len()\n    print("{10 / n}")\n}\n' ;;
     assert)   printf 'fn main() {\n    assert(input().len() > 100)\n    print("unreached")\n}\n' ;;
+    # What a program says of itself is in the words it was written in: the
+    # native build of the Rust command names each variable apart inside.
+    named)    printf 'type P = { x: i64, y: str }\n\nfn main() {\n    let x = input().len()\n    let y = "why"\n    let x = x + 2\n    let p = P{ x: x, y: y }\n    panic("{p} {x} {[x].map(|x| x + 1)}")\n}\n' ;;
     after)    printf 'fn main() {\n    print("before")\n    assert(input().len() > 100)\n}\n' ;;
     mainerr)  printf 'fn main() {\n    print("before")\n    write_file("/no/such/dir/x.txt", "data")\n}\n' ;;
+    # An index past the end, in the loops whose bound the native build checks
+    # once and before them. The Rust command's did for all five, and read, and
+    # in the last case wrote, outside the buffer.
+    stepped)  printf 'fn main() {\n    let b = "abcdefgh".to_bytes()\n    let n = b.len()\n    var i = 0\n    var s = 0\n    while i < n {\n        i = i + 1\n        s += b.at(i)\n    }\n    print("{s}")\n}\n' ;;
+    shortened)printf 'fn cut(inout b: bytes) -> i64 {\n    b = "xy".to_bytes()\n    1\n}\n\nfn main() {\n    var b = "abcdefghijklmnopqrstuvwxyz".to_bytes()\n    let n = b.len()\n    var i = 0\n    var s = 0\n    while i < n {\n        s += b.at(i)\n        if i == 3 {\n            s += cut(b)\n        }\n        i = i + 1\n    }\n    print("{s}")\n}\n' ;;
+    shadowed) printf 'fn main() {\n    let b = "abcdefghijklmnopqrstuvwxyz".to_bytes()\n    let n = b.len()\n    var i = 0\n    var s = 0\n    while i < n {\n        let b = "xy".to_bytes()\n        s += b.at(i)\n        i = i + 1\n    }\n    print("{s}")\n}\n' ;;
+    reread)   printf 'fn main() {\n    let v = [1, 2, 3]\n    var s = 0\n    for i in 0..3 {\n        let i = i + 50\n        s += v[i]\n    }\n    print("{s}")\n}\n' ;;
+    rewrite)  printf 'fn main() {\n    var v = [1, 2, 3]\n    var w = [4, 5, 6]\n    for i in 0..3 {\n        let i = i + 4\n        v[i] = 77\n    }\n    print("{v} {w}")\n}\n' ;;
   esac
 }
 
@@ -75,13 +89,19 @@ limited() {
 expected() {
   case "$1" in
     mainerr) echo "1|error: unhandled error from main" ;;
+    stepped) echo "101|panic: index 8 out of bounds (len 8)" ;;
+    shortened) echo "101|panic: index 4 out of bounds (len 2)" ;;
+    shadowed) echo "101|panic: index 2 out of bounds (len 2)" ;;
+    reread) echo "101|panic: index 50 out of bounds (len 3)" ;;
+    rewrite) echo "101|panic: index 4 out of bounds (len 3)" ;;
+    named) echo "101|panic: P{x: 2, y: why} 2 [3]" ;;
     *)       echo "101|panic: " ;;
   esac
 }
 
 fail=0
 checked=0
-for name in message divzero assert after mainerr; do
+for name in message divzero assert after mainerr stepped shortened shadowed reread rewrite named; do
     src="$WORK/$name.gr"
     prog "$name" > "$src"
     : > "$WORK/in.txt"

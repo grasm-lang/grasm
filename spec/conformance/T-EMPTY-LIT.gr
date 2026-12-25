@@ -4,6 +4,8 @@
 //! [1, 2, 3]
 //! 0
 //! 1
+//! [[1]] [[2.5], [3.5]]
+//! [[[2]], []] [[4]] [[5]]
 // An empty literal takes its element type from wherever one reaches it.
 //
 // An annotation, a field, a parameter or a return type is the direct case;
@@ -31,4 +33,28 @@ fn main() {
     var m = {}
     m.set("a", 1)
     print("{m.get("a") ?? 0}")
+
+    // The element type is the element type, whatever it is: a list of lists
+    // of numbers that is emptied was made a list of numbers.
+    var r = [[1]]
+    r = []
+    r.push([1])
+    var s = [[1.5]]
+    s = []
+    s.push([2.5])
+    s.push([3.5])
+    print("{r} {s}")
+    var deep = [[[1]]]
+    deep = [[], []]
+    deep[0].push([2])
+    var b = emptied([[3]], true)
+    b.push([4])
+    var c = emptied([[5]], false)
+    print("{deep} {b} {c}")
+}
+
+fn emptied(v: [[i64]], yes: bool) -> [[i64]] {
+    var w = v
+    if yes { w = [] }
+    w
 }

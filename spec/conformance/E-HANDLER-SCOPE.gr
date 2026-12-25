@@ -3,6 +3,7 @@
 //! 42
 //! 7
 //! 7
+//! 11 21 211 798
 // A handler installed by `with` is in scope for everything the block reaches,
 // however many calls deep — the operation is resolved where it is *performed*,
 // not where it is written.
@@ -33,4 +34,46 @@ fn main() {
     let seven = CfgHandler{ value: || 7 }
     install(seven)
     install(CfgHandler{ value: || 7 })
+    print("{first(1)} {second(1)} {inner(1)} {captured(3)}")
+}
+
+// A handler is the one its name is bound to where the name is read, whatever
+// other functions or blocks bind that name to, and it answers with what it
+// captured, whatever those names are here. The Rust command's native build
+// looked it up by the name alone, over the whole program.
+fn ask(h: CfgHandler) -> i64 {
+    var got = 0
+    with Cfg handled_by h {
+        got = Cfg.value()
+    }
+    got
+}
+fn first(k: i64) -> i64 {
+    let h = CfgHandler{ value: || 10 + k }
+    ask(h)
+}
+fn second(k: i64) -> i64 {
+    let h = CfgHandler{ value: || 20 + k }
+    ask(h)
+}
+fn inner(k: i64) -> i64 {
+    var got = 0
+    let h = CfgHandler{ value: || 1 }
+    if k > 0 {
+        let h = CfgHandler{ value: || 2 }
+        with Cfg handled_by h {
+            got = Cfg.value()
+        }
+    }
+    with Cfg handled_by h {
+        got = got * 10 + Cfg.value()
+    }
+    got * 10 + ask(h)
+}
+let base = 5
+fn captured(k: i64) -> i64 {
+    let h = CfgHandler{ value: || base + k }
+    let base = 700
+    let k = 90
+    ask(h) + base + k
 }

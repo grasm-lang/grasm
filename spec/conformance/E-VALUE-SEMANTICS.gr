@@ -20,6 +20,13 @@
 //! 3.0 3 false
 //! 8 3.0 3 false 3.0 3 false
 //! [2] [1] [3] [3, 3] []
+//! 10203 111213 212223 323334 [41, 42, 43]
+//! 1 2 7 7
+//! [{a: [5, 0]}, {a: [5, 0, 1]}, {a: [5, 0, 1, 2]}]
+//! 912 567 567
+//! 4 axxxx
+//! 26579 [2, 3, 4] ax0x1x2
+//! [4, 41, 3, 2] [5, 41, 4, 2]
 
 // A value struct returned as a function's tail, with a second one alive.
 //
@@ -216,4 +223,142 @@ fn main() {
     let h = halves([1, 2], true)
     let k = pick_halves(3)
     print("{h.left} {h.right} {k.left} {k.right} {pick_halves(0).left}")
+    held_by_a_loop()
+    filled_by_a_loop()
+    named_again()
+    print("{read_after_its_list(3)} {read_after_its_list(4)}")
+}
+
+// What another value holds of a list is the list as it was then, also where a
+// loop goes on to write it or push to it. A loop that only indexes a list, or
+// only pushes to it, may keep hold of its storage; these are not such loops.
+// The Rust command's native build took the first four and the last for one,
+// and the holder's elements changed with the variable's.
+fn held_by_a_loop() {
+    var v = [1, 2, 3]
+    var in_map = 0
+    for i in 0..3 {
+        let m = {"a": v}
+        v[i] += 10
+        in_map = in_map * 100 + (m.get("a") ?? [])[i]
+    }
+    var in_closure = 0
+    for i in 0..3 {
+        let f = |q| v[q]
+        v[i] += 10
+        in_closure = in_closure * 100 + f(i)
+    }
+    var in_struct = 0
+    for i in 0..3 {
+        let b = Bag{ items: v }
+        v[i] += 10
+        in_struct = in_struct * 100 + b.items[i]
+    }
+    var in_tuple = 0
+    for i in 0..3 {
+        let (w, n) = (v, 1)
+        v[i] += 10
+        in_tuple = in_tuple * 100 + w[i] + n
+    }
+    print("{in_map} {in_closure} {in_struct} {in_tuple} {v}")
+    // A list of structs, another variable's too.
+    var ps = [Pt{ x: 1.0, n: 1, ok: true }, Pt{ x: 2.0, n: 2, ok: true }]
+    let was = ps
+    for i in 0..2 {
+        ps[i] = Pt{ x: 0.0, n: 7, ok: false }
+    }
+    print("{was[0].n} {was[1].n} {ps[0].n} {ps[1].n}")
+}
+
+// A list being pushed to, read by the ways a loop's body can hide a read in.
+fn filled_by_a_loop() {
+    var v = [5]
+    var kept: [Map[str, [i64]]] = []
+    for i in 0..3 {
+        v.push(i)
+        kept.push({"a": v})
+    }
+    print("{kept}")
+    var in_guard = 0
+    var in_range = 0
+    var in_unsafe = 0
+    for i in 0..3 {
+        v.push(i)
+        in_guard = in_guard * 10 + match i {
+            n if v.len() > 5 -> n
+            _ -> 9
+        }
+        in_range = in_range * 10 + (0..v.len()).len()
+        in_unsafe = in_unsafe * 10 + unsafe {
+            v.len()
+        }
+    }
+    print("{in_guard} {in_range} {in_unsafe}")
+    // And by the loop's condition, which is read again on every trip.
+    var s = "a"
+    var trips = 0
+    while (0..s.len()).len() < 5 and trips < 9 {
+        s = s + "x"
+        trips += 1
+    }
+    print("{trips} {s}")
+}
+
+// An inner variable is another variable, whatever its name.
+fn named_again() {
+    var v = [1, 2, 3]
+    var s = "a"
+    var n = 0
+    for i in 0..3 {
+        v[i] += 1
+        s = s + "x{i}"
+        if i > 0 {
+            let v = [70, 80, 90]
+            n += v[i]
+        }
+        for v in [[700, 800, 900]] {
+            n += v[i]
+        }
+        n += match Some([7000, 8000, 9000]) {
+            Some(v) -> v[i]
+            None -> 0
+        }
+        n += tagged(i)
+    }
+    print("{n} {v} {s}")
+}
+
+// `s` is also a name its caller binds, and appends to in a loop.
+fn tagged(k: i64) -> i64 {
+    var s = "q"
+    s = s + "y{k}"
+    s.len()
+}
+
+// An element read out of a list is the element as it was, though the list is
+// handed on, and is gone, before the element is read again. The native build
+// may read it in place, and a function this small it compiles into its caller.
+type Row = { x: f64, n: i64, s: str }
+type Rows = { items: [Row], n: i64 }
+
+fn rows_from(k: i64) -> [Row] {
+    [Row{ x: 1.0, n: k, s: "s{k}" }, Row{ x: 2.0, n: k + 1, s: "t{k}" }]
+}
+
+fn second(r: Rows) -> i64 {
+    r.items[1].n
+}
+
+fn busy(a: i64) -> i64 {
+    var t: [[i64]] = []
+    for i in 0..40 {
+        t.push([i, i, i, i, i, i])
+    }
+    a + t.len()
+}
+
+fn read_after_its_list(k: i64) -> [i64] {
+    let items = rows_from(k)
+    let e = items[0]
+    [second(Rows{ items: items, n: 1 }), busy(1), e.n, e.s.len()]
 }

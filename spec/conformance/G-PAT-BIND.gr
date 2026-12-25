@@ -2,6 +2,9 @@
 //! expect: output
 //! none-case bound-42
 //! bound 7 borrowed-name
+//! 2009 {a0: 1, a1: 2, q: 502}
+//! {4: 1} 4 outer
+//! {a longer text than fits in a word: 1} 7
 type S = | Empty | Full(v: i64)
 fn describe(s: S) -> str {
     match s {
@@ -37,7 +40,47 @@ fn own_type(s: S) -> str {
     }
 }
 
+// What a pattern binds hides an outer variable of that name, also one that is
+// only a map's key: the Rust command's native build keeps such a text in the
+// buffer it was written into, and found it by the name.
+fn by_key() -> str {
+    var m: Map[str, i64] = {"a0": 1, "a1": 2, "q": 500}
+    var sum = 0
+    for i in 0..2 {
+        let w = "a{i}"
+        sum += m.get(w) ?? 0
+        sum += match Some("q") {
+            Some(w) -> {
+                m.set(w, (m.get(w) ?? 0) + 1)
+                m.get(w) ?? 0
+            }
+            None -> 0
+        }
+        sum += of_param(m, "q")
+    }
+    "{sum} {m}"
+}
+fn of_param(m: Map[str, i64], w: str) -> i64 {
+    m.get(w) ?? 0
+}
+
 fn main() {
     print("{describe(Empty)} {describe(Full(42))}")
     print("{borrowed(7)} {own_type(Empty)}")
+    print("{by_key()}")
+
+    // In a map's key too, when the arm waits for the type of the others: the
+    // checker had closed the arm by then, and took the variable around it.
+    let k = "outer"
+    let q = match Some(4) {
+        Some(k) -> {k: 1}
+        None -> {5: 7}
+    }
+    print("{q} {q.keys()[0]} {k}")
+    let k = 7
+    let q = match Some("a longer text than fits in a word") {
+        Some(k) -> {k: 1}
+        None -> {"none": 7}
+    }
+    print("{q} {k}")
 }

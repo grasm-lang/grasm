@@ -128,6 +128,64 @@ case "$code" in
        echo "        $(printf '%s' "$out" | tail -1 | cut -c1-80)"; fail=1 ;;
 esac
 
+# A native build checks the stack only in a function that can reach itself, so
+# it has to see every way there is of doing that: by method, by a method of
+# another function, through an interface, from inside a map or a handler. A
+# way it does not see ends in a signal.
+echo "past the native build's stack, by every kind of call"
+deeps=0
+deep() { # NAME PROGRAM
+    deeps=$((deeps + 1))
+    local at="$WORK/deep$deeps"
+    printf '%s\n' "$2" > "$at.gr"
+    "$GRASM" build "$at.gr" --native --no-incremental -o "$at.native" >/dev/null 2>&1 ||
+        { echo "    $1: did not build"; fail=1; return; }
+    out=$("$at.native" 2>&1); code=$?
+    case "$code:$out" in
+      101:*"stack overflow"*) echo "    $1: panics, exit 101" ;;
+      *) echo "    $1: exit $code, not the panic"; fail=1 ;;
+    esac
+}
+deep "a call" 'fn f(n: i64) -> i64 { if n == 0 { 0 } else { 1 + f(n - 1) } }
+fn main() { print("{f(100000000)}") }'
+deep "a method call" 'fn f(n: i64) -> i64 { if n == 0 { 0 } else { 1 + (n - 1).f() } }
+fn main() { print("{f(100000000)}") }'
+deep "a method call of another function" 'fn f(n: i64) -> i64 { if n == 0 { 0 } else { 1 + (n - 1).g() } }
+fn g(n: i64) -> i64 { if n == 0 { 0 } else { 1 + f(n - 1) } }
+fn main() { print("{f(100000000)}") }'
+deep "a method call in a generic function" 'fn f[T](x: T, n: i64) -> i64 { if n == 0 { 0 } else { 1 + x.f(n - 1) } }
+fn main() { print("{f("a", 100000000)}") }'
+deep "a method call with a built-in's name" 'type W = { k: i64 }
+fn len(w: W, n: i64) -> i64 { if n == 0 { [w.k].len() } else { 1 + w.len(n - 1) } }
+fn main() { print("{len(W{ k: 1 }, 100000000)}") }'
+deep "a method of an interface" 'interface Deep { fn f(self, n: i64) -> i64 }
+type W = { k: i64 }
+impl Deep for W {
+    fn f(self, n: i64) -> i64 { if n == 0 { 0 } else { self.k + self.f(n - 1) } }
+}
+fn main() { print("{W{ k: 1 }.f(100000000)}") }'
+printf '%s\n' 'pub interface Down { fn down(self, n: i64) -> i64 }
+pub fn go[T: Down](x: T, n: i64) -> i64 { if n == 0 { 0 } else { x.down(n) } }' > "$WORK/steps.gr"
+deep "a call of a module that calls back through a bound" 'import steps
+type W = { k: i64 }
+impl Down for W {
+    fn down(self, n: i64) -> i64 { self.k + steps.go(self, n - 1) }
+}
+fn main() { print("{steps.go(W{ k: 1 }, 100000000)}") }'
+deep "a call in a map" 'fn f(n: i64) -> i64 { if n == 0 { 0 } else { [n - 1].map(|k| k.f() + 1)[0] } }
+fn main() { print("{f(100000000)}") }'
+deep "a call in a handler" 'effect Say {
+    fn say(n: i64) -> i64
+}
+fn f(n: i64) -> i64 {
+    var r = 0
+    if n > 0 {
+        with Say handled_by SayHandler{ say: |k| k.f() } { r = 1 + Say.say(n - 1) }
+    }
+    r
+}
+fn main() { print("{f(100000000)}") }'
+
 if [ "$cap" -lt "$FLOOR" ]; then
     echo
     echo "capacity $cap is under the floor of $FLOOR."

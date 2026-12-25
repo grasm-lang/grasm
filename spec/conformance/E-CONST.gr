@@ -5,6 +5,7 @@
 //! [10, 20, 30] 3
 //! 77 154
 //! 4 6
+//! 10 10 100 [100, 2, 3]
 // A module-level `let` is a constant. Without them every layout constant had
 // to be a zero-argument function, which is what a program ends up full of.
 let TABLE_WIDTH = 77
@@ -41,4 +42,18 @@ fn main() {
     print("{TABLE_WIDTH} {DOUBLE_WIDTH}")
     let f = AGGS.get("sum") ?? howmany
     print("{TWICE_TWO} {f([1, 2, 3])}")
+    // A caller's variable of the same name is not the constant a function
+    // names, wherever the function's body is compiled.
+    let TAB = 100
+    var LIMITS = [1, 2, 3]
+    LIMITS[0] = TAB
+    print("{indented(1)} {limit(0)} {TAB} {LIMITS}")
+}
+
+fn indented(n: i64) -> i64 {
+    n + TAB
+}
+
+fn limit(i: i64) -> i64 {
+    LIMITS[i]
 }
