@@ -1,0 +1,31 @@
+//! tasks: proved
+type D = { xs: [i64], m: Map[str, f64], o: Option[(i64, str)] }
+type Tree = | Leaf | Node(l: Tree, v: i64, r: Tree)
+let K = 7
+let WORDS = ["a", "b"]
+fn sum(d: D, k: i64) -> i64 {
+    d.xs.sum() + k
+}
+fn total(t: Tree) -> i64 {
+    match t {
+        Leaf -> 0
+        Node(l, v, r) -> total(l) + v + total(r)
+    }
+}
+fn count(ws: [str]) -> i64 {
+    ws.len()
+}
+fn main() {
+    let d = D{ xs: [1, 2, 3], m: {"a": 1.5}, o: Some((1, "x")) }
+    let t = Node(Leaf, 4, Node(Leaf, 5, Leaf))
+    let n = 2
+    var a = 0
+    var b = 0
+    var c = 0
+    parallel {
+        spawn { a = sum(d, n) }
+        spawn { b = total(t) * K }
+        spawn { c = count(WORDS) + -n }
+    }
+    print("{a} {b} {c}")
+}

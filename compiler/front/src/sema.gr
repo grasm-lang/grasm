@@ -3692,7 +3692,8 @@ pub fn check_stmt(inout c: Ck, inout t: Tys, p: Prog, st: i64) -> i64 {
     tys.UNIT
 }
 
-/// Whether a `parallel` block's tasks are proved independent.
+/// Whether a `parallel` block's tasks are proved independent: their answers
+/// are then the same run at once as one after another.
 fn parallel_independent(c: Ck, inout t: Tys, p: Prog, body: i64) -> bool {
     let sts = prog.stmts(p, body)
     if sts.len() < 2 {
@@ -3749,10 +3750,44 @@ fn parallel_independent(c: Ck, inout t: Tys, p: Prog, body: i64) -> bool {
     true
 }
 
-fn pure_task_expr(c: Ck, t: Tys, p: Prog, e: i64) -> bool {
+/// Whether nothing of type `x` can bring a `ref` into a task: it reaches
+/// none, holds no function, whose captures its type does not tell, and has no
+/// part that is unknown or a type parameter. A write through a `ref` is no
+/// effect, so a task's row does not say that it makes one.
+fn brings_no_ref(c: Ck, inout t: Tys, x: i64) -> bool {
+    var stack = [tys.resolve(t, x)]
+    while not stack.is_empty() {
+        let y = stack.pop() ?? tys.ERROR
+        let k = t.k[y]
+        if k == tys.K_VAR or k == tys.K_GENERIC or k == tys.K_ERROR or k == tys.K_UNION {
+            return false
+        }
+        if k == tys.K_LIST or k == tys.K_MAP or k == tys.K_FALLIBLE {
+            stack.push(t.a[y])
+        }
+        if k == tys.K_MAP or k == tys.K_FALLIBLE {
+            stack.push(t.b[y])
+        }
+        if k == tys.K_TUPLE or k == tys.K_NAMED {
+            for i in tys.items(t, y) {
+                stack.push(i)
+            }
+        }
+    }
+    not carries_ref(c, t, x) and not carries_fn(c, t, x)
+}
+
+fn pure_task_expr(c: Ck, inout t: Tys, p: Prog, e: i64) -> bool {
     let k = prog.kind(p, e)
-    if k == ast.E_INT or k == ast.E_FLOAT or k == ast.E_BOOL or k == ast.E_IDENT {
+    if k == ast.E_INT or k == ast.E_FLOAT or k == ast.E_BOOL {
         return true
+    }
+    if k == ast.E_IDENT {
+        // A local or a constant; any other name is a function or a variant.
+        let name = prog.name(p, prog.sl(p, e, 0))
+        let b = lookup(c, name)
+        let ty = if b >= 0 { c.b_ty[b] } else { c.consts.get(c.cur + "::" + name) ?? -1 }
+        return ty >= 0 and brings_no_ref(c, t, ty)
     }
     if k == ast.E_UNARY {
         return pure_task_expr(c, t, p, prog.sl(p, e, 1))

@@ -1,0 +1,25 @@
+//! tasks: unproved
+type N = { v: i64 }
+type H = { f: fn(i64) -> i64 }
+fn many(h: H) -> i64 {
+    var s = 0
+    for i in 0..100000 {
+        s += (h.f)(1)
+    }
+    s
+}
+fn main() {
+    let r = ref(N{ v: 0 })
+    let h = H{ f: |x| {
+        r.v = r.v + 1
+        x
+    } }
+    var a = 0
+    var b = 0
+    parallel {
+        spawn { a = many(h) }
+        spawn { b = many(h) }
+    }
+    print(a + b)
+    print(r.v)
+}

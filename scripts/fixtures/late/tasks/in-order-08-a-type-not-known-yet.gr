@@ -1,0 +1,16 @@
+//! tasks: unproved
+fn size[T](xs: [T]) -> i64 {
+    xs.len()
+}
+fn main() {
+    let e = []
+    var a = 0
+    var b = 0
+    parallel {
+        spawn { a = size(e) + 1 }
+        spawn { b = size(e) + 1 }
+    }
+    // Only now is it known what `e` holds.
+    let n: [i64] = e
+    print("{a + b} {n}")
+}

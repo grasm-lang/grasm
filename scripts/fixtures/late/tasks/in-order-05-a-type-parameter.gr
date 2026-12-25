@@ -1,0 +1,16 @@
+//! tasks: unproved
+fn size[T](x: T) -> i64 {
+    1
+}
+fn both[T](x: T, xs: [T]) -> i64 {
+    var a = 0
+    var b = 0
+    parallel {
+        spawn { a = size(x) }
+        spawn { b = size(xs) }
+    }
+    a + b
+}
+fn main() {
+    print(both(1, [2]))
+}

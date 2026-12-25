@@ -1,0 +1,27 @@
+//! tasks: unproved
+actor Acc(o: i64) {
+    var b: i64 = o
+    fn d(inout self, n: i64) {
+        self.b += n
+    }
+    fn get(self) -> i64 {
+        self.b
+    }
+}
+fn many(a: Acc) -> i64 {
+    for i in 0..100000 {
+        a.d(1)
+    }
+    1
+}
+fn main() {
+    let acc = Acc(0)
+    var a = 0
+    var b = 0
+    parallel {
+        spawn { a = many(acc) }
+        spawn { b = many(acc) }
+    }
+    print(a + b)
+    print(acc.get())
+}

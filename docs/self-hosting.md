@@ -16693,6 +16693,10 @@ table by name for the whole program. It is kept with the binding now
 check to the next, so the query engine carries nothing between them
 (§6.27, decision (3)).
 
+Open: each waiting closure keeps a copy of the names given away when it was
+written, so 5,000 closures waiting over 5,000 such names take 184 MB where
+5,000 over none take 94.
+
 ### 6.71 A match arm checked after the others is checked inside its own arm
 
 2026-12-25, found reading for whatever else is decided late. The arms that
@@ -16733,7 +16737,7 @@ call, and the checker panicked on programs with nothing wrong with them:
 **What holds the three.** `scripts/fixtures/late` has the programs, right
 ones with what they print and refused ones with the whole diagnostic, and
 `latetest` runs the right ones interpreted and built. The answers were made
-by one checker and are the other's too, to the byte. Eleven faults planted in
+by one checker and are the other's too, to the byte. Twelve faults planted in
 `diagcontrols` (`late-*`) are each caught by the program that names it.
 Open, and named in the gate: `let c = f(2).c` and then `c.len()`, where `f`
 waits, has no type at the call in either checker. It is accepted, `tir` has
@@ -16742,6 +16746,33 @@ builds it, where the Rust command decides by the value when it runs
 (`right/24`). `c.nosuch()` passes the check there for the same reason. A
 program 1.1 builds and the Grasm command does not is an item of the
 cutover.
+
+### 6.73 Tasks that may share a `ref` are not independent
+
+2026-12-25. The checker proves the tasks of a `parallel` block independent
+when each is `v = e` with `e` pure and no other task's `v` in it, and the Rust
+compiler runs such tasks on threads ([E-SPAWN-ORDER]). Pure was asked of the
+called functions' effects, and a write through a `ref` is not an effect: two
+tasks handed the same `ref`, an actor, or a closure that captured one were
+proved independent and wrote the same slot at once. The built program's
+answer changed from run to run, or it stopped in the runtime
+(docs/known-issues.md). This compiler runs every such block in order and gave
+the right answers, but its checker said the same of them.
+
+A name in a task now has to have a type that brings no `ref` in: one that
+reaches none, holds no function, whose captures its type does not tell, and
+has no part that is unknown yet or a type parameter (`brings_no_ref`). A name
+that is neither a local nor a constant is a function or a variant and is not
+let through either. The tasks then run in order, as they did before v1.1.0.
+Nothing is refused and no diagnostic changes. A `ref` a task makes for itself
+is no matter: the function that makes it is handed none.
+
+`scripts/fixtures/late/tasks` has eight blocks that must run in order and two
+that must not, each with the verdict and what it prints, and `latetest` holds
+both; `late-tasks` in `diagcontrols` plants the rule as it was. No other
+program of the corpus with a `parallel` block, twelve files, has a changed
+verdict. The verdict is in the TIR, so the two checkers have to change
+together, and `tirdiff` differs on the eight until both have.
 
 ## 7. Bootstrap and trust
 

@@ -23,7 +23,8 @@
 #                   does not know the closure a name holds; a match arm that
 #                   waits (§6.71) has not its pattern's names, or its moves
 #                   are lost; a type with `_` in its name is taken for one
-#                   nothing settles (§6.72)                                latetest
+#                   nothing settles (§6.72); tasks handed a `ref` are proved
+#                   independent (§6.73)                                    latetest
 #   fuzz-nocompare  the fuzzer takes every program as agreeing without
 #                   running the Grasm side                                 fuzz_diag
 #   fuzz-skips      the fuzzer skips one of its engines                    fuzz_diag
@@ -203,6 +204,8 @@ late_control late-underscore 'LATE FAILED: right/names-01-' tys.gr \
 late_control late-table 'LATE FAILED: right/names-02-' tys.gr \
     '    let r = resolve(t, x)
     has_open_var(t, r)' '    has_open_var(t, resolve(t, x))'
+late_control late-tasks 'LATE FAILED: tasks/in-order-01-' sema.gr \
+    '        return ty >= 0 and brings_no_ref(c, t, ty)' '        return true'
 
 # The fuzzer, told to take every program as agreeing without running the
 # Grasm side, and told to skip an engine: its own counts must give it away.
@@ -231,4 +234,4 @@ echo "controls: $ran   caught: $caught   missed: $missed"
 if [ ${#MISSED[@]} -gt 0 ]; then
     printf '  %s\n' "${MISSED[@]}"
 fi
-[ "$missed" -eq 0 ] && [ "$caught" -eq "$ran" ] && [ "$ran" -ge 9 ]
+[ "$missed" -eq 0 ] && [ "$caught" -eq "$ran" ] && [ "$ran" -ge 21 ]

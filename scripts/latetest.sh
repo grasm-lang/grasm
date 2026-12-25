@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What the checker decides late, it decides as if it had not waited
-# (docs/self-hosting.md §6.70 to §6.72).
+# (docs/self-hosting.md §6.70 to §6.73).
 #
 # A closure whose parameter types nothing says where it is written, and a
 # match arm that is a literal, are checked after what follows them. The
@@ -8,7 +8,10 @@
 #
 #   right/NAME.gr    is accepted, and prints right/NAME.out interpreted and
 #                    built (`grasm run`, `grasm build --native`);
-#   refused/NAME.gr  is refused with refused/NAME.txt, every word and place.
+#   refused/NAME.gr  is refused with refused/NAME.txt, every word and place;
+#   tasks/NAME.gr    is as right/ is, and its first line says what the checker
+#                    decides once a `parallel` block is read: whether its tasks
+#                    are proved independent, as `tir` writes it.
 #
 # The answers are stored, so no reference command is asked. Two programs are
 # known not to get through one command each, by name and by what it says
@@ -60,11 +63,21 @@ known() {
     return 1
 }
 
-for f in right/*.gr; do
+tasks=0
+for f in right/*.gr tasks/*.gr; do
     n=${f%.gr}
     if [ ! -s "$n.out" ]; then
         bad "$n.out is missing or empty"
         continue
+    fi
+    if [[ $f == tasks/* ]]; then
+        want=$(sed -n '1s|^//! tasks: ||p' "$f")
+        got=$("${FRONT:-$GRASM}" tir "$f" 2>/dev/null | sed -n 's/.*(parallel sequential \([a-z]*\) .*/\1/p')
+        if [ -n "$want" ] && [ "$got" = "$want" ]; then
+            tasks=$((tasks + 1))
+        else
+            bad "$f: its tasks are '$got', not '$want'"
+        fi
     fi
     if [ -n "${FRONT:-}" ]; then
         if "$FRONT" check "$f" >"$WORK/c" 2>&1; then
@@ -115,7 +128,8 @@ else
     echo "right: $ran run, $built built, $known known not to be   refused: $refused"
 fi
 # A corpus that shrank has checked less than it says.
-if [ $((checked + ran + refused)) -lt 60 ]; then
+echo "tasks: $tasks as said"
+if [ $((checked + ran + refused)) -lt 60 ] || [ "$tasks" -lt 10 ]; then
     bad "too few programs"
 fi
 if [ "$failed" -ne 0 ]; then

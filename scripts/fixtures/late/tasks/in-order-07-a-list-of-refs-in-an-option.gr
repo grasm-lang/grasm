@@ -1,0 +1,22 @@
+//! tasks: unproved
+type N = { v: i64 }
+fn many(o: Option[[ref N]]) -> i64 {
+    for r in o ?? [] {
+        for i in 0..100000 {
+            r.v = r.v + 1
+        }
+    }
+    1
+}
+fn main() {
+    let r = ref(N{ v: 0 })
+    let o = Some([r])
+    var a = 0
+    var b = 0
+    parallel {
+        spawn { a = many(o) }
+        spawn { b = many(o) }
+    }
+    print(a + b)
+    print(r.v)
+}

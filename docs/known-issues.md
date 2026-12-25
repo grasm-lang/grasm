@@ -1486,6 +1486,17 @@ empty literal's element type is not determined by anything" and "leaves a
 type parameter undetermined": the check looked for a `_`, which is how an
 unknown part is shown, in the type's printed words.
 
+**Tasks of a `parallel` block handed the same `ref` were run at once -- *S1
+(S9 part five, 2026-12-25), v1.1.0 and v1.1.1 as read in their sources and
+run on v1.1.0: mended in `compiler/front` (docs/self-hosting.md §6.73); the
+Rust checker's mend is a commit of its own*.** With `many(r: ref N)` writing
+through `r`, `parallel { spawn { a = many(r) } spawn { b = many(r) } }` was
+taken for two independent tasks, since `many` performs no effect, and the
+Rust compiler runs those on threads. The built program lost writes, so its
+answer changed from run to run, or it stopped with an internal error;
+`grasm run` was right. An actor, and a closure that captured a `ref`, did
+the same. Such tasks run in order now, as they did before v1.1.0.
+
 **A struct inside a tuple is taken as a map key -- *open, S3 (S9 part five,
 2026-12-25), both checkers*.** A map's key is a type with an order
 ([T-MAP-KEY]) and a struct is refused as one, but not inside a tuple whose
