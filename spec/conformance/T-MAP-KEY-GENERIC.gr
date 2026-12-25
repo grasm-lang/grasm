@@ -1,6 +1,18 @@
 //! tag: T-MAP-KEY-GENERIC
 //! expect: error
-//! map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+//! T-MAP-KEY-GENERIC.gr:65:13: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+//! T-MAP-KEY-GENERIC.gr:66:13: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+//! T-MAP-KEY-GENERIC.gr:67:11: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+//! T-MAP-KEY-GENERIC.gr:68:11: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `[i64]`
+//! T-MAP-KEY-GENERIC.gr:69:11: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+//! T-MAP-KEY-GENERIC.gr:70:11: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+//! T-MAP-KEY-GENERIC.gr:71:11: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+//! T-MAP-KEY-GENERIC.gr:72:16: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+//! T-MAP-KEY-GENERIC.gr:72:17: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+//! T-MAP-KEY-GENERIC.gr:74:21: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+//! T-MAP-KEY-GENERIC.gr:75:29: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+//! T-MAP-KEY-GENERIC.gr:77:22: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+//! T-MAP-KEY-GENERIC.gr:82:9: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
 // A type parameter used as a map key is checked at the call site.
 //
 // Only the parameters were checked, and this function puts `K` nowhere in its
@@ -14,8 +26,7 @@ fn fresh[K](k: K) -> Map[K, i64] {
 
 // And a parameter that reaches a map only *inside* a body, named in no part
 // of the signature: `tally` returns an `i64` and takes a `[T]`, so nothing in
-// what it declares says `T` is a key. It was the last shape where a checked
-// program still panicked for a type error.
+// what it declares says `T` is a key.
 fn tally[T](xs: [T]) -> i64 {
     var m: Map[T, i64] = {}
     for x in xs {
@@ -24,7 +35,51 @@ fn tally[T](xs: [T]) -> i64 {
     m.len()
 }
 
+// A literal's key says it as well, in a tuple, in a closure, and through a
+// function this one calls or hands on.
+fn literal[T](x: T) -> i64 {
+    ({x: 1}).len()
+}
+
+fn in_a_tuple[T](x: T) -> i64 {
+    ({(1, x): 1}).len()
+}
+
+fn in_a_closure[T](xs: [T]) -> i64 {
+    xs.map(|x| ({x: 1}).len()).sum()
+}
+
+fn calls[T](x: T) -> i64 {
+    literal(x)
+}
+
+fn hands_on[T](xs: [T]) -> i64 {
+    xs.map(literal).sum()
+}
+
+fn size[K](m: Map[K, i64]) -> i64 {
+    m.len()
+}
+
 fn main() {
     print("{fresh(2.5)}")
     print("{tally([1.5, 2.5])}")
+    print(literal(2.5))
+    print(in_a_tuple([1]))
+    print(in_a_closure([2.5]))
+    print(calls(2.5))
+    print(hands_on([2.5]))
+    print(size({2.5: 1}))
+    // As a value, which is not a call.
+    print([1.5].map(literal))
+    let f: fn(f64) -> i64 = literal
+    // A key whose type is known only later is asked then.
+    let late = |k| ({k: 1}).len()
+    print(late(2.5))
+    let ks = []
+    var m = map()
+    for i in 0..0 {
+        m.set(ks[i], 1)
+    }
+    let same = ks == [2.5]
 }

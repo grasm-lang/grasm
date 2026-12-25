@@ -14,9 +14,9 @@ toolchain alone, which go with the crates at part six unless their fix is
 shared.
 
 **The Grasm toolchain.** **Open S1: none.** **Open S2: none.**
-Open S3: twenty-one -- a map literal's keys checked before its values, a struct inside a tuple
-taken as a map's key, and a linear value whose name is bound again dropped without a word,
-each by both checkers; a text appended to what a closure returned, and a
+Open S3: twenty-one -- a map literal's keys checked before its values, a linear value
+whose name is bound again dropped without a word, and a generic function over `ref`s that
+runs `par_map` accepted as a value and refused as a call, each by both checkers; a text appended to what a closure returned, and a
 failing closure inside a range, each refused by both checkers; a closure let through for a
 program's own function named `each`, by both checkers; a string builder left behind each time an interpolation
 is left part-way, in both commands; one in `compiler/wasm32`, which no
@@ -119,7 +119,9 @@ can meet in it, three of them the Grasm toolchain's too; and two tasks of a
 `parallel` block writing one `ref` from two threads, natively, and the wrong
 one of two tasks, or of two `par_map` elements, ending the program, natively;
 and a `par_map`, `par_filter` or `net_workers` whose function reaches a `ref`
-from outside by a way its type does not show, on several threads, natively. What an `inout` argument is when a later one writes
+from outside by a way its type does not show, on several threads, natively;
+and a panic that names a part of a map's key only, natively. An S2 with them, in
+both checkers: a map literal's key of a type that is no key. What an `inout` argument is when a later one writes
 its variable is in the specification now ([E-INOUT-WRITEBACK]).
 
 **Closed on 2026-12-19** (docs/self-hosting.md §6.38), in the Rust
@@ -663,6 +665,51 @@ a key or a value for this reason.
   written in a generic function; a `var` bound to a handler literal and
   assigned; and a handler that captured a variable, used by its name inside a
   closure, which could answer with another variable before.
+
+## Found on 2026-12-26 by asking what a map's key can be
+
+**A map takes a key of a type that is no key -- *closed 2026-12-26 for 1.1.2,
+was S2 (this page said S3, and only a struct inside a tuple), both checkers*.**
+
+```
+fn main() {
+    let m = {2.5: 1}
+    print(m.len())
+}
+```
+
+is refused now, "map keys must be an integer type, `str`, `bool` or a tuple of
+those, not `f64`". The published 1.1.0 accepted it, and it stopped with
+"invalid map key `2.5`". [T-MAP-KEY] is a stable clause and makes such a key a
+compile error. The checkers asked it of a written `Map[K, V]`, of `set` and
+`get`, and of what a generic function's signature says at a call. They did not
+ask it of a map literal, for a list, a struct, a sum, an option or a `ref` as
+much as a float, alone or in a tuple; of `has` and `delete`; of a literal in a
+generic function's body ([T-MAP-KEY-GENERIC]); or of a generic function used
+as a value, `[1.5].map(tally)`. And a type not known yet where a key stands
+was taken for a key, and never looked at again when it was.
+
+All of these ask now, and a key whose type is not known in full is asked again
+once every body is checked, before a generic function's demands go to its
+callers. In `P[f64]`, for a `type P[K] = { m: Map[K, i64] }`, the type itself is
+still accepted; nothing can be put into its map or looked up in it. A key of
+such a type stopped every program that got to it, so none that worked is
+refused, but one that never got there is: a literal in a branch not taken.
+
+**A generic function used as a value passes [T-PAR-MAP-PURE]'s question for
+its elements -- *open, S3 (the clause is `experimental`), both checkers*.**
+`[[r]].map(all)`, where `all` runs `par_map` over a list of `ref`s, is accepted,
+and `all([r])` is refused. It is safe since 2026-12-26: the Grasm toolchain's
+build runs such a `par_map` in order on one thread (below), and the Rust
+command's native build takes no generic function as a value at all ("does not
+yet support the name").
+
+**A native build names a part of a map's key only -- *closed 2026-12-26 for
+1.1.2, was S1, the Rust runtime, 1.1.1 by its source; 1.1.0 is right*.** For
+the key `(1, 2.5)`, which is none, a native build stopped with "invalid map key
+`2.5`" where `grasm run` says "invalid map key `(1, 2.5)`", against
+[E-PANIC-TRACE]. It says the whole key now. With the entry above mended no
+program is known that reaches the message.
 
 ## Found on 2026-12-25 by asking what two tasks can share
 
@@ -1632,13 +1679,6 @@ calls `exit(4)`: `grasm run` exits 3, the built program exited 4. With two
 panics the later one's message was printed. `par_filter`, and a `parallel`
 block's tasks run on threads, did the same. The earliest one's ending is the
 program's now, as it is run in order ([E-NOT-PARALLEL]).
-
-**A struct inside a tuple is taken as a map key -- *open, S3 (S9 part five,
-2026-12-25), both checkers*.** A map's key is a type with an order
-([T-MAP-KEY]) and a struct is refused as one, but not inside a tuple whose
-type is inferred: `{(4, P{ x: 4, y: 5 }): 1}` passes the check. Compiled, by
-either compiler, it stops with "invalid map key"; the Rust command's `run`
-stops the same way, and the Grasm command's `run` prints the map.
 
 **A linear value whose name is bound again is dropped without a word --
 *open, S3 (S9 part five, 2026-12-25), both checkers*.** `let t = Tx{ id: 1 }`

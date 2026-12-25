@@ -596,6 +596,16 @@ fn map_key_restriction() {
         "fn f() {\n    var m = map()\n    m.set([1], \"x\")\n}\n",
         "map keys must be",
     );
+    // A type refused where it is written is not refused again in its literal,
+    // and one that was not is.
+    for body in [
+        "let m: Map[f64, i64] = {2.5: 1}",
+        "let b: Box[f64] = Box{ m: {2.5: 1} }",
+    ] {
+        let src = format!("type Box[K] = {{ m: Map[K, i64] }}\nfn f() {{\n    {body}\n}}\n");
+        let said = with_compiler_stack(move || analyze(&src).1);
+        assert_eq!(said.len(), 1, "{body}: {said:#?}");
+    }
     check_ok("fn f() {\n    var a: Map[i64, str] = map()\n    var b: Map[bool, i64] = map()\n}\n");
 }
 

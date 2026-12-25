@@ -537,9 +537,13 @@ fn check_modules_in(
         c.collect_thread_locals(f.module);
         c.collect_process_locals(f.module);
     }
+    // What one module's bodies refused says nothing to the next: an editor
+    // checks each alone, and must say the same.
+    let declared = c.refused_keys.len();
     for f in files {
         c.current_module = f.name.clone();
         c.check_module(f.module);
+        c.refused_keys.truncate(declared);
     }
     // Every body has been walked, so a generic's own use of its type
     // parameters as map keys is known ([T-MAP-KEY-GENERIC]).
@@ -985,6 +989,13 @@ struct Checker {
     /// the call is written inside — which is how a key generic propagates
     /// from a callee to its caller).
     pending_key_checks: Vec<(String, Vec<Type>, Span, Option<String>)>,
+    /// Map keys whose type was not known in full where the rule was asked,
+    /// each with its place and the generic function it is written in. Asked
+    /// again once every body has been walked.
+    pending_map_keys: Vec<(Type, Span, Option<String>)>,
+    /// The key types refused in a written `Map[K, V]`: those of every
+    /// declaration, and of the module's bodies checked so far.
+    refused_keys: Vec<Type>,
     /// Discarded statements whose type was still an inference variable when
     /// the statement was checked, resolved once the whole program is typed.
     pending_discards: Vec<(Span, Type)>,
@@ -1317,6 +1328,8 @@ impl Checker {
             pending_par_checks: Vec::new(),
             key_generic_owner: None,
             pending_key_checks: Vec::new(),
+            pending_map_keys: Vec::new(),
+            refused_keys: Vec::new(),
             pending_discards: Vec::new(),
             module_imports: HashMap::new(),
             scopes: Vec::new(),
@@ -3001,6 +3014,9 @@ different name, or call it as a method if you meant to extend a type (UFCS)",
                     if resolved_args.len() != 2 {
                         return self
                             .error(*span, "`Map` takes exactly 2 type arguments: Map[K, V]");
+                    }
+                    if !self.map_key_ok(&resolved_args[0]) {
+                        self.refused_keys.push(resolved_args[0].clone());
                     }
                     self.require_map_key(&resolved_args[0], *span);
                     return Type::Map(
@@ -5859,9 +5875,16 @@ write back to — copy it into a local first, as in `var {} = {}`",
             }
             (Expr::Map(entries, span), Type::Map(k, v)) => {
                 let (k, v) = ((**k).clone(), (**v).clone());
+                // `Map[f64, i64]` is refused where it is written, and not once
+                // more here; `P[f64]`, for a `type P[K] = { m: Map[K, i64] }`,
+                // is accepted, so its literal is asked.
+                let told = self.refused_keys.contains(&self.uni.resolve(&k));
                 for (ke, ve) in entries {
                     self.check_expr(ke, &k);
                     self.check_expr(ve, &v);
+                }
+                if let (false, Some((ke, _))) = (told, entries.first()) {
+                    self.require_map_key(&k, ke.span());
                 }
                 if entries.is_empty() {
                     self.empty_lits.push((
@@ -6360,6 +6383,9 @@ allocates could outlive it — move the work out of the region, or yield a numbe
                 for (_, ve) in entries.iter().filter(|(_, v)| Self::is_int_literal(v)) {
                     self.check_expr(ve, &v);
                 }
+                if let Some((ke, _)) = entries.first() {
+                    self.require_map_key(&k, ke.span());
+                }
                 if entries.is_empty() {
                     self.empty_lits.push((
                         span.start,
@@ -6763,6 +6789,7 @@ only a number or a `bool` can come out — compute what you need and yield that"
             if info.generics > 0 {
                 let fresh: Vec<Type> = (0..info.generics).map(|_| self.uni.fresh()).collect();
                 let q = format!("{}::{}", self.current_module, id.name);
+                self.ask_of_keys(&q, &fresh, id.span);
                 self.tir_name(id.span, crate::tirfacts::NameRes::Fn(q, fresh.clone()));
                 let ret = ret_of(&info.ret, &info.err);
                 return Type::Fn {
@@ -7912,14 +7939,10 @@ fail outside it",
             }
             // And whatever the body does with them, which is only known once
             // every body has been walked — this call may be checked first.
-            self.pending_key_checks.push((
-                format!("{owner}::{name}"),
-                fresh.clone(),
-                span,
-                self.key_generic_owner.clone(),
-            ));
+            let called = format!("{owner}::{name}");
+            self.ask_of_keys(&called, &fresh, span);
             self.pending_par_checks.push((
-                format!("{owner}::{name}"),
+                called,
                 fresh.clone(),
                 span,
                 self.key_generic_owner.clone(),
@@ -8191,6 +8214,7 @@ parts have names worth writing",
                             // while `lib.uniq(xs)` on the next line was fine.
                             let fresh: Vec<Type> =
                                 (0..info.generics).map(|_| self.uni.fresh()).collect();
+                            self.ask_of_keys(&qual, &fresh, span);
                             // The function's *own* row travels with it here
                             // exactly as it does for a bare name, and it did
                             // not: `lib.shout` named as a value carried an
@@ -9637,6 +9661,7 @@ Perform the effect after the closing brace, or yield a number and do the work ou
                     "has" => {
                         if check_arity(self, 1) {
                             self.check_expr(&args[0], &k);
+                            self.require_map_key(&k, span);
                         }
                         Type::Bool
                     }
@@ -9644,6 +9669,7 @@ Perform the effect after the closing brace, or yield a number and do the work ou
                         self.require_mutable(recv, name);
                         if check_arity(self, 1) {
                             self.check_expr(&args[0], &k);
+                            self.require_map_key(&k, span);
                         }
                         Type::Bool
                     }
@@ -9843,8 +9869,25 @@ same slot would race — pass a type that holds no `ref`, or use `map` inside th
         }
     }
 
+    /// Holds the types a generic function is used at to the map keys its body
+    /// makes of them, once every body has been checked. For a call, and for a
+    /// use as a value: `xs.map(tally)` over floats is `tally(x)` for each.
+    fn ask_of_keys(&mut self, function: &str, fresh: &[Type], span: Span) {
+        let within = self.key_generic_owner.clone();
+        self.pending_key_checks
+            .push((function.to_string(), fresh.to_vec(), span, within));
+    }
+
     /// Applies each generic's recorded key constraints to its call sites.
     fn flush_key_checks(&mut self) {
+        // First the keys whose type was not known where they stand: one that
+        // turns out to be a type parameter is a constraint on the callers too.
+        for (k, span, owner) in std::mem::take(&mut self.pending_map_keys) {
+            self.key_generic_owner = owner;
+            self.require_map_key(&k, span);
+        }
+        self.key_generic_owner = None;
+        self.pending_map_keys.clear();
         let pending = std::mem::take(&mut self.pending_key_checks);
         // A generic that forwards to a generic makes its *own* parameter a key
         // generic, and that is only knowable once the callee's is. Run to a
@@ -9893,7 +9936,8 @@ same slot would race — pass a type that holds no `ref`, or use `map` inside th
     }
 
     /// Map keys must be orderable primitives, or tuples of them
-    /// ([T-MAP-KEY]).
+    /// ([T-MAP-KEY]). A type with a part that is not known yet is asked again
+    /// at the end (`flush_key_checks`).
     fn require_map_key(&mut self, k: &Type, span: Span) {
         if !self.map_key_ok(k) {
             let shown = self.show(k);
@@ -9904,6 +9948,18 @@ same slot would race — pass a type that holds no `ref`, or use `map` inside th
                 ),
                 "use a key of those types, or a tuple of them for a key with several parts",
             );
+        } else if self.key_unknown(k) {
+            let owner = self.key_generic_owner.clone();
+            self.pending_map_keys.push((k.clone(), span, owner));
+        }
+    }
+
+    /// Whether some part of `k`, a key type so far, is not known yet.
+    fn key_unknown(&self, k: &Type) -> bool {
+        match self.uni.resolve(k) {
+            Type::Var(_) => true,
+            Type::Tuple(items) => items.iter().any(|t| self.key_unknown(t)),
+            _ => false,
         }
     }
 

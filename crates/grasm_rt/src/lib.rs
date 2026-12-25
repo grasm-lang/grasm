@@ -555,15 +555,23 @@ unsafe fn with_key<R>(v: *mut RtVal, f: impl FnOnce(&MapKey) -> R) -> R {
 impl MapKey {
     /// # Safety: live runtime pointer.
     unsafe fn of(v: *mut RtVal) -> MapKey {
+        MapKey::part(v, v)
+    }
+
+    /// `v`, a part of the key `whole` or all of it: a message shows the whole,
+    /// as the interpreter's does.
+    ///
+    /// # Safety: live runtime pointers.
+    unsafe fn part(v: *mut RtVal, whole: *mut RtVal) -> MapKey {
         match &(*v).payload {
             RtPayload::Bool(b) => MapKey::Bool(*b),
             RtPayload::I64(n) => MapKey::I64(*n),
             RtPayload::U64(n) => MapKey::U64(*n),
             RtPayload::Str(s) => MapKey::Str(KeyStr::of(s)),
             RtPayload::Tuple(items) => {
-                MapKey::Tuple(items.iter().map(|&i| MapKey::of(i)).collect())
+                MapKey::Tuple(items.iter().map(|&i| MapKey::part(i, whole)).collect())
             }
-            _ => rt_panic(&format!("invalid map key `{}`", display(v))),
+            _ => rt_panic(&format!("invalid map key `{}`", display(whole))),
         }
     }
 

@@ -17619,6 +17619,25 @@ ordered, `leakcheck` measures the rebinding, `depthtest` has nine kinds of
 recursion, and [E-CLOSURE-CAPTURE], [T-EMPTY-LIT], [T-GENERIC-TYPE] and
 [L-LIB-RANGE-OPS] hold the ten with those above.
 
+**What two threads can share, which of them ends the program, and what a map's
+key is** (2026-12-26) are three more questions asked of the Rust command, each
+of which had a wrong answer in a published release; sections 6.73 to 6.75 are
+the first two in the Grasm toolchain. The tasks of a `parallel` block are proved
+independent by the types of what they read. A `par_map` or `net_workers` whose
+types do not settle it asks the values: a closure carries, in the word that
+held the length of a named function's name, a bit for each of its first 61
+captures that by its type may reach a `ref`, one for all later ones and one for
+a capture that is a `ref`; a struct's descriptor marks each boxed field that
+cannot, in the word that is otherwise an inline list's element. The runtime
+looks at what is left, and past 4,194,304 boxes runs the `par_map` in order. An
+ending waits for the earlier pieces of its call, which are handed out in their
+order, so that one of them is always with a thread that does not wait.
+[T-MAP-KEY] is asked of every key a map is given or asked for, and again at the
+end of the check where its type was not known. `scripts/partest.sh` holds the
+programs of the first two, for the command it is given; the Rust command does
+not pass it, since it refuses three of them ("does not yet support": a `par_map`
+over a field's or an element's function, a generic function as a value).
+
 **The reference changes with them**, and with the version, which rustc puts
 in every crate's symbols: every line of `scripts/lib/rust-final.sha256` for
 both toolchains may be another. A kit whose bytes the manifest does not have is

@@ -51,7 +51,8 @@ with a `T ! E`, whichever way its handler ended: a value becomes `Ok`, a
 consume one, the same as any other fallible value.
 
 **[T-MAP-KEY]** `K` must be an integer type, `str`, `bool`, or a tuple of key
-types, such as `(str, i64)`; any other key type is a compile error.
+types, such as `(str, i64)`; any other key type is a compile error, whether it
+is written, a literal's, or an argument of a map's method.
 
 **[T-MAP-KEY-GENERIC]** A *type parameter* is allowed where a map key goes,
 and [T-MAP-KEY] is applied at each call site instead, once the arguments have
@@ -61,7 +62,8 @@ the most repeated shape a counting program has — could not be written at all.
 
 "Each call site" means the whole instantiated signature, the **result**
 included, and a type parameter that reaches a map *only* inside the body counts
-too; those call sites are checked once every body has been walked.
+too; those call sites are checked once every body has been walked. A use of the
+function as a value, `xs.map(tally)`, counts as a call.
 
 **[T-TUPLE]** `(A, B, …)` is a fixed-size heterogeneous product.
 

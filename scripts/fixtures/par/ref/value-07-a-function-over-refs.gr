@@ -1,0 +1,36 @@
+//! threads: none
+// As a call, `bump_all([r, r])` is refused: its elements are the shared thing.
+// As a value it is accepted (docs/known-issues.md), and runs in order.
+type N = { v: i64 }
+
+fn bump_all[T](xs: [T], f: fn(T) -> i64) -> i64 {
+    xs.par_map(f).sum()
+}
+
+fn sizes[T](xs: [T]) -> i64 {
+    xs.par_map(|x| {
+        var s = 0
+        for i in 0..1000 {
+            s = (s * 31 + i) % 1000003
+        }
+        s
+    }).len()
+}
+
+fn main() {
+    let r = ref(N{ v: 0 })
+    var rs = [r]
+    for i in 0..299 {
+        rs.push(r)
+    }
+    let count: fn([ref N]) -> i64 = sizes
+    print(count(rs))
+    let bump: fn([ref N], fn(ref N) -> i64) -> i64 = bump_all
+    print(bump(rs, |x| {
+        for i in 0..1000 {
+            x.v = x.v + 1
+        }
+        1
+    }))
+    print(r.v)
+}

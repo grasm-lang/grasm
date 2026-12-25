@@ -29,6 +29,11 @@ everything under 1.1.1 below as well.
 
 ### Changed
 
+- **A map key of a type that is no key is refused wherever it stands**
+  ([T-MAP-KEY]): in a literal, `{2.5: 1}` or `{(1, P{ x: 1 }): 1}`, in `has` and
+  `delete`, in a generic function called with such a type or used as a value for
+  it, and where the type is known only later. 1.1.0 accepted these, and the
+  program stopped with "invalid map key" when it got there.
 - **What an `inout` argument is when a later argument writes its variable is
   now specified** ([E-INOUT-WRITEBACK]): "An `inout` argument is a place, not
   a value: its indices are evaluated at its turn, and what the place holds is
