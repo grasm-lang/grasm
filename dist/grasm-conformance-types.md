@@ -1,6 +1,6 @@
 # Grasm — conformance programs: types
 
-The type and effect system — what a program means before it runs. 118 executable program(s), one per normative clause of
+The type and effect system — what a program means before it runs. 119 executable program(s), one per normative clause of
 `grasm-language-pack.md`. Each header states the tag it demonstrates and the
 exact expected behaviour, and every one is run by `scripts/conformance.py`, so
 a program here cannot describe behaviour the implementation does not have.
@@ -1649,6 +1649,37 @@ fn main() {
     print("{apply(|n| n + 1, 5)}")
     print("{twice(double, 3)}")
     print("{over(double, [1, 2, 3])}")
+}
+```
+
+## `T-FN-VALUE-INOUT.gr`
+
+```grasm
+//! tag: T-FN-VALUE-INOUT
+//! expect: error
+//! `cut` cannot be used as a value: its parameter `b` is `inout`
+// `fn(bytes) -> i64` cannot say that the function writes its argument, so a
+// call of `h.f` lent it nothing: it wrote a copy, and `b` below kept its six
+// bytes, where `cut(b)` leaves one.
+type Holder = { f: fn(bytes) -> i64 }
+
+fn cut(inout b: bytes) -> i64 {
+    b = "z".to_bytes()
+    1
+}
+
+fn main() {
+    var b = "abcdef".to_bytes()
+    // Calls, all of them, and what `cut` writes is seen.
+    print("{cut(b)} {b.cut()} {b |> cut} {b}")
+    // The way round it: a closure with a variable of its own to lend.
+    let copy = |x| {
+        var c = x
+        cut(c) + c.len()
+    }
+    print("{copy(b)}")
+    let h = Holder{ f: cut }
+    print("{h.f(b)} {b.len()}")
 }
 ```
 

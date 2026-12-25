@@ -7,7 +7,7 @@ before it is listed as stable.
 `crates/grasm_spec` fails if a clause here is missing, unknown, or listed twice,
 so this file cannot drift away from the specification it describes.
 
-Today: 167 stable, 25 provisional, 83 experimental, of 275.
+Today: 168 stable, 25 provisional, 83 experimental, of 276.
 
 ## Stable
 
@@ -132,6 +132,7 @@ Will not change incompatibly before 2.0.
 - `T-FALLIBLE-VALUE` — stable
 - `T-FIELD-CALL` — stable
 - `T-FN-VALUE` — stable
+- `T-FN-VALUE-INOUT` — stable
 - `T-GENERIC-FN` — stable
 - `T-GENERIC-INST` — stable
 - `T-INFER-LOCAL` — stable

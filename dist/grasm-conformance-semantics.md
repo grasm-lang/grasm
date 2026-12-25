@@ -250,6 +250,9 @@ fn main() / {io, async} {
 //! 3 p 1 qw 5
 //! function 1 7
 //! 4 [1, 2] 2 6
+//! 293 594
+//! 121 aba 1.51.5
+//! 1<2><2> 1<z><z>
 // A closure captures values, at the moment it is created.
 //
 // A handler's operations are closures, so a handler cannot hold mutable
@@ -314,6 +317,63 @@ fn main() {
     let len = |k| ys.len() + k
     let kept = ys
     print("{len(2)} {kept} {take(ys)} {len(4)}")
+
+    print("{scanned("abc".to_bytes())} {scanned_twice("abc".to_bytes())}")
+    print("{picked([1, 2], 3)} {picked(["a", "b"], 3)} {picked([1.5], 2)}")
+    print("{shown(2)} {shown("z")}")
+}
+
+// A build may compile one closure more than once: in a loop it makes two of,
+// one that leaves out a check, and in a generic function, for each type.
+// Every copy has captures of its own.
+fn scanned(b: bytes) -> i64 {
+    let n = b.len()
+    var s = 0
+    var i = 0
+    while i < n {
+        if s > 100 {
+            var i = 0
+            i = i + 1
+            s = s - i
+        }
+        let add: fn(i64) -> i64 = |k| k + s
+        s = add(b.at(i))
+        i = i + 1
+    }
+    s
+}
+
+fn scanned_twice(b: bytes) -> i64 {
+    var acc = 0
+    var i = 0
+    let n = b.len()
+    while i < n {
+        acc += (|q| q + 1)(b.at(1))
+        let up = |c| c + 1
+        acc += up(b.at(i))
+        i = i + 1
+    }
+    acc
+}
+
+fn picked[T](xs: [T], n: i64) -> str {
+    let f = |k| "{xs[k % xs.len()]}"
+    var out = ""
+    for i in 0..n {
+        out = out + f(i)
+    }
+    out
+}
+
+fn shown[T](zz: T) -> str {
+    let f = |k| "{k}"
+    var out = f(1)
+    if out.len() > 0 {
+        let f = |k| "<{k}>"
+        out = out + f(zz)
+        out = out + f(zz)
+    }
+    out
 }
 ```
 
@@ -463,6 +523,19 @@ fn main() {
 //! 77 154
 //! 4 6
 //! 10 10 100 [100, 2, 3]
+//! 20 4 [3, 4] 6 -1 3 8 [4, 7]
+//! 60 -1 text 4
+//! 4 [3, 4]
+//! 7 4 [3, 4, 12]
+//! 8 4 [3, 4, 12]
+//! 99 4 {3: a, 4: b}
+//! 104 7 3
+//! 51 6 [3, 4, 12]
+//! [4, 5, 6]
+//! [1003, 1004, 1005] [2, 4, 6]
+//! the third entry 3
+//! true 1 [2, 3] the second entry true
+//! the first entry 2 5
 // A module-level `let` is a constant. Without them every layout constant had
 // to be a zero-argument function, which is what a program ends up full of.
 let TABLE_WIDTH = 77
@@ -505,6 +578,41 @@ fn main() {
     var LIMITS = [1, 2, 3]
     LIMITS[0] = TAB
     print("{indented(1)} {limit(0)} {TAB} {LIMITS}")
+    first_reader()
+    second_reader("text")
+    print("{NEXT} {ROW}")
+    every_binding()
+    beside_threads()
+    of_structs()
+}
+
+// Nor in a constant's own value, whoever reads it first: `STEP` below is 3 in
+// all of them, in a closure that a constant holds, and in one that calls such
+// a closure.
+type Ops = { f: fn(i64) -> i64, k: i64 }
+
+let STEP = 3
+let NEXT = STEP + 1
+let ROW = [STEP, NEXT]
+let MOVES = [|x| x * STEP, |x| x - STEP]
+let BOTH = [|x| MOVES[0](x) * 10, MOVES[1]]
+let HELD = Ops{ f: |x| x * NEXT, k: STEP }
+let SPREAD = [|x| [1, 2].map(|y| y * STEP + x)]
+
+fn first_reader() {
+    let STEP = 10
+    let NEXT = STEP * 2
+    let read = held_next()
+    print("{NEXT} {read} {ROW} {MOVES[0](2)} {MOVES[1](2)} {HELD.k} {(HELD.f)(2)} {SPREAD[0](1)}")
+}
+
+fn second_reader(STEP: str) {
+    let MOVES = 4
+    print("{BOTH[0](2)} {BOTH[1](2)} {STEP} {MOVES}")
+}
+
+fn held_next() -> i64 {
+    NEXT
 }
 
 fn indented(n: i64) -> i64 {
@@ -513,6 +621,86 @@ fn indented(n: i64) -> i64 {
 
 fn limit(i: i64) -> i64 {
     LIMITS[i]
+}
+
+// The same where a loop, a pattern, a closure or a parameter takes the name.
+let A = 3
+let B = A + 1
+let C = [A, B, twice(B)]
+let D = { A: "a", B: "b" }
+
+fn twice(A: i64) -> i64 {
+    A * 2 + B
+}
+
+fn longer(A: str) -> i64 {
+    B + A.len()
+}
+
+fn every_binding() {
+    for A in 7..9 {
+        print("{A} {B} {C}")
+    }
+    match Some(99) {
+        Some(A) -> print("{A} {B} {D}")
+        None -> print("none")
+    }
+    let f = |A| B + A
+    print("{f(100)} {longer("xyz")} {A}")
+    let B = 50
+    let g = |x| x + B
+    print("{g(1)} {twice(1)} {C}")
+    print("{[1, 2, 3].map(|B| B + A)}")
+}
+
+let BY = 2
+let XS = [1, 2, 3]
+let SCALED = XS.map(|x| x * BY)
+
+fn beside_threads() {
+    let BY = 1000
+    let r = XS.par_map(|x| x + SCALED[0] + BY)
+    print("{r} {SCALED}")
+}
+
+// What a constant does with a struct counts as the program's use of it, for how
+// the struct may be kept, and so does what an effect's operation is given.
+// Nothing outside these constants compares an entry, maps over a list of them
+// or hands one to a generic function.
+type Entry = { name: str, at: i64 }
+
+effect Ask {
+    fn ask(e: Entry) -> i64
+}
+
+fn entry(k: i64) -> Entry {
+    Entry{ name: "the {["zeroth", "first", "second", "third"][k]} entry", at: k }
+}
+
+fn itself[T](x: T) -> T {
+    x
+}
+
+let HAS_FIRST = [entry(2), entry(1)].contains(entry(1))
+let LATER = (0..3).map(|k| entry(k)).filter(|e| e.at > 1).len()
+let PLACES = [entry(1), entry(2)].map(|e| e.at + 1)
+let SECOND = itself(entry(2)).name
+let DIFFER = entry(1) != entry(2)
+let FIRST = [entry(1)]
+let ASKED = {
+    let h = AskHandler{ ask: |e| e.at + 2 }
+    var r = 0
+    with Ask handled_by h {
+        r = Ask.ask(entry(3))
+    }
+    r
+}
+
+fn of_structs() {
+    let e = entry(3)
+    print("{e.name} {e.at}")
+    print("{HAS_FIRST} {LATER} {PLACES} {SECOND} {DIFFER}")
+    print("{FIRST[0].name} {FIRST[0].at + FIRST.len()} {ASKED}")
 }
 ```
 
@@ -1324,6 +1512,7 @@ fn main() {
 //! [Pair{i: Inner{v: 5}, h: Holder{xs: [4, 9]}}]
 //! [4, 5, 2] [9, 9, 7] [1, 6, 6] [1, 6, 6] [8, 3]
 //! [[5, 6], [2]] 1 [[8], [9, 7]] 0 [[1], [2]] 1
+//! 7 [[1], [2], [0, 7]]
 fn bump(inout n: i64) {
     n += 1
 }
@@ -1475,6 +1664,15 @@ fn main() {
     var g3 = [[1], [2]]
     left(g3, k, true)
     print("{g1} {i} {g2} {j} {g3} {k}")
+
+    // And one that makes the element: it is there when the call is made.
+    var g4 = [[1], [2]]
+    print("{push(g4[2], one_more(g4))} {g4}")
+}
+
+fn one_more(inout g: [[i64]]) -> i64 {
+    g.push([0])
+    7
 }
 ```
 
@@ -2300,6 +2498,9 @@ fn main() {
 //! 2 100000
 //! 2 100000
 //! 2 100000
+//! 1 2 2
+//! 3000 6000 9000 9000 0 8999
+//! 7 7
 fn main() {
     // Tasks run one at a time, so a task always observes the previous
     // task's completed writes — never a partial interleaving.
@@ -2358,6 +2559,47 @@ fn main() {
 
     let t = ref(Cell{ v: 0 })
     print("{two(Held{ cell: t })} {t.v}")
+
+    // Nor where a task lends a variable `inout`, though the function it calls
+    // performs nothing and writes only what it was lent: the next task sees
+    // what this one left, in a number, in a list, and in its own target.
+    var n = 0
+    parallel {
+        spawn { a = next(n) }
+        spawn { b = next(n) }
+    }
+    print("{a} {b} {n}")
+    var v: [i64] = []
+    parallel {
+        spawn { a = filled(v, 3000) }
+        spawn { b = filled(v, 3000) }
+        spawn { c = filled(v, 3000) }
+    }
+    print("{a} {b} {c} {v.len()} {v[0]} {v[8999]}")
+    a = 0
+    b = 0
+    parallel {
+        spawn { a = kept(a, 7) }
+        spawn { b = kept(b, 7) }
+    }
+    print("{a} {b}")
+}
+
+fn next(inout n: i64) -> i64 {
+    n = n + 1
+    n
+}
+
+fn filled(inout v: [i64], k: i64) -> i64 {
+    for i in 0..k {
+        v.push(v.len())
+    }
+    v.len()
+}
+
+fn kept(inout n: i64, k: i64) -> i64 {
+    n = n + 1
+    k
 }
 
 type Cell = { v: i64 }
@@ -2471,6 +2713,17 @@ fn main() {
 //! [[[1], [2]], [[3, 6], [4]]]
 //! 7 [4, 77, 78] 7 [9, 9] [2] [[5]] 7 [6, 7]
 //! 72021 8 [2, 77, 78]
+//! 2 2 [[1], [2, 2], [3], [4]]
+//! 3 6 [[1], [2, 2], [3, 5, 6], [4]]
+//! 5 [3, 1, 2, 3, 4] 1 [5, 2]
+//! 3 10 [[8], [1, 2, 9]]
+//! [0, 7, 0] [5, 0, 0] 2
+//! [[0], [0, 4], [0]] 1 [0, 0, 14] 2
+//! 0 21 2 0 4 | c4 5
+//! [0, 9, 10] 2 [2]
+//! [[18], [2, 9]] 3
+//! [5, 1] [2, 1, 4] 1 2 6 t2
+//! [[1, 5], [2]] 2 [[5, 5], [6]] 4
 // Subexpressions evaluate left to right — including an assignment's target.
 //
 // The walk that writes a value is what evaluates the target's index, so doing
@@ -2581,6 +2834,87 @@ fn main() {
     }
     let p1 = p[(0..zap(p, 2) + 1).len()]
     print("{ps} {p1} {p}")
+    lent_receivers()
+    kept_places()
+    a_value_that_assigns()
+}
+
+// `x.f(a)` where `f` takes its first parameter `inout` is `f(x, a)`: the
+// receiver's indices run once, before the arguments, and what it holds is
+// taken when the call is made ([E-INOUT-WRITEBACK]).
+fn lent_receivers() {
+    var n = 0
+    var g = [[1], [2], [3], [4]]
+    print("{g[next(n)].add(next(n))} {n} {g}")
+    let r = g[next(n) - 1].add({
+        n = 5
+        n
+    })
+    let r2 = g[(g[next(n) - 5].len())].add(n)
+    print("{r2} {n} {g}")
+    var h = [3, 1, 2]
+    let h1 = h.add(h.add(3))
+    var k = [3]
+    let k1 = k.add(k.renew(5) + 1) - 1
+    print("{h1} {h} {k1} [{k[0]}, {k[1]}]")
+    var s = Held{ g: [[7], [1, 2]], n: 0 }
+    let s1 = s.g[next(s.n)].add(s.g[0].renew(8) + s.g[0][0])
+    print("{s1} {s.g[0][0] + 2} {s.g}")
+}
+
+// A place's indices run once too where the value is a block that assigns, or
+// the argument of a method that writes the place, and they run before it.
+fn kept_places() {
+    var n = 0
+    var m = 0
+    var xs = [0, 0, 0]
+    xs[next(n)] = {
+        m = 5
+        m + 2
+    }
+    var ys = [0, 0, 0]
+    ys[next(n) - 2] += {
+        m = 5
+        m
+    }
+    print("{xs} {ys} {n}")
+    var g = [[0], [0], [0]]
+    n = 0
+    g[next(n)].push({
+        m = 4
+        m
+    })
+    var zs = [0, 0, 0]
+    var at = 0
+    zs[next(at) + 1] = next(at) * 7
+    print("{g} {n} {zs} {at}")
+    // An element that is a struct of numbers, or of a text that is only read.
+    var ps = [Pt{ x: 0, y: 0 }, Pt{ x: 0, y: 0 }, Pt{ x: 0, y: 0 }]
+    var c = 0
+    ps[next(c)] = Pt{ x: next(c), y: next(c) * 7 }
+    ps[next(c) - 2] = Pt{ x: c, y: 0 }
+    var names = [Name{ of: "a", k: 0 }, Name{ of: "b", k: 0 }]
+    names[next(c) - 4] = Name{ of: "c{c - 1}", k: c }
+    print("{ps[0].x} {ps[1].y} {ps[1].x} {ps[2].y} {ps[2].x} | {names[1].of} {names[1].k}")
+}
+
+type Held = { g: [[i64]], n: i64 }
+type Pt = { x: i64, y: i64 }
+type Name = { of: str, k: i64 }
+
+fn next(inout n: i64) -> i64 {
+    n = n + 1
+    n
+}
+
+fn add(inout xs: [i64], k: i64) -> i64 {
+    xs.push(k)
+    xs.len()
+}
+
+fn renew(inout xs: [i64], k: i64) -> i64 {
+    xs = [k]
+    1
 }
 
 fn put(inout xs: [i64], k: i64) -> i64 {
@@ -2618,6 +2952,66 @@ fn step(inout n: i64) -> i64 {
     let was = n
     n = n + 1
     was
+}
+
+// What runs an assignment need not be written as one: an argument handed to a
+// small function is, where the build puts the function's body in place.
+fn a_value_that_assigns() {
+    var xs = [0, 5, 7]
+    var ys = [0]
+    var c = 0
+    xs[next(c) % 3] = {
+        ys[0] = 1
+        9
+    }
+    xs[next(c) % 3] += if c > 0 {
+        ys[0] = 2
+        3
+    } else {
+        4
+    }
+    print("{xs} {c} {ys}")
+    var vv = [[1], [2]]
+    var x = 0
+    vv[next(x) % 2].push(added([4, 5]))
+    vv[0][next(x) % 1] = added([4, 5])
+    vv[0][next(x) % 1] += added([4, 5])
+    print("{vv} {x}")
+    var ss = [mixed(1), mixed(2)]
+    var at = 0
+    ss[next(at) % 2].l.push({
+        ss[0] = mixed(5)
+        4
+    })
+    print("{ss[0].l} {ss[1].l} {at} {ss[1].a} {looked(ss[0]) - 6} {ss[1].t}")
+    // A `ref` on the way to the place, not at its start.
+    let rs = [ref(Rows{ g: [[1], [2]] })]
+    var n = 1
+    rs[0].g[next(n) % 2].push(next(n) + 2)
+    let first = "{rs[0].g} {n - 1}"
+    rs[0].g = [[5], [6]]
+    rs[0].g[next(n) % 1].push(next(n))
+    print("{first} {rs[0].g} {n - 1}")
+}
+
+type Rows = { g: [[i64]] }
+
+type Mixed = { a: i64, l: [i64], t: str }
+
+fn mixed(k: i64) -> Mixed {
+    Mixed{ a: k, l: [k, 1], t: "t{k}" }
+}
+
+fn looked(s: Mixed) -> i64 {
+    s.a + s.l[0] + s.t.len()
+}
+
+fn added(l: [i64]) -> i64 {
+    var t = 0
+    for x in l {
+        t = t + x
+    }
+    t
 }
 ```
 
@@ -3883,6 +4277,12 @@ fn main() {
 //! 4 axxxx
 //! 26579 [2, 3, 4] ax0x1x2
 //! [4, 41, 3, 2] [5, 41, 4, 2]
+//! first name, long enough 1 | first name, long enough 1
+//! first name, long enough 1 | first name, long enough 1 | first text made after 2, a long one
+//! name 2, a long one name 1, a long one
+//! name 2, a long one; name 1, a long one; name 0, a long one
+//! 0 name 0, a long one 0 | 2 name 2, a long one 2 | name 0, a long one
+//! name 0, a long one name 0, a long one 642
 
 // A value struct returned as a function's tail, with a second one alive.
 //
@@ -3896,6 +4296,74 @@ type Room = { conns: [i64] }
 
 fn joined(r: Room, h: i64) -> Room {
     Room{ conns: r.conns + [h] }
+}
+
+/// A struct with a text and a list that the program only reads, so that a
+/// build may keep both inside the struct. An assignment from a variable or an
+/// element copies them: each of the two then has its own to let go.
+type Titled = { name: str, n: i64 }
+type Entry = { n: i64, name: str, xs: [i64] }
+
+fn entries(k: i64) -> [Entry] {
+    var out: [Entry] = []
+    for i in 0..k {
+        out.push(Entry{ n: i, name: "name {i}, a long one", xs: [i, k] })
+    }
+    out
+}
+
+fn turned(rows: [Entry]) -> [Entry] {
+    var out = rows
+    var i = 0
+    while i < out.len() / 2 {
+        let j = out.len() - 1 - i
+        let kept = out[i]
+        out[i] = out[j]
+        out[j] = kept
+        i = i + 1
+    }
+    out
+}
+
+fn put(inout r: Entry, from: Entry) {
+    r = from
+}
+
+fn copied_over() / {io} {
+    let a = Titled{ name: "first name, long enough {1}", n: 1 }
+    var b = Titled{ name: "second name, long enough {2}", n: 2 }
+    b = a
+    print("{b.name} | {a.name}")
+    // What is made next must not land in what either of them still holds.
+    let next = "first text made after {b.n + a.n}, a long one"
+    b = b
+    print("{b.name} | {a.name} | {next}")
+
+    // An element from an element, from itself, and from a variable and back.
+    var rows = entries(3)
+    rows.push(rows[1])
+    rows[0] = rows[2]
+    rows[1] = rows[1]
+    let back = turned(entries(3))
+    print("{rows[0].name} {rows[3].name}")
+    print("{back[0].name}; {back[1].name}; {back[2].name}")
+    var one = back[2]
+    let zero = one
+    one = back[0]
+    rows = entries(1)
+    print("{zero.n} {zero.name} {zero.xs[0]} | {one.n} {one.name} {one.xs[0]} | {rows[0].name}")
+
+    // Each time round a loop, and through an `inout` parameter.
+    var last = back[0]
+    var sum = 0
+    for r in back {
+        last = r
+        sum = sum * 10 + last.n + last.xs[0] + last.xs.len()
+    }
+    var other = back[1]
+    put(other, last)
+    last = other
+    print("{last.name} {other.name} {sum}")
 }
 
 /// A local bound from a parameter, reassigned, and returned.
@@ -4083,6 +4551,7 @@ fn main() {
     filled_by_a_loop()
     named_again()
     print("{read_after_its_list(3)} {read_after_its_list(4)}")
+    copied_over()
 }
 
 // What another value holds of a list is the list as it was then, also where a

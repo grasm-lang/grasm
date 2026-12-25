@@ -751,7 +751,7 @@ rule has no conformance program, if a program names a rule that no longer
 exists, or if any program's behavior differs from what it declares. The
 specification therefore cannot drift from the implementation without a red test.
 
-On 2026-11-26, **268 normative clauses and 275 conformance programs** (the site
+On 2026-12-26, **269 normative clauses and 276 conformance programs** (the site
 counts both from the tree each time it is written).
 
 ## Layout

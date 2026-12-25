@@ -886,6 +886,13 @@ block. Any user effect still outstanding at `main` or in a test is an error.
 ordinary call syntax and may be stored in a list together when their parameter
 and result types agree.
 
+**[T-FN-VALUE-INOUT]** A function with an `inout` parameter has no value: naming
+it where it is not called is an error, for its own name, `lib.f` and a generic
+function alike. A function type has no `inout` to say, so whoever calls the
+value lends no place, and [E-INOUT-WRITEBACK]'s write would have nowhere to
+land. `f(b)`, `b.f()` and `b |> f` are calls. A closure may lend it a `var` of
+its own.
+
 **[T-FN-TYPE]** `fn(A, B) -> R` is the type of a function value, and may be
 written wherever a type may be — most usefully as a parameter, which is what
 lets a program declare its own higher-order function:
@@ -1933,8 +1940,9 @@ it do not run.
 
 **[E-NOT-PARALLEL]** Tasks behave as if run one at a time, in order. A compiled
 build uses several cores only where that cannot be observed: every task is
-`v = e` with `e` pure, each `v` its own and read by no other task. Otherwise
-they run in order; multi-core work over *data* is `par_map`.
+`v = e` with `e` pure and passing nothing `inout`, each `v` its own and read by
+no other task. Otherwise they run in order; multi-core work over *data* is
+`par_map`.
 
 **[E-CONCURRENT]** `concurrent { … }` does not exit until every task a `go
 { … }` in it started has ended; `go` anywhere else is an error. A task sees its

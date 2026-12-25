@@ -34,6 +34,11 @@ everything under 1.1.1 below as well.
   `delete`, in a generic function called with such a type or used as a value for
   it, and where the type is known only later. 1.1.0 accepted these, and the
   program stopped with "invalid map key" when it got there.
+- **A function with an `inout` parameter is refused as a value**
+  ([T-FN-VALUE-INOUT]): `let g = cut`, `H{ f: cut }`, `xs.map(cut)`. A function
+  type has no `inout`, so `grasm run` lost what `cut` wrote, shown in 1.1.0, and
+  native builds never took one. Call it directly, or in a closure that lends it
+  a `var` of its own.
 - **What an `inout` argument is when a later argument writes its variable is
   now specified** ([E-INOUT-WRITEBACK]): "An `inout` argument is a place, not
   a value: its indices are evaluated at its turn, and what the place holds is

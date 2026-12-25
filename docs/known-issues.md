@@ -466,6 +466,31 @@ the index it gives is outside the list.
 order and the element lent natively, and is mended with it. `panictest` holds
 eleven ways to write, at -1, -3 and past the end.
 
+**What a function writes to its `inout` parameter is lost where the function is
+called as a value -- *closed 2026-12-26 for 1.1.2, was S1, `grasm run` of both
+toolchains*.**
+
+```
+fn cut(inout b: bytes) -> i64 {
+    b = "z".to_bytes()
+    1
+}
+
+fn main() {
+    var b = "abcdef".to_bytes()
+    let g = cut
+    print("{g(b)} {b.len()}")
+}
+```
+
+printed `1 6` under `grasm run`, in the published 1.1.0 too, where `cut(b)` gives
+`1 1`; no native build took it. The type of `g` is `fn(bytes) -> i64`, which has
+no way to say `inout`, so nobody lent `cut` the variable. Both checkers refuse
+such a function wherever it is named and not called ([T-FN-VALUE-INOUT]): in a
+`let`, a field, a list, an argument such as `xs.map(cut)`, a branch, a result, a
+constant, a handler, and by `lib.cut`. 1.1.1 and 1.0.0 were not run for it. No
+program of this repository and none of its packages did it.
+
 ## Found on 2026-12-24 and 2026-12-25 in what a native build keeps by a name
 
 The Rust command's native build keeps things about a variable, by the

@@ -802,8 +802,16 @@ struct FnInfo {
     bounds: Vec<Vec<String>>,
     params: Vec<Type>,
     modes: Vec<ParamMode>,
+    /// The name of the first `inout` parameter: a function that has one is no
+    /// value (`no_inout_value`).
+    lent: Option<String>,
     ret: Type,
     err: Option<Type>,
+}
+
+fn first_inout(params: &[Param]) -> Option<String> {
+    let lent = params.iter().find(|p| p.mode == ParamMode::Inout);
+    lent.map(|p| p.name.name.clone())
 }
 
 #[derive(Clone)]
@@ -2032,6 +2040,7 @@ nothing says who owns it, how long it lives, or how long it is"
                     bounds: Vec::new(),
                     params,
                     modes: e.params.iter().map(|p| p.mode).collect(),
+                    lent: first_inout(&e.params),
                     ret,
                     err: None,
                 },
@@ -2852,6 +2861,7 @@ different name, or call it as a method if you meant to extend a type (UFCS)",
                     bounds,
                     params,
                     modes: f.params.iter().map(|p| p.mode).collect(),
+                    lent: first_inout(&f.params),
                     ret,
                     err,
                 };
@@ -6795,6 +6805,7 @@ only a number or a `bool` can come out — compute what you need and yield that"
                 Some(e) => Type::Fallible(Box::new(ret.clone()), Box::new(e.clone())),
                 None => ret.clone(),
             };
+            self.no_inout_value(&id.name, &info, id.span);
             // The function's *own* row travels with it. Without this a
             // named function became a row-less value the moment it stopped
             // being called directly, and could then be stored anywhere.
@@ -8214,6 +8225,8 @@ parts have names worth writing",
                     let qual = format!("{target_mod}::{}", name.name);
                     match self.fns.get(&qual).cloned() {
                         Some(info) if info.is_pub => {
+                            let shown = format!("{}.{}", tid.name, name.name);
+                            self.no_inout_value(&shown, &info, span);
                             let ret = match &info.err {
                                 Some(e) => {
                                     Type::Fallible(Box::new(info.ret.clone()), Box::new(e.clone()))
@@ -9882,6 +9895,20 @@ same slot would race — pass a type that holds no `ref`, or use `map` inside th
                     );
                 }
             }
+        }
+    }
+
+    /// A function with an `inout` parameter, named where it is not called. Its
+    /// type as a value has no `inout` to say, so whoever calls the value lends
+    /// nothing, and what the function writes is gone ([E-INOUT-WRITEBACK]).
+    fn no_inout_value(&mut self, shown: &str, info: &FnInfo, span: Span) {
+        if let Some(lent) = &info.lent {
+            self.error_help(
+                span,
+                format!("`{shown}` cannot be used as a value: its parameter `{lent}` is `inout`"),
+                "a function value has no `inout` in its type, so what is written there would be \
+lost — call it directly, or in a closure that lends it a `var` of its own",
+            );
         }
     }
 
