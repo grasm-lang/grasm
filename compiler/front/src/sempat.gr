@@ -276,7 +276,7 @@ fn live_in_top_scope(c: Ck) -> i64 {
     let start = c.sc_start[c.sc_start.len() - 1]
     var n = 0
     for i in start..c.b_name.len() {
-        if not c.b_dead[i] {
+        if c.b_dead[i] < 0 {
             n += 1
         }
     }

@@ -144,7 +144,15 @@ type Ck = {
     b_at_e: [i64],
     b_loop: [i64],
     b_scope: [i64],
-    b_dead: [bool],
+    // Where the binding that replaced this one in its scope is, or -1.
+    b_dead: [i64],
+    // Where the closure literal a `let` bound the name to starts, or -1.
+    b_closure: [i64],
+    // What a closure's body checked late does not see: bindings from
+    // `hide_from` up to `hide_to`, made after the closure was written. One
+    // range for each such body open now, outermost first; empty elsewhere.
+    hide_from: [i64],
+    hide_to: [i64],
     sc_start: [i64],
     closure_floors: [i64],
     with_eff: [str],
@@ -179,6 +187,14 @@ type Ck = {
     dc_ptys: [[i64]],
     dc_ret: [i64],
     dc_at: [i64],
+    // What stood where each was written: how many bindings there were,
+    // which were moved, what was hidden (`hide_from`, `hide_to`), and how
+    // many `unsafe` blocks were open.
+    dc_mark: [i64],
+    dc_moved: [[i64]],
+    dc_hide_from: [[i64]],
+    dc_hide_to: [[i64]],
+    dc_unsafe: [i64],
     df_level: [i64],
     df_recv: [i64],
     df_name: [i64],
@@ -217,10 +233,6 @@ type Ck = {
     pk_owner: [str],
     // Closures that reach a `ref` from outside, and parallel operations
     // handed one by name.
-    let_closure: Map[str, i64],
-    // The names looked up in `let_closure`, in order: what a module's check
-    // read of the table the modules before it left (§6.27).
-    lc_reads: [str],
     ref_touching: Map[i64, bool],
     pn_at: [i64],
     pn_name: [str],
@@ -235,7 +247,7 @@ type Ck = {
 }
 
 pub fn new_ck() -> Ck {
-    var c = Ck{ f_types: map(), f_checked: map(), f_binds: map(), f_wraps: map(), n_kind: map(), n_q: map(), n_targs: map(), c_kind: map(), c_q: map(), c_targs: map(), m_kind: map(), m_a: map(), m_b: map(), ok_wrapped: map(), float_lits: map(), closure_types: map(), parallel_ok: map(), mem_kind: map(), mem_s: map(), cop_kind: map(), cop_s: map(), cells: map(), pcells: map(), c_sigs: map(), exports: [], aliases: map(), alias_names: map(), type_module: map(), fn_index: map(), fn_q: [], fn_pub: [], fn_ngen: [], fn_bounds: [], fn_params: [], fn_modes: [], fn_ret: [], fn_err: [], fn_rows: map(), extern_names: map(), closure_rows: map(), consts: map(), const_pub: map(), interfaces: map(), impls_q: map(), impls_iface: map(), impl_of: map(), linear_types: map(), actor_types: map(), handler_ids: map(), eff_index: map(), eff_handler: [], eff_op0: [], eff_opn: [], op_name: [], op_params: [], op_ret: [], variants: map(), export_names: map(), runtime_mods: map(), cur: "main", cur_mi: 0, expr_types: map(), b_name: [], b_ty: [], b_mut: [], b_kind: [], b_moved: [], b_owned: [], b_at_s: [], b_at_e: [], b_loop: [], b_scope: [], b_dead: [], sc_start: [], closure_floors: [], with_eff: [], with_floor: [], region_floors: [], unsafe_depth: 0, region_depth: 0, discarding: false, tail_fn: "\0", tail_fn_name: "\0", fn_ret_ty: tys.UNIT, fn_err_ty: -1, err_open: false, parallel_depth: 0, concurrent_depth: 0, go_floor: -1, parallel_floor: -1, tc_floor: -1, tc_base: -1, parallel_fn_floor: -1, loop_depth: 0, fn_scope_base: 0, current_generics: [], current_bounds: [], hof_closures: map(), closure_touches_outside_ref: false, dc_level: [], dc_params: [], dc_body: [], dc_ptys: [], dc_ret: [], dc_at: [], df_level: [], df_recv: [], df_name: [], df_out: [], dc_depth: 0, df_depth: 0, bo_var: [], bo_ifaces: [], bo_s: [], bo_e: [], bo_bounds: [], bo_names: [], gc_s: [], gc_e: [], gc_t: [], el_s: [], el_len: [], el_t: [], pending_disc_s: [], pending_disc_e: [], pending_disc_t: [], value_rows: map(), callee_rows: map(), key_owner: "\0", key_generics: map(), par_generics: map(), pk_name: [], pk_fresh: [], pk_s: [], pk_e: [], pk_owner: [], let_closure: map(), lc_reads: [], ref_touching: map(), pn_at: [], pn_name: [], pn_s: [], pn_e: [], d_s: [], d_e: [], d_msg: [], d_help: [] }
+    var c = Ck{ f_types: map(), f_checked: map(), f_binds: map(), f_wraps: map(), n_kind: map(), n_q: map(), n_targs: map(), c_kind: map(), c_q: map(), c_targs: map(), m_kind: map(), m_a: map(), m_b: map(), ok_wrapped: map(), float_lits: map(), closure_types: map(), parallel_ok: map(), mem_kind: map(), mem_s: map(), cop_kind: map(), cop_s: map(), cells: map(), pcells: map(), c_sigs: map(), exports: [], aliases: map(), alias_names: map(), type_module: map(), fn_index: map(), fn_q: [], fn_pub: [], fn_ngen: [], fn_bounds: [], fn_params: [], fn_modes: [], fn_ret: [], fn_err: [], fn_rows: map(), extern_names: map(), closure_rows: map(), consts: map(), const_pub: map(), interfaces: map(), impls_q: map(), impls_iface: map(), impl_of: map(), linear_types: map(), actor_types: map(), handler_ids: map(), eff_index: map(), eff_handler: [], eff_op0: [], eff_opn: [], op_name: [], op_params: [], op_ret: [], variants: map(), export_names: map(), runtime_mods: map(), cur: "main", cur_mi: 0, expr_types: map(), b_name: [], b_ty: [], b_mut: [], b_kind: [], b_moved: [], b_owned: [], b_at_s: [], b_at_e: [], b_loop: [], b_scope: [], b_dead: [], b_closure: [], hide_from: [], hide_to: [], sc_start: [], closure_floors: [], with_eff: [], with_floor: [], region_floors: [], unsafe_depth: 0, region_depth: 0, discarding: false, tail_fn: "\0", tail_fn_name: "\0", fn_ret_ty: tys.UNIT, fn_err_ty: -1, err_open: false, parallel_depth: 0, concurrent_depth: 0, go_floor: -1, parallel_floor: -1, tc_floor: -1, tc_base: -1, parallel_fn_floor: -1, loop_depth: 0, fn_scope_base: 0, current_generics: [], current_bounds: [], hof_closures: map(), closure_touches_outside_ref: false, dc_level: [], dc_params: [], dc_body: [], dc_ptys: [], dc_ret: [], dc_at: [], dc_mark: [], dc_moved: [], dc_hide_from: [], dc_hide_to: [], dc_unsafe: [], df_level: [], df_recv: [], df_name: [], df_out: [], dc_depth: 0, df_depth: 0, bo_var: [], bo_ifaces: [], bo_s: [], bo_e: [], bo_bounds: [], bo_names: [], gc_s: [], gc_e: [], gc_t: [], el_s: [], el_len: [], el_t: [], pending_disc_s: [], pending_disc_e: [], pending_disc_t: [], value_rows: map(), callee_rows: map(), key_owner: "\0", key_generics: map(), par_generics: map(), pk_name: [], pk_fresh: [], pk_s: [], pk_e: [], pk_owner: [], ref_touching: map(), pn_at: [], pn_name: [], pn_s: [], pn_e: [], d_s: [], d_e: [], d_msg: [], d_help: [] }
     c.variants.set("Some", [vcode(tys.OPTION, 0)])
     c.variants.set("None", [vcode(tys.OPTION, 1)])
     c.variants.set("NotFound", [vcode(tys.IOERROR, 0)])
@@ -363,6 +375,7 @@ pub fn pop_scope(inout c: Ck) {
         c.b_loop.pop()
         c.b_scope.pop()
         c.b_dead.pop()
+        c.b_closure.pop()
     }
 }
 
@@ -376,8 +389,8 @@ pub fn insert_binding(inout c: Ck, name: str, ty: i64, mutable: bool, kind: i64,
     let sc = c.sc_start.len() - 1
     let start = c.sc_start[sc]
     for i in start..c.b_name.len() {
-        if c.b_name[i] == name and not c.b_dead[i] {
-            c.b_dead[i] = true
+        if c.b_name[i] == name and c.b_dead[i] < 0 {
+            c.b_dead[i] = c.b_name.len()
         }
     }
     c.b_name.push(name)
@@ -390,7 +403,8 @@ pub fn insert_binding(inout c: Ck, name: str, ty: i64, mutable: bool, kind: i64,
     c.b_at_e.push(at_e)
     c.b_loop.push(loop_depth)
     c.b_scope.push(sc)
-    c.b_dead.push(false)
+    c.b_dead.push(-1)
+    c.b_closure.push(-1)
 }
 
 /// `bind`: a local binding for a name, recorded for TIR.
@@ -401,9 +415,37 @@ pub fn bind(inout c: Ck, p: Prog, ident: i64, ty: i64, mutable: bool) {
 
 /// The innermost live binding of a name, or -1.
 pub fn lookup(c: Ck, name: str) -> i64 {
+    if c.hide_from.len() > 0 {
+        return lookup_past_hidden(c, name)
+    }
     var i = c.b_name.len() - 1
     while i >= 0 {
-        if c.b_name[i] == name and not c.b_dead[i] {
+        if c.b_name[i] == name and c.b_dead[i] < 0 {
+            return i
+        }
+        i -= 1
+    }
+    -1
+}
+
+/// `lookup` from a closure's body checked late: past what was bound since
+/// the closure was written, and to a binding that one of those replaced
+/// (docs/self-hosting.md §6.70).
+fn lookup_past_hidden(c: Ck, name: str) -> i64 {
+    var h = c.hide_from.len() - 1
+    // A binding replaced at `seen` or later was live to who looks from here.
+    var seen = c.b_name.len()
+    var i = seen - 1
+    while i >= 0 {
+        if h >= 0 and i < c.hide_to[h] {
+            seen = c.hide_from[h]
+            h -= 1
+            if i >= seen {
+                i = seen - 1
+            }
+            continue
+        }
+        if c.b_name[i] == name and (c.b_dead[i] < 0 or c.b_dead[i] >= seen) {
             return i
         }
         i -= 1
@@ -2801,7 +2843,7 @@ pub fn report_unconsumed(inout c: Ck, inout t: Tys, from: i64, when: str) {
     let start = c.sc_start[from]
     var owed: [i64] = []
     for i in start..c.b_name.len() {
-        if c.b_dead[i] {
+        if c.b_dead[i] >= 0 {
             continue
         }
         let ends_own = c.b_kind[i] == BK_PARAM and linear_module_of(c, t, c.b_ty[i]) == c.cur
@@ -2852,7 +2894,7 @@ fn merge_linear(inout c: Ck, inout t: Tys, snaps: [[bool]], leaves: [bool], s: i
     }
     let n = snaps[0].len()
     for i in 0..n {
-        if i >= c.b_name.len() or c.b_dead[i] {
+        if i >= c.b_name.len() or c.b_dead[i] >= 0 {
             continue
         }
         if not (c.b_owned[i] and is_linear(c, t, c.b_ty[i])) {
@@ -3155,23 +3197,54 @@ pub fn check_block_with(inout c: Ck, inout t: Tys, p: Prog, b: i64, want: i64) -
 /// until none is left (checking one can defer another).
 pub fn run_deferred_closures(inout c: Ck, inout t: Tys, p: Prog, level: i64) {
     while c.dc_level.len() > 0 and c.dc_level[c.dc_level.len() - 1] == level {
-        let i = c.dc_level.len() - 1
-        let params = c.dc_params[i]
-        let body = c.dc_body[i]
-        let ptys = c.dc_ptys[i]
-        let ret = c.dc_ret[i]
-        let at = c.dc_at[i]
-        c.dc_level.pop()
-        c.dc_params.pop()
-        c.dc_body.pop()
-        c.dc_ptys.pop()
-        c.dc_ret.pop()
-        c.dc_at.pop()
-        check_deferred_closure(c, t, p, params, body, ptys, ret, at)
+        let d = take_deferred(c, c.dc_level.len() - 1)
+        check_deferred_closure(c, t, p, d)
     }
 }
 
+/// A closure's body left for later, and what stood where it is written: the
+/// names, by how many were bound, and the `unsafe` blocks open.
+type Late = {
+    params: [i64],
+    body: i64,
+    ptys: [i64],
+    ret: i64,
+    at: i64,
+    mark: i64,
+    moved: [i64],
+    hide_from: [i64],
+    hide_to: [i64],
+    in_unsafe: i64,
+}
+
+fn take_deferred(inout c: Ck, i: i64) -> Late {
+    let d = Late{ params: c.dc_params[i], body: c.dc_body[i], ptys: c.dc_ptys[i], ret: c.dc_ret[i], at: c.dc_at[i], mark: c.dc_mark[i], moved: c.dc_moved[i], hide_from: c.dc_hide_from[i], hide_to: c.dc_hide_to[i], in_unsafe: c.dc_unsafe[i] }
+    c.dc_level.remove(i)
+    c.dc_params.remove(i)
+    c.dc_body.remove(i)
+    c.dc_ptys.remove(i)
+    c.dc_ret.remove(i)
+    c.dc_at.remove(i)
+    c.dc_mark.remove(i)
+    c.dc_moved.remove(i)
+    c.dc_hide_from.remove(i)
+    c.dc_hide_to.remove(i)
+    c.dc_unsafe.remove(i)
+    d
+}
+
 pub fn defer_closure(inout c: Ck, params: [i64], body: i64, ptys: [i64], ret: i64, at: i64) {
+    var moved: [i64] = []
+    for i in 0..c.b_moved.len() {
+        if c.b_moved[i] {
+            moved.push(i)
+        }
+    }
+    c.dc_mark.push(c.b_name.len())
+    c.dc_moved.push(moved)
+    c.dc_hide_from.push(c.hide_from)
+    c.dc_hide_to.push(c.hide_to)
+    c.dc_unsafe.push(c.unsafe_depth)
     c.dc_level.push(c.dc_depth)
     c.dc_params.push(params)
     c.dc_body.push(body)
@@ -3215,7 +3288,30 @@ pub fn settle_deferred_fields(inout c: Ck, inout t: Tys, p: Prog, level: i64) {
     }
 }
 
-pub fn check_deferred_closure(inout c: Ck, inout t: Tys, p: Prog, params: [i64], body: i64, ptys: [i64], ret: i64, at: i64) {
+/// Checks a closure's body late, with the names as they stood where it is
+/// written. What was bound there is still on the stack, since a block, a
+/// closure and a match arm each check the bodies they own before their scope
+/// goes. So the names made since are hidden, and scopes keep the numbers a
+/// region's or a task's floor counts in (docs/self-hosting.md §6.70).
+/// Whether `unsafe` is open, and whether a value is discarded, are as they
+/// were there too.
+fn check_deferred_closure(inout c: Ck, inout t: Tys, p: Prog, d: Late) {
+    let params = d.params
+    let body = d.body
+    let ptys = d.ptys
+    let ret = d.ret
+    let at = d.at
+    let now_from = c.hide_from
+    let now_to = c.hide_to
+    let now_unsafe = c.unsafe_depth
+    let now_discarding = c.discarding
+    c.hide_from = d.hide_from
+    c.hide_to = d.hide_to
+    c.hide_from.push(d.mark)
+    c.hide_to.push(c.b_name.len())
+    c.unsafe_depth = d.in_unsafe
+    c.discarding = false
+    let turned = moved_as_of(c, d.mark, d.moved)
     push_scope(c)
     c.closure_floors.push(depth(c) - 1)
     let saved_conc = c.concurrent_depth
@@ -3246,6 +3342,13 @@ pub fn check_deferred_closure(inout c: Ck, inout t: Tys, p: Prog, params: [i64],
     c.concurrent_depth = saved_conc
     c.closure_floors.pop()
     pop_scope(c)
+    c.hide_from = now_from
+    c.hide_to = now_to
+    c.unsafe_depth = now_unsafe
+    c.discarding = now_discarding
+    for i in turned {
+        c.b_moved[i] = not c.b_moved[i]
+    }
     if c.closure_touches_outside_ref {
         c.ref_touching.set(at, true)
     }
@@ -3265,6 +3368,24 @@ pub fn check_deferred_closure(inout c: Ck, inout t: Tys, p: Prog, params: [i64],
     }
 }
 
+/// Puts the first `mark` bindings' moves back to `moved`, and says which it
+/// turned.
+fn moved_as_of(inout c: Ck, mark: i64, moved: [i64]) -> [i64] {
+    var turned: [i64] = []
+    var k = 0
+    for i in 0..mark {
+        let was = k < moved.len() and moved[k] == i
+        if was {
+            k += 1
+        }
+        if c.b_moved[i] != was {
+            c.b_moved[i] = was
+            turned.push(i)
+        }
+    }
+    turned
+}
+
 /// `force_deferred`: checks the deferred closure body that produces `x`.
 pub fn force_deferred(inout c: Ck, inout t: Tys, p: Prog, x: i64) -> bool {
     let sh = tys.shallow(t, x)
@@ -3281,18 +3402,8 @@ pub fn force_deferred(inout c: Ck, inout t: Tys, p: Prog, x: i64) -> bool {
             }
             let r = tys.shallow(t, c.dc_ret[i])
             if t.k[r] == tys.K_VAR and t.a[r] == v {
-                let params = c.dc_params[i]
-                let body = c.dc_body[i]
-                let ptys = c.dc_ptys[i]
-                let ret = c.dc_ret[i]
-                let at = c.dc_at[i]
-                c.dc_level.remove(i)
-                c.dc_params.remove(i)
-                c.dc_body.remove(i)
-                c.dc_ptys.remove(i)
-                c.dc_ret.remove(i)
-                c.dc_at.remove(i)
-                check_deferred_closure(c, t, p, params, body, ptys, ret, at)
+                let d = take_deferred(c, i)
+                check_deferred_closure(c, t, p, d)
                 return true
             }
         }
@@ -3345,17 +3456,12 @@ pub fn check_stmt(inout c: Ck, inout t: Tys, p: Prog, st: i64) -> i64 {
             }
             bound = ty
         }
-        if prog.kind(p, init) == ast.E_CLOSURE {
-            c.let_closure.set(prog.name(p, nm), prog.s(p, init))
-        } else {
-            c.lc_reads.push(prog.name(p, nm))
-            if c.let_closure.has(prog.name(p, nm)) {
-                c.let_closure.delete(prog.name(p, nm))
-            }
-        }
         c.closure_touches_outside_ref = saw_ref
         consume(c, t, p, init)
         bind(c, p, nm, bound, prog.sl(p, st, 0) != 0)
+        if prog.kind(p, init) == ast.E_CLOSURE {
+            c.b_closure[c.b_closure.len() - 1] = prog.s(p, init)
+        }
         return tys.UNIT
     }
     if k == ast.S_ASSIGN {

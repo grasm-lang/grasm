@@ -743,15 +743,12 @@ fn map_key_ok(inout c: Ck, inout t: Tys, x: i64) -> bool {
 pub fn check_parallel_fn(inout c: Ck, inout t: Tys, p: Prog, arg: i64, want: i64) {
     if prog.kind(p, arg) == ast.E_IDENT {
         let id = prog.sl(p, arg, 0)
-        c.lc_reads.push(prog.name(p, id))
-        match c.let_closure.get(prog.name(p, id)) {
-            Some(at) -> {
-                c.pn_at.push(at)
-                c.pn_name.push(prog.name(p, id))
-                c.pn_s.push(prog.s(p, id))
-                c.pn_e.push(prog.e(p, id))
-            }
-            None -> ()
+        let b = sema.lookup(c, prog.name(p, id))
+        if b >= 0 and c.b_closure[b] >= 0 {
+            c.pn_at.push(c.b_closure[b])
+            c.pn_name.push(prog.name(p, id))
+            c.pn_s.push(prog.s(p, id))
+            c.pn_e.push(prog.e(p, id))
         }
     }
     let outer = c.parallel_fn_floor

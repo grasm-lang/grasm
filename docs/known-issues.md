@@ -1402,10 +1402,25 @@ text-stub fixture.
 
 ## Found on 2026-11-26 by S8 part ten (the language server on a query engine)
 
-**A closure bound by `let` in one function is taken for another function's
-parameter of the same name -- *open, S3 (the coordinator's, 2026-11-26): a
-valid program refused, or an invalid one accepted, by the order its
-functions are declared in*.** A parallel operation handed a bare name
+**A closure's body checked late meant other names than the ones it was
+written with -- *S1 (the coordinator's, 2026-12-25): mended in
+`compiler/front` (docs/self-hosting.md §6.70); the Rust checker's mend is a
+commit of its own*.** A closure whose parameter types nothing says where it
+is written (`let f = |k| ...`) has its body checked later, and the body's
+names were looked up among the bindings of that later moment. So a `let` of
+the same name written after the closure, or in a block opened since, gave
+the body its type: the compiled program read an integer as a pointer or a
+pointer as an integer, and printed a wrong answer or crashed. A name bound
+only afterwards was accepted and failed when run; a list given away before
+the closure was written could be read again. Whether `unsafe` was open, and
+whether a value was discarded, were the later moment's too. The body now
+sees what stood where it is written ([E-CLOSURE-CAPTURE]).
+
+**A closure bound by `let` in one function was taken for another function's
+parameter of the same name -- *S1 (raised from S3 on 2026-12-25: with the
+closures the other way round, one that writes through a `ref` ran on several
+cores, and its total differed from run to run); mended in `compiler/front`
+with the entry above, which has the Rust checker's too*.** A parallel operation handed a bare name
 looks the name up in a table of closures bound by `let`
 ([T-PAR-MAP-PURE]'s check that the closure reaches no `ref` from outside),
 and that table is keyed by the name alone and never emptied between
@@ -1444,11 +1459,8 @@ fn main() {
 run in parallel" at `par_map(g)`; the same program with `h` declared before
 `f` has no errors, and `grasm run` of it prints `1` and `[2, 4, 6]`
 (checked 2026-11-26, the Rust command and the Grasm command's stage 1 alike).
-Copied by the Grasm checker, so the
-two stay comparable; the query engine of docs/self-hosting.md §6.27 carries
-the table from one module's check to the next (decision (3)) for the same
-reason. Not fixed in the Grasm checker alone while the Rust one is the
-oracle; both are to be fixed at or after S9 (the coordinator's decision).
+Which closure a name is, is now
+kept with its binding, and the table by name is gone.
 
 ## Found on 2026-11-23 by S8 part eight (the playground in Grasm)
 

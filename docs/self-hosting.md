@@ -16659,6 +16659,40 @@ path drops the lists, so what the old `grasm-link` linked was right. The seven
 archives and the playground module are the same bytes, and so is the stage-2
 command's `rt.o` (`9191c088`).
 
+### 6.70 A closure's body checked late sees the names it was written with
+
+2026-12-25. A closure whose parameter types are not known where it is
+written has its body checked when something needs the shape of its result,
+or at the end of its block. The checker keeps bindings on a stack and looked
+the body's names up on it as it stood at that moment, so a name bound since
+took the place of the one the body means: a wrong type, and in a compiled
+program a wrong answer or a memory fault (docs/known-issues.md, S1).
+
+**The rule, the same in both checkers.** The body is checked with the names
+as they stood where the closure is written. A name bound only afterwards is
+refused as unknown, by name, with the ordinary diagnostic. What had been
+given away with `own` goes by the same place, and so do whether `unsafe` is
+open and whether a value is discarded. When the body is checked does not
+change, so diagnostics keep their order; and the region, `with`, `go`,
+`parallel` and `par_map` a body is in stay those of the check, since they
+count scopes.
+
+**How.** What stood there is still on the stack when the body is checked,
+since a block, a closure and a match arm each check the bodies they own
+before their scope goes. So a waiting closure keeps how many bindings there
+were, which had been moved, what was hidden then and how many `unsafe`
+blocks were open. For the check the bindings made since are hidden, one that
+a later binding of its scope replaced is seen again (`b_dead` says where its
+replacement is), and the moves are turned back and turned again afterwards.
+Scopes keep their numbers.
+
+**Which closure a name is.** `par_map` and `par_filter` refuse a closure
+held in a name when it reaches a `ref` from outside, and found it in one
+table by name for the whole program. It is kept with the binding now
+(`b_closure`). The table was the one thing that crossed from one module's
+check to the next, so the query engine carries nothing between them
+(§6.27, decision (3)).
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names

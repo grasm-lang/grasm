@@ -42,8 +42,6 @@ type ModMemo = {
     ctx: str,
     crow: str,
     deep: bool,
-    lc_dep: str,
-    lc_in: Map[str, i64],
     facts: Facts,
     /// Its effect-row summaries -- the first pass's, made before any body is
     /// checked, and the second's, told the rows its check found -- and its
@@ -241,7 +239,6 @@ pub fn check(inout q: Engine, uri: str, l: Loaded) -> Ck {
     count_row_changes(q, at >= 0 and q.has_check[at], old, rows1, crows1)
     let sig = decls + rows1
     let same_program = old.sig == sig and old.mods.len() == n
-    var lc: Map[str, i64] = c0.let_closure
     var mods: [Facts] = []
     var memos: [ModMemo] = []
     var reused_mods: [bool] = []
@@ -253,7 +250,7 @@ pub fn check(inout q: Engine, uri: str, l: Loaded) -> Ck {
         var f = split.no_facts()
         var reused = false
         if same_program and not deep {
-            match reused_facts(old.mods[mi], p, mi, ctx, crow, text, old.bases, lc) {
+            match reused_facts(old.mods[mi], p, mi, ctx, crow, text, old.bases) {
                 Some(x) -> {
                     f = x
                     reused = true
@@ -265,18 +262,17 @@ pub fn check(inout q: Engine, uri: str, l: Loaded) -> Ck {
             q.n_reused += 1
             if q.verify {
                 q.n_verified += 1
-                verify_reuse(c0, t0, p, mi, lc, f, uri)
+                verify_reuse(c0, t0, p, mi, f, uri)
             }
         } else {
-            f = split.check_module_alone(c0, t0, p, mi, lc)
+            f = split.check_module_alone(c0, t0, p, mi)
             q.n_checked += 1
             if deep {
                 q.n_deep += 1
             }
         }
         reused_mods.push(reused)
-        memos.push(ModMemo{ name: p.m_name[mi], text: text, ctx: ctx, crow: crow, deep: deep, lc_dep: lc_dep(f.lc_reads, lc, bases), lc_in: lc, facts: f, summ1: summ1[mi], summ2: summ1[mi], eff: effcheck.no_part() })
-        lc = f.lc_out
+        memos.push(ModMemo{ name: p.m_name[mi], text: text, ctx: ctx, crow: crow, deep: deep, facts: f, summ1: summ1[mi], summ2: summ1[mi], eff: effcheck.no_part() })
         mods.push(f)
     }
     let eff = effects(q, p, uri, coll, mods, reused_mods, old, memos)
@@ -382,40 +378,18 @@ type Effs = {
 
 /// Module `mi`'s last check, moved to where its module now starts, if what
 /// it was made from is what it would be made from now: the module's text
-/// and place, the rows of its closures, and what it read of the `let`
-/// closure table.
-fn reused_facts(om: ModMemo, p: Prog, mi: i64, ctx: str, crow: str, text: bytes, old_bases: [i64], lc: Map[str, i64]) -> Option[Facts] {
+/// and place, and the rows of its closures.
+fn reused_facts(om: ModMemo, p: Prog, mi: i64, ctx: str, crow: str, text: bytes, old_bases: [i64]) -> Option[Facts] {
     if om.deep or om.name != p.m_name[mi] or om.ctx != ctx or om.crow != crow or om.text != text {
         return None
     }
-    let bases = p.m_base
-    var f = relocated(om.facts, old_bases, bases)
-    if lc_dep(f.lc_reads, lc, bases) != om.lc_dep {
-        return None
-    }
-    // What the module did to the table -- set or dropped the names it
-    // changed -- done to the table the modules before it leave now.
-    let oin = moved_table(om.lc_in, old_bases, bases)
-    var out = lc
-    for k in oin.keys() {
-        if not f.lc_out.has(k) {
-            out.delete(k)
-        }
-    }
-    for k in f.lc_out.keys() {
-        let v = f.lc_out.get(k) ?? -1
-        if (oin.get(k) ?? -2) != v {
-            out.set(k, v)
-        }
-    }
-    f.lc_out = out
-    Some(f)
+    Some(relocated(om.facts, old_bases, p.m_base))
 }
 
 /// The verify switch: the module checked again, and the server stopped if
 /// that is not what was reused.
-fn verify_reuse(c0: Ck, t0: Tys, p: Prog, mi: i64, lc: Map[str, i64], f: Facts, uri: str) {
-    let fresh = split.check_module_alone(c0, t0, p, mi, lc)
+fn verify_reuse(c0: Ck, t0: Tys, p: Prog, mi: i64, f: Facts, uri: str) {
+    let fresh = split.check_module_alone(c0, t0, p, mi)
     let want = facts_text(fresh).split("\n")
     let got = facts_text(f).split("\n")
     if want == got {
@@ -593,30 +567,6 @@ fn closure_rows_of(p: Prog, c0: Ck, inout t: Tys, mi: i64) -> str {
     b.to_str()
 }
 
-/// What a module's check read of the `let` closure table it started from:
-/// each name it looked up and the closure the table named, by module and
-/// offset in it, or none.
-fn lc_dep(reads: [str], lc: Map[str, i64], bases: [i64]) -> str {
-    var seen: Map[str, bool] = map()
-    var b = str_builder()
-    for n in reads {
-        if seen.has(n) {
-            continue
-        }
-        seen.set(n, true)
-        b.push_str(placed_name(n, bases))
-        match lc.get(n) {
-            Some(at) -> {
-                let mi = owner(bases, at)
-                let off = if mi >= 0 { at - bases[mi] } else { at }
-                b.push_str("={mi}:{off};")
-            }
-            None -> b.push_str("=-;")
-        }
-    }
-    b.to_str()
-}
-
 /// The module an offset of the program falls in, by where each starts.
 fn owner(bases: [i64], at: i64) -> i64 {
     if at < 0 or bases.len() == 0 {
@@ -670,44 +620,6 @@ fn moved_keys(xs: [i64], from: [i64], to: [i64]) -> [i64] {
     out
 }
 
-fn moved_table(m: Map[str, i64], from: [i64], to: [i64]) -> Map[str, i64] {
-    var out: Map[str, i64] = map()
-    for k in m.keys() {
-        out.set(moved_name(k, from, to), moved(m.get(k) ?? -1, from, to))
-    }
-    out
-}
-
-/// The number a wildcard's name carries (`\u{1}wild<start>`, the offset
-/// where it was written, program-wide: prog.gr), or -1 for any other name.
-fn wild_at(n: str) -> i64 {
-    if not n.starts_with("\u{1}wild") {
-        return -1
-    }
-    n.substr(5, n.len() - 5).parse_int() ?? -1
-}
-
-/// A name as the new program would make it: a wildcard's offset moved.
-fn moved_name(n: str, from: [i64], to: [i64]) -> str {
-    let at = wild_at(n)
-    if at < 0 {
-        return n
-    }
-    "\u{1}wild{moved(at, from, to)}"
-}
-
-/// A name with a wildcard's offset given by module and offset in it, so
-/// that it reads the same wherever the module starts.
-fn placed_name(n: str, bases: [i64]) -> str {
-    let at = wild_at(n)
-    if at < 0 {
-        return n
-    }
-    let mi = owner(bases, at)
-    let off = if mi >= 0 { at - bases[mi] } else { at }
-    "\u{1}wild\u{1}{mi}:{off}"
-}
-
 /// A module's facts with every offset moved from the old program's places
 /// to the new one's.
 fn relocated(f0: Facts, from: [i64], to: [i64]) -> Facts {
@@ -727,12 +639,6 @@ fn relocated(f0: Facts, from: [i64], to: [i64]) -> Facts {
     f.rt = moved_all(f0.rt, from, to)
     f.vr_k = moved_keys(f0.vr_k, from, to)
     f.cr_k = moved_keys(f0.cr_k, from, to)
-    f.lc_out = moved_table(f0.lc_out, from, to)
-    var reads: [str] = []
-    for n in f0.lc_reads {
-        reads.push(moved_name(n, from, to))
-    }
-    f.lc_reads = reads
     f
 }
 
@@ -748,9 +654,5 @@ pub fn facts_text(f: Facts) -> str {
     b.push_str("pn {f.pn_at} {f.pn_name} {f.pn_s} {f.pn_e}\n")
     b.push_str("rt {f.rt}\nkg {f.kg_owner} {f.kg_idx}\npg {f.pg_owner} {f.pg_idx}\n")
     b.push_str("vr {f.vr_k} {f.vr_v}\ncr {f.cr_k} {f.cr_v}\n")
-    for k in f.lc_out.keys() {
-        b.push_str("lc {k} {f.lc_out.get(k) ?? -1}\n")
-    }
-    b.push_str("reads {f.lc_reads}\n")
     b.to_str()
 }

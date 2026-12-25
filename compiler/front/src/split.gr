@@ -8,11 +8,7 @@
 // the effect pass do, over those values, in module order. `querytest` holds
 // the result to `check_program`'s on every file, and E2 (§6.27) found every
 // module's check alone the same as in order on the corpus.
-//
-// One table crosses from one module's bodies to the next: the closures bound
-// by `let`, keyed by name and never emptied (docs/known-issues.md, S3), so a
-// module starts from the table the modules before it left, and records the
-// names it looked up in it (`lc_reads`).
+// Nothing crosses from one module's bodies to the next.
 import prog
 import tys
 import sema
@@ -62,23 +58,16 @@ type Facts = {
     vr_v: [[str]],
     cr_k: [i64],
     cr_v: [[str]],
-    /// The `let` closure table as the module left it, and the names its
-    /// check looked up in the table.
-    lc_out: Map[str, i64],
-    lc_reads: [str],
 }
 
 pub fn no_facts() -> Facts {
-    Facts{ d_s: [], d_e: [], d_msg: [], d_help: [], el_s: [], el_len: [], el_shown: [], gc_s: [], gc_e: [], gc_shown: [], disc_s: [], disc_e: [], disc_shown: [], pk_name: [], pk_owner: [], pk_s: [], pk_e: [], pk_gen: [], pk_gidx: [], pk_key_m: [], pk_key_h: [], pk_par_m: [], pk_par_h: [], pn_at: [], pn_name: [], pn_s: [], pn_e: [], rt: [], kg_owner: [], kg_idx: [], pg_owner: [], pg_idx: [], vr_k: [], vr_v: [], cr_k: [], cr_v: [], lc_out: map(), lc_reads: [] }
+    Facts{ d_s: [], d_e: [], d_msg: [], d_help: [], el_s: [], el_len: [], el_shown: [], gc_s: [], gc_e: [], gc_shown: [], disc_s: [], disc_e: [], disc_shown: [], pk_name: [], pk_owner: [], pk_s: [], pk_e: [], pk_gen: [], pk_gidx: [], pk_key_m: [], pk_key_h: [], pk_par_m: [], pk_par_h: [], pn_at: [], pn_name: [], pn_s: [], pn_e: [], rt: [], kg_owner: [], kg_idx: [], pg_owner: [], pg_idx: [], vr_k: [], vr_v: [], cr_k: [], cr_v: [] }
 }
 
-/// Module `mi`'s bodies checked from the collected state `c0`/`t0`, with
-/// the `let` closure table `lc_in` the modules before it left.
-pub fn check_module_alone(c0: Ck, t0: Tys, p: Prog, mi: i64, lc_in: Map[str, i64]) -> Facts {
+/// Module `mi`'s bodies checked from the collected state `c0`/`t0`.
+pub fn check_module_alone(c0: Ck, t0: Tys, p: Prog, mi: i64) -> Facts {
     var c = c0
     var t = t0
-    c.let_closure = lc_in
-    c.lc_reads = []
     sema.check_bodies_of(c, t, p, mi)
     facts_since(c0, c, t)
 }
@@ -124,8 +113,6 @@ pub fn facts_since(before: Ck, after: Ck, inout t: Tys) -> Facts {
         f.pn_e.push(c.pn_e[i])
     }
     map_facts(f, before, c, t)
-    f.lc_out = c.let_closure
-    f.lc_reads = c.lc_reads
     f
 }
 
@@ -424,11 +411,8 @@ pub fn check_split(p: Prog) -> Ck {
     var t = t0
     let coll = facts_since(sema.new_ck(), c0, t)
     var mods: [Facts] = []
-    var lc: Map[str, i64] = c0.let_closure
     for mi in 0..p.m_name.len() {
-        let f = check_module_alone(c0, t0, p, mi, lc)
-        lc = f.lc_out
-        mods.push(f)
+        mods.push(check_module_alone(c0, t0, p, mi))
     }
     finish_facts(c0, coll, mods, effects_whole(p, coll, mods))
 }
