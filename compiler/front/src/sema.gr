@@ -756,20 +756,18 @@ fn finish(inout c: Ck, inout t: Tys, p: Prog) {
     flush_discards(c, t, p)
     var resolved_once: Map[i64, bool] = map()
     for i in 0..c.el_s.len() {
-        if not tys.show(t, c.el_t[i]).contains("_") {
+        if not tys.undetermined(t, c.el_t[i]) {
             resolved_once.set(c.el_s[i], true)
         }
     }
     for i in 0..c.gc_s.len() {
-        let shown = tys.show(t, c.gc_t[i])
-        if shown.contains("_") {
-            let (m, h) = gc_words(shown)
+        if tys.undetermined(t, c.gc_t[i]) {
+            let (m, h) = gc_words(tys.show(t, c.gc_t[i]))
             push_diag(c, c.gc_s[i], c.gc_e[i], m, h)
         }
     }
     for i in 0..c.el_s.len() {
-        let shown = tys.show(t, c.el_t[i])
-        if shown.contains("_") and not resolved_once.has(c.el_s[i]) {
+        if tys.undetermined(t, c.el_t[i]) and not resolved_once.has(c.el_s[i]) {
             let (m, h) = el_words()
             push_diag(c, c.el_s[i], c.el_s[i] + c.el_len[i], m, h)
         }

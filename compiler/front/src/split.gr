@@ -24,10 +24,11 @@ type Facts = {
     d_help: [str],
     el_s: [i64],
     el_len: [i64],
-    el_shown: [str],
+    el_open: [bool],
     gc_s: [i64],
     gc_e: [i64],
-    gc_shown: [str],
+    /// The type as it is shown where it is still undetermined, or "".
+    gc_open: [str],
     disc_s: [i64],
     disc_e: [i64],
     /// "" when the discarded value turned out not to be fallible.
@@ -61,7 +62,7 @@ type Facts = {
 }
 
 pub fn no_facts() -> Facts {
-    Facts{ d_s: [], d_e: [], d_msg: [], d_help: [], el_s: [], el_len: [], el_shown: [], gc_s: [], gc_e: [], gc_shown: [], disc_s: [], disc_e: [], disc_shown: [], pk_name: [], pk_owner: [], pk_s: [], pk_e: [], pk_gen: [], pk_gidx: [], pk_key_m: [], pk_key_h: [], pk_par_m: [], pk_par_h: [], pn_at: [], pn_name: [], pn_s: [], pn_e: [], rt: [], kg_owner: [], kg_idx: [], pg_owner: [], pg_idx: [], vr_k: [], vr_v: [], cr_k: [], cr_v: [] }
+    Facts{ d_s: [], d_e: [], d_msg: [], d_help: [], el_s: [], el_len: [], el_open: [], gc_s: [], gc_e: [], gc_open: [], disc_s: [], disc_e: [], disc_shown: [], pk_name: [], pk_owner: [], pk_s: [], pk_e: [], pk_gen: [], pk_gidx: [], pk_key_m: [], pk_key_h: [], pk_par_m: [], pk_par_h: [], pn_at: [], pn_name: [], pn_s: [], pn_e: [], rt: [], kg_owner: [], kg_idx: [], pg_owner: [], pg_idx: [], vr_k: [], vr_v: [], cr_k: [], cr_v: [] }
 }
 
 /// Module `mi`'s bodies checked from the collected state `c0`/`t0`.
@@ -86,12 +87,12 @@ pub fn facts_since(before: Ck, after: Ck, inout t: Tys) -> Facts {
     for i in before.el_s.len()..c.el_s.len() {
         f.el_s.push(c.el_s[i])
         f.el_len.push(c.el_len[i])
-        f.el_shown.push(tys.show(t, c.el_t[i]))
+        f.el_open.push(tys.undetermined(t, c.el_t[i]))
     }
     for i in before.gc_s.len()..c.gc_s.len() {
         f.gc_s.push(c.gc_s[i])
         f.gc_e.push(c.gc_e[i])
-        f.gc_shown.push(tys.show(t, c.gc_t[i]))
+        f.gc_open.push(if tys.undetermined(t, c.gc_t[i]) { tys.show(t, c.gc_t[i]) } else { "" })
     }
     for i in before.pending_disc_s.len()..c.pending_disc_s.len() {
         f.disc_s.push(c.pending_disc_s[i])
@@ -307,22 +308,22 @@ fn settle(inout c: Ck, all: [Facts], eff: EffList) {
     var resolved_once: Map[i64, bool] = map()
     for f in all {
         for i in 0..f.el_s.len() {
-            if not f.el_shown[i].contains("_") {
+            if not f.el_open[i] {
                 resolved_once.set(f.el_s[i], true)
             }
         }
     }
     for f in all {
         for i in 0..f.gc_s.len() {
-            if f.gc_shown[i].contains("_") {
-                let (m, h) = sema.gc_words(f.gc_shown[i])
+            if f.gc_open[i] != "" {
+                let (m, h) = sema.gc_words(f.gc_open[i])
                 sema.push_diag(c, f.gc_s[i], f.gc_e[i], m, h)
             }
         }
     }
     for f in all {
         for i in 0..f.el_s.len() {
-            if f.el_shown[i].contains("_") and not resolved_once.has(f.el_s[i]) {
+            if f.el_open[i] and not resolved_once.has(f.el_s[i]) {
                 let (m, h) = sema.el_words()
                 sema.push_diag(c, f.el_s[i], f.el_s[i] + f.el_len[i], m, h)
             }

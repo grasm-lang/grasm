@@ -647,8 +647,8 @@ fn relocated(f0: Facts, from: [i64], to: [i64]) -> Facts {
 pub fn facts_text(f: Facts) -> str {
     var b = str_builder()
     b.push_str("d {f.d_s} {f.d_e} {f.d_msg} {f.d_help}\n")
-    b.push_str("el {f.el_s} {f.el_len} {f.el_shown}\n")
-    b.push_str("gc {f.gc_s} {f.gc_e} {f.gc_shown}\n")
+    b.push_str("el {f.el_s} {f.el_len} {f.el_open}\n")
+    b.push_str("gc {f.gc_s} {f.gc_e} {f.gc_open}\n")
     b.push_str("disc {f.disc_s} {f.disc_e} {f.disc_shown}\n")
     b.push_str("pk {f.pk_name} {f.pk_owner} {f.pk_s} {f.pk_e} {f.pk_gen} {f.pk_gidx} {f.pk_key_m} {f.pk_key_h} {f.pk_par_m} {f.pk_par_h}\n")
     b.push_str("pn {f.pn_at} {f.pn_name} {f.pn_s} {f.pn_e}\n")

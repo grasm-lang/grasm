@@ -629,6 +629,36 @@ pub fn show(inout t: Tys, x: i64) -> str {
     b.to_str()
 }
 
+/// Whether nothing has said yet what some part of `x` is: a variable is
+/// left in what `show` prints of it, where it is a `_`. A type's own name
+/// may hold a `_` too, so the word is not asked.
+pub fn undetermined(inout t: Tys, x: i64) -> bool {
+    has_open_var(t, resolve(t, x))
+}
+
+fn has_open_var(t: Tys, x: i64) -> bool {
+    if not t.hv[x] {
+        return false
+    }
+    let k = t.k[x]
+    if k == K_VAR {
+        return true
+    }
+    if k == K_REF or k == K_LIST or k == K_FN {
+        if has_open_var(t, t.a[x]) {
+            return true
+        }
+    } else if k == K_MAP or k == K_FALLIBLE {
+        return has_open_var(t, t.a[x]) or has_open_var(t, t.b[x])
+    }
+    for y in items(t, x) {
+        if has_open_var(t, y) {
+            return true
+        }
+    }
+    false
+}
+
 fn write_ty(t: Tys, x: i64, inout b: StrBuilder) {
     let k = t.k[x]
     if k == K_REF {

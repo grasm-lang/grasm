@@ -1428,6 +1428,27 @@ were gone. `Some(k) -> {k: 1}` was refused as naming an unknown `k`; with a
 printed an address as an integer or crashed. What such an arm gave away
 with `own` was forgotten after the match.
 
+**A type with `_` in its name was taken for one nothing determines -- *S3
+(S9 part five, 2026-12-25): mended in `compiler/front` (docs/self-hosting.md
+§6.72); the Rust checker's mend is a commit of its own*.** With `type My_T`,
+`let xs: [My_T] = []` and `let o: Option[My_T] = None` were refused, "this
+empty literal's element type is not determined by anything" and "leaves a
+type parameter undetermined": the check looked for a `_`, which is how an
+unknown part is shown, in the type's printed words.
+
+**A struct inside a tuple is taken as a map key -- *open, S3 (S9 part five,
+2026-12-25), both checkers*.** A map's key is a type with an order
+([T-MAP-KEY]) and a struct is refused as one, but not inside a tuple whose
+type is inferred: `{(4, P{ x: 4, y: 5 }): 1}` passes the check. Compiled, by
+either compiler, it stops with "invalid map key"; the Rust command's `run`
+stops the same way, and the Grasm command's `run` prints the map.
+
+**A linear value whose name is bound again is dropped without a word --
+*open, S3 (S9 part five, 2026-12-25), both checkers*.** `let t = Tx{ id: 1 }`
+and then `let t = 5` in the same block passes the check, though the first
+`t` is never consumed ([T-LINEAR]). In an inner block it is reported. What
+is owed is counted when a scope closes, over the names still live in it.
+
 **A closure bound by `let` in one function was taken for another function's
 parameter of the same name -- *S1 (raised from S3 on 2026-12-25: with the
 closures the other way round, one that writes through a `ref` ran on several

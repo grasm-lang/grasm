@@ -16713,6 +16713,16 @@ are the arm's (`LateArm`, `enter_arm`). Making such a map no literal would
 have refused programs that are right: `None -> {"a": 1}` beside an arm of
 type `Map[str, u64]`.
 
+### 6.72 Whether a type is known is asked of the type, not of its name
+
+2026-12-25. An empty literal, `None` and a generic constructor whose type
+nothing settles are refused once every body is checked. The test was a `_`
+in the type as printed, since an unknown part prints as one; a type named
+`My_T` holds one too, and was refused (docs/known-issues.md). It is asked
+of the type now: whether a variable is left in it (`tys.undetermined`), in
+the three places of `sema.gr` and the three of `split.gr`, which carries the
+answer in place of the words (`Facts.el_open`, `gc_open`).
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
