@@ -5,7 +5,9 @@ name: CI
 # disagrees with scripts/allgates.sh about the same commit.
 on:
   push:
-    branches: [main, master]
+    # patch-1.1.2: temporary, while the patch release is tried on CI; removed
+    # before the merge, as ci-s9p4's was (docs/self-hosting.md §6.42).
+    branches: [main, master, patch-1.1.2]
   pull_request:
 
 jobs:
