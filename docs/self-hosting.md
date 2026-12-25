@@ -17008,9 +17008,32 @@ else: the functions of `lists`, `bytes` and `strings` that take a program's
 index refuse one below zero as they do one past the end, and `slice` and
 `substr` take it for 0, as they are meant to.
 
-`panictest`'s program (§6.80) has an eleventh way, `lent`. NOT RUN when this was
-written, for disk: the built half of that way, and the comparison of 28 shapes
-at four indices, of which this was the one that differed.
+`panictest`'s program (§6.80) has an eleventh way, `lent`. Of 28 shapes of a
+write at four indices, compared run against built, this was the one that
+differed; none of the 112 does now.
+
+### 6.82 A function that takes a parameter `inout` is not a value
+
+2026-12-26. The type of a function value says which types it takes and not that
+one is taken `inout`. A function that writes to such a parameter could still be
+named as a value, `let g = cut` or `H{ f: cut }`, and a call through that value
+lost what was written: `grasm run` printed the caller's variable as it was, in
+every command, against [E-INOUT-WRITEBACK], and no native build took the program
+(docs/known-issues.md).
+
+Both checkers refuse the name now, wherever it is typed as a value and not
+called, at the name (for an imported one the whole of `lib.cut`):
+
+    error: `cut` cannot be used as a value: its parameter `b` is `inout`
+
+The parameter named is the first such, and the help says to call it or to write
+a closure that lends it a `var` of its own. The name keeps the function's type,
+so nothing follows from it, and a map key's refusal (§6.76) comes after it.
+Calls are as they were: `cut(b)`, `b.cut()`, `(cut)(b)`, `b |> cut`.
+
+`latetest` has two refused programs, of 17 places and of an imported function,
+and one of the calls; `late-lent-value` in `diagcontrols` plants the rule's
+absence. Of 2,318 tracked programs none is refused by it.
 
 ## 7. Bootstrap and trust
 

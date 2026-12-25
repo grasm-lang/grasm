@@ -1,0 +1,63 @@
+type H = { f: fn(bytes) -> i64 }
+
+effect Cut {
+    fn at(b: bytes) -> i64
+}
+
+let CUTS = [cut]
+
+fn cut(inout b: bytes) -> i64 {
+    b = "z".to_bytes()
+    1
+}
+
+fn both(k: i64, inout first: i64, inout second: i64) -> i64 {
+    first += k
+    second += k
+    first
+}
+
+fn tally[T](x: T, inout n: i64) -> i64 {
+    n += 1
+    n
+}
+
+fn turned(inout x: i64) -> i64 {
+    x = -x
+    x
+}
+
+fn given(f: fn(bytes) -> i64, b: bytes) -> i64 {
+    f(b)
+}
+
+fn made() -> fn(bytes) -> i64 {
+    cut
+}
+
+fn main() {
+    let b = "abcdef".to_bytes()
+    var xs = [3, 1, 2]
+    let g = cut
+    let h = H{ f: cut }
+    let l = [cut, cut]
+    let m = {"a": cut}
+    var late: fn(bytes) -> i64 = |x| x.len()
+    late = cut
+    let either = if xs.len() > 2 { cut } else { made() }
+    let one = match xs.len() {
+        3 -> cut
+        _ -> made()
+    }
+    let pair = (1, both)
+    let some: Option[fn(i64, i64) -> i64] = Some(tally)
+    print(given(cut, b))
+    print([b].map(cut))
+    print([b].par_map(cut))
+    xs.sort_by(turned)
+    print(xs)
+    with Cut handled_by CutHandler{ at: cut } {
+        print(Cut.at(b))
+    }
+    print(g(b) + h.f(b) + either(b) + one(b) + late(b))
+}

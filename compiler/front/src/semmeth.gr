@@ -59,6 +59,7 @@ pub fn infer_field(inout c: Ck, inout t: Tys, p: Prog, e: i64) -> i64 {
             let fid = sema.fn_of(c, qual)
             if fid >= 0 {
                 if c.fn_pub[fid] {
+                    sema.refuse_lending(c, fid, "{alias}.{name}", s, en)
                     var ret = c.fn_ret[fid]
                     if c.fn_err[fid] >= 0 {
                         ret = tys.fallible(t, c.fn_ret[fid], c.fn_err[fid])
@@ -392,6 +393,7 @@ fn infer_field_of_call(inout c: Ck, inout t: Tys, p: Prog, recv: i64, nm: i64, s
             let fid = sema.fn_of(c, qual)
             if fid >= 0 {
                 if c.fn_pub[fid] {
+                    sema.refuse_lending(c, fid, "{alias}.{name}", s, en)
                     var ret = c.fn_ret[fid]
                     if c.fn_err[fid] >= 0 {
                         ret = tys.fallible(t, c.fn_ret[fid], c.fn_err[fid])

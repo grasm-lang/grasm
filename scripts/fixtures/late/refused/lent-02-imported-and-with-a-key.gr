@@ -1,0 +1,10 @@
+import keys.count
+
+fn main() {
+    let f = count.step
+    let g = count.hidden
+    let h: fn(f64, i64) -> i64 = count.note
+    var n = 1
+    print(count.step(2, n))
+    print(f(1, 2) + g(1) + h(2.5, 1))
+}

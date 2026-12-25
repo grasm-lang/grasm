@@ -30,6 +30,8 @@
 #                   the generic function it stands in, nor where a generic
 #                   function is a value, or is asked of a literal whose
 #                   written type was refused                               latetest
+#   late-lent-value a function that takes a parameter `inout` is let through
+#                   as a value (§6.82)                                     latetest
 #   fuzz-nocompare  the fuzzer takes every program as agreeing without
 #                   running the Grasm side                                 fuzz_diag
 #   fuzz-skips      the fuzzer skips one of its engines                    fuzz_diag
@@ -211,6 +213,8 @@ late_control late-table 'LATE FAILED: right/names-02-' tys.gr \
     has_open_var(t, r)' '    has_open_var(t, resolve(t, x))'
 late_control late-tasks 'LATE FAILED: tasks/in-order-01-' sema.gr \
     '        return ty >= 0 and brings_no_ref(c, t, ty)' '        return true'
+late_control late-lent-value 'LATE FAILED: refused/lent-01-' sema.gr \
+    '                lent = prog.name(p, prog.sl(p, prm, 1))' '                lent = ""'
 late_control late-tasks-inout 'LATE FAILED: tasks/in-order-09-' sema.gr \
     'if fid < 0 or c.fn_modes[fid].contains(1) {' 'if fid < 0 {'
 late_control late-key-literal 'LATE FAILED: refused/key-02-' sema.gr \
@@ -257,4 +261,4 @@ echo "controls: $ran   caught: $caught   missed: $missed"
 if [ ${#MISSED[@]} -gt 0 ]; then
     printf '  %s\n' "${MISSED[@]}"
 fi
-[ "$missed" -eq 0 ] && [ "$caught" -eq "$ran" ] && [ "$ran" -ge 27 ]
+[ "$missed" -eq 0 ] && [ "$caught" -eq "$ran" ] && [ "$ran" -ge 28 ]

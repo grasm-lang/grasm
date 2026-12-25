@@ -1,0 +1,69 @@
+refused/lent-01-a-function-that-lends-as-a-value.gr:7:13: error: `cut` cannot be used as a value: its parameter `b` is `inout`
+    let CUTS = [cut]
+                ^^^
+  help: a function value has no `inout` in its type, so what is written there would be lost — call it directly, or in a closure that lends it a `var` of its own
+refused/lent-01-a-function-that-lends-as-a-value.gr:35:5: error: `cut` cannot be used as a value: its parameter `b` is `inout`
+        cut
+        ^^^
+  help: a function value has no `inout` in its type, so what is written there would be lost — call it directly, or in a closure that lends it a `var` of its own
+refused/lent-01-a-function-that-lends-as-a-value.gr:41:13: error: `cut` cannot be used as a value: its parameter `b` is `inout`
+        let g = cut
+                ^^^
+  help: a function value has no `inout` in its type, so what is written there would be lost — call it directly, or in a closure that lends it a `var` of its own
+refused/lent-01-a-function-that-lends-as-a-value.gr:42:19: error: `cut` cannot be used as a value: its parameter `b` is `inout`
+        let h = H{ f: cut }
+                      ^^^
+  help: a function value has no `inout` in its type, so what is written there would be lost — call it directly, or in a closure that lends it a `var` of its own
+refused/lent-01-a-function-that-lends-as-a-value.gr:43:14: error: `cut` cannot be used as a value: its parameter `b` is `inout`
+        let l = [cut, cut]
+                 ^^^
+  help: a function value has no `inout` in its type, so what is written there would be lost — call it directly, or in a closure that lends it a `var` of its own
+refused/lent-01-a-function-that-lends-as-a-value.gr:43:19: error: `cut` cannot be used as a value: its parameter `b` is `inout`
+        let l = [cut, cut]
+                      ^^^
+  help: a function value has no `inout` in its type, so what is written there would be lost — call it directly, or in a closure that lends it a `var` of its own
+refused/lent-01-a-function-that-lends-as-a-value.gr:44:19: error: `cut` cannot be used as a value: its parameter `b` is `inout`
+        let m = {"a": cut}
+                      ^^^
+  help: a function value has no `inout` in its type, so what is written there would be lost — call it directly, or in a closure that lends it a `var` of its own
+refused/lent-01-a-function-that-lends-as-a-value.gr:46:12: error: `cut` cannot be used as a value: its parameter `b` is `inout`
+        late = cut
+               ^^^
+  help: a function value has no `inout` in its type, so what is written there would be lost — call it directly, or in a closure that lends it a `var` of its own
+refused/lent-01-a-function-that-lends-as-a-value.gr:47:36: error: `cut` cannot be used as a value: its parameter `b` is `inout`
+        let either = if xs.len() > 2 { cut } else { made() }
+                                       ^^^
+  help: a function value has no `inout` in its type, so what is written there would be lost — call it directly, or in a closure that lends it a `var` of its own
+refused/lent-01-a-function-that-lends-as-a-value.gr:49:14: error: `cut` cannot be used as a value: its parameter `b` is `inout`
+            3 -> cut
+                 ^^^
+  help: a function value has no `inout` in its type, so what is written there would be lost — call it directly, or in a closure that lends it a `var` of its own
+refused/lent-01-a-function-that-lends-as-a-value.gr:52:20: error: `both` cannot be used as a value: its parameter `first` is `inout`
+        let pair = (1, both)
+                       ^^^^
+  help: a function value has no `inout` in its type, so what is written there would be lost — call it directly, or in a closure that lends it a `var` of its own
+refused/lent-01-a-function-that-lends-as-a-value.gr:53:50: error: `tally` cannot be used as a value: its parameter `n` is `inout`
+        let some: Option[fn(i64, i64) -> i64] = Some(tally)
+                                                     ^^^^^
+  help: a function value has no `inout` in its type, so what is written there would be lost — call it directly, or in a closure that lends it a `var` of its own
+refused/lent-01-a-function-that-lends-as-a-value.gr:54:17: error: `cut` cannot be used as a value: its parameter `b` is `inout`
+        print(given(cut, b))
+                    ^^^
+  help: a function value has no `inout` in its type, so what is written there would be lost — call it directly, or in a closure that lends it a `var` of its own
+refused/lent-01-a-function-that-lends-as-a-value.gr:55:19: error: `cut` cannot be used as a value: its parameter `b` is `inout`
+        print([b].map(cut))
+                      ^^^
+  help: a function value has no `inout` in its type, so what is written there would be lost — call it directly, or in a closure that lends it a `var` of its own
+refused/lent-01-a-function-that-lends-as-a-value.gr:56:23: error: `cut` cannot be used as a value: its parameter `b` is `inout`
+        print([b].par_map(cut))
+                          ^^^
+  help: a function value has no `inout` in its type, so what is written there would be lost — call it directly, or in a closure that lends it a `var` of its own
+refused/lent-01-a-function-that-lends-as-a-value.gr:57:16: error: `turned` cannot be used as a value: its parameter `x` is `inout`
+        xs.sort_by(turned)
+                   ^^^^^^
+  help: a function value has no `inout` in its type, so what is written there would be lost — call it directly, or in a closure that lends it a `var` of its own
+refused/lent-01-a-function-that-lends-as-a-value.gr:59:41: error: `cut` cannot be used as a value: its parameter `b` is `inout`
+        with Cut handled_by CutHandler{ at: cut } {
+                                            ^^^
+  help: a function value has no `inout` in its type, so what is written there would be lost — call it directly, or in a closure that lends it a `var` of its own
+17 error(s) found

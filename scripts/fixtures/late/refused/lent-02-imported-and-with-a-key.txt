@@ -1,0 +1,17 @@
+refused/lent-02-imported-and-with-a-key.gr:4:13: error: `count.step` cannot be used as a value: its parameter `n` is `inout`
+        let f = count.step
+                ^^^^^^^^^^
+  help: a function value has no `inout` in its type, so what is written there would be lost — call it directly, or in a closure that lends it a `var` of its own
+refused/lent-02-imported-and-with-a-key.gr:5:19: error: function `hidden` in module `keys.count` is private
+        let g = count.hidden
+                      ^^^^^^
+  help: mark it `pub fn` to allow cross-module use
+refused/lent-02-imported-and-with-a-key.gr:6:34: error: `count.note` cannot be used as a value: its parameter `n` is `inout`
+        let h: fn(f64, i64) -> i64 = count.note
+                                     ^^^^^^^^^^
+  help: a function value has no `inout` in its type, so what is written there would be lost — call it directly, or in a closure that lends it a `var` of its own
+refused/lent-02-imported-and-with-a-key.gr:6:34: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+        let h: fn(f64, i64) -> i64 = count.note
+                                     ^^^^^^^^^^
+  help: use a key of those types, or a tuple of them for a key with several parts
+4 error(s) found

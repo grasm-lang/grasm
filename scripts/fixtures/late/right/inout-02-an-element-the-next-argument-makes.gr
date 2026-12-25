@@ -1,0 +1,17 @@
+// The element the index names is made by the later argument: where that one
+// changes the list, the index is asked of the list as it leaves it.
+fn put(inout xs: [i64], k: i64) -> i64 {
+    xs.push(k)
+    xs.len()
+}
+
+fn grow(inout v: [[i64]]) -> i64 {
+    v.push([7])
+    1
+}
+
+fn main() {
+    var v = [[1], [2]]
+    print(put(v[2], grow(v)))
+    print(v)
+}

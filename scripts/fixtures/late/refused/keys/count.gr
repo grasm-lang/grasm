@@ -2,3 +2,18 @@ pub fn tally[T](xs: [T]) -> i64 {
     let first = xs[0]
     ({ (first, 1): xs.len() }).len()
 }
+
+pub fn step(by: i64, inout n: i64) -> i64 {
+    n += by
+    n
+}
+
+fn hidden(inout n: i64) -> i64 {
+    n += 1
+    n
+}
+
+pub fn note[K](k: K, inout n: i64) -> i64 {
+    n += { k: 1 }.len()
+    n
+}

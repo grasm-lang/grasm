@@ -106,6 +106,8 @@ type Ck = {
     fn_bounds: [[str]],
     fn_params: [[i64]],
     fn_modes: [[i64]],
+    /// The first parameter taken `inout`, by its name; "" for none.
+    fn_lent: [str],
     fn_ret: [i64],
     fn_err: [i64],
     fn_rows: Map[str, i64],
@@ -258,7 +260,7 @@ type Ck = {
 }
 
 pub fn new_ck() -> Ck {
-    var c = Ck{ f_types: map(), f_checked: map(), f_binds: map(), f_wraps: map(), n_kind: map(), n_q: map(), n_targs: map(), c_kind: map(), c_q: map(), c_targs: map(), m_kind: map(), m_a: map(), m_b: map(), ok_wrapped: map(), float_lits: map(), closure_types: map(), parallel_ok: map(), mem_kind: map(), mem_s: map(), cop_kind: map(), cop_s: map(), cells: map(), pcells: map(), c_sigs: map(), exports: [], aliases: map(), alias_names: map(), type_module: map(), fn_index: map(), fn_q: [], fn_pub: [], fn_ngen: [], fn_bounds: [], fn_params: [], fn_modes: [], fn_ret: [], fn_err: [], fn_rows: map(), extern_names: map(), closure_rows: map(), consts: map(), const_pub: map(), interfaces: map(), impls_q: map(), impls_iface: map(), impl_of: map(), linear_types: map(), actor_types: map(), handler_ids: map(), eff_index: map(), eff_handler: [], eff_op0: [], eff_opn: [], op_name: [], op_params: [], op_ret: [], variants: map(), export_names: map(), runtime_mods: map(), cur: "main", cur_mi: 0, expr_types: map(), b_name: [], b_ty: [], b_mut: [], b_kind: [], b_moved: [], b_owned: [], b_at_s: [], b_at_e: [], b_loop: [], b_scope: [], b_dead: [], b_closure: [], hide_from: [], hide_to: [], sc_start: [], closure_floors: [], with_eff: [], with_floor: [], region_floors: [], unsafe_depth: 0, region_depth: 0, discarding: false, tail_fn: "\0", tail_fn_name: "\0", fn_ret_ty: tys.UNIT, fn_err_ty: -1, err_open: false, parallel_depth: 0, concurrent_depth: 0, go_floor: -1, parallel_floor: -1, tc_floor: -1, tc_base: -1, parallel_fn_floor: -1, loop_depth: 0, fn_scope_base: 0, current_generics: [], current_bounds: [], hof_closures: map(), closure_touches_outside_ref: false, dc_level: [], dc_params: [], dc_body: [], dc_ptys: [], dc_ret: [], dc_at: [], dc_mark: [], dc_moved: [], dc_hide_from: [], dc_hide_to: [], dc_unsafe: [], df_level: [], df_recv: [], df_name: [], df_out: [], dc_depth: 0, df_depth: 0, bo_var: [], bo_ifaces: [], bo_s: [], bo_e: [], bo_bounds: [], bo_names: [], gc_s: [], gc_e: [], gc_t: [], el_s: [], el_len: [], el_t: [], pending_disc_s: [], pending_disc_e: [], pending_disc_t: [], value_rows: map(), callee_rows: map(), key_owner: "\0", key_generics: map(), par_generics: map(), pk_name: [], pk_fresh: [], pk_s: [], pk_e: [], pk_owner: [], pk_named: [], refused_keys: [], mk_t: [], mk_s: [], mk_e: [], mk_owner: [], ref_touching: map(), pn_at: [], pn_name: [], pn_s: [], pn_e: [], d_s: [], d_e: [], d_msg: [], d_help: [] }
+    var c = Ck{ f_types: map(), f_checked: map(), f_binds: map(), f_wraps: map(), n_kind: map(), n_q: map(), n_targs: map(), c_kind: map(), c_q: map(), c_targs: map(), m_kind: map(), m_a: map(), m_b: map(), ok_wrapped: map(), float_lits: map(), closure_types: map(), parallel_ok: map(), mem_kind: map(), mem_s: map(), cop_kind: map(), cop_s: map(), cells: map(), pcells: map(), c_sigs: map(), exports: [], aliases: map(), alias_names: map(), type_module: map(), fn_index: map(), fn_q: [], fn_pub: [], fn_ngen: [], fn_bounds: [], fn_params: [], fn_modes: [], fn_lent: [], fn_ret: [], fn_err: [], fn_rows: map(), extern_names: map(), closure_rows: map(), consts: map(), const_pub: map(), interfaces: map(), impls_q: map(), impls_iface: map(), impl_of: map(), linear_types: map(), actor_types: map(), handler_ids: map(), eff_index: map(), eff_handler: [], eff_op0: [], eff_opn: [], op_name: [], op_params: [], op_ret: [], variants: map(), export_names: map(), runtime_mods: map(), cur: "main", cur_mi: 0, expr_types: map(), b_name: [], b_ty: [], b_mut: [], b_kind: [], b_moved: [], b_owned: [], b_at_s: [], b_at_e: [], b_loop: [], b_scope: [], b_dead: [], b_closure: [], hide_from: [], hide_to: [], sc_start: [], closure_floors: [], with_eff: [], with_floor: [], region_floors: [], unsafe_depth: 0, region_depth: 0, discarding: false, tail_fn: "\0", tail_fn_name: "\0", fn_ret_ty: tys.UNIT, fn_err_ty: -1, err_open: false, parallel_depth: 0, concurrent_depth: 0, go_floor: -1, parallel_floor: -1, tc_floor: -1, tc_base: -1, parallel_fn_floor: -1, loop_depth: 0, fn_scope_base: 0, current_generics: [], current_bounds: [], hof_closures: map(), closure_touches_outside_ref: false, dc_level: [], dc_params: [], dc_body: [], dc_ptys: [], dc_ret: [], dc_at: [], dc_mark: [], dc_moved: [], dc_hide_from: [], dc_hide_to: [], dc_unsafe: [], df_level: [], df_recv: [], df_name: [], df_out: [], dc_depth: 0, df_depth: 0, bo_var: [], bo_ifaces: [], bo_s: [], bo_e: [], bo_bounds: [], bo_names: [], gc_s: [], gc_e: [], gc_t: [], el_s: [], el_len: [], el_t: [], pending_disc_s: [], pending_disc_e: [], pending_disc_t: [], value_rows: map(), callee_rows: map(), key_owner: "\0", key_generics: map(), par_generics: map(), pk_name: [], pk_fresh: [], pk_s: [], pk_e: [], pk_owner: [], pk_named: [], refused_keys: [], mk_t: [], mk_s: [], mk_e: [], mk_owner: [], ref_touching: map(), pn_at: [], pn_name: [], pn_s: [], pn_e: [], d_s: [], d_e: [], d_msg: [], d_help: [] }
     c.variants.set("Some", [vcode(tys.OPTION, 0)])
     c.variants.set("None", [vcode(tys.OPTION, 1)])
     c.variants.set("NotFound", [vcode(tys.IOERROR, 0)])
@@ -542,7 +544,7 @@ pub fn lookup_fn(c: Ck, name: str) -> i64 {
     c.fn_index.get(c.cur + "::" + name) ?? -1
 }
 
-pub fn add_fn(inout c: Ck, q: str, is_pub: bool, ngen: i64, bounds: [str], params: [i64], modes: [i64], ret: i64, err_ty: i64) -> i64 {
+pub fn add_fn(inout c: Ck, q: str, is_pub: bool, ngen: i64, bounds: [str], params: [i64], modes: [i64], lent: str, ret: i64, err_ty: i64) -> i64 {
     let id = c.fn_q.len()
     c.fn_index.set(q, id)
     c.fn_q.push(q)
@@ -551,6 +553,7 @@ pub fn add_fn(inout c: Ck, q: str, is_pub: bool, ngen: i64, bounds: [str], param
     c.fn_bounds.push(bounds)
     c.fn_params.push(params)
     c.fn_modes.push(modes)
+    c.fn_lent.push(lent)
     c.fn_ret.push(ret)
     c.fn_err.push(err_ty)
     id
@@ -1389,7 +1392,7 @@ fn collect_externs(inout c: Ck, inout t: Tys, p: Prog) {
             }
             err_help(c, prog.s(p, d), prog.e(p, d), "`{tys.show(t, ret)}` has no C representation", help)
         }
-        add_fn(c, key, is_pub, 0, [], params, modes, ret, -1)
+        add_fn(c, key, is_pub, 0, [], params, modes, "", ret, -1)
     }
 }
 
@@ -1443,7 +1446,11 @@ fn collect_fns(inout c: Ck, inout t: Tys, p: Prog) {
         let gens = ident_names(p, prog.sl(p, d, 3))
         var params: [i64] = []
         var modes: [i64] = []
+        var lent = ""
         for prm in prog.items(p, prog.sl(p, d, 5)) {
+            if lent == "" and prog.sl(p, prm, 0) == 1 {
+                lent = prog.name(p, prog.sl(p, prm, 1))
+            }
             params.push(resolve_type(c, t, p, prog.sl(p, prm, 2), gens))
             modes.push(prog.sl(p, prm, 0))
         }
@@ -1480,7 +1487,7 @@ fn collect_fns(inout c: Ck, inout t: Tys, p: Prog) {
             bounds.push("")
         }
         let is_pub = prog.sl(p, d, 0) != 0
-        let fid = add_fn(c, key, is_pub, gens.len(), bounds, params, modes, ret, errt)
+        let fid = add_fn(c, key, is_pub, gens.len(), bounds, params, modes, lent, ret, errt)
         if prog.sl(p, d, 1) != 0 {
             check_export(c, t, p, d, key, fid)
         }
@@ -5219,6 +5226,17 @@ fn if_no_else(inout c: Ck, inout t: Tys, p: Prog, e: i64, then_ty: i64, after_th
     tys.UNIT
 }
 
+/// Refuses function `fid`, written `shown`, as a value if it takes a parameter
+/// `inout`: the type of a function value has no place for that, so a call
+/// through it would lose what is written ([E-INOUT-WRITEBACK]). The name keeps
+/// the function's type, and nothing more is said for it.
+pub fn refuse_lending(inout c: Ck, fid: i64, shown: str, s: i64, e: i64) {
+    let lent = c.fn_lent[fid]
+    if lent != "" {
+        err_help(c, s, e, "`{shown}` cannot be used as a value: its parameter `{lent}` is `inout`", "a function value has no `inout` in its type, so what is written there would be lost — call it directly, or in a closure that lends it a `var` of its own")
+    }
+}
+
 fn infer_ident(inout c: Ck, inout t: Tys, p: Prog, id: i64) -> i64 {
     let name = prog.name(p, id)
     let ik = prog.key(prog.s(p, id), prog.e(p, id))
@@ -5268,6 +5286,7 @@ fn infer_ident(inout c: Ck, inout t: Tys, p: Prog, id: i64) -> i64 {
     let fid = lookup_fn(c, name)
     if fid >= 0 {
         require_unsafe(c, name, prog.s(p, id), prog.e(p, id))
+        refuse_lending(c, fid, name, prog.s(p, id), prog.e(p, id))
         var ret = c.fn_ret[fid]
         if c.fn_err[fid] >= 0 {
             ret = tys.fallible(t, c.fn_ret[fid], c.fn_err[fid])

@@ -1,0 +1,27 @@
+fn cut(inout b: bytes) -> i64 {
+    b = "z".to_bytes()
+    1
+}
+
+fn plain(b: bytes) -> i64 {
+    b.len()
+}
+
+fn main() {
+    var b = "abcdef".to_bytes()
+    var c = b
+    var d = b
+    var e = b
+    print("{cut(b)} {b.len()}")
+    print("{c.cut()} {c.len()}")
+    print("{(cut)(d)} {d.len()}")
+    print("{e |> cut} {e.len()}")
+    // What a value cannot do, a closure with a variable of its own does.
+    let g = |x| {
+        var mine = x
+        cut(mine) + mine.len()
+    }
+    print([b, c].map(g))
+    let f = plain
+    print(f("abc".to_bytes()))
+}

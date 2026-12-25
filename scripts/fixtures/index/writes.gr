@@ -11,9 +11,9 @@ fn bump(inout n: i64) {
     n += 1
 }
 
-fn grow(inout xs: [i64]) {
+fn grow(inout xs: [i64], k: i64) {
     print("given {xs}")
-    xs.push(0)
+    xs.push(k)
 }
 
 fn main() {
@@ -35,7 +35,7 @@ fn main() {
         "text" -> t[i] = "{say(5)}"
         "ref" -> r.xs[i] = say(5)
         "inout" -> bump(v[i])
-        "lent" -> grow(w[i])
+        "lent" -> grow(w[i], say(5))
         _ -> print("no such shape")
     }
     print("went on: {v} {w} {p} {t} {r.xs}")
