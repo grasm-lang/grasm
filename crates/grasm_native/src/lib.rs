@@ -7476,6 +7476,15 @@ impl FnCx<'_, '_> {
             .find_map(|scope| scope.annotated_at.get(&span.start).cloned())
     }
 
+    /// Whether this module has a function `name` of its own, generic or not:
+    /// then a built-in of that name is not meant. A generic one has no entry
+    /// in `fns`, and while only that was asked, a program's `e(x)` answered
+    /// 2.718281828459045.
+    fn has_fn(&self, name: &str) -> bool {
+        let key = format!("{}::{name}", self.cg.current_module);
+        self.cg.fns.contains_key(&key) || self.cg.generic_fns.contains_key(&key)
+    }
+
     fn lookup_fn(&self, name: &str) -> Option<&FnSig> {
         self.cg
             .fns
@@ -18151,12 +18160,7 @@ checker did",
             // Guarded on the user's own namespace, the way the checker and
             // the interpreter guard them: `e` is a common enough identifier
             // that a builtin taking it outright would break working programs.
-            "pi" | "e"
-                if !self
-                    .cg
-                    .fns
-                    .contains_key(&format!("{}::{}", self.cg.current_module, id.name)) =>
-            {
+            "pi" | "e" if !self.has_fn(&id.name) => {
                 let c = if id.name == "pi" {
                     std::f64::consts::PI
                 } else {
@@ -18165,33 +18169,18 @@ checker did",
                 return Ok(Some((self.b.ins().f64const(c), VType::F64)));
             }
             // Tier 2.
-            "ref"
-                if !self
-                    .cg
-                    .fns
-                    .contains_key(&format!("{}::ref", self.cg.current_module)) =>
-            {
+            "ref" if !self.has_fn(&id.name) => {
                 let (v, vt) = self.eval_expr_val(&args[0])?;
                 let boxed = self.box_value(v, &vt);
                 let r = self.call_rt("grasm_ref_new", &[boxed]).unwrap();
                 return Ok(Some((r, VType::Ref(Box::new(vt)))));
             }
-            "release"
-                if !self
-                    .cg
-                    .fns
-                    .contains_key(&format!("{}::release", self.cg.current_module)) =>
-            {
+            "release" if !self.has_fn(&id.name) => {
                 let (v, _) = self.eval_expr_val(&args[0])?;
                 self.call_rt("grasm_ref_release", &[v]);
                 return Ok(None);
             }
-            "alive"
-                if !self
-                    .cg
-                    .fns
-                    .contains_key(&format!("{}::alive", self.cg.current_module)) =>
-            {
+            "alive" if !self.has_fn(&id.name) => {
                 let (v, _) = self.eval_expr_val(&args[0])?;
                 let b = self.call_rt("grasm_ref_alive", &[v]).unwrap();
                 return Ok(Some((b, VType::Bool)));
@@ -20630,7 +20619,7 @@ fields, not the type this is bound to, not an enclosing generic",
                         id.name.as_str(),
                         "print" | "assert" | "assert_eq" | "exit" | "panic" | "release"
                     ) && self.lookup(&id.name).is_none()
-                        && self.lookup_fn(&id.name).is_none()
+                        && !self.has_fn(&id.name)
                     {
                         // `release` belongs here too: without it a statement
                         // `match r { A -> release(r)  B(n) -> release(r) }`
@@ -20647,7 +20636,7 @@ fields, not the type this is bound to, not an enclosing generic",
                     // whose arms were `args()` returned `0`. Silently. The
                     // list is kept beside the one above so the next builtin
                     // added has to pick a side.
-                    if self.lookup(&id.name).is_none() && self.lookup_fn(&id.name).is_none() {
+                    if self.lookup(&id.name).is_none() && !self.has_fn(&id.name) {
                         let t = match id.name.as_str() {
                             "pi" | "e" => Some(VType::F64),
                             "now_millis" | "monotonic_millis" | "monotonic_nanos" => {
