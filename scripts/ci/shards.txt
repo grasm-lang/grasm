@@ -39,9 +39,9 @@ hostarm64 base hostarm64 querytest
 s3controls base s3controls s3rc s3subset objtest
 wasm base,llvm wasmsubset wasmcontrols fuzz_wasmmath replaytest
 stagediff base stagediff fixpoint leakcheck
-fuzzx64 base fuzz_x64
+fuzzx64 base fuzz_x64 difftest
 xs3 base ra_check_x64 xrtswap xs3subset
-tirinterp base tirinterp rtcontrols difftest
+tirinterp base tirinterp rtcontrols
 racheck base ra_check selfperf deepshape
 rtswap base usecheck linktest rtswap fuzz_rtfmt fuzz_rtmath fuzz_rtrelease fuzz_rtmaps fuzz_rteq fuzz_rtshow fuzz_rtstructs fuzz_rtrefs fuzz_rtbytes fuzz_rtlists fuzz_rtstrings fuzz_rtcase fuzz_rtparse fuzz_rttasks fuzz_rtout fuzz_rtsys spawntest fuzz_rtpar rtdialect rtdialectcontrols rtlint fuzz_differential fuzz_fallible fuzz_generics fuzz_handlers
 oraclesA base,oracles brokertest audiodiff mixertest langdiff lang2diff sdltest jpegtest fonttest tifftest blake3test imagetest zstdtest rontest webptest rmcptest pngwrite xxhashtest tiffwrite multisearch walkdirtest tempdirtest gostddiff pubkeydiff pqcdiff gostd2diff packetdiff graphdiff dsdiff ds2diff b28diff numdiff b18diff gitdiff caldiff sigdiff cjkdiff packet4diff b28bdiff b28cdiff b29diff b30diff b31diff b32diff b33diff b34diff b35diff b36diff b37diff b38diff b39diff b40diff b41diff b42diff b43diff b44diff b45diff

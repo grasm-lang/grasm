@@ -17202,7 +17202,7 @@ and gave up. What there is instead is processor cycles, which other work on
 the machine disturbs less than it does the clock but does disturb: counted by
 `/usr/bin/time -l` at a load of 3.4 to 4.1, 39 rounds of the Cranelift build
 (the kit's), the stage-2 command before this change (built from §6.40's
-commits rebased, `103a3989`) and after it, interleaved, medians, over the
+commits rebased, `dd6c0fe6`) and after it, interleaved, medians, over the
 Cranelift build. `parmap` and `parwords` are their serial proxies, as in
 §6.39 and §6.40. These are not `bench.sh`'s figures and stand only until the
 rows are timed on a quiet machine.
@@ -17235,7 +17235,7 @@ knows a loop's body reads the name nowhere else and that no exit skips the
 length's write (§6.38's second defect). A chain, `s = s + "a" + "{x}"`, was
 still built from the left with a copy of `s`, since `lower_assign` looked at
 one `+` only: 400,000 trips of it took 4.7 s of processor time and
-half as many 1.3 s, so quadratic, the same before this change (`103a3989`)
+half as many 1.3 s, so quadratic, the same before this change (`dd6c0fe6`)
 and after it, where the Cranelift build's take none that `time` shows.
 §6.43 takes that path for chains (`append_pieces` is `pieces_of` and
 `append_all` there).
@@ -17424,8 +17424,8 @@ away:
 | 5,000 pieces, products | 0.40 s, 0.29 s | 30 MB, 24 MB | 0 bytes; refused, 4,992 slots |
 | chain of 200, 30 products each | 0.71 s, 0.43 s | 54 MB, 45 MB | 7,616 bytes; refused, 5,992 slots |
 
-The two refusals of 5,000 pieces are §6.41's too: `dead1c33` refuses both
-programs, which the commit before it (`103a3989`) compiled, and no gate saw
+The two refusals of 5,000 pieces are §6.41's too: `eddea860` refuses both
+programs, which the commit before it (`dd6c0fe6`) compiled, and no gate saw
 it. This section's bound mends that. 32 is a round number and not a measured
 best: 32 operands of 32 pieces each are 1,024 slots, a quarter of the limit.
 Pieces that are a few variables again and again need next to no slots, and
@@ -17637,7 +17637,7 @@ neither is near it.
 
 **Cycles, provisional.** Counted under load (one-minute load 11 to 17), 45
 rounds on 2026-12-24, as §6.41's were: the stage-2 command before §6.43
-(`dead1c33`'s) and after this section, over the Cranelift build. They are not
+(`eddea860`'s) and after this section, over the Cranelift build. They are not
 `bench.sh`'s figures and stand only until the rows are timed on a quiet
 machine.
 
@@ -17714,6 +17714,13 @@ prints what `grasm run` prints.
 
 NOT RUN: `clidiff` (21 hours), the gates that need Linux, and any timing on a
 quiet machine.
+
+**On part four's master.** §6.39 to §6.45 were measured and gated on a branch
+of their own, before S9 part four (§6.36) was on master, and moved onto it on
+2026-12-25. `compiler/` and `crates/` are the same git trees as those gated.
+The commits §6.41 to §6.45 name are the moved ones. CI's shard `tirinterp`
+took 3 h 44 min before this work and `rtcontrols` has five more faults than
+then, so `difftest` (65 min there) goes to `fuzzx64` (59 min).
 
 **What the next item needs.** What is left of `wordfreq` is the runtime's: the
 hash of the key's bytes, the builder's calls, one for each piece, and the
