@@ -11,6 +11,11 @@ fn bump(inout n: i64) {
     n += 1
 }
 
+fn grow(inout xs: [i64]) {
+    print("given {xs}")
+    xs.push(0)
+}
+
 fn main() {
     let shape = input()
     let i = input().parse_int() ?? 0
@@ -30,6 +35,7 @@ fn main() {
         "text" -> t[i] = "{say(5)}"
         "ref" -> r.xs[i] = say(5)
         "inout" -> bump(v[i])
+        "lent" -> grow(w[i])
         _ -> print("no such shape")
     }
     print("went on: {v} {w} {p} {t} {r.xs}")

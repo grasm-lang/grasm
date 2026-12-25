@@ -16990,6 +16990,28 @@ list's length is known (`tools/tirinterp/src/eval.gr`).
 and 2 of a list of two, interpreted and built, and holds each to the line and to
 what was printed before it.
 
+### 6.81 An element lent at an index below zero is not the last one
+
+2026-12-26. With `i` at -1, `look(v[i])` over a `v` of lists, `look` taking its
+argument `inout`, ran `look` on the last element of `v` when built, and stopped
+only when the element was put back; if `look` called `exit` it never did. `grasm
+run` stopped before the call. Both native builds did it
+(docs/known-issues.md).
+
+An element is moved out of its list for such a call (`grasm_list_take`), and
+that function counted an index below zero from the end. It answers nothing for
+one now, as for one past the end, and the caller asks `grasm_list_get`, which
+stops with the words of a read. The one caller, `take_child` in
+`compiler/mir/src/lower.gr`, gives it the program's own index, so nothing wanted
+the count from the end. Searched for the same rule, the runtime has it nowhere
+else: the functions of `lists`, `bytes` and `strings` that take a program's
+index refuse one below zero as they do one past the end, and `slice` and
+`substr` take it for 0, as they are meant to.
+
+`panictest`'s program (§6.80) has an eleventh way, `lent`. NOT RUN when this was
+written, for disk: the built half of that way, and the comparison of 28 shapes
+at four indices, of which this was the one that differed.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names

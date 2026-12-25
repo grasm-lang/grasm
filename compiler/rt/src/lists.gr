@@ -821,21 +821,21 @@ export fn grt_list_reserve(l: addr, n: i64) -> addr {
     l
 }
 
-/// Takes element `i` (from the end when negative) out of a list of boxes
-/// nothing else holds, leaving the shared `false` in its place; nothing
-/// otherwise.
+/// Takes element `i` out of a list of boxes nothing else holds, leaving the
+/// shared `false` in its place; nothing otherwise, nor where `i` is outside
+/// the list: the caller then asks `grt_list_get`, which stops at such an
+/// index.
 export fn grt_list_take(l: addr, i: i64) -> addr {
     if rc(l) != 1 or tag(l) != layout.TAG_LIST {
         return unsafe { mem_addr(0) }
     }
     var n = 0
     let p = items(l, n)
-    let k = if i < 0 { n + i } else { i }
-    if k < 0 or k >= n {
+    if i < 0 or i >= n {
         return unsafe { mem_addr(0) }
     }
-    let out = at(p, k)
-    unsafe { p.offset(8 * k).store_addr(structs.scalar_box(2, 0)) }
+    let out = at(p, i)
+    unsafe { p.offset(8 * i).store_addr(structs.scalar_box(2, 0)) }
     out
 }
 

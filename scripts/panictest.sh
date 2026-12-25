@@ -159,11 +159,11 @@ writes=scripts/fixtures/index/writes.gr
 if ! "$GRASM" build "$writes" --native -o "$WORK/writes" >/dev/null 2>&1; then
     echo "writes: the native build did not build"; fail=1
 else
-    for shape in set add inner last push field deep text ref inout; do
+    for shape in set add inner last push field deep text ref inout lent; do
         for i in -1 -3 2; do
             printf '%s\n%s\n' "$shape" "$i" > "$WORK/in.txt"
             want_out="said 5"
-            [ "$shape" = inout ] && want_out=""
+            case "$shape" in inout | lent) want_out="" ;; esac
             for engine in interpreter native; do
                 case "$engine" in
                     interpreter) set -- "$GRASM" run "$writes" ;;
