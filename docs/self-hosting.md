@@ -17189,13 +17189,12 @@ another argument names only once the others have run, as it did. Its debugger's
 variant was right about leaving, and is not changed; it does run the arguments
 after an index out of range before it panics, which the others do not.
 
-**What the specification leaves open.** [E-ORDER-LTR] says that "function
-arguments evaluate left to right before the call". It does not say whether an
-`inout` argument is what its place held at its turn or what it holds when the
-call is made, which a later argument that writes the variable shows. Both
-interpreters take the second, and so now does this native build, **pending the
-owner's word**. A sentence that would say so, for [E-INOUT-WRITEBACK]
-(proposed only; `spec/` is not changed):
+**What the specification says.** [E-ORDER-LTR] says that "function arguments
+evaluate left to right before the call". It did not say whether an `inout`
+argument is what its place held at its turn or what it holds when the call is
+made, which a later argument that writes the variable shows. Both
+interpreters took the second, and so does this native build.
+[E-INOUT-WRITEBACK] says it since 2026-12-25:
 
 > An `inout` argument is a place, not a value: its indices are evaluated at
 > its turn, and what the place holds is taken when the call is made, after
@@ -17227,8 +17226,8 @@ programs with their answers beside them, worked out by hand from
 [E-ORDER-LTR], [E-INOUT-WRITEBACK] and [E-INOUT-FAIL], which they quote, and
 from the interpreters where the specification is silent, which
 `inout_written.gr` says. `frontsmoke` compiles and interprets them with the
-Grasm toolchain alone and compares with that. The corpus cannot hold them
-while the Rust command has the defects; the prepared commits put them there.
+Grasm toolchain alone and compares with that. The corpus could not hold them
+while the Rust command had the defects; its fixes put them there.
 [E-INOUT-WRITEBACK] gains the one the Rust command has right, two places in
 one inner struct. Before the fix the three programs came out wrong or stopped
 in the native build, and the first in the interpreter.
@@ -17267,9 +17266,23 @@ the s3 engine) passed: 21 programs agreed: 3505`. `frontsmoke` with the `s3`
 before the fix fails on `inout_exit.gr`. `clidiff` was not run, and neither
 were the Linux gates.
 
-**The Rust command** has the first two defects still, and three commits are
-prepared for the owner, each to be taken or refused: the early exit, natively
-and in the interpreter; the later argument that writes, which needs the first;
-and the failure of a `par_map` or `par_filter` closure that uses `try`, which
-needs neither. Any of them changes the reference's `grasm`, and with it the
-kit.
+**The Rust command** had the first two defects too, and others beside them.
+Six commits mend them for the patch release 1.1.2 (2026-12-25): the early
+exit, natively and in the interpreter; the later argument that writes; the
+failure of a `par_map` or `par_filter` closure that uses `try`; the lexer's
+panic on an unfinished `\u{...}`; an `inout` place's index evaluated twice;
+and a NaN's sign where two negated floats are multiplied. `docs/known-issues.md`
+has each. They were run on their own branch on 2026-12-24, before S9 part
+four was under them: cargo test 785, clippy, conformance, `difftest` 649
+identical, `leakcheck` 624 leak-free, `usecheck`, `nativegaps`,
+`fuzz_fusions` 44, `fuzz_places` 122, `fuzz_exits` 93, `fuzz_s3` 200 of 200;
+not `clidiff`, not Linux, and no gate the stage-2 way.
+
+**The reference changes with them**, and with the version, which rustc puts
+in every crate's symbols: every line of `scripts/lib/rust-final.sha256` for
+both toolchains may be another. A kit whose bytes the manifest does not have is
+refused, as it should be, and `allgates.yml` then keeps it under another
+artifact name (`rust-final-refused`, `rust-final-ld1115-refused`), which no
+job reads: the new lines come from its log, and the playground's Rust module
+(`ProjectGold/web/grasm.wasm`), which the lexer and the interpreter are linked
+into, from the artifact.

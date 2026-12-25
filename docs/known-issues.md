@@ -61,17 +61,11 @@ bound to its library where ld binds it by weak lookup; and on macOS a child
 some other code starts between a runtime's `pipe` and its `fcntl`
 inheriting that pipe, S1 were a program to reach it.
 
-**The Rust command only.** **Open S1: six, five found 2026-12-23 and one
-2026-12-24, below, and each right in the Grasm toolchain:** every command
-aborting on a `\u{...}` escape that has no `}` and whose sixth byte falls
-inside a character; a NaN's sign lost by a native build where two
-negated floats are multiplied; an `inout` argument lost when a later argument
-leaves the function, natively and under `grasm run`; one freed, or a write to
-it lost, when a later argument writes its variable, natively; an `inout`
-place's index evaluated twice, natively; and the failure of a `par_map` or
-`par_filter` closure that uses `try` ending the program, natively. A commit
-is prepared for the first, the third, the fourth and the last, for the owner
-to take or refuse. **Open S2: one, `grasm dap`
+**The Rust command only.** **Open S1: two, found 2026-12-24 and 2026-12-25,
+below, and each right in the Grasm toolchain; 1.1.2 ships with both:** an
+index that replaces the list it indexes reading the list it replaced,
+natively; and two equal ranges held unequal by `contains` and `assert_eq`,
+natively. **Open S2: one, `grasm dap`
 running a program without the checker's facts**, so that it computes other
 values than `grasm run` with no error; the Grasm adapter runs it as `grasm
 run` does. Open S3: nine -- a function named `fill` refused where it is
@@ -97,18 +91,29 @@ all S1, all `inout` arguments: one lost when a later argument leaves the
 function, in its native build, `run`, bundles, `test` and playground; one
 freed, or a write to it lost, when a later argument writes its variable,
 natively; and the first of two inside one inner struct or element not written
-back, natively. The first two are open in the Rust command.
+back, natively. The first two were the Rust command's too, closed there
+2026-12-25.
 
 **Closed on 2026-12-23** (docs/self-hosting.md §6.38, *The fix was
-incomplete*), in the Rust command's native builds, for the next patch
-release, both S1 and in every published binary: a right side of `s = s + ...`
+incomplete*), in the Rust command's native builds, for 1.1.2, both S1 and in every published binary: a right side of `s = s + ...`
 or `s += ...` left part-way keeping what came before the way out, or
 releasing another holder's string; and a loop that only appends to a string
 or pushes to a list losing all of it when left from a loop inside it, an
 interpolation, an index or an `unsafe` block.
 
+**Closed on 2026-12-25 for 1.1.2, in the Rust command**, all S1, each right
+in the Grasm toolchain already: an `inout` argument lost when a later
+argument leaves the function, natively and under `grasm run`; one freed, or a
+write to it lost, when a later argument writes its variable, natively; an
+`inout` place's index evaluated twice, natively; the failure of a `par_map`
+or `par_filter` closure that uses `try` ending the program, natively; a NaN's
+sign lost where two negated floats are multiplied, natively; and every
+command aborting on a `\u{...}` escape that has no `}` and whose sixth byte
+falls inside a character. What an `inout` argument is when a later one writes
+its variable is in the specification now ([E-INOUT-WRITEBACK]).
+
 **Closed on 2026-12-19** (docs/self-hosting.md §6.38), in the Rust
-command's native builds, for the next patch release: an interpolation
+command's native builds, for 1.1.2: an interpolation
 appended onto the string one of its pieces reads -- a wrong string, or a
 read of a freed box -- in every published binary, 1.0.0's macOS ones, 1.1.0
 and 1.1.1; and `s = s + f(s)` appending to what `f` wrote through `inout`,
@@ -129,10 +134,34 @@ other than the four release triples (CI's `cross-emit` writes riscv64 and
 s390x Linux objects with the Rust command), lost at the cutover unless it is
 ported -- the owner's to decide.**
 
+## Found on 2026-12-25 by fuzz_borrows' grid
+
+**A native build's `contains` and `assert_eq` hold two equal ranges unequal --
+*open, S1, the Rust command's native builds only*.**
+
+```
+fn main() {
+    let rs = [0..1, 0..3]
+    print("{rs.contains(0..3)} {(0..3) == (0..3)}")
+}
+```
+
+prints `true true` by `grasm run` and by the Grasm toolchain's native build, and
+`false true` by the Rust command's: `==` compares two ranges by their bounds and
+`contains`, in the Rust runtime, does not. The same comparison (`val_eq` in
+`crates/grasm_rt/src/lib.rs`, which has no arm for a range, where the `==` a
+program writes goes through `val_eq_step`, which has one) is `assert_eq`'s, so
+`assert_eq(0..3, 0..3)` stops a native program with "assertion failed: `0..3`
+!= `0..3`", and it is reached through an option or a tuple: `[Some(0..3)]
+.contains(Some(0..3))` is `false` (both found 2026-12-25). The published 1.1.0 macOS arm64 binary
+prints the same, and **1.1.2 ships with it**; whether the Rust command is mended
+is the owner's to decide.
+
 ## Found on 2026-12-24 by fuzz_front on CI
 
 **The lexer panics on an unfinished `\u{...}` whose sixth byte falls inside a
-character -- *open, S1, the Rust command only*.** `"\u{12ok皐"` aborts `grasm
+character -- *closed 2026-12-25 for 1.1.2, was S1, the Rust command
+only*.** `"\u{12ok皐"` aborts `grasm
 check`, `grasm tokens` and every other command with `panicked at
 crates/grasm_syntax/src/lexer.rs:718:37: start byte index 36 is not a char
 boundary` (exit 134), in every published release from 1.0.0 as well, whose
@@ -141,18 +170,75 @@ which can end inside a character of two bytes or more; the error token ends
 there, and the next one starts on a continuation byte that `lex_operator`
 slices as the start of a character. It is the sibling of `"\é"` (closed
 2026-10-27). The Grasm lexer stops at the same byte, works on bytes, and
-gives the error meant: "unterminated `\u{...}` escape". The fix is to take the
-rest of that character, in both, so that they still name the same place; a
-commit is prepared, for the owner to take or refuse. `fuzz_front`'s program
-34 of its fixed seed is one on b6cdf72f and was not on c08d3cf6: the files
-added between them moved its choices. Until the fix is taken the gate counts
-this panic, by its place, as known, and still fails on any other.
+gives the error meant: "unterminated `\u{...}` escape". Both lexers now take
+the rest of that character, so that they still name the same place.
+`fuzz_front`'s program 34 of its fixed seed is one on b6cdf72f and was not on
+c08d3cf6: the files added between them moved its choices. The gate's list of
+known panics is empty again.
+
+## Found on 2026-12-24 by an independent review
+
+**An index that replaces the list it indexes reads the list it replaced --
+*open, S1, the Rust command's native builds only*.**
+
+```
+fn zap(inout b: [i64], k: i64) -> i64 {
+    b = [k, 77, 78]
+    1
+}
+
+fn f() -> i64 {
+    var v = [6, 7]
+    v[zap(v, 4)]
+}
+
+fn main() {
+    print("{f()}")
+}
+```
+
+`grasm run` of both commands and the Grasm toolchain's native build print 7:
+subexpressions evaluate left to right ([E-ORDER-LTR]), so `v` is read before
+the index changes it. The Rust command's native build printed 2 here, five
+runs of five, and 3 in the reviewer's. A block that assigns `v`, as the index, and a list of
+lists do the same. Where such a read is in a loop, and
+in the reviewer's second program,
+
+```
+    let x = v[zap(v, 4)]
+    let y = v[(v.get([4, zap(v, 9)].len()) ?? 4) % v.len()]
+```
+
+the answer changes from run to run (`y` is 4; it printed 4643 four times and
+8526004639989379674 once). So it most likely reads memory already freed. That
+is an inference, from the runs and the source below, not from a trace.
+
+In 1.0.0, 1.1.0 and 1.1.1 too, by their tagged source, which has the same
+lines; the published 1.1.0 macOS arm64 binary was run and prints 2. The place is the `Expr::Index` arm of
+`eval_expr` in `crates/grasm_native/src/lib.rs`: indexing a plain local
+borrows it, taking the variable's pointer with no reference of its own, and
+then computes the index. An index that assigns the variable releases the list
+there, and the read goes on with the old pointer. Nothing else probed has it:
+a field's list, `get` and `contains` on a variable, a list something else holds too,
+an assignment or `+=` to such an element, and an index that only pushes were
+right.
+
+**1.1.2 ships with it**: none of its fixes covers it, the nearest being about
+the places of `inout` arguments. The smallest fix is to borrow only where the index
+cannot replace the list, by the test `borrowed_read` in the same file already
+makes of a method's arguments (`pure_read(index)`, or the index not naming the
+variable, `expr_mentions`), and otherwise to take the arm's other path, which
+holds a reference of its own and releases it after the read. That path leaves
+the reference behind when the index leaves the function (the S3 on the index
+of a temporary, above), so the list should be held across the index as a
+binary operator's left side is (`hold_operand`). Whether the Rust command
+gets it is the owner's to decide.
 
 ## Found on 2026-12-23 by fuzz_s3 against the Rust reference kit
 
 **A native build loses the sign of a NaN where two negated floats are
-multiplied -- *open, S1 by release-scope.md's definition, the Rust command's
-native builds only*.** Cranelift's optimiser rewrites `(-x) * (-y)` to
+multiplied -- *closed 2026-12-25 for 1.1.2, was S1 by release-scope.md's
+definition, the Rust command's native builds only*.** Cranelift's optimiser rewrites `(-x) * (-y)` to
 `x * y` (`opts/arithmetic.isle`, in the 0.116.1 this tree locks), which is
 the same number for every number but not the same NaN: the product of a
 negative NaN is a negative NaN, and after the rewrite a positive one.
@@ -180,16 +266,16 @@ function; every other product is the same bits.
 Found by running fuzz_s3 with the kit's `grasm` as `GRASM` and the stage-2
 `s3` as `S3=`: 198 of 200 programs alike, and both others are this. In the
 stage-2 way fuzz_s3's reference is the command under test's own native
-build, which is why the gate had not seen it. Not mended: whether the Rust
-command is, before it goes at part six, is the owner's to decide. Negating
-through the integer bits (`bitcast`, `bxor` of the sign, `bitcast`) would
-keep the rewrite from matching.
+build, which is why the gate had not seen it. The published 1.1.0 macOS arm64
+binary prints the same. A float is now negated by turning over its sign bit
+as an integer, which the rewrite does not match; a loop of dependent
+negations went from 5.1 to 10.1 cycles a turn on an arm64 Mac.
 
 ## Found on 2026-12-23 by writing the exits out
 
 **An `inout` argument is lost when a later argument leaves the function --
-*open, S1, in the Rust command; closed in the Grasm toolchain, where only the
-debugger had it right*.** (docs/self-hosting.md §6.42) The value is moved out of where
+*closed, was S1: in the Grasm toolchain 2026-12-23, where only the debugger
+had it right, and in the Rust command 2026-12-25, for 1.1.2*.** (docs/self-hosting.md §6.42) The value is moved out of where
 it lives before the later arguments are computed, and written back after the
 call. An argument that leaves -- `return`, `fail`, `try` -- skips the call
 and the write-back, and the stand-in for the value stays. Ordinary code does
@@ -270,8 +356,9 @@ variable (`later_reads`, in `crates/grasm_native/src/lib.rs` and
 wrong too, no gate that compares engines can be trusted to see this one:
 what holds it has to state the answer.
 
-**A later argument that writes an `inout` argument's variable -- *open, S1,
-the Rust command's native build; closed in the Grasm toolchain's*.**
+**A later argument that writes an `inout` argument's variable -- *closed, was
+S1: in the Grasm toolchain's native build 2026-12-23, and in the Rust
+command's 2026-12-25, for 1.1.2*.**
 (docs/self-hosting.md §6.42) The variable's value is put in the call's
 slot when its turn comes, and a later argument that assigns the variable
 releases it there:
@@ -296,11 +383,11 @@ published 1.1.0 macOS arm64 one among them, aborts (SIGABRT) with no output,
 and the stage-2 command's stops at "list op on non-list": the callee is
 handed a list already freed. Where the later argument writes a *place*
 instead (`put(d.xs, put(d.xs, 6))`) nothing is freed, but its write is lost:
-`[1, 6]` natively, `[1, 6, 6]` under `grasm run`. The specification says that
+`[1, 6]` natively, `[1, 6, 6]` under `grasm run`. The specification said that
 arguments evaluate left to right before the call ([E-ORDER-LTR]) and not
 whether an `inout` one is what its variable held at its turn or what it holds
-at the call; the interpreters take the second, and the Grasm toolchain's
-native build now follows them, until the owner says. Found while the entry
+at the call. The interpreters took the second, both native builds follow
+them, and [E-INOUT-WRITEBACK] says so since 2026-12-25. Found while the entry
 above was probed.
 
 **Of two `inout` arguments inside one inner struct, the first is not written
@@ -341,7 +428,8 @@ the first's old value. Found by
 the grid being written for the entry above.
 
 **The failure of a `par_map` or `par_filter` closure that uses `try` ends the
-program -- *open, S1, the Rust command's native builds only*.**
+program -- *closed 2026-12-25 for 1.1.2, was S1, the Rust command's native
+builds only*.**
 [E-PAR-FAIL] makes it the failure of the function around the call:
 
 ```
@@ -362,8 +450,8 @@ fn main() {
 ```
 
 `grasm run` and the stage-2 command's native build print `[]`; the Rust
-command's native build stops with `error: unhandled error from main: no 2`,
-exit 1. `fail` written in the closure itself is right: `body_can_fail`, which
+command's native build, the published 1.1.0's too, stopped with `error:
+unhandled error from main: no 2`, exit 1. `fail` written in the closure itself is right: `body_can_fail`, which
 keeps such a closure off the parallel workers, looks for `fail` and not for
 `try`. `map` and `filter` are right. (This entry first named an `each`
 beside `par_map`; there is no such method. The next one is what that was.)
@@ -380,8 +468,8 @@ main"; the stage-2 command's refuses it by name. Refusing it in both checkers
 is the fix; `crates/grasm_sema/src/check.rs` and
 `compiler/front/src/sema.gr` each hold the list.
 
-**An `inout` place's index is evaluated twice -- *open, S1, the Rust
-command's native builds only*.** Once for the read before the call and again
+**An `inout` place's index is evaluated twice -- *closed 2026-12-25 for
+1.1.2, was S1, the Rust command's native builds only*.** Once for the read before the call and again
 for the write-back after it:
 
 ```
@@ -2651,7 +2739,7 @@ CI's arm64 macOS job on master a31dabb8 (run 46258414656) built
 `LC_UUID`, and passed every gate of the job. Not released: v1.1.0 is still
 the latest macOS archive, and its native builds take the UUID out, so
 arm64 macOS 26.7 is expected to refuse them (inferred from the code, not
-tried on 26.7). The fix reaches macOS users with the next macOS release.
+tried on 26.7). The fix reaches macOS users with 1.1.2.
 
 **Replay called C functions for real -- S1, *closed*.** Under `GRASM_REPLAY`
 an `extern fn` ran live: `unsafe { getpid() }` recorded 18839 and replayed

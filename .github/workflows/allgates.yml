@@ -89,6 +89,17 @@ jobs:
           name: ${{ matrix.kit }}
           path: ${{ runner.temp }}/rf
           retention-days: 3
+      # A kit the manifest refuses, under a name no job reads: the next
+      # manifest's lines and the playground's module are taken from it.
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ${{ matrix.kit }}-refused
+          path: |
+            ${{ runner.temp }}/rf
+            !${{ runner.temp }}/rf/target
+          if-no-files-found: ignore
+          retention-days: 3
 
   stage2:
     needs: [kit, plan]
