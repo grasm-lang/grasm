@@ -555,3 +555,108 @@ let b = Box{ tag: || \"f\" }\n    print(\"{b.tag()}\")\n}\n",
         compile(src).unwrap_or_else(|e| panic!("{src}\n{e}"));
     }
 }
+
+/// Tasks run on threads only where the checker proved them independent, and a
+/// `ref` that reaches one is no effect, so its type has to say it: `many(r)`
+/// in two tasks wrote one cell from two threads ([E-NOT-PARALLEL]). The
+/// runtime's `grasm_par_tasks_next` is what starts a thread for each.
+#[test]
+fn only_tasks_that_no_ref_reaches_run_on_threads() {
+    let decls = "type N = { v: i64 }
+type Held = { n: i64, cells: [Option[ref N]] }
+type Box[T] = { item: T }
+actor Acc(o: i64) {
+    var b: i64 = o
+    fn add(inout self, n: i64) {
+        self.b += n
+    }
+}
+let WORDS = [\"a\", \"b\"]
+fn plain(n: i64) -> i64 {
+    let r = ref(N{ v: n })
+    r.v
+}
+fn words(ws: [str], b: Box[(str, i64)]) -> i64 {
+    ws.len() + b.item.1
+}
+fn cell(r: ref N) -> i64 {
+    r.v = r.v + 1
+    1
+}
+fn held(h: Held) -> i64 {
+    h.cells.len()
+}
+fn boxed(b: Box[ref N]) -> i64 {
+    cell(b.item)
+}
+fn acting(a: Acc) -> i64 {
+    a.add(1)
+    1
+}
+fn calls(f: fn(i64) -> i64) -> i64 {
+    f(1)
+}
+fn shown[T](x: T) -> i64 {
+    \"{x}\".len()
+}
+";
+    let tasks = |before: &str, one: &str| {
+        format!(
+            "{before}    var a = 0\n    var b = 0\n    parallel {{\n        spawn {{ a = {one} }}\n        spawn {{ b = {one} }}\n    }}\n    print(\"{{a + b}}\")\n"
+        )
+    };
+    let r = "    let r = ref(N{ v: 0 })\n";
+    for (before, one, threads) in [
+        ("    let n = 3\n".to_string(), "plain(n) + 1", true),
+        (
+            "    let k = Box{ item: (\"k\", 2) }\n".to_string(),
+            "words(WORDS, k)",
+            true,
+        ),
+        (r.to_string(), "cell(r)", false),
+        (
+            format!("{r}    let h = Held{{ n: 1, cells: [Some(r)] }}\n"),
+            "held(h)",
+            false,
+        ),
+        (
+            format!("{r}    let k = Box{{ item: r }}\n"),
+            "boxed(k)",
+            false,
+        ),
+        ("    let acc = Acc(0)\n".to_string(), "acting(acc)", false),
+        (
+            format!(
+                "{r}    let f: fn(i64) -> i64 = |x| {{\n        r.v = r.v + x\n        x\n    }}\n"
+            ),
+            "calls(f)",
+            false,
+        ),
+        (String::new(), "calls(plain)", false),
+    ] {
+        let src = format!("{decls}fn main() {{\n{}}}\n", tasks(&before, one));
+        assert_eq!(starts_threads(&src), threads, "{one}");
+    }
+    // A type parameter may be at a type that holds one.
+    let src = format!(
+        "{decls}fn both[T](x: T) -> i64 {{\n{}    a\n}}\nfn main() {{\n    print(\"{{both(7) + shown(7)}}\")\n}}\n",
+        tasks("", "shown(x)")
+    );
+    assert!(!starts_threads(&src), "shown(x)");
+}
+
+/// Whether a program calls what makes the runtime start a thread for each
+/// task: its name is in every object, a call of it is a relocation.
+fn starts_threads(src: &str) -> bool {
+    use cranelift_object::object::{File, Object, ObjectSection, ObjectSymbol, RelocationTarget};
+    let object = compile(src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    let file = File::parse(&*object).expect("an object file");
+    let wanted = file
+        .symbols()
+        .find(|s| s.name().is_ok_and(|n| n.ends_with("grasm_par_tasks_next")))
+        .map(|s| s.index());
+    file.sections().any(|s| {
+        s.relocations()
+            .any(|(_, r)| matches!(r.target(), RelocationTarget::Symbol(i) if Some(i) == wanted))
+    })
+}

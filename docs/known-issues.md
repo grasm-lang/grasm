@@ -658,6 +658,54 @@ a key or a value for this reason.
   assigned; and a handler that captured a variable, used by its name inside a
   closure, which could answer with another variable before.
 
+## Found on 2026-12-25 by asking what two tasks can share
+
+**Two tasks write one `ref` from two threads -- *closed 2026-12-26 for 1.1.2,
+was S1, the Rust command's native builds*.**
+
+```
+type N = { v: i64 }
+
+fn many(r: ref N) -> i64 {
+    for i in 0..100000 {
+        r.v = r.v + 1
+    }
+    1
+}
+
+fn main() {
+    let r = ref(N{ v: 0 })
+    var a = 0
+    var b = 0
+    parallel {
+        spawn { a = many(r) }
+        spawn { b = many(r) }
+    }
+    print("{a + b} {r.v}")
+}
+```
+
+prints `2 200000`. The published 1.1.0 built it to print `2 120117`, `2 137188`
+and the like, another number each run, or to stop with "internal error:
+entered unreachable code"; 1.1.1 has the same lines and was not run, and 1.0.0
+runs all tasks in order. A build runs a `parallel` block's tasks on several
+cores where the checker proves that nothing could tell ([E-NOT-PARALLEL]):
+each task is `v = e`, and `e` calls only functions whose effect row is empty.
+A write through a `ref` is no effect, so the row of `many` does not say that it
+makes one. The tasks are now proved independent only if the type of every
+name they read is known, reaches no `ref`, holds no function -- what a
+function captured is not in its type -- and has no type parameter in it. All
+others run in order, as every `parallel` block whose tasks are not proved
+does. No program is refused. No other memory is within reach of two tasks:
+what a function with an empty row can call was gone through, and files, the
+clock, the environment, the network, C functions, raw memory, `thread_local`
+cells and sending on, receiving from and closing a channel each perform an
+effect, a constant cannot hold a `ref`, and an actor's handle reaches one.
+`grasm run` was right, and so were the Grasm
+toolchain's builds, which run every task in order; its checker made the same
+wrong finding. [E-NOT-PARALLEL] holds a parameter, a struct, a function value
+and a type parameter.
+
 ## Found on 2026-12-25 by fuzz_borrows' grid
 
 **A native build's `contains` and `assert_eq` hold two equal ranges unequal --

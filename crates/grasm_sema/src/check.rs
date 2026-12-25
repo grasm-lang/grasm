@@ -2633,10 +2633,11 @@ nothing says who owns it, how long it lives, or how long it is"
     /// The shape proved: the block holds nothing but two or more
     /// `spawn { v = e }`, each `v` a different outer `var`, all of one type;
     /// each `e` built from literals, names, arithmetic and calls to functions
-    /// whose effect row is empty; and no `e` names another task's `v`. Then
-    /// each task reads only values no task writes and writes a place no other
-    /// task touches, and performs nothing -- so the only observable result,
-    /// the final values of the `v`s, is the same in any order.
+    /// whose effect row is empty; no name in an `e` can bring a `ref` with it
+    /// (`brings_no_ref`); and no `e` names another task's `v`. Then each task
+    /// reads only values no task writes and writes a place no other task
+    /// touches, and performs nothing -- so the only observable result, the
+    /// final values of the `v`s, is the same in any order.
     fn parallel_independent(&self, body: &Block) -> bool {
         if body.stmts.len() < 2 {
             return false;
@@ -2684,10 +2685,56 @@ nothing says who owns it, how long it lives, or how long it is"
         })
     }
 
-    /// Literals, names, arithmetic and calls to functions with an empty row.
+    /// Whether no value of type `t` can bring a `ref` into a task: it reaches
+    /// none, holds no function, whose captures its type does not tell, and has
+    /// no part that is unknown or a type parameter, which may be either.
+    ///
+    /// A write through a `ref` is no effect, so an empty row does not say that
+    /// a function makes none: `many(r)` in two tasks wrote one cell from two
+    /// threads.
+    fn brings_no_ref(&self, t: &Type) -> bool {
+        let known = match self.uni.resolve(t) {
+            Type::I64
+            | Type::Int(_)
+            | Type::F64
+            | Type::Bool
+            | Type::Str
+            | Type::Bytes
+            | Type::StrBuf
+            | Type::ByteBuf
+            | Type::Addr
+            | Type::Unit
+            | Type::Range => return true,
+            Type::Ref(_)
+            | Type::Fn { .. }
+            | Type::Union(_)
+            | Type::Var(_)
+            | Type::Generic(_)
+            | Type::Error => return false,
+            Type::List(e) => self.brings_no_ref(&e),
+            Type::Map(a, b) | Type::Fallible(a, b) => {
+                self.brings_no_ref(&a) && self.brings_no_ref(&b)
+            }
+            Type::Tuple(items) | Type::Named { args: items, .. } => {
+                items.iter().all(|i| self.brings_no_ref(i))
+            }
+        };
+        known && !self.carries_ref(t) && !self.carries_fn(t)
+    }
+
+    /// Literals, names whose type `brings_no_ref`, arithmetic, and calls to
+    /// functions with an empty row.
     fn pure_task_expr(&self, e: &Expr) -> bool {
         match e {
-            Expr::Int(..) | Expr::Float(..) | Expr::Bool(..) | Expr::Ident(_) => true,
+            Expr::Int(..) | Expr::Float(..) | Expr::Bool(..) => true,
+            // A local or a constant; any other name is a function or a variant.
+            Expr::Ident(id) => {
+                let key = format!("{}::{}", self.current_module, id.name);
+                self.lookup(&id.name)
+                    .map(|b| b.ty)
+                    .or_else(|| self.consts.get(&key).map(|c| c.0.clone()))
+                    .is_some_and(|t| self.brings_no_ref(&t))
+            }
             Expr::Unary { expr, .. } => self.pure_task_expr(expr),
             Expr::Binary { lhs, rhs, .. } => self.pure_task_expr(lhs) && self.pure_task_expr(rhs),
             Expr::Call { callee, args, .. } => {

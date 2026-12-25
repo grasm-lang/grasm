@@ -2296,6 +2296,10 @@ fn main() {
 //! expect: output
 //! sequential
 //! 832040 832041 1028458
+//! 2 100000
+//! 2 100000
+//! 2 100000
+//! 2 100000
 fn main() {
     // Tasks run one at a time, so a task always observes the previous
     // task's completed writes — never a partial interleaving.
@@ -2322,6 +2326,84 @@ fn main() {
         spawn { c = fib(29) * 2 }
     }
     print("{a} {b} {c}")
+
+    // Not independent, though no task performs anything: a write through a
+    // `ref` is no effect, and both tasks reach the same cell. By a parameter,
+    // in a struct, in what a function value captured, and in a value whose
+    // type is only a parameter where the tasks are.
+    let r = ref(Cell{ v: 0 })
+    parallel {
+        spawn { a = many(r) }
+        spawn { b = many(r) }
+    }
+    print("{a + b} {r.v}")
+
+    let h = Held{ cell: ref(Cell{ v: 0 }) }
+    parallel {
+        spawn { a = many_held(h) }
+        spawn { b = many_held(h) }
+    }
+    print("{a + b} {h.cell.v}")
+
+    let s = ref(Cell{ v: 0 })
+    let add: fn(i64) -> i64 = |x| {
+        s.v = s.v + x
+        x
+    }
+    parallel {
+        spawn { a = many_calls(add) }
+        spawn { b = many_calls(add) }
+    }
+    print("{a + b} {s.v}")
+
+    let t = ref(Cell{ v: 0 })
+    print("{two(Held{ cell: t })} {t.v}")
+}
+
+type Cell = { v: i64 }
+type Held = { cell: ref Cell }
+
+interface Work {
+    fn work(self) -> i64
+}
+
+impl Work for Held {
+    fn work(self) -> i64 {
+        many_held(self)
+    }
+}
+
+fn many(r: ref Cell) -> i64 {
+    for i in 0..50000 {
+        r.v = r.v + 1
+    }
+    1
+}
+
+fn many_held(h: Held) -> i64 {
+    many(h.cell)
+}
+
+fn many_calls(f: fn(i64) -> i64) -> i64 {
+    var last = 0
+    for i in 0..50000 {
+        last = f(1)
+    }
+    last
+}
+
+fn worked[T: Work](x: T) -> i64 {
+    x.work()
+}
+
+fn two[T: Work](x: T) -> i64 {
+    var a = 0
+    var b = 0
+    parallel {
+        spawn { a = worked(x) }
+        spawn { b = worked(x) }
+    }
+    a + b
 }
 
 fn fib(n: i64) -> i64 {

@@ -83,6 +83,11 @@ everything under 1.1.1 below as well.
   name for it**, from an inner block or another function, so that one that
   writes a `ref` from outside ran in two threads, and a sound one was refused.
   Shown in 1.1.0.
+- **Two tasks of a `parallel` block could write one `ref` from two threads**,
+  natively. `spawn { a = many(r) }` beside `spawn { b = many(r) }`, with
+  `many` writing through the `ref` `r`, lost writes, another number each run,
+  or stopped with an internal error. Tasks that read a value which may reach a
+  `ref` run in order now. Shown in 1.1.0.
 - **A `match` arm that is a map literal was checked outside its arm.**
   `Some(k) -> {k: 1}` was refused for want of `k`, or took an outer `k` of
   another type and panicked. Shown in 1.1.0.
