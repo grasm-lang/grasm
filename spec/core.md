@@ -131,7 +131,7 @@ name, that name is fresh and cannot capture (`§ fresh`).
 |---|---|
 | `[a, b, c]` | `List.of(a, b, c)` |
 | `{k: v, …}` | `Map.of(k, v, …)` |
-| `x.f(a)` | `f(x, a)` — the same call, by [L-UFCS]; where `f` is a field of `x`'s type, `(x.f)(a)`, by [T-FIELD-CALL] |
+| `x.f(a)` | `f(x, a)` — the same call, by [L-UFCS]; where `f` is only a field of `x`'s type, a call of what it holds, by [T-FIELD-CALL]. Brackets, `(x.f)(a)`, do not change which one is called; with both, the way to the field is `let g = x.f`, then `g(a)` |
 | `-e` | `0 - e` |
 | `!e` | `e == false` |
 | `a..b` | `Range.new(a, b)` |

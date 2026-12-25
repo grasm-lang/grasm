@@ -35,8 +35,9 @@ the end of the buffer dropped; a block whose value is a map literal refused
 by both parsers; and four in the manifest reader (`grasm_pkg::toml`,
 and the Grasm toolchain's `packages/toml` with it): a string cut at an
 escaped quote, escapes not undone, a multi-line string read with its
-quotes, and text after a string taken into it. Open S4: twenty -- `bigio`
-with no run on arm64 macOS, for memory; four in
+quotes, and text after a string taken into it. Open S4: twenty-one -- `bigio`
+with no run on arm64 macOS, for memory; `(b.f)(5)` calling the function `f`
+where the field `b.f` may be meant, in both commands; four in
 `grasm lsp` and `grasm dap` -- a surrogate pair read as two U+FFFD, an
 unparsable `Content-Length` after a good one, `terminate` not stopping the
 program, registry packages not resolved by the adapter -- two in the
@@ -464,6 +465,29 @@ not yet support "the name `k`", in 1.1.0 and now. A text that is only ever a
 map's key is looked up piece by piece and never made, and which calls take a
 key is told by the method's name alone. Written `get(b, k)`, or with another
 name, it builds. The Grasm toolchain builds it.
+
+**`(b.f)(5)` is a call of the function `f`, not of the field -- *open, S4, both
+toolchains*.**
+
+```
+type B = { f: fn(i64) -> i64, k: i64 }
+
+fn f(b: B, n: i64) -> i64 {
+    b.k + n
+}
+
+fn main() {
+    let b = B{ f: |n| n * 100, k: 1 }
+    print("{(b.f)(5)} {b.f(5)}")
+    let g = b.f
+    print("{g(5)}")
+}
+```
+
+prints `6 6` and `500`, under `grasm run` and natively, in 1.1.0 too. It is what
+[T-FIELD-CALL] says, a function of the name wins, and `let g = b.f` is the way to
+the field. Whether brackets should mean the field is a question for the
+language: another answer would change what programs do that run today.
 
 **An index below zero counts from the end -- *closed 2026-12-26 for 1.1.2 in
 the Rust command and its runtime, was S1, natively and under `grasm run`*.**
