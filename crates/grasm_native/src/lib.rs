@@ -7349,9 +7349,12 @@ struct InoutPlace<'e> {
     root_t: VType,
     path: Vec<PlaceSeg<'e>>,
     want: VType,
-    /// Read when the call is made and not at the argument's turn, with the
-    /// values its indices had then, by where each is written.
-    late: Option<Vec<(u32, (Value, VType))>>,
+    /// What its indices were at the argument's turn, by where each is
+    /// written: the read and the write-back both walk the path, and an index
+    /// is evaluated once (`put(xs[f()], 3)` called `f` twice).
+    pins: Vec<(u32, (Value, VType))>,
+    /// Read when the call is made and not at the argument's turn.
+    late: bool,
 }
 
 enum StmtOut {
@@ -21870,27 +21873,27 @@ fields, not the type this is bound to, not an enclosing generic",
             root_t,
             path,
             want: want.clone(),
-            late: None,
+            pins: Vec::new(),
+            late: false,
         };
         let named = later_reads(rest, &root_id.name);
-        if named || rest.iter().any(elem_can_leave) {
-            // Kept here and not in `index_vals`, which a statement inside a
-            // later argument clears.
-            let outer = std::mem::take(&mut self.index_vals);
-            self.pin_place_indices(&place.path)?;
-            if !named && !self.index_vals.is_empty() {
-                let cur = self.b.use_var(var);
-                let seen = self.read_place_boxed(cur, &place.path, &place.root_t, false)?;
-                self.call_rt("grasm_val_dec", &[seen]);
-            }
-            let mut pins: Vec<_> = std::mem::replace(&mut self.index_vals, outer)
-                .into_iter()
-                .collect();
-            pins.sort_by_key(|(at, _)| *at);
-            place.late = Some(pins);
-        } else {
+        place.late = named || rest.iter().any(elem_can_leave);
+        // Kept with the place and not in `index_vals`, which a statement
+        // inside a later argument clears.
+        let outer = std::mem::take(&mut self.index_vals);
+        self.pin_place_indices(&place.path)?;
+        if !place.late {
             self.fill_inout_place(&place)?;
+        } else if !named && !self.index_vals.is_empty() {
+            let cur = self.b.use_var(var);
+            let seen = self.read_place_boxed(cur, &place.path, &place.root_t, false)?;
+            self.call_rt("grasm_val_dec", &[seen]);
         }
+        let mut pins: Vec<_> = std::mem::replace(&mut self.index_vals, outer)
+            .into_iter()
+            .collect();
+        pins.sort_by_key(|(at, _)| *at);
+        place.pins = pins;
         Ok(place)
     }
 
@@ -21921,9 +21924,9 @@ fields, not the type this is bound to, not an enclosing generic",
     /// The places left for when the call is made: every argument has run.
     fn fill_late_places(&mut self, places: &[InoutPlace<'_>]) -> CResult<()> {
         for place in places {
-            if let Some(pins) = &place.late {
-                let outer =
-                    std::mem::replace(&mut self.index_vals, pins.iter().cloned().collect());
+            if place.late {
+                let pins = place.pins.iter().cloned().collect();
+                let outer = std::mem::replace(&mut self.index_vals, pins);
                 self.fill_inout_place(place)?;
                 self.index_vals = outer;
             }
@@ -21940,13 +21943,10 @@ fields, not the type this is bound to, not an enclosing generic",
             let updated = self.box_value(updated, &place.want);
             let cur = self.b.use_var(place.var);
             self.begin_write();
-            let outer = place.late.map(|pins| {
-                std::mem::replace(&mut self.index_vals, pins.into_iter().collect())
-            });
+            let pins = place.pins.into_iter().collect();
+            let outer = std::mem::replace(&mut self.index_vals, pins);
             let new_root = self.write_place(at, cur, &place.path, &place.root_t, updated)?;
-            if let Some(outer) = outer {
-                self.index_vals = outer;
-            }
+            self.index_vals = outer;
             self.b.def_var(place.var, new_root);
         }
         Ok(())
@@ -21961,15 +21961,15 @@ fields, not the type this is bound to, not an enclosing generic",
     /// argument's own walk. It also has to happen *before* the argument is
     /// evaluated, since the receiver is written first ([E-ORDER-LTR]).
     fn pin_place_indices(&mut self, path: &[PlaceSeg<'_>]) -> CResult<()> {
+        // Put in `index_vals` together, at the end: a statement inside a
+        // later index clears it.
+        let mut pins = Vec::new();
         for seg in path {
             if let PlaceSeg::Index(ix) = seg {
-                let key = ix.span().start;
-                if !self.index_vals.contains_key(&key) {
-                    let v = self.eval_expr_val(ix)?;
-                    self.index_vals.insert(key, v);
-                }
+                pins.push((ix.span().start, self.index_value(ix)?));
             }
         }
+        self.index_vals.extend(pins);
         Ok(())
     }
 

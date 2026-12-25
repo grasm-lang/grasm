@@ -16,6 +16,13 @@
 //! 8
 //! 8 4
 //! [7, 7, 7] [1, 2, 3]
+//! place
+//! then
+//! [[1], [2, 3]] 3
+//! [[1, 4], [2, 3, 5]] 2
+//! row
+//! column
+//! [[[1], [2]], [[3, 6], [4]]]
 // Subexpressions evaluate left to right — including an assignment's target.
 //
 // The walk that writes a value is what evaluates the target's index, so doing
@@ -77,6 +84,29 @@ fn main() {
         let _ = filled()
     }
     print("{filled()} {out}")
+
+    // An `inout` argument that names a place names it once as well, though
+    // the place is read before the call and written after it. The compiled
+    // backend evaluated the index for each: `step(c)` read one element and
+    // wrote another.
+    var t = [[1], [2]]
+    let last = put(t[note("place", 1)], note("then", 3))
+    print("{t} {last}")
+    var c = 0
+    let _ = put(t[step(c)], 4)
+    let _ = put(t[step(c)], 5)
+    print("{t} {c}")
+    // The first of two indices is kept while the second runs statements.
+    var u = [[[1], [2]], [[3], [4]]]
+    let _ = put(u[note("row", 1)][{ var at = 9
+        at = note("column", 0)
+        at }], 6)
+    print("{u}")
+}
+
+fn put(inout xs: [i64], k: i64) -> i64 {
+    xs.push(k)
+    k
 }
 
 // `n` is also a name `main` binds; `v + v` mentions the parameter twice.
