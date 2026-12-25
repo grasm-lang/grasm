@@ -3973,6 +3973,34 @@ fn a_constructor_may_not_leave_a_parameter_open() {
     );
 }
 
+/// Whether a type is settled is asked of the types in it, not of the letters
+/// of its name: one with a `_` was taken for a type nobody settled, and right
+/// programs were refused.
+#[test]
+fn a_types_name_may_have_an_underscore() {
+    let types = "type My_point = { x: i64 }\ntype _Res[T, E] = | Good_(v: T) | _Bad(e: E)\n";
+    for body in [
+        "    var ps = []\n    ps.push((My_point{ x: 1 }, \"a\"))\n    print(\"{ps[0].0.x}\")\n",
+        "    let o = Some(My_point{ x: 1 })\n    print(\"{o}\")\n",
+        "    let m = {\"k\": My_point{ x: 1 }}\n    print(\"{m}\")\n",
+        "    let r: _Res[My_point, str] = Good_(My_point{ x: 1 })\n    print(\"{r}\")\n",
+        "    let f = |p| p.x + 1\n    print(\"{f(My_point{ x: 1 })}\")\n",
+    ] {
+        check_ok(&format!("{types}fn main() {{\n{body}}}\n"));
+    }
+    // And one that is not settled is still refused.
+    check_err(
+        &format!("{types}fn main() {{\n    let r = Good_(My_point{{ x: 1 }})\n    print(\"{{r}}\")\n}}\n"),
+        "leaves a type parameter undetermined",
+    );
+    check_err(
+        &format!(
+            "{types}fn main() {{\n    let xs = []\n    print(\"{{My_point{{ x: 1 }}}}\")\n}}\n"
+        ),
+        "is not determined by anything",
+    );
+}
+
 /// Determined by a *later* line is determined. The check waits for inference to
 /// finish for the same reason the empty-literal one does.
 #[test]

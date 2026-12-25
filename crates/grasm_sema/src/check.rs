@@ -410,6 +410,17 @@ pub fn check_program(program: &crate::loader::Program) -> Analysis {
     )
 }
 
+/// Whether a type, as `show` writes it, still holds a type nothing settled:
+/// the word `_`. Not merely the character, which a type's name may contain:
+/// every type that named a `My_point` was taken for unsettled, the backend was
+/// told nothing about it, and kept the struct as a value where a tuple holds a
+/// pointer.
+fn unsettled(shown: &str) -> bool {
+    shown
+        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .any(|w| w == "_")
+}
+
 /// [`check_program`], recording every decision TIR needs
 /// ([`crate::tirfacts`]). Checking is otherwise the same: the same
 /// diagnostics, the same tables.
@@ -546,7 +557,7 @@ fn check_modules_in(
     let resolved_once: std::collections::HashSet<u32> = c
         .empty_lits
         .iter()
-        .filter(|(_, _, t)| !c.show(t).contains('_'))
+        .filter(|(_, _, t)| !unsettled(&c.show(t)))
         .map(|(off, _, _)| *off)
         .collect();
     // Only the ones inference actually settled. A type still holding a
@@ -557,7 +568,7 @@ fn check_modules_in(
         .iter()
         .filter_map(|(off, ts)| {
             let shown: Vec<String> = ts.iter().map(|t| c.show(t)).collect();
-            if shown.iter().any(|s| s.contains('_')) {
+            if shown.iter().any(|s| unsettled(s)) {
                 return None;
             }
             Some((*off, shown))
@@ -569,7 +580,7 @@ fn check_modules_in(
         .into_iter()
         .filter_map(|(off, len, t)| {
             let shown = c.show(&t);
-            if shown.contains('_') && !resolved_once.contains(&off) {
+            if unsettled(&shown) && !resolved_once.contains(&off) {
                 // Nothing in the program says what this holds.
                 // `[T-EMPTY-LIT]` says such a literal is rejected, and it was
                 // not: `var xs = []` with no later use ran under `grasm run`
@@ -596,7 +607,7 @@ fn check_modules_in(
         .iter()
         .filter_map(|(off, _, t)| {
             let shown = c.show(t);
-            if shown.contains('_') {
+            if unsettled(&shown) {
                 return None;
             }
             Some((*off, shown))
@@ -604,7 +615,7 @@ fn check_modules_in(
         .collect();
     for (off, len, t) in c.generic_ctors.clone() {
         let shown = c.show(&t);
-        if !shown.contains('_') {
+        if !unsettled(&shown) {
             continue;
         }
         c.diags.push(
@@ -646,7 +657,7 @@ fn check_modules_in(
         .into_iter()
         .filter_map(|(k, t)| {
             let shown = c.show(&t);
-            if shown.contains('_') {
+            if unsettled(&shown) {
                 return None;
             }
             Some((k, shown))
