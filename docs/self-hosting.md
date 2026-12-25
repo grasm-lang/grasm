@@ -16972,6 +16972,24 @@ it took, since each struct is looked at once.
 the workers start, and a `ref` at the far end is found. A sixth planted fault,
 `look-again`, forgets where the walk has been.
 
+### 6.80 A write below index zero says what a read does
+
+2026-12-26. `v[i] = 5` with `i` at -1 stopped with "negative index -1" under
+`grasm run` and with "index -1 out of bounds (len 2)" when built; a read said
+the second in both. So for every write through an index: `v[i] += 5`,
+`v[i][0] = 5`, `v[i].push(5)`, `v[i].a = 5`, an argument lent `inout`.
+[E-PANIC-TRACE] wants one line.
+
+The interpreter also stopped too early. It refused the index while it found the
+place, before the right side ran, where the built program refuses it at the
+write, as both do past the end: `v[-1] = say(5)` lost what `say` prints. An
+index below zero is a step of the path like any other now, and is met where the
+list's length is known (`tools/tirinterp/src/eval.gr`).
+
+`panictest` gives `scripts/fixtures/index/writes.gr` ten ways to write at -1, -3
+and 2 of a list of two, interpreted and built, and holds each to the line and to
+what was printed before it.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names

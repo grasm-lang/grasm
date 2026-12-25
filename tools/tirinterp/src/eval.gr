@@ -1648,25 +1648,17 @@ fn place_path(inout cx: Cx, e: i64) -> Path {
             }
             path.push(2)
             path.push(index_value(cx, ix))
-            if cx.ctl != 0 {
-                path[0] = -1
-                return path
-            }
         }
         i -= 1
     }
     path
 }
 
-fn index_value(inout cx: Cx, ix: Value) -> i64 {
+/// An index as it is written: one below zero is met where the list's length
+/// is known, as one past the end is, and in the same words.
+fn index_value(cx: Cx, ix: Value) -> i64 {
     match ix {
-        VInt(n) -> {
-            if n < 0 {
-                fault(cx, "negative index {n}")
-                return 0
-            }
-            n
-        }
+        VInt(n) -> n
         _ -> panic("index must be an int, got `{value.show(cx.p, ix)}`")
     }
 }
@@ -1707,10 +1699,6 @@ pub fn expr_path(inout cx: Cx, e: i64) -> Path {
             }
             path.push(2)
             path.push(index_value(cx, ix))
-            if cx.ctl != 0 {
-                path[0] = -2
-                return path
-            }
         }
         i -= 1
     }
@@ -1739,7 +1727,7 @@ pub fn read_path(inout cx: Cx, path: Path) -> Value {
                 items[i]
             }
             VList(items) -> {
-                if i >= items.len() {
+                if i < 0 or i >= items.len() {
                     return fault(cx, "index {i} out of bounds (len {items.len()})")
                 }
                 items[i]
@@ -1803,7 +1791,7 @@ pub fn swap_path(inout cx: Cx, path: Path, nv: Value) -> Value {
 fn peek(v: Value, i: i64) -> Value {
     match v {
         VStruct(_, fs) -> if i < fs.len() { fs[i] } else { VUnit }
-        VList(items) -> if i < items.len() { items[i] } else { VUnit }
+        VList(items) -> if i >= 0 and i < items.len() { items[i] } else { VUnit }
         VTuple(items) -> if i < items.len() { items[i] } else { VUnit }
         _ -> VUnit
     }
@@ -1830,7 +1818,7 @@ fn swap_in(inout cx: Cx, inout slot: Value, path: Path, k: i64, nv: Value) -> Va
             _ -> panic("cannot index into `{value.show(cx.p, whole)}`")
         }
         var xs = value.list_of(value.take(whole))
-        if i >= xs.len() {
+        if i < 0 or i >= xs.len() {
             let n = xs.len()
             slot = VList(xs)
             return fault(cx, "index {i} out of bounds (len {n})")
@@ -1863,16 +1851,13 @@ fn assign_element(inout cx: Cx, e: i64, pl: i64, slot: i64) -> Value {
         return VUnit
     }
     let i = index_value(cx, ix)
-    if cx.ctl != 0 {
-        return VUnit
-    }
     let v = ev(cx, kid(cx, e, 1))
     if cx.ctl != 0 {
         return VUnit
     }
     var whole = take_local(cx, slot)
     var xs = value.list_of(value.take(whole))
-    if i >= xs.len() {
+    if i < 0 or i >= xs.len() {
         let n = xs.len()
         cx.fr[slot] = VList(xs)
         return fault(cx, "index {i} out of bounds (len {n})")
