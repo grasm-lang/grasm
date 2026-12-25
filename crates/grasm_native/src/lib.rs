@@ -725,7 +725,10 @@ struct Codegen<'m> {
     handler_sites: HashMap<u32, Vec<(String, HandlerOpCode, Vec<String>)>>,
     /// Captures each lifted handler operation ended up with, typed at the
     /// `with` site and read back when the operation itself is compiled.
-    handler_captures: HashMap<FuncId, Vec<(String, VType)>>,
+    handler_captures: HashMap<FuncId, Vec<HandlerUse>>,
+    /// Each lifted operation as it was lifted, to make another of
+    /// (`handler_op_for`).
+    lifted_handlers: HashMap<FuncId, PendingHandler>,
     /// Lifted handler bodies to compile after the main functions.
     pending_handlers: Vec<PendingHandler>,
     /// Handler struct literals bound to a name, so `handled_by store` finds
@@ -887,6 +890,8 @@ struct PendingGeneric {
 struct PendingParMap {
     id: FuncId,
     module: String,
+    /// As `PendingClosure::subst`.
+    subst: HashMap<String, VType>,
     captures: Vec<(String, VType)>,
     param: String,
     param_t: VType,
@@ -903,6 +908,9 @@ struct PendingParMap {
 struct PendingClosure {
     id: FuncId,
     module: String,
+    /// The types of the generic parameters where it was written: a body may
+    /// name one, and a type of the program may have that name too.
+    subst: HashMap<String, VType>,
     /// Captured names, in the order they occupy the environment list.
     captures: Vec<(String, VType)>,
     params: Vec<(String, VType)>,
@@ -914,6 +922,7 @@ struct PendingClosure {
     body: Expr,
 }
 
+#[derive(Clone)]
 struct PendingHandler {
     id: FuncId,
     module: String,
@@ -922,8 +931,17 @@ struct PendingHandler {
     /// handler. Passed as a pointer to a slot in that frame, which is sound
     /// because the frame cannot return while the handler is installed.
     captures: Vec<(String, VType)>,
+    /// As `PendingClosure::subst`.
+    subst: HashMap<String, VType>,
     ret: VType,
     body: Expr,
+}
+
+/// What a lifted operation captures at one installation, and its function.
+struct HandlerUse {
+    id: FuncId,
+    captures: Vec<(String, VType)>,
+    subst: HashMap<String, VType>,
 }
 
 impl<'m> Codegen<'m> {
@@ -946,6 +964,7 @@ impl<'m> Codegen<'m> {
             effects: HashMap::new(),
             handler_sites: HashMap::new(),
             handler_captures: HashMap::new(),
+            lifted_handlers: HashMap::new(),
             pending_handlers: Vec::new(),
             handler_lits: HashMap::new(),
             handler_taken: HashMap::new(),
@@ -1711,13 +1730,19 @@ impl<'m> Codegen<'m> {
             while let Some(c) = self.pending_closures.pop() {
                 moved = true;
                 self.current_module = c.module.clone();
-                self.compile_closure(c)?;
+                let saved = std::mem::replace(&mut self.generic_subst, c.subst.clone());
+                let result = self.compile_closure(c);
+                self.generic_subst = saved;
+                result?;
             }
             let pending = std::mem::take(&mut self.pending_handlers);
             for h in pending {
                 moved = true;
                 self.current_module = h.module.clone();
-                self.compile_handler(h)?;
+                let saved = std::mem::replace(&mut self.generic_subst, h.subst.clone());
+                let result = self.compile_handler(h);
+                self.generic_subst = saved;
+                result?;
             }
             // In the same loop, for the reason above: a `par_map` written
             // inside a closure body — or inside a handler operation — is
@@ -1730,7 +1755,10 @@ impl<'m> Codegen<'m> {
             while let Some(c) = self.pending_par_maps.pop() {
                 moved = true;
                 self.current_module = c.module.clone();
-                self.compile_par_map(c)?;
+                let saved = std::mem::replace(&mut self.generic_subst, c.subst.clone());
+                let result = self.compile_par_map(c);
+                self.generic_subst = saved;
+                result?;
             }
             if !moved {
                 break;
@@ -3198,14 +3226,17 @@ operation's",
             collect_idents(cbody, &mut free);
             let mut seen = std::collections::HashSet::new();
             free.retain(|n| !cparams.iter().any(|p| p.name == *n) && seen.insert(n.clone()));
-            self.pending_handlers.push(PendingHandler {
+            let lifted = PendingHandler {
                 id,
                 module: self.current_module.clone(),
                 params: named_params,
                 captures: Vec::new(),
+                subst: HashMap::new(),
                 ret: ret_t,
                 body: (**cbody).clone(),
-            });
+            };
+            self.lifted_handlers.insert(id, lifted.clone());
+            self.pending_handlers.push(lifted);
             site.push((fname.name.clone(), HandlerOpCode::Lifted(id), free));
         }
         Ok(site)
@@ -3291,6 +3322,68 @@ operation's",
             }
             _ => Ok(()),
         }
+    }
+
+    /// The function of the operation `fid` for what it captures here.
+    ///
+    /// One body, but in a generic function used at two types it captures an
+    /// `i64` in the one and a `str` in the other. Compiled once, with the
+    /// types the last use had, it printed the address of the first one's text.
+    /// So each set of types has a copy of its own.
+    fn handler_op_for(
+        &mut self,
+        fid: FuncId,
+        captures: &[(String, VType)],
+        span: Span,
+    ) -> CResult<FuncId> {
+        let uses = self.handler_captures.entry(fid).or_default();
+        let same = |u: &&HandlerUse| u.captures == captures && u.subst == self.generic_subst;
+        if let Some(found) = uses.iter().find(same) {
+            return Ok(found.id);
+        }
+        let first = uses.is_empty();
+        let mut id = fid;
+        if !first {
+            // One that names a function has no body here, and no captures.
+            let Some(of) = self.lifted_handlers.get(&fid) else {
+                return Ok(fid);
+            };
+            let mut again = of.clone();
+            let ptr_ty = self.module.target_config().pointer_type();
+            let mut sig = self.module.make_signature();
+            sig.params.push(AbiParam::new(ptr_ty));
+            for (_, t) in &again.params {
+                sig.params.push(AbiParam::new(t.cl()));
+            }
+            if again.ret != VType::Unit {
+                sig.returns.push(AbiParam::new(again.ret.cl()));
+            }
+            self.par_map_seq += 1;
+            let sym = format!("g_h..again_{}", self.par_map_seq);
+            id = self
+                .module
+                .declare_function(&sym, Linkage::Local, &sig)
+                .map_err(|e| Unsupported {
+                    span,
+                    what: format!("(module error: {e})"),
+                })?;
+            again.id = id;
+            self.pending_handlers.push(again);
+        }
+        let subst = self.generic_subst.clone();
+        self.handler_captures
+            .entry(fid)
+            .or_default()
+            .push(HandlerUse {
+                id,
+                captures: captures.to_vec(),
+                subst: subst.clone(),
+            });
+        if let Some(h) = self.pending_handlers.iter_mut().find(|h| h.id == id) {
+            h.captures = captures.to_vec();
+            h.subst = subst;
+        }
+        Ok(id)
     }
 
     /// Lifts a handler literal written in a value position, keyed by its own
@@ -3818,12 +3911,7 @@ operation's",
         Ok(())
     }
 
-    fn compile_handler(&mut self, mut h: PendingHandler) -> CResult<()> {
-        h.captures = self
-            .handler_captures
-            .get(&h.id)
-            .cloned()
-            .unwrap_or_default();
+    fn compile_handler(&mut self, h: PendingHandler) -> CResult<()> {
         let mut ctx = self.module.make_context();
         let ptr_ty = self.module.target_config().pointer_type();
         // The environment is always the first parameter, even when empty, so
@@ -10990,7 +11078,7 @@ this case",
                     // Released when the handler goes out of scope, below.
                     held.push((slot, captures.clone()));
                     let env = self.b.ins().stack_addr(ptr_ty, slot, 0);
-                    self.cg.handler_captures.insert(fid, captures);
+                    let fid = self.cg.handler_op_for(fid, &captures, *span)?;
                     let (op_p, op_l) = self.str_ptr_len(&opname);
                     let fref = self.cg.module.declare_func_in_func(fid, self.b.func);
                     let addr = self.b.ins().func_addr(ptr_ty, fref);
@@ -12434,7 +12522,7 @@ this case",
                 let flag = self.b.ins().iconst(types::I8, i64::from(cvt.boxed()));
                 self.call_rt("grasm_env_set", &[env, idx, bits, flag]);
             }
-            self.cg.handler_captures.insert(fid, captures);
+            let fid = self.cg.handler_op_for(fid, &captures, *lit_span)?;
             let (op_p, op_l) = self.str_ptr_len(&fname.name);
             let fref = self.cg.module.declare_func_in_func(fid, self.b.func);
             let addr = self.b.ins().func_addr(ptr_ty, fref);
@@ -22539,6 +22627,7 @@ fields, not the type this is bound to, not an enclosing generic",
             })?;
         self.cg.pending_closures.push(PendingClosure {
             id,
+            subst: self.cg.generic_subst.clone(),
             module: self.cg.current_module.clone(),
             wrap_ok,
             captures: captures.clone(),
@@ -23062,6 +23151,7 @@ binding, as in `let f: fn(i64) -> i64 = |x| x + 1`, or make it a top-level `fn`)
             })?;
         self.cg.pending_par_maps.push(PendingParMap {
             id,
+            subst: self.cg.generic_subst.clone(),
             module: self.cg.current_module.clone(),
             captures: captures.clone(),
             param: param.name.clone(),
@@ -23176,6 +23266,7 @@ binding, as in `let f: fn(i64) -> i64 = |x| x + 1`, or make it a top-level `fn`)
         // runtime only cares whether they are zero.
         self.cg.pending_par_maps.push(PendingParMap {
             id,
+            subst: self.cg.generic_subst.clone(),
             module: self.cg.current_module.clone(),
             captures: captures.clone(),
             param: param.name.clone(),
