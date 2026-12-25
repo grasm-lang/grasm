@@ -33,6 +33,10 @@ with that length unwritten: it was, from a loop inside it, an interpolation,
 an index, a guard and an `unsafe` block. The exit grid is every exit by every
 form, holder and place it can be written.
 
+And one is the optimiser's own: Cranelift makes `(-x) * (-y)` into `x * y`,
+the same number but not the same NaN, whose sign `to_bits`, `cmp` and `sort`
+show. The negations below are multiplied every way they can meet.
+
 An optimisation is a promise that two paths give the same answer, and the
 interpreter has neither of these, so it is the oracle by construction. What
 this adds over the existing gates is breadth: empty and single-element ranges,
@@ -554,6 +558,41 @@ def exit_open_program(context, what):
     )
 
 
+def negation_program():
+    """Two negated floats multiplied, a NaN among them: as one expression,
+    through a variable, a call, a loop and a list the loop is vectorised
+    over; and `-(-x)`, and the zeros."""
+    return """
+fn parsed(s: str) -> f64 { s.parse_float() ?? 1.0 }
+
+fn neg(x: f64) -> f64 { -x }
+
+fn main() {
+    let xs = [parsed("nan"), -parsed("nan"), 0.0, -0.0, 2.5, parsed("inf"), -7.0, 1.0]
+    for x in xs {
+        for y in xs {
+            let n = -x
+            let m = -y
+            print("{(n * m).to_bits()} {((-x) * (-y)).to_bits()} {(neg(x) * neg(y)).to_bits()}")
+        }
+        let n = -x
+        var acc = n
+        acc *= -x
+        print("{(n * n).to_bits()} {acc.to_bits()} {(-n).to_bits()} {n.to_bits()} {n}")
+    }
+    var out = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+    for i in 0..out.len() {
+        out[i] = (-xs[i]) * (-xs[i])
+    }
+    for v in out {
+        print("{v.to_bits()}")
+    }
+    out.sort()
+    print("{out}")
+}
+"""
+
+
 def run(cmd, timeout=240):
     # A string read from a freed box need not be UTF-8, and is to be reported.
     p = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout)
@@ -571,7 +610,7 @@ def main():
 
     cases = [("range-grid", range_program()), ("lazy-default", lazy_program()),
              ("diverging-fused-map", diverging_program()),
-             ("counter-bump", counter_program())]
+             ("counter-bump", counter_program()), ("negations", negation_program())]
     for ty, lit, key, default in MAP_KINDS:
         cases.append((f"map-get-or/{ty}", map_program(ty, lit, key, default)))
     for context in SELF_CONTEXTS:

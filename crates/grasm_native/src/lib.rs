@@ -11527,6 +11527,25 @@ this case",
         }
     }
 
+    /// `-v`, for a float or a vector of them, by turning the sign bit over.
+    ///
+    /// Not `fneg`: Cranelift's optimiser makes `(-x) * (-y)` into `x * y`
+    /// (opts/arithmetic.isle), the same number but not the same NaN, and
+    /// `to_bits`, `cmp` and `sort` show a NaN's sign. It has no such rule for
+    /// the bits.
+    fn negated_float(&mut self, v: Value) -> Value {
+        let flags = cranelift_codegen::ir::MemFlags::new();
+        let t = self.b.func.dfg.value_type(v);
+        let mut sign = self.b.ins().iconst(types::I64, i64::MIN);
+        if t == types::F64X2 {
+            sign = self.b.ins().splat(types::I64X2, sign);
+        }
+        let int_t = self.b.func.dfg.value_type(sign);
+        let raw = self.b.ins().bitcast(int_t, flags, v);
+        let turned = self.b.ins().bxor(raw, sign);
+        self.b.ins().bitcast(t, flags, turned)
+    }
+
     fn vector_expr(&mut self, e: &Expr, i: &str, iv: Value) -> CResult<Value> {
         let flags = cranelift_codegen::ir::MemFlags::trusted();
         Ok(match e {
@@ -11539,7 +11558,7 @@ this case",
             }
             Expr::Unary { expr, .. } => {
                 let v = self.vector_expr(expr, i, iv)?;
-                self.b.ins().fneg(v)
+                self.negated_float(v)
             }
             Expr::Binary { op, lhs, rhs, .. } => {
                 let a = self.vector_expr(lhs, i, iv)?;
@@ -13254,7 +13273,7 @@ this case",
                         Ok(Some((n, VType::I64)))
                     }
                     (UnaryOp::Neg, VType::U64) => Ok(Some((self.b.ins().ineg(v), VType::U64))),
-                    (UnaryOp::Neg, VType::F64) => Ok(Some((self.b.ins().fneg(v), VType::F64))),
+                    (UnaryOp::Neg, VType::F64) => Ok(Some((self.negated_float(v), VType::F64))),
                     (UnaryOp::Not, VType::Bool) => {
                         let one = self.b.ins().iconst(types::I8, 1);
                         Ok(Some((self.b.ins().bxor(v, one), VType::Bool)))
