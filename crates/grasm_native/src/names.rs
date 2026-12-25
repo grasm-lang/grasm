@@ -111,7 +111,6 @@ impl Names {
     }
 
     /// The variable that the binding of `name` leaves without a name.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn replaced_by(&self, name: &str) -> Option<&str> {
         self.replaced.get(name).map(String::as_str)
     }

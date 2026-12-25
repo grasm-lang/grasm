@@ -2747,6 +2747,7 @@ arguments nor the type this is bound to",
             built_keys: Vec::new(),
             pending_key: None,
             borrowed_vars: std::collections::HashSet::new(),
+            lent_from: std::collections::HashSet::new(),
             movable: std::collections::HashSet::new(),
             moved: std::collections::HashSet::new(),
             unchecked_idx: std::collections::HashSet::new(),
@@ -3531,6 +3532,7 @@ operation's",
             built_keys: Vec::new(),
             pending_key: None,
             borrowed_vars: std::collections::HashSet::new(),
+            lent_from: std::collections::HashSet::new(),
             movable: std::collections::HashSet::new(),
             moved: std::collections::HashSet::new(),
             unchecked_idx: std::collections::HashSet::new(),
@@ -3658,6 +3660,7 @@ operation's",
             built_keys: Vec::new(),
             pending_key: None,
             borrowed_vars: std::collections::HashSet::new(),
+            lent_from: std::collections::HashSet::new(),
             movable: std::collections::HashSet::new(),
             moved: std::collections::HashSet::new(),
             unchecked_idx: std::collections::HashSet::new(),
@@ -3828,6 +3831,7 @@ operation's",
             built_keys: Vec::new(),
             pending_key: None,
             borrowed_vars: std::collections::HashSet::new(),
+            lent_from: std::collections::HashSet::new(),
             movable: std::collections::HashSet::new(),
             moved: std::collections::HashSet::new(),
             unchecked_idx: std::collections::HashSet::new(),
@@ -4288,6 +4292,9 @@ struct FnCx<'a, 'm> {
     /// Parameters the caller lent rather than gave: they are not released on
     /// the way out, because no reference changed hands. See `param_is_borrowed`.
     borrowed_vars: std::collections::HashSet<u32>,
+    /// Variables an element of was lent to another (`let node = nodes[1]`), so
+    /// that they are held to the end of their block. See `release_replaced`.
+    lent_from: std::collections::HashSet<u32>,
     /// Locals whose next read is their last, and which that read may take
     /// rather than copy; and those it did take, which their scope therefore
     /// does not release. See `tail_moves`.
@@ -6982,14 +6989,12 @@ impl FnCx<'_, '_> {
         deeper.sort_by_key(|(v, _)| v.as_u32());
         let inout_vars: Vec<Variable> = self.inout_slots.iter().map(|(_, v, _)| *v).collect();
         for (var, vt) in deeper {
-            if inout_vars.contains(&var) {
+            if inout_vars.contains(&var) || self.borrowed_vars.contains(&var.as_u32()) {
                 continue;
             }
             if let VType::Val(s) = &vt {
-                if !self.borrowed_vars.contains(&var.as_u32()) {
-                    let v = self.b.use_var(var);
-                    self.drop_val(v, s);
-                }
+                let v = self.b.use_var(var);
+                self.drop_val(v, s);
                 continue;
             }
             if vt.boxed() {
@@ -7135,10 +7140,54 @@ impl FnCx<'_, '_> {
         if twice {
             self.cg.names.met(name);
         }
+        self.release_replaced(name);
         self.vars
             .last_mut()
             .unwrap()
             .insert(name.to_string(), (var, vt));
+    }
+
+    /// Releases what the first `let xs` of a block holds when a second one,
+    /// `name`, is bound: nothing can name the first from there on, and held to
+    /// the end of the block, the two of `let xs = big()`, `let xs = [xs.len()]`
+    /// both live as long as whatever the block goes on to call.
+    ///
+    /// Only what this scope owns and nobody can be reading: a counted value,
+    /// not one lent to this variable, none of whose elements were lent to
+    /// another, that no loop holds open and no key's text is built for, and
+    /// that no closure, task, handler or `unsafe` mentions (`Names::replaced_by`).
+    /// Anything else is released with the block.
+    fn release_replaced(&mut self, name: &str) {
+        let Some(old) = self.cg.names.replaced_by(name).map(str::to_string) else {
+            return;
+        };
+        let Some((var, vt)) = self.vars.last().and_then(|s| s.get(&old)).cloned() else {
+            return;
+        };
+        let at = var.as_u32();
+        if self.is_filled()
+            || self.dead
+            || !vt.boxed()
+            || self.borrowed_vars.contains(&at)
+            || self.lent_from.contains(&at)
+            || self.moved.contains(&at)
+            || self.movable.contains(&at)
+            || self.pinned_list(&old).is_some()
+            || self.append_state(&old).is_some()
+            || self.str_append_state(&old).is_some()
+            || self
+                .built_keys
+                .iter()
+                .any(|k| k.held.iter().any(|(h, _)| *h == old))
+        {
+            return;
+        }
+        let v = self.b.use_var(var);
+        self.call_rt("grasm_val_dec", &[v]);
+        // Gone from the scope, so that nothing releases it again.
+        if let Some(scope) = self.vars.last_mut() {
+            scope.remove(&old);
+        }
     }
 
     /// The innermost scope's bindings, by name, for `bound_since`.
@@ -9988,6 +10037,9 @@ impl FnCx<'_, '_> {
                                 if !self.fn_mutated.contains(&list.name)
                                     && !self.fresh_vals.contains(&v)
                                 {
+                                    if let Some((of, _)) = self.lookup(&list.name) {
+                                        self.lent_from.insert(of.as_u32());
+                                    }
                                     let var = self.new_var(&vt);
                                     self.b.def_var(var, v);
                                     self.borrowed_vars.insert(var.as_u32());
