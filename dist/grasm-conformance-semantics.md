@@ -245,6 +245,11 @@ fn main() / {io, async} {
 //! 2 one
 //! 2 one
 //! 3 two
+//! text 1 8 a1
+//! 3 p 1 qv
+//! 3 p 1 qw 5
+//! function 1 7
+//! 4 [1, 2] 2 6
 // A closure captures values, at the moment it is created.
 //
 // A handler's operations are closures, so a handler cannot hold mutable
@@ -253,6 +258,20 @@ fn main() / {io, async} {
 // so the binding looked unshared, copy-on-write never fired, and the handler
 // saw every later mutation — a wrong answer, and a crash when the binding was
 // reassigned and freed what the handler still pointed at.
+//
+// What a name in it means is settled there too, although the types of its
+// parameters are not known before it is called. The checker gave such a body
+// the variables of the place it was called at: a field was read where another
+// type keeps it, a text printed as a number.
+type P = { v: i64, w: str }
+type Q = { w: str, v: str }
+fn name(n: i64) -> str {
+    "function {n}"
+}
+fn take(own xs: [i64]) -> i64 {
+    xs.len()
+}
+
 effect Snap {
     fn size() -> i64
     fn text() -> str
@@ -268,6 +287,33 @@ fn main() {
         print("{Snap.size()} {Snap.text()}")
     }
     print("{xs.len()} {s}")
+
+    let x = "text"
+    let f = |k| "{x} {k}"
+    let x = 7
+    let g = |k| "{x + k}"
+    let x = "a"
+    print("{f(1)} {g(1)} {x}1")
+
+    let p = P{ v: 3, w: "p" }
+    let show = |k| "{p.v} {p.w} {k}"
+    let p = Q{ v: "qv", w: "qw" }
+    print("{show(1)} {p.v}")
+    let p = P{ v: 3, w: "p" }
+    let show = |k| "{p.v} {p.w} {k}"
+    for p in [Q{ v: "qv", w: "qw" }] {
+        print("{show(1)} {p.w} {show(1).len()}")
+    }
+
+    let called = |k| name(k)
+    let name = 7
+    print("{called(1)} {name}")
+
+    // Its copy is its own, so the variable may be given away after.
+    let ys = [1, 2]
+    let len = |k| ys.len() + k
+    let kept = ys
+    print("{len(2)} {kept} {take(ys)} {len(4)}")
 }
 ```
 
@@ -416,6 +462,7 @@ fn main() {
 //! [10, 20, 30] 3
 //! 77 154
 //! 4 6
+//! 10 10 100 [100, 2, 3]
 // A module-level `let` is a constant. Without them every layout constant had
 // to be a zero-argument function, which is what a program ends up full of.
 let TABLE_WIDTH = 77
@@ -452,6 +499,20 @@ fn main() {
     print("{TABLE_WIDTH} {DOUBLE_WIDTH}")
     let f = AGGS.get("sum") ?? howmany
     print("{TWICE_TWO} {f([1, 2, 3])}")
+    // A caller's variable of the same name is not the constant a function
+    // names, wherever the function's body is compiled.
+    let TAB = 100
+    var LIMITS = [1, 2, 3]
+    LIMITS[0] = TAB
+    print("{indented(1)} {limit(0)} {TAB} {LIMITS}")
+}
+
+fn indented(n: i64) -> i64 {
+    n + TAB
+}
+
+fn limit(i: i64) -> i64 {
+    LIMITS[i]
 }
 ```
 
@@ -750,6 +811,7 @@ fn main() {
 //! 42
 //! 7
 //! 7
+//! 11 21 211 798
 // A handler installed by `with` is in scope for everything the block reaches,
 // however many calls deep — the operation is resolved where it is *performed*,
 // not where it is written.
@@ -780,6 +842,48 @@ fn main() {
     let seven = CfgHandler{ value: || 7 }
     install(seven)
     install(CfgHandler{ value: || 7 })
+    print("{first(1)} {second(1)} {inner(1)} {captured(3)}")
+}
+
+// A handler is the one its name is bound to where the name is read, whatever
+// other functions or blocks bind that name to, and it answers with what it
+// captured, whatever those names are here. The Rust command's native build
+// looked it up by the name alone, over the whole program.
+fn ask(h: CfgHandler) -> i64 {
+    var got = 0
+    with Cfg handled_by h {
+        got = Cfg.value()
+    }
+    got
+}
+fn first(k: i64) -> i64 {
+    let h = CfgHandler{ value: || 10 + k }
+    ask(h)
+}
+fn second(k: i64) -> i64 {
+    let h = CfgHandler{ value: || 20 + k }
+    ask(h)
+}
+fn inner(k: i64) -> i64 {
+    var got = 0
+    let h = CfgHandler{ value: || 1 }
+    if k > 0 {
+        let h = CfgHandler{ value: || 2 }
+        with Cfg handled_by h {
+            got = Cfg.value()
+        }
+    }
+    with Cfg handled_by h {
+        got = got * 10 + Cfg.value()
+    }
+    got * 10 + ask(h)
+}
+let base = 5
+fn captured(k: i64) -> i64 {
+    let h = CfgHandler{ value: || base + k }
+    let base = 700
+    let k = 90
+    ask(h) + base + k
 }
 ```
 
@@ -2284,6 +2388,7 @@ fn main() {
 //! column
 //! [[[1], [2]], [[3, 6], [4]]]
 //! 7 [4, 77, 78] 7 [9, 9] [2] [[5]] 7 [6, 7]
+//! 72021 8 [2, 77, 78]
 // Subexpressions evaluate left to right — including an assignment's target.
 //
 // The walk that writes a value is what evaluates the target's index, so doing
@@ -2382,6 +2487,18 @@ fn main() {
     var q = [6, 7]
     let q1 = last_or_leave(q, 1) + last_or_leave(q, 5)
     print("{v1} {v} {w1} {w} {n1} {n} {q1} {q}")
+    // The same where the index writes the list in place, in a loop that
+    // does nothing with the list but index it.
+    var p = [6, 7, 8]
+    var ps = 0
+    for i in 0..3 {
+        ps = ps * 100 + p[{
+            p[1] = 20 + i
+            1
+        }]
+    }
+    let p1 = p[(0..zap(p, 2) + 1).len()]
+    print("{ps} {p1} {p}")
 }
 
 fn put(inout xs: [i64], k: i64) -> i64 {
@@ -3623,6 +3740,13 @@ fn main() {
 //! 3.0 3 false
 //! 8 3.0 3 false 3.0 3 false
 //! [2] [1] [3] [3, 3] []
+//! 10203 111213 212223 323334 [41, 42, 43]
+//! 1 2 7 7
+//! [{a: [5, 0]}, {a: [5, 0, 1]}, {a: [5, 0, 1, 2]}]
+//! 912 567 567
+//! 4 axxxx
+//! 26579 [2, 3, 4] ax0x1x2
+//! [4, 41, 3, 2] [5, 41, 4, 2]
 
 // A value struct returned as a function's tail, with a second one alive.
 //
@@ -3819,5 +3943,143 @@ fn main() {
     let h = halves([1, 2], true)
     let k = pick_halves(3)
     print("{h.left} {h.right} {k.left} {k.right} {pick_halves(0).left}")
+    held_by_a_loop()
+    filled_by_a_loop()
+    named_again()
+    print("{read_after_its_list(3)} {read_after_its_list(4)}")
+}
+
+// What another value holds of a list is the list as it was then, also where a
+// loop goes on to write it or push to it. A loop that only indexes a list, or
+// only pushes to it, may keep hold of its storage; these are not such loops.
+// The Rust command's native build took the first four and the last for one,
+// and the holder's elements changed with the variable's.
+fn held_by_a_loop() {
+    var v = [1, 2, 3]
+    var in_map = 0
+    for i in 0..3 {
+        let m = {"a": v}
+        v[i] += 10
+        in_map = in_map * 100 + (m.get("a") ?? [])[i]
+    }
+    var in_closure = 0
+    for i in 0..3 {
+        let f = |q| v[q]
+        v[i] += 10
+        in_closure = in_closure * 100 + f(i)
+    }
+    var in_struct = 0
+    for i in 0..3 {
+        let b = Bag{ items: v }
+        v[i] += 10
+        in_struct = in_struct * 100 + b.items[i]
+    }
+    var in_tuple = 0
+    for i in 0..3 {
+        let (w, n) = (v, 1)
+        v[i] += 10
+        in_tuple = in_tuple * 100 + w[i] + n
+    }
+    print("{in_map} {in_closure} {in_struct} {in_tuple} {v}")
+    // A list of structs, another variable's too.
+    var ps = [Pt{ x: 1.0, n: 1, ok: true }, Pt{ x: 2.0, n: 2, ok: true }]
+    let was = ps
+    for i in 0..2 {
+        ps[i] = Pt{ x: 0.0, n: 7, ok: false }
+    }
+    print("{was[0].n} {was[1].n} {ps[0].n} {ps[1].n}")
+}
+
+// A list being pushed to, read by the ways a loop's body can hide a read in.
+fn filled_by_a_loop() {
+    var v = [5]
+    var kept: [Map[str, [i64]]] = []
+    for i in 0..3 {
+        v.push(i)
+        kept.push({"a": v})
+    }
+    print("{kept}")
+    var in_guard = 0
+    var in_range = 0
+    var in_unsafe = 0
+    for i in 0..3 {
+        v.push(i)
+        in_guard = in_guard * 10 + match i {
+            n if v.len() > 5 -> n
+            _ -> 9
+        }
+        in_range = in_range * 10 + (0..v.len()).len()
+        in_unsafe = in_unsafe * 10 + unsafe {
+            v.len()
+        }
+    }
+    print("{in_guard} {in_range} {in_unsafe}")
+    // And by the loop's condition, which is read again on every trip.
+    var s = "a"
+    var trips = 0
+    while (0..s.len()).len() < 5 and trips < 9 {
+        s = s + "x"
+        trips += 1
+    }
+    print("{trips} {s}")
+}
+
+// An inner variable is another variable, whatever its name.
+fn named_again() {
+    var v = [1, 2, 3]
+    var s = "a"
+    var n = 0
+    for i in 0..3 {
+        v[i] += 1
+        s = s + "x{i}"
+        if i > 0 {
+            let v = [70, 80, 90]
+            n += v[i]
+        }
+        for v in [[700, 800, 900]] {
+            n += v[i]
+        }
+        n += match Some([7000, 8000, 9000]) {
+            Some(v) -> v[i]
+            None -> 0
+        }
+        n += tagged(i)
+    }
+    print("{n} {v} {s}")
+}
+
+// `s` is also a name its caller binds, and appends to in a loop.
+fn tagged(k: i64) -> i64 {
+    var s = "q"
+    s = s + "y{k}"
+    s.len()
+}
+
+// An element read out of a list is the element as it was, though the list is
+// handed on, and is gone, before the element is read again. The native build
+// may read it in place, and a function this small it compiles into its caller.
+type Row = { x: f64, n: i64, s: str }
+type Rows = { items: [Row], n: i64 }
+
+fn rows_from(k: i64) -> [Row] {
+    [Row{ x: 1.0, n: k, s: "s{k}" }, Row{ x: 2.0, n: k + 1, s: "t{k}" }]
+}
+
+fn second(r: Rows) -> i64 {
+    r.items[1].n
+}
+
+fn busy(a: i64) -> i64 {
+    var t: [[i64]] = []
+    for i in 0..40 {
+        t.push([i, i, i, i, i, i])
+    }
+    a + t.len()
+}
+
+fn read_after_its_list(k: i64) -> [i64] {
+    let items = rows_from(k)
+    let e = items[0]
+    [second(Rows{ items: items, n: 1 }), busy(1), e.n, e.s.len()]
 }
 ```

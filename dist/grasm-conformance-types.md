@@ -836,6 +836,8 @@ fn main() {
 //! [1, 2, 3]
 //! 0
 //! 1
+//! [[1]] [[2.5], [3.5]]
+//! [[[2]], []] [[4]] [[5]]
 // An empty literal takes its element type from wherever one reaches it.
 //
 // An annotation, a field, a parameter or a return type is the direct case;
@@ -863,6 +865,30 @@ fn main() {
     var m = {}
     m.set("a", 1)
     print("{m.get("a") ?? 0}")
+
+    // The element type is the element type, whatever it is: a list of lists
+    // of numbers that is emptied was made a list of numbers.
+    var r = [[1]]
+    r = []
+    r.push([1])
+    var s = [[1.5]]
+    s = []
+    s.push([2.5])
+    s.push([3.5])
+    print("{r} {s}")
+    var deep = [[[1]]]
+    deep = [[], []]
+    deep[0].push([2])
+    var b = emptied([[3]], true)
+    b.push([4])
+    var c = emptied([[5]], false)
+    print("{deep} {b} {c}")
+}
+
+fn emptied(v: [[i64]], yes: bool) -> [[i64]] {
+    var w = v
+    if yes { w = [] }
+    w
 }
 ```
 
@@ -1782,11 +1808,100 @@ fn main() {
 //! tag: T-GENERIC-FN
 //! expect: output
 //! 1 a
+//! atrue,true,1 aq,q,1 a[1],[1],1 a7,7,1
+//! [true] [true] 1 [q] [q] 1 [[1]] [[1]] 1 [7] [7] 1
+//! 7:1 s:1 [1, 2]:1 2.5:1
+//! ((1, p), 2.5, true) ((1, p, 2.5), true)
+//! 3made 5kept 7 1 T0{t: T{v: 3, w: made}} 3made 5kept 7 s T0{t: T{v: 3, w: made}} 3made 5kept 7 T{v: 9, w: k} T0{t: T{v: 3, w: made}}
+//! mine 3
 fn first[T](xs: [T]) -> Option[T] {
     xs.get(0)
 }
 fn main() {
     print("{first([1, 2]) ?? 0} {first(["a"]) ?? "none"}")
+    print("{told(true, 1)} {told("q", 1)} {told([1], 1)} {told(7, 1)}")
+    print("{listed(true, 1)} {listed("q", 1)} {listed([1], 1)} {listed(7, 1)}")
+    print("{installed(7)} {installed("s")} {installed([1, 2])} {installed(2.5)}")
+    print("{shapes(((1, "p"), 2.5, true))} {shapes(((1, "p", 2.5), true))}")
+    print("{named(1)} {named("s")} {named(T{ v: 9, w: "k" })}")
+    print("{e("mine")} {pi(3)}")
+}
+
+// An inner `n` has the type of what it is bound to, whatever an outer one is.
+// The Rust command's native build knows no type for it from the checker here,
+// and took the outer one's: the text was lost, the list held other values.
+fn told[T](x: T, k: i64) -> str {
+    let n = k
+    var s = "a"
+    for i in 0..2 {
+        let n = x
+        s = s + "{n},"
+    }
+    s + "{n}"
+}
+
+fn listed[T](x: T, k: i64) -> str {
+    let n = k
+    let block = [{
+        let n = x
+        n
+    }]
+    let arm = [match Some(x) {
+        Some(n) -> n
+        None -> x
+    }]
+    "{block} {arm} {n}"
+}
+
+// A handler written in a generic function has the types of each use. The Rust
+// command's native build made its operations once, for the types of one use,
+// and printed the address of a text as a number.
+effect Say {
+    fn say(n: i64) -> str
+}
+fn installed[T](x: T) -> str {
+    var got = ""
+    with Say handled_by SayHandler{ say: |n| "{x}:{n}" } {
+        got = Say.say(1)
+    }
+    got
+}
+
+// Two types that are written alike but for where a bracket stands are two.
+// They had one name inside that build, and the second had the first's fields.
+fn shapes[T](x: T) -> str {
+    let y = [x, x]
+    "{y[1]}"
+}
+
+// `T` of the program and `T` of a function are two, wherever the function
+// reaches the program's: through an alias, a constant, a small function put
+// in its place, a call. So is a type called `T0`.
+type T = { v: i64, w: str }
+type T0 = { t: T }
+type Ts = [T]
+let kept: T = T{ v: 5, w: "kept" }
+fn made(n: i64) -> Ts {
+    let y: T = T{ v: n, w: "made" }
+    [y]
+}
+fn small(n: i64) -> i64 {
+    let y: T = T{ v: n, w: "" }
+    y.v + 1
+}
+fn named[T](x: T) -> str {
+    let a: Ts = made(3)
+    let y: T = x
+    let b = [y, x]
+    "{a[0].v}{a[0].w} {kept.v}{kept.w} {small(6)} {b[1]} {T0{ t: a[0] }}"
+}
+
+// A program's own `e` and `pi` are not the built-in ones, generic or not.
+fn e[T](x: T) -> str {
+    "{x}"
+}
+fn pi[T](x: T) -> T {
+    x
 }
 ```
 
@@ -1819,6 +1934,12 @@ fn main() {
 //! str text
 //! none
 //! good 1
+//! 4702111234474983745 (Pair_i64{v: 4702111234474983745}, t)
+//! 4702111234474983745 (1, Pair_i64{v: 4702111234474983745}, [2])
+//! Pair_i64{v: 5} {k: Pair_i64{v: 5}}
+//! 2 [(Pair_i64{v: 0}, p0), (Pair_i64{v: 1}, p1), (Pair_i64{v: 2}, p2)]
+//! Some(Pair_i64{v: 6})
+//! 6 Box{items: [5], n: 1} s 6 Box{items: [5], n: 1} 2.5
 // A generic type declares a family; a use fixes its parameters.
 //
 // The two-instantiations case is the one that has to work and the one that
@@ -1867,6 +1988,33 @@ fn main() {
         Good(v) -> print("good {v}")
         Bad(e) -> print("bad {e}")
     }
+    // A name that begins with another's, or has the character that stands for
+    // a type nobody settled, is a name like any other.
+    let pair = (Pair_i64{ v: 4702111234474983745 }, "t")
+    print("{pair.0.v} {pair}")
+    let three = (1, Pair_i64{ v: 4702111234474983745 }, [2])
+    print("{three.1.v} {three}")
+    let of = {"k": Pair_i64{ v: 5 }}
+    print("{of.get("k") ?? Pair_i64{ v: 0 }} {of}")
+    var many: [(Pair_i64, str)] = []
+    for i in 0..3 {
+        many.push((Pair_i64{ v: i }, "p{i}"))
+    }
+    print("{many[2].0.v} {many}")
+    let some = Some(Pair_i64{ v: 6 })
+    print("{some}")
+    print("{boxed("s")} {boxed(2.5)}")
+}
+
+type Pair_i64 = { v: i64 }
+
+// The parameter of `Box` is `i64` here, though the function has one of the
+// same letter that is not.
+type Box[T] = { items: [T], n: i64 }
+fn boxed[T](x: T) -> str {
+    var b = Box{ items: [], n: 1 }
+    b.items.push(5)
+    "{b.items[0] + 1} {b} {x}"
 }
 ```
 

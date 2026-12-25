@@ -82,7 +82,7 @@ is met on all four engines, and the ≥99% figure is unmeasurable because nobody
 has run a Grasm program in production.</p>
 
 <h2>The gates, and what each one would catch</h2>
-<p>Judged by exit code alone, 268 of them. These are the figures from the
+<p>Judged by exit code alone, 271 of them. These are the figures from the
 last recorded run on this machine:</p>
 <div class="scroll"><table>
 <tr><th>Gate</th><th>Scope</th><th>Result</th></tr>
@@ -93,7 +93,7 @@ last recorded run on this machine:</p>
 <tr><td><code>clippy --all-targets</code></td><td>native and wasm32</td><td>0</td></tr>
 <tr><td>unit tests</td><td>every crate</td><td><b>609 pass</b></td></tr>
 <tr><td><code>replaytest</code></td><td>every journalled builtin</td><td>each one refuses under an empty journal</td></tr>
-<tr><td>fuzzers</td><td>25 generators</td><td>clean</td></tr>
+<tr><td>fuzzers</td><td>27 generators</td><td>clean</td></tr>
 <tr><td>conformance</td><td>275 programs</td><td>one per normative clause</td></tr>
 </table></div>
 <p><code>leakcheck</code> and <code>usecheck</code> are the two no other check
