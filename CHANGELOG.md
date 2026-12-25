@@ -84,6 +84,11 @@ everything under 1.1.1 below as well.
 - **A closure in a loop over `bytes`, or in a generic function used at two
   types, stopped the native build** with "internal compiler error" and
   "Duplicate definition". Shown in 1.1.0.
+- **A constant was computed with its reader's variables.** With
+  `let B = A + 1`, a function that has a variable `A` of its own read a wrong
+  `B`, natively and under `grasm run`, where the first such reader set it for
+  the whole run; a closure in a constant kept such a variable too. Shown in
+  1.1.0.
 - **A native build read and wrote outside a buffer in some loops.** A loop
   over `bytes` checks its bound once, before it, and one over a list may; a
   change of the index, the bound or the buffer that the check had not seen --

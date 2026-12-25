@@ -3224,17 +3224,34 @@ impl<'a, W: Write> Interp<'a, W> {
         // A module-level constant: its initializer is effect-free, so
         // evaluating it here is the whole of what the name means.
         if let Some(c) = self.consts.get(&qual).copied() {
-            if let Some(v) = self.const_cache.get(&qual) {
-                return Ok(v.clone());
-            }
-            let v = self.eval_expr(&c.init)?;
-            self.const_cache.insert(qual, v.clone());
-            return Ok(v);
+            let module = self.current_module.clone();
+            return self.constant(c, qual, module);
         }
         if self.fns.contains_key(&qual) {
             return Ok(Value::FnRef(Rc::new(qual)));
         }
         Err(Flow::Panic(format!("unknown name `{}`", id.name)))
+    }
+
+    /// The value of the constant `qual`, declared in `module`.
+    ///
+    /// Its initializer's names mean what they mean where it is written: the
+    /// module's constants and functions, never a variable of whoever reads it
+    /// first. Evaluated in the reader's scope, `let B = A + 1` was 11 for the
+    /// whole run where that reader had an `A` of 10, and a closure in a
+    /// constant captured it.
+    fn constant(&mut self, c: &'a grasm_syntax::ast::ConstDecl, qual: String, module: String) -> EResult {
+        if let Some(v) = self.const_cache.get(&qual) {
+            return Ok(v.clone());
+        }
+        let scopes = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
+        let reader = std::mem::replace(&mut self.current_module, module);
+        let v = self.eval_expr(&c.init);
+        self.current_module = reader;
+        self.scopes = scopes;
+        let v = v?;
+        self.const_cache.insert(qual, v.clone());
+        Ok(v)
     }
 
     /// Calls a declared C function.
@@ -4380,18 +4397,7 @@ build links it, `grasm run` can only reach what is already loaded"
                 if let Some(target_mod) = target {
                     let qual = format!("{target_mod}::{}", name.name);
                     if let Some(c) = self.consts.get(&qual).copied() {
-                        if let Some(v) = self.const_cache.get(&qual) {
-                            return Ok(v.clone());
-                        }
-                        // Evaluated in the module that declared it, so its own
-                        // names mean what they meant there.
-                        let saved = std::mem::replace(&mut self.current_module, target_mod);
-                        let v = self.eval_expr(&c.init);
-                        self.current_module = saved;
-                        if let Ok(v) = &v {
-                            self.const_cache.insert(qual, v.clone());
-                        }
-                        return v;
+                        return self.constant(c, qual, target_mod);
                     }
                     if self.fns.contains_key(&qual) {
                         return Ok(Value::FnRef(Rc::new(qual)));

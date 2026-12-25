@@ -66,7 +66,7 @@ inheriting that pipe, S1 were a program to reach it.
 **The Rust command only.** **Open S1: none.** **Open S2: one, `grasm dap`
 running a program without the checker's facts**, so that it computes other
 values than `grasm run` with no error; the Grasm adapter runs it as `grasm
-run` does. Open S3: eleven --
+run` does. Open S3: twelve -- a constant's function refused where it is called by the constant's name;
 `par_map` refused with a function read from a field or a list;
 a generic function used at a type only inside a closure, which does not link;
 four uses of a closure or a handler's name it refuses; a function named `fill` refused where it is
@@ -337,6 +337,28 @@ The question whether a function reaches a `ref`, asked since the mend of
 `q = Two(q, q)` sixty times, 2^60. A box with more than one holder is
 followed once now. `par_map` gave up after four million and ran in order; it
 gets its answer. scripts/fixtures/par/ref holds it.
+
+**A constant is read with its reader's variables -- *closed 2026-12-26 for
+1.1.2, was S1, the Rust command, under `grasm run` and natively*.**
+
+```
+let A = 3
+let B = A + 1
+
+fn main() {
+    let A = 10
+    print("{B} {A}")
+}
+```
+
+prints `4 10`; the published 1.1.0 printed `11 10`, under `grasm run` and built
+natively. The interpreter computed a constant where it was first read, with the
+variables of that function in reach, and kept what came of it for the whole
+run. No closure is needed; one in a constant,
+`let F: fn(i64) -> i64 = |x| x + A`, kept the variable. It is computed among its
+own module's names alone now. The native build was mended the day before, with
+the names below. 1.1.1 and 1.0.0 were not run for it. The Grasm toolchain is
+right. [E-CONST] holds it for numbers, lists, a struct and closures.
 
 ## Found on 2026-12-24 and 2026-12-25 in what a native build keeps by a name
 
@@ -847,6 +869,10 @@ a key or a value for this reason.
   `(0..xs.map(|x| try half(x)).sum()).len()`: "`try` used in a function that
   declares no error type", in a function that declares one. Bound by a `let`
   ahead of the range it is accepted;
+- the Rust command's native build refuses a call by a constant's name,
+  `F(1)` with `let F: fn(i64) -> i64 = |x| x + 1`: "native backend does not yet
+  support the function `F` here". 1.1.0 refuses it in the same words. Held in a
+  list, a map or a struct of the constant it is accepted, `FS[0](1)`;
 - the Rust command's native build refuses a closure with parameters called
   where it is written, in a generic function, with an argument of that
   function's type parameter, `(|z| "<{z}>")(zz)`; a `var` bound to a handler

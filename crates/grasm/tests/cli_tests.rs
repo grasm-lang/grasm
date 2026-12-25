@@ -96,6 +96,29 @@ fn a_dependency_over_its_ceiling_fails_every_build_command() {
     assert!(!bin.exists(), "a failed build must not leave a binary");
 }
 
+/// Another module's constant is computed with that module's names, not with
+/// the variables of whoever reads it first ([E-CONST]). Those were in reach
+/// under `grasm run`, so `LIM` here changed all four.
+#[test]
+fn a_constant_of_another_module_keeps_that_modules_names() {
+    let w = Work::new("constants");
+    w.package(
+        "lib",
+        "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n",
+        "pub let LIM = 3\nlet HID = 7\npub let SUM = LIM + HID\n\
+         pub let BY = [|x| x * LIM, |x| near(x)]\n\nfn near(x: i64) -> i64 {\n    x - HID\n}\n",
+    );
+    let app = w.package(
+        "app",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\ncapabilities = [\"io\"]\n\n\
+         [dependencies.lib]\npath = \"../lib\"\n",
+        "import lib\n\nlet HID = 50\n\nfn main() {\n    let LIM = 100\n    let near = 1\n    \
+         print(\"{lib.SUM} {lib.BY[0](2)} {lib.BY[1](9)} {lib.LIM} {LIM + HID + near}\")\n}\n",
+    );
+    let (code, text) = run(&["run", &app_entry(&app)]);
+    assert_eq!((code, text.as_str()), (0, "10 6 2 3 151\n"));
+}
+
 /// And a ceiling that covers what the package does gets out of the way.
 #[test]
 fn a_dependency_within_its_ceiling_builds_and_runs() {
