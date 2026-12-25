@@ -152,9 +152,11 @@ prints `true true` by `grasm run` and by the Grasm toolchain's native build, and
 `crates/grasm_rt/src/lib.rs`, which has no arm for a range, where the `==` a
 program writes goes through `val_eq_step`, which has one) is `assert_eq`'s, so
 `assert_eq(0..3, 0..3)` stops a native program with "assertion failed: `0..3`
-!= `0..3`", and it is reached through an option or a tuple: `[Some(0..3)]
-.contains(Some(0..3))` is `false` (both found 2026-12-25). The published 1.1.0 macOS arm64 binary
-prints the same, and **1.1.2 ships with it**; whether the Rust command is mended
+!= `0..3`". It is reached inside another value too: with a range in an option,
+a tuple, a record, a variant, a map's value or a list of lists, `contains` says
+`false` and `assert_eq` panics, each tried with the Rust reference kit
+(2026-12-25). The published 1.1.0 macOS arm64 binary was tried with the bare
+range, an option and a tuple, and is wrong the same way; **1.1.2 ships with it**; whether the Rust command is mended
 is the owner's to decide.
 
 ## Found on 2026-12-24 by fuzz_front on CI

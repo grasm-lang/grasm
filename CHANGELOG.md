@@ -31,7 +31,8 @@ everything under 1.1.1 below as well.
 in native builds only (`docs/known-issues.md`): an index that replaces the
 list it indexes, `v[f(v)]` with `f` taking `v` `inout`, reads the list it
 replaced; and `contains` and `assert_eq` hold two equal ranges unequal, so that
-`[0..3].contains(0..3)` is `false` and `assert_eq(0..3, 0..3)` panics. `==` is
+`[0..3].contains(0..3)` is `false` and `assert_eq(0..3, 0..3)` panics, and so
+does a record, an option or another value that holds a range. `==` is
 right, and `grasm run` is right for both.
 
 ### Changed
