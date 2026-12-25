@@ -127,6 +127,19 @@ and a panic that names a part of a map's key only, natively. An S2 with them, in
 both checkers: a map literal's key of a type that is no key. What an `inout` argument is when a later one writes
 its variable is in the specification now ([E-INOUT-WRITEBACK]).
 
+**Closed on 2026-12-26 for 1.1.2, in the Rust command**, found by a second
+review and all in the published 1.1.0: ten S1, below. Natively: a struct
+taken over another sharing its texts and lists with it; two tasks lending one
+variable `inout`; a bound kept over a variable an actor's method writes; a
+recursion through a function kept in a value ending in a crash; and a struct
+in a constant's list taken for one the runtime can compare. Under `grasm run`:
+what an actor's method writes to an `inout` argument lost, and what a function
+writes to its `inout` parameter lost where it is called as a value, now
+refused by both checkers. In both: a constant read with its reader's
+variables, the receiver of `x.f(a)` read before the call it is lent to and its index run
+twice, and an index below zero. And one S3, a closure in a loop or in a generic function that no
+native build took.
+
 **Closed on 2026-12-19** (docs/self-hosting.md §6.38), in the Rust
 command's native builds, for 1.1.2: an interpolation
 appended onto the string one of its pieces reads -- a wrong string, or a
@@ -338,7 +351,8 @@ The question whether a function reaches a `ref`, asked since the mend of
 2026-12-26 below, followed a value as often as there are ways to it: with
 `q = Two(q, q)` sixty times, 2^60. A box with more than one holder is
 followed once now. `par_map` gave up after four million and ran in order; it
-gets its answer. scripts/fixtures/par/ref holds it.
+gets its answer. The Grasm toolchain had the same walk and the same mend
+(docs/self-hosting.md §6.78). scripts/fixtures/par/ref holds it.
 
 **A constant is read with its reader's variables -- *closed 2026-12-26 for
 1.1.2, was S1, the Rust command, under `grasm run` and natively*.**

@@ -17801,7 +17801,7 @@ programs of the first two, for the command it is given; the Rust command does
 not pass it, since it refuses three of them ("does not yet support": a `par_map`
 over a field's or an element's function, a generic function as a value).
 
-**What is changed while it is used** is the second review's question (thirteen
+**What is changed while it is used** is the second review's question (a dozen
 more in docs/known-issues.md). Most were about a place and not a name. A struct
 taken over another copies its texts and its lists. `x.f(a)` lends `x` as
 `f(x, a)` does, and an actor's method is known by the name a call says. An
