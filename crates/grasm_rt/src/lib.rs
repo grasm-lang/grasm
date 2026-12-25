@@ -6318,6 +6318,21 @@ unsafe fn val_eq_step(
 unsafe fn val_eq(a: *mut RtVal, b: *mut RtVal) -> bool {
     rt_stack_check();
     match (&(*a).payload, &(*b).payload) {
+        // By the bounds, as `val_eq_step` has it for `==`. Without this arm
+        // `contains` and `assert_eq`, which come here, held two equal ranges
+        // unequal ([E-EQ-STRUCTURAL]).
+        (
+            RtPayload::Range {
+                start: s1,
+                end: e1,
+                inclusive: i1,
+            },
+            RtPayload::Range {
+                start: s2,
+                end: e2,
+                inclusive: i2,
+            },
+        ) => s1 == s2 && e1 == e2 && i1 == i2,
         (RtPayload::I64(x), RtPayload::I64(y)) => x == y,
         (RtPayload::U64(x), RtPayload::U64(y)) => x == y,
         // Two builders are equal when they hold the same contents.

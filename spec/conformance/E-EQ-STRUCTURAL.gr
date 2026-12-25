@@ -2,7 +2,12 @@
 //! expect: output
 //! true true false
 //! true true true true false
+//! list true false true equal
+//! option true tuple true record true variant true map true nested true
 type P = { x: i64, y: [str] }
+
+type R = { r: range, n: i64 }
+type V = | At(r: range) | Off
 
 fn main() {
     let a = P{ x: 1, y: ["k"] }
@@ -18,4 +23,24 @@ fn main() {
     let joined = bytes_of([104]).concat(bytes_of([105]))
     print("{literal == literal} {literal == text} {literal == cut} " +
         "{literal == joined} {literal == bytes_of([104, 106])}")
+    // Ranges are equal by their bounds wherever two values are compared:
+    // `contains` and `assert_eq` have a comparison of their own in the Rust
+    // runtime, which held two equal ranges unequal, inside another value as
+    // well as bare.
+    let rs = [0..1, 0..3]
+    let x = 0..3
+    assert_eq(x, 0..3)
+    assert_eq(Some(x), Some(0..3))
+    assert_eq((x, 1), (0..3, 1))
+    assert_eq(R{ r: x, n: 1 }, R{ r: 0..3, n: 1 })
+    assert_eq(At(x), At(0..3))
+    assert_eq({"k": x}, {"k": 0..3})
+    assert_eq([[x]], [[0..3]])
+    print("list {rs.contains(x)} {rs.contains(0..=3)} {rs[1] == x} equal")
+    print("option {[Some(x)].contains(Some(0..3))} " +
+        "tuple {[(x, 1)].contains((0..3, 1))} " +
+        "record {[R{ r: x, n: 1 }].contains(R{ r: 0..3, n: 1 })} " +
+        "variant {[At(x)].contains(At(0..3))} " +
+        "map {[{ "k": x }].contains({ "k": 0..3 })} " +
+        "nested {[[x]].contains([0..3])}")
 }
