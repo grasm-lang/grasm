@@ -1,0 +1,71 @@
+name: The linkld shard alone, with its own stage 2
+# Throwaway (branch ci-p5-linkld, never merged). Run 51742625440 of
+# allgates.yml on 3d26f38d lost its macos-15 stage 2 for want of a runner, and
+# the shard linkld needs it. One job builds that stage 2 from the kit the run
+# made and runs the shard, so a runner is asked for once.
+on:
+  push:
+    branches: [ci-p5-linkld]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  linkld:
+    runs-on: macos-15
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3d26f38dc3d06d4fb0bb7274b2b055cdae83fa3d
+      - run: scripts/ci/xcode.sh /Applications/Xcode_16.2.app 1115.7.3 15.2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: |
+            3.13.17
+            3.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "25.2.1"
+      - name: The oracles
+        run: scripts/ci/oracles.sh "base,ld1115"
+      - uses: actions/download-artifact@v4
+        with:
+          name: rust-final-ld1115
+          run-id: 51742625440
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/rf
+      - name: Stage 2
+        run: |
+          chmod +x "$RUNNER_TEMP/rf/grasm" "$RUNNER_TEMP/rf/grasm-link"
+          GRASM="$RUNNER_TEMP/rf/grasm" scripts/stage2_build.sh "$RUNNER_TEMP/st"
+          shasum -a 256 "$RUNNER_TEMP/rf/grasm" "$RUNNER_TEMP/st/d2/grasm" "$RUNNER_TEMP/st/d2/rt.o"
+          cat "$RUNNER_TEMP/st/d2/STAGE0"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage2-ld1115
+          path: |
+            ${{ runner.temp }}/st/d2/grasm
+            ${{ runner.temp }}/st/d2/rt.o
+            ${{ runner.temp }}/st/d2/STAGE0
+          retention-days: 7
+      - name: The gates, without the toolchain
+        run: |
+          kept=
+          IFS=: read -ra dirs <<<"$PATH"
+          for d in "${dirs[@]}"; do
+            if [ -x "$d/cargo" ] || [ -x "$d/rustc" ]; then
+              echo "dropped from the PATH: $d"
+            else
+              kept="$kept${kept:+:}$d"
+            fi
+          done
+          export PATH="$kept"
+          if command -v cargo || command -v rustc; then echo "the Rust toolchain is still on the PATH"; exit 1; fi
+          GRASM="$RUNNER_TEMP/st/d2/grasm" RUST_FINAL="$RUNNER_TEMP/rf" \
+            scripts/ci/shard.sh linkld "$RUNNER_TEMP/out/linkld"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shard-linkld
+          path: ${{ runner.temp }}/out
+          retention-days: 7
