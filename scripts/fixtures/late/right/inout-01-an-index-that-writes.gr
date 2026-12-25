@@ -1,0 +1,17 @@
+// The index is evaluated once, before the argument, and what is written is
+// the element it named.
+fn next(inout n: i64) -> i64 {
+    n += 1
+    n
+}
+
+fn zap(inout xs: [i64], k: i64) -> i64 {
+    xs.push(k)
+    xs.len()
+}
+
+fn main() {
+    var g = [[1], [2], [3], [4]]
+    var n = 0
+    print("{g[next(n)].zap(next(n))} {n} {g}")
+}

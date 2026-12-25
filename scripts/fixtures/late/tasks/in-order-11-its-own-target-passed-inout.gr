@@ -1,0 +1,15 @@
+//! tasks: unproved
+fn next(inout n: i64) -> i64 {
+    n += 1
+    n * 10
+}
+
+fn main() {
+    var a = 1
+    var b = 2
+    parallel {
+        spawn { a = next(a) }
+        spawn { b = next(b) }
+    }
+    print((a, b))
+}

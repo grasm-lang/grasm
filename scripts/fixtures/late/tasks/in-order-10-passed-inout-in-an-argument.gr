@@ -1,0 +1,20 @@
+//! tasks: unproved
+fn next(inout n: i64) -> i64 {
+    n += 1
+    n
+}
+
+fn twice(x: i64) -> i64 {
+    2 * x
+}
+
+fn main() {
+    var n = 0
+    var a = 0
+    var b = 0
+    parallel {
+        spawn { a = 1 + twice(next(n)) }
+        spawn { b = twice(3) }
+    }
+    print((a, b, n))
+}

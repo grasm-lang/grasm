@@ -16913,6 +16913,31 @@ gives both engines such a key past the checker (`keys/`), each with a fault
 that must show: a tuple is a key whatever is in it, and only the part is named.
 `diagcontrols` plants five in the checker.
 
+### 6.77 Tasks that pass a variable `inout` are not independent
+
+2026-12-26. The rest of §6.73. The expression of an independent task was held
+to have no effect and to bring no `ref` in; a call that takes an argument
+`inout` writes the caller's variable, which is neither. Two tasks
+`a = next(n)` and `b = next(n)`, with `fn next(inout n: i64)`, were proved
+independent, and so was a task that reads what another lends so. The Rust
+compiler ran them at once on the one variable (docs/known-issues.md). This
+compiler runs every block in order and was right; its verdict was wrong.
+
+A task whose expression calls, at any depth, a function with an `inout`
+parameter is not proved independent (`pure_task_expr`), not even where what it
+passes is its own target. The block runs in order. Nothing is refused and no
+message changes.
+
+`scripts/fixtures/late/tasks` has three more blocks that run in order, one
+variable in two tasks, one passed inside another call's argument, and a task's
+own target; `late-tasks-inout` in `diagcontrols` plants the rule as it was. The
+verdict is in the TIR, so `tirdiff` differs on the three until both checkers
+have changed.
+
+`right/inout-01` holds this compiler to something it had right and no test
+said: in `g[next(n)].zap(next(n))`, where both `zap` and `next` take their
+first parameter `inout`, the index is evaluated once and before the argument.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names

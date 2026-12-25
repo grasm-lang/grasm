@@ -3868,7 +3868,9 @@ fn pure_task_expr(c: Ck, inout t: Tys, p: Prog, e: i64) -> bool {
             return false
         }
         let key = c.cur + "::" + n
-        if not c.fn_index.has(key) {
+        let fid = fn_of(c, key)
+        // An `inout` argument is written, whatever its type.
+        if fid < 0 or c.fn_modes[fid].contains(1) {
             return false
         }
         let r = c.fn_rows.get(key) ?? -1
