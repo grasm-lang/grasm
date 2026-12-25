@@ -3973,6 +3973,469 @@ fn a_constructor_may_not_leave_a_parameter_open() {
     );
 }
 
+/// A closure whose parameter types nothing says where it is written has its
+/// body checked later, and with the names, the values given away and the
+/// `unsafe` of the place it is written: what is bound after it, in its block or
+/// in one opened since, is not what it means ([E-CLOSURE-CAPTURE]).
+#[test]
+fn a_waiting_body_means_the_names_where_it_is_written() {
+    for src in [
+        r#"fn main() {
+    let x = "text"
+    let f = |k| "{x} {k}"
+    let x = 7
+    print(f(1))
+    print("{x}")
+}
+"#,
+        r#"type P = { v: i64, w: str }
+type Q = { w: str, v: str }
+fn main() {
+    let p = P{ v: 3, w: "p" }
+    let f = |k| "{p.v} {p.w} {k}"
+    let p = Q{ v: "qv", w: "qw" }
+    print(f(1))
+    print("{p.v}")
+}
+"#,
+        r#"fn main() {
+    let xs = [1, 2]
+    let f = |k| "{xs[0]} {k}"
+    let xs = [1.5]
+    print(f(1))
+    print("{xs}")
+}
+"#,
+        r#"fn main() {
+    let x = 250
+    let f = |k| x + k
+    let x: u8 = 3
+    print("{f(10)}")
+    print("{x}")
+}
+"#,
+        r#"fn main() {
+    let x = 7
+    let f = |k| x + k
+    let x = 2.5
+    print("{f(1)}")
+    print("{x}")
+}
+"#,
+        r#"fn main() {
+    let x = "text"
+    let f = |k| "{x} {k}"
+    if true {
+        let x = 7
+        print("{f(1).len()} {x}")
+    }
+}
+"#,
+        r#"fn main() {
+    let y = "outer"
+    if true {
+        let f = |k| "{y} {k}"
+        let y = 7
+        print("{f(1)} {y}")
+    }
+    print(y)
+}
+"#,
+        r#"type P = { v: i64, w: str }
+type Q = { w: str, v: str }
+fn main() {
+    let y = P{ v: 3, w: "p" }
+    let f = |k| "{y.v} {y.w} {k}"
+    for y in [Q{ v: "qv", w: "qw" }] {
+        print("{f(1).len()} {y.v}")
+    }
+}
+"#,
+        r#"fn main() {
+    let y = "text"
+    let f = |k| "{y} {k}"
+    match Some(7) {
+        Some(y) -> print("{f(1).len()} {y}")
+        None -> print("none")
+    }
+    let (y, z) = (2, 3)
+    print("{f(z)} {y}")
+}
+"#,
+        r#"fn main() {
+    match Some("arm") {
+        Some(n) -> {
+            let g = |k| "{n} {k}"
+            let n = 7
+            print("{g(1)} {n}")
+        }
+        None -> print("none")
+    }
+}
+"#,
+        r#"fn main() {
+    let k = "outer"
+    let x = "x"
+    let f = |k| "{x} {k + 1}"
+    let x = 1
+    let k = 2.5
+    print("{f(1)} {x} {k}")
+}
+"#,
+        r#"fn main() {
+    let x = "one"
+    let f = |a| {
+        let y = "in {x}"
+        let g = |b| "{x} {y} {a} {b}"
+        let y = 5
+        let x = 2.5
+        "{g(1)} {x} {y}"
+    }
+    let x = 7
+    print("{f("a")} {x}")
+}
+"#,
+        r#"fn main() {
+    let x = "one"
+    let f = |k| "{x} {k}"
+    let x = 2
+    let g = |k| "{f(k).len()} {x + k}"
+    let x = 1.5
+    print("{g(3)} {f(4)} {x}")
+}
+"#,
+        r#"fn main() {
+    let f = |k| "first {k}"
+    let g = |k| "second then {f(k)}"
+    let f = 7
+    print("{g(1)} {f}")
+}
+"#,
+        r#"fn go[T](t: T) -> str {
+    let x = t
+    let f = |k| "{x} {k}"
+    let x = 7
+    "{f(1)} {x} {f(2).len()}"
+}
+fn main() {
+    print("{go("s")} {go(2.5)} {go([1, 2])}")
+}
+"#,
+        r#"fn name(n: i64) -> str {
+    "function {n}"
+}
+fn main() {
+    let f = |k| name(k)
+    let name = 7
+    print("{f(1)} {name}")
+    let g = |k| "{name + k}"
+    if true {
+        let name = "text"
+        print("{g(1).len()} {name}")
+    }
+}
+"#,
+        r#"let limit = "constant"
+fn main() {
+    let f = |k| "{limit} {k}"
+    let limit = 7
+    print("{f(1)} {limit}")
+}
+"#,
+        r#"fn main() {
+    let f = |k| k + pi()
+    let pi = "mine"
+    print("{f(1.0) > 4.1} {pi}")
+}
+"#,
+        r#"fn apply(f: fn(i64) -> str, x: i64) -> str {
+    let g = |k| "{f(k)} {x}"
+    let f = 2.5
+    let x = "x"
+    "{g(1)} {f} {x}"
+}
+fn main() {
+    print(apply(|n| "n{n}", 3))
+}
+"#,
+        r#"fn main() {
+    var n = 1
+    let f = |k| n + k
+    n = 10
+    print("{f(1)} {n}")
+    var n = "text"
+    n = n + "!"
+    print("{f(1)} {n}")
+}
+"#,
+        r#"fn main() {
+    let x = "a"
+    let f = |k| "{x} {k}"
+    let x = 1
+    let g = |k| "{x + k}"
+    let x = [2.5]
+    let h = |k| "{x[0] + k}"
+    let x = true
+    print("{f(1)} {g(1)} {h(1.0)} {x}")
+}
+"#,
+        r#"fn main() {
+    let x = "a"
+    let f = |k| "{x}{k + 1}"
+    let x = 1
+    print("{[1, 2].map(f)} {x}")
+    for x in [2.5] { print("{[x].map(|z| f(1) + "{z}")}") }
+}
+"#,
+        r#"type S = { c: str }
+type R = { c: i64 }
+fn main() {
+    let x = "a"
+    let f = |k| S{ c: "{x}{k}" }
+    let x = 1
+    let c = f(2).c
+    let f = |k| R{ c: x + k }
+    let d = f(2).c + 1
+    print("{c} {c.len()} {d}")
+}
+"#,
+        r#"effect Cfg {
+    fn value() -> i64
+}
+fn main() {
+    let v = "outer"
+    let f = |k| "{v} {k}"
+    with Cfg handled_by CfgHandler{ value: || 5 } {
+        let v = Cfg.value()
+        for i in 0..2 {
+            let v = v + i
+            print("{f(i).len()} {v}")
+        }
+    }
+}
+"#,
+        r#"fn eat(own s: [i64]) -> i64 {
+    s.len()
+}
+fn main() {
+    let s = [1, 2]
+    let f = |k| s[0] + k
+    let n = eat(s)
+    print("{f(1)} {n}")
+}
+"#,
+        r#"extern fn abs(x: i32) -> i32
+
+fn main() {
+    unsafe {
+        let f = |k| abs(k)
+        print(f((0 - 3).as_i32()).as_i64())
+    }
+}
+"#,
+        r#"fn main() {
+    for i in 0..2 {
+        let f = |k| if k > 1 { k } else { 0 }
+        [i, 2].map(f)
+        let g = |k| if k > 1 { Ok(k) } else { Err("no") }
+        print("{[i, 2].map(g)}")
+    }
+}
+"#,
+        r#"type Acc = { n: i64 }
+fn one() -> i64 {
+    let acc = ref(Acc{ n: 0 })
+    let f = |x| {
+        acc.n = acc.n + x
+        x
+    }
+    let ys = [1, 2].map(f)
+    acc.n + ys.len()
+}
+fn two(f: fn(i64) -> i64, xs: [i64]) -> [i64] {
+    xs.par_map(f)
+}
+fn main() {
+    print("{one()} {two(|x| x * 2, [1, 2, 3])}")
+}
+"#,
+        r#"type Acc = { n: i64 }
+fn main() {
+    let acc = ref(Acc{ n: 0 })
+    let f = |x| x * 2
+    if true {
+        let f = |x| {
+            acc.n = acc.n + x
+            x
+        }
+        print("{[1, 2].map(f)}")
+    }
+    print("{[1, 2, 3].par_map(f)} {acc.n}")
+}
+"#,
+    ] {
+        check_ok(src);
+    }
+    for (src, said) in [
+        (
+            r#"fn main() {
+    let f = |k| y + k
+    let y = 3
+    print("{f(1)}")
+}
+"#,
+            "unknown name `y`",
+        ),
+        (
+            r#"fn main() {
+    let f = |k| "{y} {k}"
+    if true {
+        let y = 3
+        print("{f(1).len()} {y}")
+    }
+}
+"#,
+            "unknown name `y`",
+        ),
+        (
+            r#"fn main() {
+    let f = |k| i + k
+    for i in 0..2 { print("{f(i) + 1}") }
+}
+"#,
+            "unknown name `i`",
+        ),
+        (
+            r#"fn main() {
+    let f = |k| n + k
+    match Some(7) {
+        Some(n) -> print("{f(n) + 1}")
+        None -> print("none")
+    }
+}
+"#,
+            "unknown name `n`",
+        ),
+        (
+            r#"fn main() {
+    let f = |k| if k == 0 { 0 } else { f(k - 1) }
+    print("{f(3)}")
+}
+"#,
+            "unknown name `f`",
+        ),
+        (
+            r#"fn main() {
+    let f = |a| {
+        let g = |b| z + a + b
+        let z = 1
+        g(1) + z
+    }
+    print("{f(1)}")
+}
+"#,
+            "unknown name `z`",
+        ),
+        (
+            r#"fn main() {
+    let x = "text"
+    let f = |k| x + k
+    let x = 7
+    print("{f(1)}")
+}
+"#,
+            "type mismatch: expected `str`, found `i64`",
+        ),
+        (
+            r#"type P = { v: i64, w: str }
+type Q = { w: str, v: str }
+fn main() {
+    let p = P{ v: 3, w: "p" }
+    let f = |k| p.v + k
+    let p = Q{ v: "qv", w: "qw" }
+    print("{f("a")} {p.v}")
+}
+"#,
+            "type mismatch: expected `i64`, found `str`",
+        ),
+        (
+            r#"fn eat(own s: [i64]) -> i64 {
+    s.len()
+}
+fn main() {
+    let s = [1, 2]
+    let n = eat(s)
+    let f = |k| s[0] + k
+    let s = [5]
+    print("{f(1)} {n} {s}")
+}
+"#,
+            "use of moved value `s`",
+        ),
+        (
+            r#"fn eat(own s: [i64]) -> i64 {
+    s.len()
+}
+fn main() {
+    var s = [1, 2]
+    let n = eat(s)
+    let f = |k| s[0] + k
+    s = [5]
+    print("{f(1)} {n} {s}")
+}
+"#,
+            "use of moved value `s`",
+        ),
+        (
+            r#"extern fn abs(x: i32) -> i32
+
+fn main() {
+    let f = |k| abs(k)
+    unsafe {
+        print(f(3.as_i32()).as_i64())
+    }
+}
+"#,
+            "`abs` is a C function, so it can only be used inside `unsafe`",
+        ),
+        (
+            r#"type Acc = { n: i64 }
+fn main() {
+    let acc = ref(Acc{ n: 0 })
+    let f = |x| {
+        acc.n = acc.n + x
+        x
+    }
+    if true {
+        let f = |x| x + 1
+        print("{[1, 2].map(f)}")
+    }
+    let out = (0..100000).map(|i| i).par_map(f)
+    print("{out.len()} {acc.n}")
+}
+"#,
+            "`f` reaches a `ref` from outside itself, so it cannot run in parallel",
+        ),
+        (
+            r#"type Acc = { n: i64 }
+fn main() {
+    let acc = ref(Acc{ n: 0 })
+    let f = |x| {
+        acc.n = acc.n + x
+        x
+    }
+    let go = |k| (0..100000).map(|i| i + k).par_map(f).len()
+    let f = |x| x + 1
+    print("{go(1)} {f(1)} {acc.n}")
+}
+"#,
+            "`f` reaches a `ref` from outside itself, so it cannot run in parallel",
+        ),
+    ] {
+        check_err(src, said);
+    }
+}
+
 /// Whether a type is settled is asked of the types in it, not of the letters
 /// of its name: one with a `_` was taken for a type nobody settled, and right
 /// programs were refused.

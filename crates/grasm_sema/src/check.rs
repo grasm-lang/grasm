@@ -58,6 +58,7 @@ pub type SpanSet = std::collections::HashSet<(u32, u32), SpanHash>;
 use grasm_syntax::ast::*;
 use grasm_syntax::diag::Diagnostic;
 use grasm_syntax::span::Span;
+use grasm_syntax::walk;
 
 use crate::types::*;
 
@@ -759,6 +760,8 @@ struct Binding {
     at: Span,
     /// Loop nesting depth at declaration (for move-in-loop detection).
     decl_loop_depth: u32,
+    /// The closure literal a `let` bound it to, by start offset.
+    closure: Option<u32>,
 }
 
 /// What introduced a binding.
@@ -1001,8 +1004,6 @@ struct Checker {
     /// parameter types nothing fixes happens *after* the `let` that binds it —
     /// so the answer is recorded and applied at the end.
     ref_touching_closures: std::collections::HashSet<u32>,
-    /// Name → the closure literal it was bound to.
-    let_closure_span: HashMap<String, u32>,
     /// Parallel operations given a name, held until every body is checked.
     pending_par_name_checks: Vec<(u32, String, Span)>,
     /// Scope depth at which the innermost enclosing *parallel* function began,
@@ -1024,6 +1025,13 @@ struct Checker {
     /// program never mentioned. The body waits until the end of its block, by
     /// which point the uses have had their say.
     deferred_closures: Vec<Vec<DeferredClosure>>,
+    /// Every binding made in a body so far, and every time one was given away
+    /// or revived: the depth of its scope, its name, and what the name was in
+    /// that scope before. A deferred body is checked after later ones, and
+    /// this is how they are taken back for it.
+    bound: Vec<(usize, String, Option<Binding>)>,
+    /// Where in `bound` each name is, in order.
+    bound_at: HashMap<String, Vec<usize>>,
     /// Field reads whose receiver type is not known yet, one list per open
     /// block — the same shape, and for the same reason, as the closure
     /// bodies above.
@@ -1103,6 +1111,30 @@ struct DeferredClosure {
     /// Start offset of the closure literal, so what the body turns out to
     /// reach can be recorded against the name it was bound to.
     at: u32,
+    /// How many scopes were open where it is written, and how much of
+    /// `bound` had been written: what its body's names mean is settled there.
+    depth: usize,
+    bound: usize,
+    /// Every name in its body, read or bound.
+    names: Vec<String>,
+    /// Whether it is written in an `unsafe` block.
+    unsafe_depth: u32,
+}
+
+/// Makes `name` what it `was` in `scope`, and gives back what it is now.
+fn put(scope: &mut HashMap<String, Binding>, name: &str, was: Option<Binding>) -> Option<Binding> {
+    match was {
+        Some(b) => scope.insert(name.to_string(), b),
+        None => scope.remove(name),
+    }
+}
+
+/// What `scopes_as_written` took out of the open scopes.
+struct ScopesNow {
+    inner: Vec<HashMap<String, Binding>>,
+    later: Vec<(usize, String, Option<Binding>)>,
+    /// How much of `bound` had been written.
+    bound: usize,
 }
 
 impl Checker {
@@ -1280,11 +1312,12 @@ impl Checker {
             closure_floors: Vec::new(),
             closure_touches_outside_ref: false,
             ref_touching_closures: std::collections::HashSet::new(),
-            let_closure_span: HashMap::new(),
             pending_par_name_checks: Vec::new(),
             parallel_fn_floor: None,
             current_generics: Vec::new(),
             deferred_closures: Vec::new(),
+            bound: Vec::new(),
+            bound_at: HashMap::new(),
             deferred_fields: Vec::new(),
             pending_type_bodies: Vec::new(),
             pending_aliases: Vec::new(),
@@ -2514,9 +2547,7 @@ nothing says who owns it, how long it lives, or how long it is"
                     "a `{shown}` must be handed on exactly once -- pass it to the function that finishes it, return it, or move it into another binding ([T-LINEAR])"
                 ),
             );
-            if let Some(b) = self.lookup_mut(&name) {
-                b.moved = true;
-            }
+            self.set_moved_here(&name, true);
         }
     }
 
@@ -2580,9 +2611,7 @@ nothing says who owns it, how long it lives, or how long it is"
                         "every way through must consume it, or none may ([T-LINEAR])",
                     );
                 }
-                if let Some(b) = self.scopes.get_mut(si).and_then(|sc| sc.get_mut(name)) {
-                    b.moved = first_vote;
-                }
+                self.set_moved(si, name, first_vote);
             }
         }
     }
@@ -3020,6 +3049,7 @@ different name, or call it as a method if you meant to extend a type (UFCS)",
                                 owned: false,
                                 at: p.span,
                                 decl_loop_depth: 0,
+                                closure: None,
                             },
                         );
                     }
@@ -3185,11 +3215,14 @@ different name, or call it as a method if you meant to extend a type (UFCS)",
                     owned: p.mode == ParamMode::Own,
                     at: p.name.span,
                     decl_loop_depth: 0,
+                    closure: None,
                 },
             );
         }
         self.scopes.push(scope);
         self.fn_scope_base = self.scopes.len() - 1;
+        self.bound.clear();
+        self.bound_at.clear();
         let ret = info.ret.clone();
         // The tail expression is the return value, so it is checked against
         // the declared return type rather than inferred and compared after.
@@ -3567,7 +3600,21 @@ is a failure nothing reports",
         }
     }
 
+    /// Settles the closures and the fields that wait in the scope to be closed.
+    fn settle_scope(&mut self) {
+        while let Some(next) = self.deferred_closures.last_mut().and_then(|v| v.pop()) {
+            self.check_deferred_closure(next);
+        }
+        self.deferred_closures.pop();
+        self.settle_deferred_fields();
+    }
+
     fn check_deferred_closure(&mut self, d: DeferredClosure) {
+        let now = self.scopes_as_written(&d);
+        let saved_unsafe = std::mem::replace(&mut self.unsafe_depth, d.unsafe_depth);
+        // The body's value is the closure's result, whatever becomes of the
+        // value of the block this is checked at the end of.
+        let saved_discarding = std::mem::replace(&mut self.discarding, false);
         self.scopes.push(HashMap::new());
         self.closure_floors.push(self.scopes.len() - 1);
         // A `go` must be lexically inside its block, not inside something
@@ -3605,6 +3652,9 @@ is a failure nothing reports",
         self.concurrent_depth = saved_conc;
         self.closure_floors.pop();
         self.scopes.pop();
+        self.scopes_as_now(d.depth, now);
+        self.unsafe_depth = saved_unsafe;
+        self.discarding = saved_discarding;
         if self.closure_touches_outside_ref {
             self.ref_touching_closures.insert(d.at);
         }
@@ -3698,14 +3748,12 @@ is a failure nothing reports",
                     }
                     t
                 };
-                if let Expr::Closure { span, .. } = init {
-                    self.let_closure_span.insert(name.name.clone(), span.start);
-                } else {
-                    self.let_closure_span.remove(&name.name);
-                }
                 self.closure_touches_outside_ref = saw_ref;
                 self.consume(init);
                 self.bind(name, bound_ty, *mutable);
+                if let (Expr::Closure { span, .. }, Some(b)) = (init, self.lookup_mut(&name.name)) {
+                    b.closure = Some(span.start);
+                }
                 Type::Unit
             }
             Stmt::Assign {
@@ -3730,9 +3778,7 @@ is a failure nothing reports",
                                 "consume the value it holds first -- pass it to the function that finishes it",
                             );
                         }
-                        if let Some(b) = self.lookup_mut(&name) {
-                            b.moved = false;
-                        }
+                        self.set_moved_here(&name, false);
                     }
                     self.consume(value);
                 }
@@ -4025,7 +4071,7 @@ closing brace — yield a number from the region and return that",
     fn bind(&mut self, name: &Ident, ty: Type, mutable: bool) {
         self.tir_bind(name, &ty);
         let decl_loop_depth = self.loop_depth;
-        self.scopes.last_mut().unwrap().insert(
+        let before = self.scopes.last_mut().unwrap().insert(
             name.name.clone(),
             Binding {
                 ty,
@@ -4035,8 +4081,98 @@ closing brace — yield a number from the region and return that",
                 owned: true,
                 at: name.span,
                 decl_loop_depth,
+                closure: None,
             },
         );
+        self.note_before(self.scopes.len() - 1, &name.name, before);
+    }
+
+    /// Makes the open scopes what they were where a deferred closure is
+    /// written, and gives back what puts them right again.
+    ///
+    /// Its body was checked with the names of the moment it was checked at, so
+    /// `let x = "a"`, `let f = |k| "{x}{k}"`, `let x = 7` made the `x` in `f`
+    /// an `i64`: an address printed as a number, a field read at the place
+    /// another type keeps it. What had been given away with `own` goes back
+    /// with the names. A scope opened since is emptied rather than taken away,
+    /// because depths into `scopes` are kept elsewhere.
+    ///
+    /// Only the names in the body are put back: with every later one, a block
+    /// of 5,000 such closures took 20 s and 1.3 GB.
+    fn scopes_as_written(&mut self, d: &DeferredClosure) -> ScopesNow {
+        let inner = self
+            .scopes
+            .iter_mut()
+            .skip(d.depth)
+            .map(std::mem::take)
+            .collect();
+        let mut later = Vec::new();
+        for name in &d.names {
+            for at in self.bound_at.get(name).into_iter().flatten().rev() {
+                if *at < d.bound {
+                    break;
+                }
+                let (depth, _, before) = &self.bound[*at];
+                if *depth < d.depth {
+                    let now = put(&mut self.scopes[*depth], name, before.clone());
+                    later.push((*depth, name.clone(), now));
+                }
+            }
+        }
+        ScopesNow {
+            inner,
+            later,
+            bound: self.bound.len(),
+        }
+    }
+
+    fn scopes_as_now(&mut self, depth: usize, now: ScopesNow) {
+        while self.bound.len() > now.bound {
+            if let Some((at, name, before)) = self.bound.pop() {
+                if let Some(entries) = self.bound_at.get_mut(&name) {
+                    entries.pop();
+                }
+                if at < depth {
+                    put(&mut self.scopes[at], &name, before);
+                }
+            }
+        }
+        for (at, name, b) in now.later.into_iter().rev() {
+            put(&mut self.scopes[at], &name, b);
+        }
+        for (scope, was) in self.scopes.iter_mut().skip(depth).zip(now.inner) {
+            *scope = was;
+        }
+    }
+
+    /// Notes what `name` was in the scope at `depth` before it is bound there,
+    /// or given away or revived.
+    fn note_before(&mut self, depth: usize, name: &str, before: Option<Binding>) {
+        self.bound_at
+            .entry(name.to_string())
+            .or_default()
+            .push(self.bound.len());
+        self.bound.push((depth, name.to_string(), before));
+    }
+
+    /// Marks `name`, as bound in the scope at `depth`, given away or not.
+    /// Every such mark is made here, so that `bound` has it.
+    fn set_moved(&mut self, depth: usize, name: &str, moved: bool) {
+        let Some(b) = self.scopes.get_mut(depth).and_then(|sc| sc.get_mut(name)) else {
+            return;
+        };
+        if b.moved != moved {
+            let before = b.clone();
+            b.moved = moved;
+            self.note_before(depth, name, Some(before));
+        }
+    }
+
+    /// The same for the innermost variable of that name.
+    fn set_moved_here(&mut self, name: &str, moved: bool) {
+        if let Some(depth) = self.scopes.iter().rposition(|sc| sc.contains_key(name)) {
+            self.set_moved(depth, name, moved);
+        }
     }
 
     fn lookup_mut(&mut self, name: &str) -> Option<&mut Binding> {
@@ -4064,11 +4200,9 @@ closing brace — yield a number from the region and return that",
     }
 
     fn restore_moved(&mut self, snap: &[Vec<(String, bool)>]) {
-        for (sc, saved) in self.scopes.iter_mut().zip(snap) {
+        for (depth, saved) in snap.iter().enumerate() {
             for (name, moved) in saved {
-                if let Some(b) = sc.get_mut(name) {
-                    b.moved = *moved;
-                }
+                self.set_moved(depth, name, *moved);
             }
         }
     }
@@ -4076,12 +4210,10 @@ closing brace — yield a number from the region and return that",
     /// After the branches: a value is gone if any path could have taken it.
     fn merge_moved(&mut self, branches: &[Vec<Vec<(String, bool)>>]) {
         for snap in branches {
-            for (sc, saved) in self.scopes.iter_mut().zip(snap) {
+            for (depth, saved) in snap.iter().enumerate() {
                 for (name, moved) in saved {
                     if *moved {
-                        if let Some(b) = sc.get_mut(name) {
-                            b.moved = true;
-                        }
+                        self.set_moved(depth, name, true);
                     }
                 }
             }
@@ -4113,7 +4245,7 @@ closing brace — yield a number from the region and return that",
             return;
         }
         let mut err: Option<Diagnostic> = None;
-        if let Some(b) = self.lookup_mut(&id.name) {
+        if let Some(b) = self.lookup(&id.name) {
             if b.decl_loop_depth < loop_depth {
                 err = Some(
                     Diagnostic::error(
@@ -4128,7 +4260,7 @@ closing brace — yield a number from the region and return that",
                     ),
                 );
             } else {
-                b.moved = true;
+                self.set_moved_here(&id.name, true);
             }
         }
         if let Some(d) = err {
@@ -9770,7 +9902,7 @@ same slot would race — pass a type that holds no `ref`, or use `map` inside th
         // function written *at* the operation, and a name is not one — the
         // shape [T-PAR-MAP-PURE] listed as still reaching past the rule.
         if let Expr::Ident(id) = arg {
-            if let Some(at) = self.let_closure_span.get(&id.name).copied() {
+            if let Some(at) = self.lookup(&id.name).and_then(|b| b.closure) {
                 self.pending_par_name_checks
                     .push((at, id.name.clone(), id.span));
             }
@@ -10455,12 +10587,8 @@ bind the component to a `var`, or use a struct when the parts have names worth w
             // Drained before the scope goes, as in a block and in a closure
             // body. Checking one deferred body can defer another, so this is a
             // loop rather than a pass.
-            while let Some(next) = self.deferred_closures.last_mut().and_then(|v| v.pop()) {
-                self.check_deferred_closure(next);
-            }
-            self.deferred_closures.pop();
-            self.settle_deferred_fields();
-            self.scopes.pop();
+            self.settle_scope();
+            let scope = self.scopes.pop().unwrap_or_default();
             arm_states.push(self.moved_snapshot());
         }
         // A body that *builds* the whole `T ! E` decides the match's type; a
@@ -10944,6 +11072,10 @@ bind the component to a `var`, or use a struct when the parts have names worth w
         // whatever does. Zero-parameter closures have nothing to wait for.
         if expected.is_none() && !params.is_empty() {
             let ret = self.uni.fresh();
+            let mut names = Vec::new();
+            walk::each_name(walk::Part::Expr(body), &mut |n| names.push(n.to_string()));
+            names.sort_unstable();
+            names.dedup();
             if let Some(slot) = self.deferred_closures.last_mut() {
                 slot.push(DeferredClosure {
                     params: params.clone(),
@@ -10951,6 +11083,10 @@ bind the component to a `var`, or use a struct when the parts have names worth w
                     param_tys: param_tys.clone(),
                     ret: ret.clone(),
                     at: span.start,
+                    depth: self.scopes.len(),
+                    bound: self.bound.len(),
+                    names,
+                    unsafe_depth: self.unsafe_depth,
                 });
                 self.closure_types.insert(span.start, ret.clone());
                 // Keyed by the body too. The backend identifies a closure by

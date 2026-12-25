@@ -7,6 +7,7 @@ pub mod lexer;
 pub mod parser;
 pub mod span;
 pub mod token;
+pub mod walk;
 
 pub use diag::{Diagnostic, Severity};
 pub use lexer::lex;
