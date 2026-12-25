@@ -887,7 +887,8 @@ pub struct StructTy {
     /// Words one value of this type takes: in a stack slot, and per element
     /// of a value list.
     pub width: usize,
-    /// For an `FK_INVALS` field, its elements' descriptor; 0 otherwise. A
+    /// For an `FK_INVALS` field, its elements' descriptor; for a box whose
+    /// type cannot reach a `ref`, `CLEAN_FIELD`; 0 otherwise. A
     /// descriptor rather than a `StructTy`, because a type may hold a list of
     /// itself, whose `StructTy` is not built while this one is being built.
     pub elems: Vec<usize>,
@@ -895,6 +896,9 @@ pub struct StructTy {
     /// than copying its words and counting its boxes up.
     pub has_inline: bool,
 }
+
+/// In `StructTy::elems`, a box that never reaches a `ref`.
+const CLEAN_FIELD: usize = 1;
 
 /// A struct field's kind, as the backend records it in the descriptor.
 pub const FK_BOXED: u8 = 0;
@@ -1018,6 +1022,20 @@ impl StructTy {
                 k = 0;
             }
         }
+    }
+
+    /// Whether field `i` is a box that may reach a `ref`.
+    fn may_reach(&self, i: usize) -> bool {
+        self.boxed(i) && self.elems.get(i) != Some(&CLEAN_FIELD)
+    }
+
+    /// Whether no value of this type reaches a `ref`, as far as its fields say
+    /// without following them.
+    fn holds_no_ref(&self) -> bool {
+        self.kinds
+            .iter()
+            .enumerate()
+            .all(|(i, k)| !matches!(*k, FK_REF | FK_INVALS) && !self.may_reach(i))
     }
 
     /// The element type of field `i`, which is an inline list of values.
@@ -1338,7 +1356,7 @@ unsafe fn copy_fields(ty: &StructTy, fields: &StructFields) -> Vec<*mut RtVal> {
 /// +32  field 0: ptr (relocation), len, kind (`FK_*`)
 /// +56  field 1: ...
 ///      then one word per field: an inline list of values' element
-///      descriptor (relocation), or 0
+///      descriptor (relocation), `CLEAN_FIELD`, or 0
 /// ```
 #[repr(C)]
 pub struct StructDesc {
@@ -1376,7 +1394,7 @@ unsafe fn desc_ty(desc: *const StructDesc) -> &'static StructTy {
         kinds.push(*triples.add(i * 3 + 2) as u8);
     }
     // One auxiliary word per field after the triples: for an inline list of
-    // values, its element type's descriptor; 0 for every other kind.
+    // values, its element type's descriptor; `CLEAN_FIELD` or 0 for others.
     let aux = triples.add(n * 3);
     let elems: Vec<usize> = (0..n).map(|i| *aux.add(i) as usize).collect();
     let mut offs = Vec::with_capacity(n);
@@ -2233,10 +2251,10 @@ pub enum RtPayload {
     /// — the same layout a stack slot gave it — so nothing about the operation
     /// changes when the environment outlives the frame that built it. `boxed`
     /// says which of those words are references, and is what lets releasing the
-    /// environment release them.
+    /// environment release them (`CAPTURE_BOXED`, `CAPTURE_LOOK`).
     Env {
         words: Vec<i64>,
-        boxed: Vec<bool>,
+        boxed: Vec<u8>,
     },
     /// An effect handler as a value: its effect, and each operation's code and
     /// environment.
@@ -2318,7 +2336,7 @@ pub enum RtPayload {
     Fn {
         code: i64,
         env: *mut RtVal,
-        name: Option<String>,
+        name: FnName,
     },
     /// A list of value structs (docs/values.md): each element's field words
     /// back to back, `ty.fields.len()` words apiece -- a scalar's bits or a
@@ -2345,6 +2363,24 @@ pub enum RtPayload {
     /// is fixed because a `bytes` may be a window `slice` did not copy.
     ByteBuf(Vec<u8>),
 }
+
+/// What a function value is called, or, for a closure, which has no name,
+/// what its captures may bring along.
+pub enum FnName {
+    Named(String),
+    /// Bit `i`: the type of capture `i` does not rule out that it reaches a
+    /// `ref`. `CAPTURES_REST` stands for that capture and all after it, and
+    /// `CAPTURES_REF` says that one is a `ref` itself.
+    Captures(i64),
+}
+
+const CAPTURES_REST: u32 = 61;
+const CAPTURES_REF: i64 = 1 << 62;
+
+/// What `grasm_env_set` says of a word: it is a box, and it is or may reach a
+/// `ref`.
+const CAPTURE_BOXED: u8 = 1;
+const CAPTURE_LOOK: u8 = 2;
 
 #[repr(C)]
 pub struct RtVal {
@@ -2957,8 +2993,8 @@ pub unsafe extern "C" fn grasm_region_pop() {
                 );
             }
             RtPayload::Env { words, boxed } => {
-                for (w, is_boxed) in words.iter().zip(boxed.iter()) {
-                    if *is_boxed && *w != 0 {
+                for (w, how) in words.iter().zip(boxed.iter()) {
+                    if how & CAPTURE_BOXED != 0 && *w != 0 {
                         let c = *w as *mut RtVal;
                         if (*c).rc.load(Relaxed) != ARENA {
                             outside.push(c);
@@ -3205,8 +3241,8 @@ unsafe fn dec_walk(local: &Local, v: *mut RtVal) {
                 }
             }
             RtPayload::Env { words, boxed } => {
-                for (w, is_boxed) in words.iter().zip(boxed.iter()) {
-                    if *is_boxed && *w != 0 {
+                for (w, how) in words.iter().zip(boxed.iter()) {
+                    if how & CAPTURE_BOXED != 0 && *w != 0 {
                         let c = *w as *mut RtVal;
                         if release_to_zero(c) {
                             push_pending(&mut inline, &mut n, &mut spill, c);
@@ -3966,6 +4002,9 @@ thread_local! {
     /// `parallel` block of independent tasks, and taken by that call. See
     /// `grasm_par_tasks_next`.
     static TASKS_NEXT: Cell<bool> = const { Cell::new(false) };
+    /// Set by `grasm_par_look` where the next parallel call has to keep to
+    /// this thread, and taken by that call before any element runs.
+    static ALONE_NEXT: Cell<bool> = const { Cell::new(false) };
 }
 
 /// How many parallel calls are spread over threads right now, so that a panic
@@ -4057,6 +4096,199 @@ pub fn await_turn_to_end() {
 #[no_mangle]
 pub extern "C" fn grasm_par_tasks_next() {
     TASKS_NEXT.with(|t| t.set(true));
+}
+
+// --- closures and `ref`s ---
+//
+// A `ref`'s cell is written in place with no lock, which is sound while one
+// thread at a time does it. A function handed to a parallel call brings a
+// `ref` into every worker if it captured one, or captured something that holds
+// one, another closure included, and so does an element. The checker refuses
+// it where the function is written in place or has its name from a `let`; by
+// any other way -- a parameter, a field, a second name, a call inside another
+// closure -- only the value can tell. So where the types leave it open the
+// compiled program asks before the call, and a `par_map` or `par_filter` then
+// runs on this thread, in order ([T-PAR-MAP-PURE]).
+
+/// Boxes looked at before a `par_map` is kept to one thread without an answer:
+/// looking further would cost more than the threads give.
+const LOOK_MAX: usize = 1 << 22;
+
+/// Whether `v` is or reaches a `ref`, through what closures and handlers
+/// captured too. `None` after `max` boxes.
+///
+/// It follows only what may hold one. A closure's captures and a struct's
+/// fields whose types rule it out are passed over (`FnName::Captures`,
+/// `CLEAN_FIELD`), and so is a list or a map whose first element is a number,
+/// a text, a struct of such fields or another value that holds nothing: its
+/// elements have one type. What it costs does not grow with those.
+unsafe fn reaches_ref(v: *mut RtVal, max: usize) -> Option<bool> {
+    let mut left: Vec<*mut RtVal> = vec![v];
+    let mut inline: Vec<(&'static StructTy, &[i64])> = Vec::new();
+    let mut looked = 0;
+    loop {
+        // The words of values kept in place, whose box the caller holds.
+        if let Some((ty, words)) = inline.pop() {
+            if words.is_empty() || ty.holds_no_ref() {
+                continue;
+            }
+            if ty.kinds.contains(&FK_REF) {
+                return Some(true);
+            }
+            looked += words.len();
+            let (vp, vl, _) = vec_layout_words();
+            for el in words.chunks_exact(ty.width.max(1)) {
+                for (i, k) in ty.kinds.iter().enumerate() {
+                    let at = ty.offs[i];
+                    if ty.may_reach(i) {
+                        left.push(el[at] as *mut RtVal);
+                    } else if *k == FK_INVALS && el[at + vl] > 0 {
+                        let first = el[at + vp] as usize as *const i64;
+                        let n = el[at + vl] as usize;
+                        inline.push((ty.elem_ty(i), core::slice::from_raw_parts(first, n)));
+                    }
+                }
+            }
+            continue;
+        }
+        let Some(v) = left.pop() else {
+            return Some(false);
+        };
+        if v.is_null() {
+            continue;
+        }
+        looked += 1;
+        if looked > max {
+            return None;
+        }
+        match &(*v).payload {
+            RtPayload::Ref(_) => return Some(true),
+            RtPayload::ListScalar { kind, data } => {
+                if matches!(kind, ScalarKind::Ref) && data.len() > 0 {
+                    return Some(true);
+                }
+            }
+            RtPayload::List(items) => {
+                let first = items.iter().find(|p| !p.is_null());
+                if first.is_some_and(|p| !holds_nothing(&(**p).payload)) {
+                    left.extend(items.iter().copied());
+                }
+            }
+            RtPayload::Tuple(items) => left.extend(items.iter().copied()),
+            RtPayload::Map(entries) => {
+                let first = entries.values().find(|p| !p.is_null());
+                if first.is_some_and(|p| !holds_nothing(&(**p).payload)) {
+                    left.extend(entries.values().copied());
+                }
+            }
+            RtPayload::Variant { fields, .. } => left.extend(fields.iter().copied()),
+            RtPayload::Struct { ty, fields } => {
+                if ty.kinds.contains(&FK_REF) {
+                    return Some(true);
+                }
+                for (i, c) in fields.iter().enumerate() {
+                    if ty.may_reach(i) {
+                        left.push(*c);
+                    }
+                }
+            }
+            RtPayload::ListVals { ty, words } => inline.push((ty, words)),
+            RtPayload::Fn { env, name, .. } => {
+                let mask = match name {
+                    FnName::Named(_) => 0,
+                    FnName::Captures(mask) => *mask,
+                };
+                if mask & CAPTURES_REF != 0 {
+                    return Some(true);
+                }
+                if mask != 0 && !env.is_null() {
+                    // Always boxes, one for each capture: the backend makes it.
+                    let RtPayload::List(items) = &(**env).payload else {
+                        return Some(true);
+                    };
+                    for (i, c) in items.iter().enumerate() {
+                        if mask & (1 << (i as u32).min(CAPTURES_REST)) != 0 {
+                            left.push(*c);
+                        }
+                    }
+                }
+            }
+            RtPayload::Handler { ops, .. } => left.extend(ops.iter().map(|(_, _, e)| *e)),
+            RtPayload::Env { words, boxed } => {
+                for (w, how) in words.iter().zip(boxed.iter()) {
+                    if how & CAPTURE_LOOK == 0 {
+                        continue;
+                    }
+                    if how & CAPTURE_BOXED == 0 {
+                        return Some(true);
+                    }
+                    left.push(*w as *mut RtVal);
+                }
+            }
+            RtPayload::I64(_)
+            | RtPayload::U64(_)
+            | RtPayload::F64(_)
+            | RtPayload::Bool(_)
+            | RtPayload::Unit
+            | RtPayload::Str(_)
+            | RtPayload::Bytes(_)
+            | RtPayload::StrBuf { .. }
+            | RtPayload::ByteBuf(_)
+            | RtPayload::Range { .. } => {}
+        }
+    }
+}
+
+/// Whether a value like this one can hold no `ref`, nor what would have to be
+/// followed to find one.
+fn holds_nothing(p: &RtPayload) -> bool {
+    if let RtPayload::Struct { ty, .. } = p {
+        return ty.holds_no_ref();
+    }
+    matches!(
+        p,
+        RtPayload::I64(_)
+            | RtPayload::U64(_)
+            | RtPayload::F64(_)
+            | RtPayload::Bool(_)
+            | RtPayload::Unit
+            | RtPayload::Str(_)
+            | RtPayload::Bytes(_)
+            | RtPayload::StrBuf { .. }
+            | RtPayload::ByteBuf(_)
+            | RtPayload::Range { .. }
+    )
+}
+
+/// Before a `par_map` or `par_filter`: keeps it to this thread if `f`, the
+/// function or a value it captured, or the list `l` reaches a `ref`. Either
+/// may be null, where the types already say that it does not. The compiler
+/// makes no other parallel call between this and the one it is for.
+///
+/// # Safety: live runtime pointers, or null.
+#[no_mangle]
+pub unsafe extern "C" fn grasm_par_look(f: *mut RtVal, l: *mut RtVal) {
+    if ALONE_NEXT.with(|a| a.get()) {
+        return;
+    }
+    let reaches = |v| reaches_ref(v, LOOK_MAX).unwrap_or(true);
+    if reaches(f) || reaches(l) {
+        ALONE_NEXT.with(|a| a.set(true));
+    }
+}
+
+/// Before `net_workers(n, f)`: with more than one worker, a panic if `f`, the
+/// function or a value it captured, reaches a `ref`. Its workers cannot run
+/// one after another in place of it, since one may serve until the program
+/// ends. The interpreter says the same words ([L-LIB-NET-WORKERS]). More than
+/// `NET_WORKERS_MAX` has stopped in `grasm_net_workers_indices` by now.
+///
+/// # Safety: a live runtime pointer, or null.
+#[no_mangle]
+pub unsafe extern "C" fn grasm_net_workers_look(n: i64, f: *mut RtVal) {
+    if n > 1 && reaches_ref(f, usize::MAX) == Some(true) {
+        rt_panic("cannot use this function in `net_workers` with more than one worker: it reaches a `ref` from outside, which every worker would share -- build the reference inside the function, one per worker, or return a value per worker and combine the results afterwards");
+    }
 }
 
 /// Applies `code` to every element of a scalar list, in parallel.
@@ -4161,6 +4393,7 @@ unsafe fn par_words(
 ) -> Vec<i64> {
     let n = words.len();
     let mut out: Vec<i64> = vec![0; n];
+    let alone = ALONE_NEXT.with(|a| a.replace(false));
     if n == 0 {
         return out;
     }
@@ -4199,7 +4432,11 @@ unsafe fn par_words(
     // whether the rest is worth spreading.
     let began = crate::sys::Instant::now();
     out[0] = code(env_owned.as_ptr(), words[0]);
-    let workers = workers_for(n, began.elapsed());
+    let workers = if alone {
+        1
+    } else {
+        workers_for(n, began.elapsed())
+    };
 
     if workers <= 1 {
         for (o, &x) in out.iter_mut().zip(words.iter()).skip(1) {
@@ -4672,13 +4909,16 @@ pub unsafe extern "C" fn grasm_par_filter_scalar(
 
     let n = words.len();
     let mut keep: Vec<u8> = vec![0; n];
+    let alone = ALONE_NEXT.with(|a| a.replace(false));
     // The first element decides the rest, the same way `par_map` does it: what
     // one costs is the only thing that says whether threading the others pays.
     let mut workers = 1;
     if n > 0 {
         let began = crate::sys::Instant::now();
         keep[0] = u8::from(code(env_owned.as_ptr(), words[0]) != 0);
-        workers = workers_for(n, began.elapsed());
+        if !alone {
+            workers = workers_for(n, began.elapsed());
+        }
     }
 
     if workers <= 1 {
@@ -5042,6 +5282,9 @@ pub unsafe extern "C" fn grasm_list_set_scalar(
 
 // --- function values ---
 
+/// A named function's value, or with `name_len` 0 a closure's, whose
+/// `name_ptr` is then no address but its `FnName::Captures`.
+///
 /// # Safety: `env` is an owned list pointer or null; `name` is a live slice.
 #[no_mangle]
 pub unsafe extern "C" fn grasm_fn_new(
@@ -5052,9 +5295,9 @@ pub unsafe extern "C" fn grasm_fn_new(
 ) -> *mut RtVal {
     let name = if name_len > 0 {
         let bytes = core::slice::from_raw_parts(name_ptr, name_len as usize);
-        Some(String::from_utf8_lossy(bytes).into_owned())
+        FnName::Named(String::from_utf8_lossy(bytes).into_owned())
     } else {
-        None
+        FnName::Captures(name_ptr as i64)
     };
     alloc(RtPayload::Fn { code, env, name })
 }
@@ -5499,8 +5742,8 @@ unsafe fn display(v: *mut RtVal) -> String {
         // Matches the interpreter: a named function shows its qualified name,
         // a closure has none to show.
         RtPayload::Fn { name, .. } => match name {
-            Some(n) => format!("<fn {n}>"),
-            None => "<closure>".to_string(),
+            FnName::Named(n) => format!("<fn {n}>"),
+            FnName::Captures(_) => "<closure>".to_string(),
         },
         RtPayload::I64(x) => x.to_string(),
         RtPayload::U64(x) => x.to_string(),
@@ -11691,25 +11934,26 @@ pub extern "C" fn grasm_env_new(n: i64) -> *mut RtVal {
     let n = n.max(0) as usize;
     alloc(RtPayload::Env {
         words: vec![0; n],
-        boxed: vec![false; n],
+        boxed: vec![0; n],
     })
 }
 
-/// Stores one capture. `is_boxed` says whether the word is a reference, and so
-/// whether releasing the environment must release it.
+/// Stores one capture. `how` says whether the word is a reference, and so
+/// whether releasing the environment must release it, and whether it may reach
+/// a `ref` (`CAPTURE_BOXED`, `CAPTURE_LOOK`).
 ///
 /// The caller has already retained a boxed word; this takes that reference.
 ///
 /// # Safety: live runtime pointer, `i` within the length given to `env_new`.
 #[no_mangle]
-pub unsafe extern "C" fn grasm_env_set(env: *mut RtVal, i: i64, bits: i64, is_boxed: i8) {
+pub unsafe extern "C" fn grasm_env_set(env: *mut RtVal, i: i64, bits: i64, how: i8) {
     let RtPayload::Env { words, boxed } = &mut (*env).payload else {
         rt_panic("env_set: not an environment");
     };
     let i = i.max(0) as usize;
     if i < words.len() {
         words[i] = bits;
-        boxed[i] = is_boxed != 0;
+        boxed[i] = how as u8;
     }
 }
 

@@ -1,0 +1,31 @@
+//! threads: none
+type N = { v: i64 }
+
+fn bump(r: ref N, k: i64) -> i64 {
+    for i in 0..1000 {
+        r.v = r.v + 1
+    }
+    k
+}
+
+fn on_each(f: fn(i64) -> i64) -> i64 {
+    var xs: [i64] = []
+    for i in 0..300 {
+        xs.push(i)
+    }
+    xs.par_map(f).sum()
+}
+
+type E = { f: fn(i64) -> i64, k: i64 }
+
+fn main() {
+    let r = ref(N{ v: 0 })
+    let a: fn(i64) -> i64 = |x| bump(r, x)
+    var es: [E] = []
+    for i in 0..300 {
+        es.push(E{ f: a, k: i })
+    }
+    print(es.par_map(|e| (e.f)(e.k)).sum())
+    print(es.par_filter(|e| (e.f)(e.k) >= 0).len())
+    print(r.v)
+}

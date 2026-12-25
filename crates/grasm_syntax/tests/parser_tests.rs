@@ -770,3 +770,44 @@ fn braces_in_expression_position_split_into_maps_and_blocks() {
         Expr::Block(_)
     ));
 }
+
+/// `walk::free_in_expr`: the interpreter stops a `net_workers` whose function
+/// reaches a `ref` by a name it reads from outside, and not for one of its own
+/// of the same name.
+#[test]
+fn a_name_is_free_where_nothing_inside_binds_it() {
+    use grasm_syntax::walk::free_in_expr;
+    for (src, free) in [
+        ("|x| r.v + x", true),
+        ("|r| r.v", false),
+        ("|x| { let r = 1\nr }", false),
+        ("|x| { let r = f(r)\nr }", true),
+        ("|x| { r.v = x\nlet r = 1\nr }", true),
+        ("|x| { if x > 0 { let r = 1 }\nr.v }", true),
+        ("|x| { let (a, r) = x\nr }", false),
+        ("|x| { let (a, r) = r\na }", true),
+        ("|x| { for r in 0..x { print(r) } }", false),
+        ("|x| { for r in 0..r.v { print(1) } }", true),
+        ("|x| { for r in 0..x { print(r) }\nr.v }", true),
+        ("|x| { while x > r.v { print(1) } }", true),
+        ("|x| match x {\nSome(r) -> r\nNone -> 0\n}", false),
+        (
+            "|x| match x {\nSome((a, r)) if r > 0 -> r\n_ -> 0\n}",
+            false,
+        ),
+        ("|x| match x {\nSome(a) if r > 0 -> a\n_ -> 0\n}", true),
+        ("|x| match x {\nSome(r) -> r\nNone -> r.v\n}", true),
+        ("|x| match r {\nSome(r) -> r\nNone -> 0\n}", true),
+        ("|x| if x > 0 { 1 } else if r > 0 { 2 } else { 3 }", true),
+        ("|x| if x > 0 { 1 } else { r }", true),
+        ("|x| unsafe { r }", true),
+        ("|x| \"{x} {r.v}\"", true),
+        ("|x| (|r| r)(x)", false),
+        ("|x| (|y| r)(x)", true),
+        ("|x| x.r + S{ r: x }.r", false),
+    ] {
+        let (e, diags) = grasm_syntax::parser::parse_expr_src(src, 0);
+        assert!(diags.is_empty(), "{src}: {diags:?}");
+        assert_eq!(free_in_expr(&e.expect(src), "r"), free, "{src}");
+    }
+}

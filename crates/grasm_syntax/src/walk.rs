@@ -193,3 +193,133 @@ pub fn each_name<'a>(p: Part<'a>, f: &mut dyn FnMut(&'a str)) {
     }
     parts(p, &mut |q| each_name(q, f));
 }
+
+fn is_free(p: Part<'_>, name: &str) -> bool {
+    match p {
+        Part::Expr(e) => free_in_expr(e, name),
+        Part::Stmt(s) => free_in_block(std::slice::from_ref(s), name),
+        Part::Binds(_) => false,
+    }
+}
+
+/// Whether these statements read or write the variable `name` of a scope
+/// around them: name it where nothing among them has bound that name.
+pub fn free_in_block(stmts: &[Stmt], name: &str) -> bool {
+    for st in stmts {
+        match st {
+            // The value first: `let h = f(h)` reads the outer one.
+            Stmt::Let { name: n, init, .. } => {
+                if free_in_expr(init, name) {
+                    return true;
+                }
+                if n.name == name {
+                    return false;
+                }
+            }
+            Stmt::LetTuple { names, init, .. } => {
+                if free_in_expr(init, name) {
+                    return true;
+                }
+                if names.iter().any(|n| n.name == name) {
+                    return false;
+                }
+            }
+            Stmt::For {
+                var, iter, body, ..
+            } => {
+                if free_in_expr(iter, name)
+                    || (var.name != name && free_in_block(&body.stmts, name))
+                {
+                    return true;
+                }
+            }
+            Stmt::While { cond, body, .. } => {
+                if free_in_expr(cond, name) || free_in_block(&body.stmts, name) {
+                    return true;
+                }
+            }
+            Stmt::With { handler, body, .. } => {
+                if free_in_expr(handler, name) || free_in_block(&body.stmts, name) {
+                    return true;
+                }
+            }
+            Stmt::Parallel { body, .. } | Stmt::Spawn { body, .. } => {
+                if free_in_block(&body.stmts, name) {
+                    return true;
+                }
+            }
+            Stmt::Assign { .. }
+            | Stmt::Expr(_)
+            | Stmt::Return(..)
+            | Stmt::Break(_)
+            | Stmt::Continue(_) => {
+                let mut found = false;
+                stmt_parts(st, &mut |q| found |= is_free(q, name));
+                if found {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// `free_in_block` for one expression.
+pub fn free_in_expr(e: &Expr, name: &str) -> bool {
+    match e {
+        Expr::Ident(id) => id.name == name,
+        Expr::Closure { params, body, .. } => {
+            params.iter().all(|p| p.name != name) && free_in_expr(body, name)
+        }
+        Expr::Match {
+            scrutinee, arms, ..
+        } => {
+            free_in_expr(scrutinee, name)
+                || arms.iter().any(|a| {
+                    let mut bound = false;
+                    pattern_parts(&a.pattern, &mut |q| {
+                        bound |= matches!(q, Part::Binds(id) if id.name == name)
+                    });
+                    !bound
+                        && (a.guard.as_ref().is_some_and(|g| free_in_expr(g, name))
+                            || free_in_expr(&a.body, name))
+                })
+        }
+        Expr::If {
+            cond,
+            then_block,
+            else_branch,
+            ..
+        } => {
+            free_in_expr(cond, name)
+                || free_in_block(&then_block.stmts, name)
+                || match else_branch.as_deref() {
+                    Some(ElseBranch::Else(b)) => free_in_block(&b.stmts, name),
+                    Some(ElseBranch::ElseIf(x)) => free_in_expr(x, name),
+                    None => false,
+                }
+        }
+        Expr::Block(b) | Expr::Region(b) | Expr::Unsafe(b) => free_in_block(&b.stmts, name),
+        // Nothing below binds a name of its own.
+        Expr::Int(..)
+        | Expr::Float(..)
+        | Expr::Bool(..)
+        | Expr::Str(..)
+        | Expr::List(..)
+        | Expr::Tuple(..)
+        | Expr::Map(..)
+        | Expr::StructLit { .. }
+        | Expr::Call { .. }
+        | Expr::MethodCall { .. }
+        | Expr::Field { .. }
+        | Expr::Index { .. }
+        | Expr::Unary { .. }
+        | Expr::Try { .. }
+        | Expr::Binary { .. }
+        | Expr::Range { .. } => {
+            let mut found = false;
+            expr_parts(e, &mut |q| found |= is_free(q, name));
+            found
+        }
+    }
+}

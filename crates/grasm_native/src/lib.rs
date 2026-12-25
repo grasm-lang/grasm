@@ -760,6 +760,9 @@ struct Codegen<'m> {
     aliases: HashMap<String, TypeExpr>,
     /// sum name → variants (name, field types)
     sums: HashMap<String, Vec<(String, Vec<VType>)>>,
+    /// The struct and sum types `reach` was asked about: whether no value of
+    /// that type reaches a `ref`. Asked for each struct literal compiled.
+    ref_free: std::cell::RefCell<HashMap<String, bool>>,
     /// variant name → (parent sum, arity) — unambiguous per checker
     variant_index: HashMap<String, (String, usize)>,
     /// module -> variant name -> (owning sum, arity).
@@ -938,6 +941,18 @@ struct PendingGeneric {
     subst: HashMap<String, VType>,
 }
 
+/// What a type says of its values and `ref`s.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Reach {
+    /// None is one or reaches one.
+    Never,
+    /// Only the value can tell: a function, whatever it captured, or a
+    /// container with room for one.
+    MayBe,
+    /// It is one.
+    Is,
+}
+
 /// A `par_map` function lifted for threaded execution: it takes captured
 /// scalars as raw bits and returns raw bits, so a worker thread touches
 /// nothing refcounted.
@@ -1013,6 +1028,7 @@ impl<'m> Codegen<'m> {
             structs: HashMap::new(),
             aliases: HashMap::new(),
             sums: HashMap::new(),
+            ref_free: Default::default(),
             variant_index: HashMap::new(),
             variant_by_module: HashMap::new(),
             effects: HashMap::new(),
@@ -1478,6 +1494,8 @@ impl<'m> Codegen<'m> {
             ),
             ("grasm_par_tasks_next", vec![], None),
             ("grasm_net_workers_indices", vec![i64t], Some(i64t)),
+            ("grasm_net_workers_look", vec![i64t, i64t], None),
+            ("grasm_par_look", vec![i64t, i64t], None),
             (
                 "grasm_net_workers",
                 vec![i64t, ptr, ptr, i64t, i64t],
@@ -1824,6 +1842,69 @@ impl<'m> Codegen<'m> {
             self.emit_c_main()?;
         }
         Ok(())
+    }
+
+    /// Whether a value of type `t` can reach a `ref`.
+    fn reach(&self, t: &VType) -> Reach {
+        let found = self.reach_within(t);
+        if let VType::Struct(n) | VType::Val(n) | VType::Sum(n) = t {
+            self.ref_free
+                .borrow_mut()
+                .insert(n.clone(), found == Reach::Never);
+        }
+        found
+    }
+
+    fn reach_within(&self, t: &VType) -> Reach {
+        if matches!(t, VType::Ref(_)) {
+            return Reach::Is;
+        }
+        let mut seen: std::collections::HashSet<&str> = Default::default();
+        let mut left = vec![t];
+        while let Some(t) = left.pop() {
+            if let VType::Struct(n) | VType::Val(n) | VType::Sum(n) = t {
+                match self.ref_free.borrow().get(n) {
+                    Some(true) => continue,
+                    Some(false) => return Reach::MayBe,
+                    None => {}
+                }
+            }
+            match t {
+                VType::I64
+                | VType::U64
+                | VType::F64
+                | VType::Bool
+                | VType::Unit
+                | VType::Str
+                | VType::Bytes
+                | VType::StrBuf
+                | VType::ByteBuf
+                | VType::Range => {}
+                VType::Ref(_) | VType::Fn(..) | VType::Handler(_) | VType::Any => {
+                    return Reach::MayBe
+                }
+                VType::List(a) | VType::Option(a) => left.push(a),
+                VType::Map(a, b) | VType::Fallible(a, b) => left.extend([&**a, &**b]),
+                VType::Tuple(ts) => left.extend(ts),
+                VType::Struct(n) | VType::Val(n) => {
+                    if seen.insert(n) {
+                        match self.structs.get(n) {
+                            Some(fields) => left.extend(fields.iter().map(|(_, t)| t)),
+                            None => return Reach::MayBe,
+                        }
+                    }
+                }
+                VType::Sum(n) => {
+                    if seen.insert(n) {
+                        match self.sums.get(n) {
+                            Some(vs) => left.extend(vs.iter().flat_map(|(_, ts)| ts)),
+                            None => return Reach::MayBe,
+                        }
+                    }
+                }
+            }
+        }
+        Reach::Never
     }
 
     /// Effect declarations, in a pass of their own.
@@ -4183,9 +4264,24 @@ operation's",
     /// uses.
     /// The key a descriptor is remembered by. The kinds are part of it:
     /// `Pair[i64, str]` and `Pair[str, i64]` share a name and field names and
-    /// store their fields differently.
-    fn desc_key(name: &str, fields: &[String], kinds: &[u8]) -> String {
-        format!("{name}\u{0}{}\u{0}{kinds:?}", fields.join("\u{0}"))
+    /// store their fields differently. So is which fields have no `ref` in
+    /// reach, for `Pair[str, fn() -> i64]`.
+    fn desc_key(name: &str, fields: &[String], kinds: &[u8], clean: &[bool]) -> String {
+        format!("{name}\u{0}{}\u{0}{kinds:?}{clean:?}", fields.join("\u{0}"))
+    }
+
+    /// For each field of a struct, by its kind and its type, whether it is a
+    /// box that cannot reach a `ref`.
+    fn clean_fields<'t>(
+        &self,
+        kinds: &[u8],
+        types: impl Iterator<Item = Option<&'t VType>>,
+    ) -> Vec<bool> {
+        kinds
+            .iter()
+            .zip(types)
+            .map(|(k, t)| *k == FK_BOXED && t.is_some_and(|t| self.reach(t) == Reach::Never))
+            .collect()
     }
 
     /// The descriptor `id` stands for, written out. `elem_ids` holds, for
@@ -4200,6 +4296,7 @@ operation's",
         name: &str,
         fields: &[String],
         kinds: &[u8],
+        clean: &[bool],
         elem_ids: &[Option<cranelift_module::DataId>],
     ) {
         let name_id = self.intern_string(name);
@@ -4207,8 +4304,9 @@ operation's",
             fields.iter().map(|f| self.intern_string(f)).collect();
 
         // A (pointer, length, kind) triple per field, then one auxiliary word
-        // per field (an inline list of values' element descriptor, else 0):
-        // see `StructDesc` in the runtime, which reads this layout.
+        // per field (an inline list of values' element descriptor, 1 for a box
+        // that cannot reach a `ref`, else 0): see `StructDesc` in the runtime,
+        // which reads this layout.
         let size = 32 + fields.len() * 32;
         let mut bytes = vec![0u8; size];
         // Little-endian: the backend targets the host, and every target it can
@@ -4220,6 +4318,9 @@ operation's",
             bytes[at..at + 8].copy_from_slice(&(f.len() as u64).to_le_bytes());
             let kind = u64::from(kinds.get(i).copied().unwrap_or(0));
             bytes[at + 8..at + 16].copy_from_slice(&kind.to_le_bytes());
+            if clean.get(i) == Some(&true) {
+                bytes[32 + fields.len() * 24 + i * 8] = 1;
+            }
         }
 
         let mut d = DataDescription::new();
@@ -4252,8 +4353,9 @@ operation's",
         name: &str,
         fields: &[String],
         kinds: &[u8],
+        clean: &[bool],
     ) -> cranelift_module::DataId {
-        let key = Self::desc_key(name, fields, kinds);
+        let key = Self::desc_key(name, fields, kinds, clean);
         if let Some(id) = self.struct_descs.get(&key) {
             return *id;
         }
@@ -4263,7 +4365,7 @@ operation's",
             .expect("data");
         self.struct_descs.insert(key, id);
         let none: Vec<Option<cranelift_module::DataId>> = vec![None; fields.len()];
-        self.define_struct_desc(id, name, fields, kinds, &none);
+        self.define_struct_desc(id, name, fields, kinds, clean, &none);
         id
     }
 
@@ -8998,7 +9100,10 @@ impl FnCx<'_, '_> {
         let fs = self.cg.structs.get(s).cloned().unwrap_or_default();
         let names: Vec<String> = fs.iter().map(|(n, _)| n.clone()).collect();
         let kinds: Vec<u8> = self.val_kinds(s);
-        let key = Codegen::desc_key(s, &names, &kinds);
+        let clean = self
+            .cg
+            .clean_fields(&kinds, fs.iter().map(|(_, t)| Some(t)));
+        let key = Codegen::desc_key(s, &names, &kinds, &clean);
         if let Some(id) = self.cg.struct_descs.get(&key) {
             return *id;
         }
@@ -9019,7 +9124,8 @@ impl FnCx<'_, '_> {
                 _ => None,
             })
             .collect();
-        self.cg.define_struct_desc(id, s, &names, &kinds, &elem_ids);
+        self.cg
+            .define_struct_desc(id, s, &names, &kinds, &clean, &elem_ids);
         id
     }
 
@@ -12623,7 +12729,10 @@ this case",
                     self.call_rt("grasm_val_inc", &[v]);
                 }
                 let idx = self.b.ins().iconst(types::I64, i as i64);
-                let flag = self.b.ins().iconst(types::I8, i64::from(cvt.boxed()));
+                // `CAPTURE_BOXED` and `CAPTURE_LOOK` in the runtime.
+                let look = self.cg.reach(cvt) != Reach::Never;
+                let how = i64::from(cvt.boxed()) | (i64::from(look) << 1);
+                let flag = self.b.ins().iconst(types::I8, how);
                 self.call_rt("grasm_env_set", &[env, idx, bits, flag]);
             }
             let fid = self.cg.handler_op_for(fid, &captures, *lit_span)?;
@@ -18494,6 +18603,22 @@ checker did",
                         }
                     },
                 };
+                // Before any worker starts, and before anything else is made
+                // of the function: with more than one, one that reaches a
+                // `ref` is a panic.
+                for (name, vt) in self.closure_captures(std::slice::from_ref(&param), &body) {
+                    let how = self.cg.reach(&vt);
+                    if how == Reach::Never {
+                        continue;
+                    }
+                    let (var, _) = self.lookup(&name).expect("a capture is in scope");
+                    let v = self.b.use_var(var);
+                    let boxed = self.box_value(v, &vt);
+                    self.call_rt("grasm_net_workers_look", &[n, boxed]);
+                    if how == Reach::Is {
+                        self.call_rt("grasm_val_dec", &[boxed]);
+                    }
+                }
                 return self
                     .emit_par_map_on(list, &VType::I64, &param, &body, call_span, true)
                     .map(Some);
@@ -19652,17 +19777,17 @@ fields, not the type this is bound to, not an enclosing generic",
                 .get(&sname)
                 .map(|(base, _)| base.clone())
                 .unwrap_or_else(|| sname.clone());
-            let kinds: Vec<u8> = names
+            let decl = self.cg.structs.get(&sname);
+            let types: Vec<Option<&VType>> = names
                 .iter()
-                .map(|n| {
-                    self.cg
-                        .structs
-                        .get(&sname)
-                        .and_then(|fs| fs.iter().find(|(f, _)| f == n))
-                        .map_or(0, |(_, t)| field_kind(t))
-                })
+                .map(|n| decl.and_then(|fs| fs.iter().find(|(f, _)| f == n)))
+                .map(|f| f.map(|(_, t)| t))
                 .collect();
-            let did = self.cg.struct_desc_plain(&display_name, &names, &kinds);
+            let kinds: Vec<u8> = types.iter().map(|t| t.map_or(0, field_kind)).collect();
+            let clean = self.cg.clean_fields(&kinds, types.into_iter());
+            let did = self
+                .cg
+                .struct_desc_plain(&display_name, &names, &kinds, &clean);
             let gv = self.cg.module.declare_data_in_func(did, self.b.func);
             let dp = self.b.ins().global_value(ptr_ty, gv);
             sv = self.call_rt("grasm_struct_make", &[dp, argv]).unwrap();
@@ -22736,9 +22861,20 @@ fields, not the type this is bound to, not an enclosing generic",
         }
         let fref = self.cg.module.declare_func_in_func(id, self.b.func);
         let code = self.b.ins().func_addr(ptr_ty, fref);
-        let empty = self.b.ins().iconst(types::I64, 0);
+        // No name, and in its place which captures may bring a `ref` along
+        // (`FnName::Captures` in the runtime).
+        let mut may = 0i64;
+        for (i, (_, vt)) in captures.iter().enumerate() {
+            may |= match self.cg.reach(vt) {
+                Reach::Never => 0,
+                Reach::MayBe => 1 << i.min(61),
+                Reach::Is => 1 << 62,
+            };
+        }
+        let may = self.b.ins().iconst(types::I64, may);
+        let no_name = self.b.ins().iconst(types::I64, 0);
         let v = self
-            .call_rt("grasm_fn_new", &[code, env, empty, empty])
+            .call_rt("grasm_fn_new", &[code, env, may, no_name])
             .unwrap();
         Ok((v, VType::Fn(param_types, Box::new(ret))))
     }
@@ -23166,6 +23302,34 @@ binding, as in `let f: fn(i64) -> i64 = |x| x + 1`, or make it a top-level `fn`)
         self.emit_par_map_on(list, elem_t, param, body, span, false)
     }
 
+    /// Whether a parallel call over a list of `elem_t`, with a function that
+    /// captured `captures`, must stay on this thread because an element or a
+    /// capture is a `ref`.
+    fn ref_in_reach(&self, elem_t: &VType, captures: &[(String, VType)]) -> bool {
+        std::iter::once(elem_t)
+            .chain(captures.iter().map(|(_, t)| t))
+            .any(|t| self.cg.reach(t) == Reach::Is)
+    }
+
+    /// Asks the runtime about what the types leave open, right before the
+    /// parallel call it is for: a capture or the list that reaches a `ref`
+    /// keeps that call on this thread. Where they leave nothing open, which is
+    /// every closure over plain data and every named function, this emits
+    /// nothing.
+    fn look_for_refs(&mut self, list: Value, elem_t: &VType, captures: &[(String, VType)]) {
+        let none = self.b.ins().iconst(types::I64, 0);
+        for (name, vt) in captures {
+            if self.cg.reach(vt) == Reach::MayBe {
+                let (var, _) = self.lookup(name).expect("capture resolved above");
+                let v = self.b.use_var(var);
+                self.call_rt("grasm_par_look", &[v, none]);
+            }
+        }
+        if self.cg.reach(elem_t) == Reach::MayBe {
+            self.call_rt("grasm_par_look", &[none, list]);
+        }
+    }
+
     /// `emit_par_map`, or with `workers` the body of `net_workers(n, f)` over
     /// its index list: the same lifted function, handed to a runtime entry
     /// that gives every index a thread of its own ([L-LIB-NET-WORKERS]). The
@@ -23181,6 +23345,9 @@ binding, as in `let f: fn(i64) -> i64 = |x| x + 1`, or make it a top-level `fn`)
         workers: bool,
     ) -> CResult<(Value, VType)> {
         let captures = self.closure_captures(std::slice::from_ref(param), body);
+        if !workers && self.ref_in_reach(elem_t, &captures) {
+            return self.emit_list_transform(list, elem_t, param, body, true);
+        }
         let out_t = {
             self.push_scope();
             let dummy = self.new_var(elem_t);
@@ -23243,6 +23410,9 @@ binding, as in `let f: fn(i64) -> i64 = |x| x + 1`, or make it a top-level `fn`)
             body: body.clone(),
         });
 
+        if !workers {
+            self.look_for_refs(list, elem_t, &captures);
+        }
         // The captured scalars go into a stack array the runtime copies per
         // worker — no shared mutable state at all.
         let slot_bytes = (captures.len().max(1) * 8) as u32;
@@ -23322,7 +23492,10 @@ binding, as in `let f: fn(i64) -> i64 = |x| x + 1`, or make it a top-level `fn`)
         // reference count became atomic.
         let ok = |t: &VType| scalar_kind_i64(t).is_some() || t.boxed();
         let elems_inline = scalar_kind_i64(elem_t).is_some();
-        if !(ok(elem_t) && captures.iter().all(|(_, t)| ok(t))) || body_can_fail(body) {
+        if !(ok(elem_t) && captures.iter().all(|(_, t)| ok(t)))
+            || body_can_fail(body)
+            || self.ref_in_reach(elem_t, &captures)
+        {
             return self.emit_list_transform(list, elem_t, param, body, false);
         }
 
@@ -23376,6 +23549,7 @@ binding, as in `let f: fn(i64) -> i64 = |x| x + 1`, or make it a top-level `fn`)
         let fref = self.cg.module.declare_func_in_func(id, self.b.func);
         let code = self.b.ins().func_addr(ptr_ty, fref);
         let env_len = self.b.ins().iconst(types::I64, captures.len() as i64);
+        self.look_for_refs(list, elem_t, &captures);
         let out = self
             .call_rt(
                 if elems_inline {

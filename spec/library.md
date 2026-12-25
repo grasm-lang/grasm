@@ -512,6 +512,8 @@ recorded or replayed run, calls them one after another in index order. `f` may
 perform `net` and nothing else, and may not reach a `ref` or an actor handle
 from outside ([T-PAR-MAP-PURE]): workers share the socket table and nothing more,
 so the only concurrency is the network's, which no program controls anyway.
+Where the types do not show that `f` reaches a `ref`, the call panics before
+any worker starts if `n > 1`.
 `n <= 0` answers `[]`; `n > 256` panics, as does a panicking worker. A
 `tcp_accept` on a listener this thread's last `net_wait` reported ready does not
 wait: if another worker took the connection, it is an `IoFailed`.

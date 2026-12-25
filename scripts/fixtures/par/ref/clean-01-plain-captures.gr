@@ -1,0 +1,20 @@
+//! threads: some
+// What a closure captured by another name, and beside it a function and a list
+// of texts, reach no `ref`: nothing keeps this from the threads.
+type S = { ws: [str], g: fn(i64) -> i64 }
+
+fn on_each(f: fn(i64) -> i64) -> i64 {
+    var xs: [i64] = []
+    for i in 0..300 {
+        xs.push(i)
+    }
+    xs.par_map(f).sum()
+}
+
+fn main() {
+    let k = 3
+    let s = S{ ws: ["a", "bc"], g: |x| x + k }
+    let f = |x| (s.g)(x) + s.ws[x % 2].len()
+    let g = f
+    print(on_each(g))
+}

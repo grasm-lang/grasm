@@ -93,6 +93,12 @@ everything under 1.1.1 below as well.
   panic or call `exit`, the first in order ends the program now, however long
   it takes; the first to get there did. A later element that never returns no
   longer keeps an earlier one from being reached. Shown in 1.1.0.
+- **A `par_map`, `par_filter` or `net_workers` could write one `ref` from
+  several threads**, natively, where its function reaches the `ref` by a way
+  its type does not show: a function passed as a parameter, a closure in a
+  closure, or one held in a struct, a list, an option or a handler. Such a
+  `par_map` or `par_filter` runs in order now, and `net_workers` with more than
+  one worker panics, under `grasm run` too. Shown in 1.1.0.
 - **A `match` arm that is a map literal was checked outside its arm.**
   `Some(k) -> {k: 1}` was refused for want of `k`, or took an outer `k` of
   another type and panicked. Shown in 1.1.0.

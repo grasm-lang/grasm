@@ -1,0 +1,27 @@
+//! threads: none
+type N = { v: i64 }
+
+fn bump(r: ref N, k: i64) -> i64 {
+    for i in 0..1000 {
+        r.v = r.v + 1
+    }
+    k
+}
+
+fn on_each(f: fn(i64) -> i64) -> i64 {
+    var xs: [i64] = []
+    for i in 0..300 {
+        xs.push(i)
+    }
+    xs.par_map(f).sum()
+}
+
+fn main() {
+    let r = ref(N{ v: 0 })
+    let a: fn(i64) -> i64 = |x| bump(r, x)
+    let b: fn(i64) -> i64 = |x| a(x)
+    print("one: {net_workers(1, b)}")
+    let n = 4
+    print("four: {net_workers(n, b)}")
+    print(r.v)
+}

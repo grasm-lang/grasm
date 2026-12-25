@@ -671,6 +671,14 @@ at the end of the analysis, because a closure whose parameter types nothing
 fixes has its body checked after the `let` that binds it, and sometimes after
 the very call that fixed them.
 
+*And where the types do not show it, the call runs in order.* A function
+value's type does not say what the function captured, so a closure held by a
+parameter, a field, a list or another closure can reach a `ref` that no check
+sees. No program is refused for it: a compiled program looks at the function
+and the elements before the call, and one that reaches a `ref`, or that takes
+too long to look through, runs its elements one after another on the calling
+thread, as `grasm run` does.
+
 **[T-TASK-CAPTURE]** A `spawn` body may only use bindings that already existed
 when the enclosing `parallel` block began, plus the ones it declares itself.
 Tasks run *after* the block finishes, so a binding declared inside it — a loop

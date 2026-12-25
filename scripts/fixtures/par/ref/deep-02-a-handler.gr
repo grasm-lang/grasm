@@ -1,0 +1,46 @@
+//! threads: none
+type N = { v: i64 }
+
+fn bump(r: ref N, k: i64) -> i64 {
+    for i in 0..1000 {
+        r.v = r.v + 1
+    }
+    k
+}
+
+fn on_each(f: fn(i64) -> i64) -> i64 {
+    var xs: [i64] = []
+    for i in 0..300 {
+        xs.push(i)
+    }
+    xs.par_map(f).sum()
+}
+
+effect Count {
+    fn add(k: i64) -> i64
+}
+
+fn once(k: i64) -> i64 / {Count} {
+    Count.add(k)
+}
+
+fn handled(xs: [i64], h: CountHandler) -> i64 {
+    xs.par_map(|x| {
+        var y = 0
+        with Count handled_by h {
+            y = once(x)
+        }
+        y
+    }).sum()
+}
+
+fn main() {
+    let r = ref(N{ v: 0 })
+    let a: fn(i64) -> i64 = |x| bump(r, x)
+    var xs: [i64] = []
+    for i in 0..300 {
+        xs.push(i)
+    }
+    print(handled(xs, CountHandler{ add: |k| a(k) }))
+    print(r.v)
+}

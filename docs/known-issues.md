@@ -65,7 +65,8 @@ inheriting that pipe, S1 were a program to reach it.
 **The Rust command only.** **Open S1: none.** **Open S2: one, `grasm dap`
 running a program without the checker's facts**, so that it computes other
 values than `grasm run` with no error; the Grasm adapter runs it as `grasm
-run` does. Open S3: twelve -- three closures the Cranelift build stops on ("did not verify");
+run` does. Open S3: thirteen -- three closures the Cranelift build stops on ("did not verify");
+`par_map` refused with a function read from a field or a list;
 a generic function used at a type only inside a closure, which does not link;
 three uses of a closure or a handler's name it refuses; a function named `fill` refused where it is
 called as a method of a place; allocations left behind when a method's argument,
@@ -116,7 +117,9 @@ outside a buffer, a freed element read, and six kinds of wrong value; and ten
 found by asking of every table, there and in the checker, whether two things
 can meet in it, three of them the Grasm toolchain's too; and two tasks of a
 `parallel` block writing one `ref` from two threads, natively, and the wrong
-one of two tasks, or of two `par_map` elements, ending the program, natively. What an `inout` argument is when a later one writes
+one of two tasks, or of two `par_map` elements, ending the program, natively;
+and a `par_map`, `par_filter` or `net_workers` whose function reaches a `ref`
+from outside by a way its type does not show, on several threads, natively. What an `inout` argument is when a later one writes
 its variable is in the specification now ([E-INOUT-WRITEBACK]).
 
 **Closed on 2026-12-19** (docs/self-hosting.md §6.38), in the Rust
@@ -750,6 +753,64 @@ in each piece of the work, and `parmap` and `parwords` run as before.
 and a later one's panic would never be seen; [L-LIB-NET-WORKERS] leaves the
 order of its workers open. `scripts/fixtures/par/end` holds sixteen programs,
 of which fourteen ended otherwise before, and [E-TASK-PANIC] is one more.
+
+**A `par_map` whose function reaches a `ref` from outside runs on several
+cores -- *closed 2026-12-26 for 1.1.2 in the Rust command and its runtime, was
+S1, native builds with both commands*.**
+
+```
+type N = { v: i64 }
+
+fn on_each(f: fn(i64) -> i64) -> i64 {
+    var xs: [i64] = []
+    for i in 0..300 {
+        xs.push(i)
+    }
+    xs.par_map(f).sum()
+}
+
+fn main() {
+    let r = ref(N{ v: 0 })
+    let f = |x| {
+        for i in 0..1000 {
+            r.v = r.v + 1
+        }
+        x
+    }
+    let g = |x| f(x)
+    print(on_each(g))
+    print(r.v)
+}
+```
+
+prints `44850` and `300000`. The published 1.1.0 built it to print another
+second number each run, or to stop with an internal error. The checker refuses
+a function that reaches a `ref` where it can see that one does
+([T-PAR-MAP-PURE]), but a function value's type does not say what the function
+captured. Through a parameter, a closure captured by a closure, a struct's
+field, a list, a tuple, an option, a map, a handler or a type parameter it let
+the call through, and `par_filter` and `net_workers` took such a function too.
+1.1.1 and 1.0.0 were not run.
+
+A closure in a native build now carries which of what it captured may reach a
+`ref`, by type, and before a `par_map` or `par_filter` the program looks
+through those: if one is there, the call runs in order on the calling thread,
+as `grasm run` runs it. Values whose type rules a `ref` out are not looked at,
+nor is a list or a map past its first element where that rules it out for all,
+so what looking costs does not grow with them. It does grow with options,
+tuples, maps and variants of a type that may hold a function: after 4,194,304
+of them the program stops looking and runs the call in order. `net_workers`
+with more than one worker panics instead, under `grasm run` too, since its
+first worker may serve until the program ends; there the looking has no limit.
+`scripts/fixtures/par/ref` holds the programs, and says of each whether it may
+start a thread. [T-PAR-MAP-PURE] and [L-LIB-NET-WORKERS] have the rule.
+
+**`par_map` with a function read from a field or a list is refused -- *open,
+S3, the Rust command's native builds only*.** `xs.par_map(h.f)` and
+`xs.par_map(fs[0])` stop the build with "native backend does not yet support
+par_map with a closure bound to a name", in the published 1.1.0 and now.
+`grasm run` and the Grasm toolchain's build take both. `let f = h.f` before
+the call, and `xs.par_map(f)`, builds.
 
 **A generic function used at a type only inside a closure does not link --
 *open, S3, the Rust command's native builds only*.**

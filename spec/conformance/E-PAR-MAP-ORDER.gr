@@ -11,11 +11,36 @@
 //! 0 1 4 9 16 25
 //! same as one core
 //! 3 kept
+//! 44850 300000
 type P = { a: i64, b: str }
 
 /// A short list whose elements are expensive is worth splitting, and says the
 /// same thing however it was split.
 type Job = { n: i64, label: str }
+
+type Count = { v: i64 }
+
+fn on_each(f: fn(i64) -> i64) -> i64 {
+    var xs: [i64] = []
+    for i in 0..300 {
+        xs.push(i)
+    }
+    xs.par_map(f).sum()
+}
+
+/// Nothing in the type of `f` says that it reaches `r`, so this is not
+/// refused; its elements run one after another ([T-PAR-MAP-PURE]).
+fn reaches_a_ref() {
+    let r = ref(Count{ v: 0 })
+    let g = |x| {
+        for i in 0..1000 {
+            r.v = r.v + 1
+        }
+        x
+    }
+    let f = |x| g(x)
+    print("{on_each(f)} {r.v}")
+}
 
 /// Expensive enough that the runtime chooses to spread six elements, and
 /// exact, so the answer cannot depend on how they were divided.
@@ -100,4 +125,5 @@ fn main() {
     print("{ps[9]}")
 
     few_but_expensive()
+    reaches_a_ref()
 }

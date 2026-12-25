@@ -1,0 +1,30 @@
+//! threads: none
+// More than the runtime looks through (LOOK_MAX): one thread, not "no ref".
+type N = { v: i64 }
+type T = | Num(a: i64, b: i64, c: i64) | Fun(f: fn(i64) -> i64)
+type S = { g: fn(i64) -> i64, ts: [T] }
+
+fn over(xs: [i64], f: fn(i64) -> i64) -> i64 {
+    xs.par_map(f).sum()
+}
+
+fn main() {
+    let r = ref(N{ v: 0 })
+    var ts: [T] = []
+    for i in 0..1200000 {
+        ts.push(Num(i, i, i))
+    }
+    let s = S{ g: |x| {
+        for i in 0..2000 {
+            r.v = r.v + 1
+        }
+        x
+    }, ts: ts }
+    let f: fn(i64) -> i64 = |x| (s.g)(x) + s.ts.len()
+    var xs: [i64] = []
+    for i in 0..300 {
+        xs.push(i)
+    }
+    print(over(xs, f))
+    print(r.v)
+}

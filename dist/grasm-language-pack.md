@@ -1102,6 +1102,14 @@ at the end of the analysis, because a closure whose parameter types nothing
 fixes has its body checked after the `let` that binds it, and sometimes after
 the very call that fixed them.
 
+*And where the types do not show it, the call runs in order.* A function
+value's type does not say what the function captured, so a closure held by a
+parameter, a field, a list or another closure can reach a `ref` that no check
+sees. No program is refused for it: a compiled program looks at the function
+and the elements before the call, and one that reaches a `ref`, or that takes
+too long to look through, runs its elements one after another on the calling
+thread, as `grasm run` does.
+
 **[T-TASK-CAPTURE]** A `spawn` body may only use bindings that already existed
 when the enclosing `parallel` block began, plus the ones it declares itself.
 Tasks run *after* the block finishes, so a binding declared inside it — a loop
@@ -2594,6 +2602,8 @@ recorded or replayed run, calls them one after another in index order. `f` may
 perform `net` and nothing else, and may not reach a `ref` or an actor handle
 from outside ([T-PAR-MAP-PURE]): workers share the socket table and nothing more,
 so the only concurrency is the network's, which no program controls anyway.
+Where the types do not show that `f` reaches a `ref`, the call panics before
+any worker starts if `n > 1`.
 `n <= 0` answers `[]`; `n > 256` panics, as does a panicking worker. A
 `tcp_accept` on a listener this thread's last `net_wait` reported ready does not
 wait: if another worker took the connection, it is an `IoFailed`.

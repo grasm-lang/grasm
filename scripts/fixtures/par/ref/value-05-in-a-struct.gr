@@ -1,0 +1,29 @@
+//! threads: none
+type N = { v: i64 }
+
+fn bump(r: ref N, k: i64) -> i64 {
+    for i in 0..1000 {
+        r.v = r.v + 1
+    }
+    k
+}
+
+fn on_each(f: fn(i64) -> i64) -> i64 {
+    var xs: [i64] = []
+    for i in 0..300 {
+        xs.push(i)
+    }
+    xs.par_map(f).sum()
+}
+
+type P = { r: ref N, k: i64 }
+type Q = { a: f64, ps: [P], n: i64 }
+
+fn main() {
+    let r = ref(N{ v: 0 })
+    let q = Q{ a: 1.5, ps: [P{ r: r, k: 1 }], n: 3 }
+    let f = |x| bump(q.ps[0].r, x) + q.n
+    let g = f
+    print(on_each(g))
+    print(r.v)
+}

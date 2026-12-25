@@ -1,0 +1,26 @@
+//! threads: none
+type N = { v: i64 }
+
+fn bump(r: ref N, k: i64) -> i64 {
+    for i in 0..1000 {
+        r.v = r.v + 1
+    }
+    k
+}
+
+fn on_each(f: fn(i64) -> i64) -> i64 {
+    var xs: [i64] = []
+    for i in 0..300 {
+        xs.push(i)
+    }
+    xs.par_map(f).sum()
+}
+
+fn served[T](t: T, f: fn(T, i64) -> i64) -> i64 {
+    net_workers(4, |i| f(t, i)).sum()
+}
+
+fn main() {
+    let r = ref(N{ v: 5 })
+    print(served(r, bump))
+}

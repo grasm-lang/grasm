@@ -761,6 +761,52 @@ fn mentioned_names(e: &Expr, out: &mut std::collections::HashSet<String>) {
     }
 }
 
+/// Whether `v` is or holds a `ref`, through what a closure captured too.
+///
+/// A closure here holds every variable whose name its body mentions, and one
+/// of those may be a name the body binds itself; only what is free in it is
+/// what it captured.
+fn reaches_ref(v: &Value) -> bool {
+    use grasm_syntax::walk::{free_in_block, free_in_expr};
+    let mut left = vec![v];
+    while let Some(v) = left.pop() {
+        match v {
+            Value::Ref(..) => return true,
+            Value::List(xs) | Value::Tuple(xs) => left.extend(xs.iter()),
+            Value::Map(m) => left.extend(m.values()),
+            Value::Struct { fields, .. } => left.extend(fields.iter().map(|(_, x)| x)),
+            Value::Variant { fields, .. } => left.extend(fields.iter()),
+            Value::Ok(x) | Value::Err(x) => left.push(x),
+            Value::Closure {
+                params, body, env, ..
+            } => {
+                for (name, x) in env.iter() {
+                    let free = params.iter().all(|p| p.name != *name)
+                        && match &**body {
+                            ClosureBody::Expr(e) => free_in_expr(e, name),
+                            ClosureBody::Block(b) => free_in_block(&b.stmts, name),
+                        };
+                    if free {
+                        left.push(x);
+                    }
+                }
+            }
+            Value::Int(_)
+            | Value::U64(_)
+            | Value::Float(_)
+            | Value::Bool(_)
+            | Value::Str(_)
+            | Value::Bytes(_)
+            | Value::StrBuf(_)
+            | Value::ByteBuf(_)
+            | Value::Unit
+            | Value::Range(..)
+            | Value::FnRef(_) => {}
+        }
+    }
+    false
+}
+
 fn mentioned_names_block(b: &Block, out: &mut std::collections::HashSet<String>) {
     for st in &b.stmts {
         match st {
@@ -3438,6 +3484,12 @@ build links it, `grasm run` can only reach what is already loaded"
                             return Err(Flow::Panic(format!(
                                 "net_workers: at most {NET_WORKERS_MAX} workers, asked for {n}"
                             )));
+                        }
+                        // The built program's words for what it cannot run
+                        // (`grasm_net_workers_look`), though one after another
+                        // these would have done no harm here.
+                        if n > 1 && reaches_ref(&f) {
+                            return Err(Flow::Panic("cannot use this function in `net_workers` with more than one worker: it reaches a `ref` from outside, which every worker would share -- build the reference inside the function, one per worker, or return a value per worker and combine the results afterwards".to_string()));
                         }
                         let mut out = Vec::with_capacity(n.max(0) as usize);
                         for i in 0..n.max(0) {
