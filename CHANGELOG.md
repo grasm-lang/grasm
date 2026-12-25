@@ -78,6 +78,9 @@ everything under 1.1.1 below as well.
   `xs[next(n)] = { m = 1  5 }`, whose value holds an assignment, called `next`
   twice; and `ps[f()] = g()`, with `ps` a list of small structs, called `g`
   first ([E-ORDER-LTR]). Shown in 1.1.0.
+- **A recursion through a function kept in a struct, a list, a tuple, an option
+  or a map crashed at the end of the stack**, natively, with exit 139 and no
+  message, in place of the promised "stack overflow" panic. Shown in 1.1.0.
 - **A native build read and wrote outside a buffer in some loops.** A loop
   over `bytes` checks its bound once, before it, and one over a list may; a
   change of the index, the bound or the buffer that the check had not seen --

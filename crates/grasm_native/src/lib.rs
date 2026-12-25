@@ -457,14 +457,23 @@ fn one_name_each(
     Ok((renamed, names, methods))
 }
 
-/// The function of the program each method call calls, by the call's place, or
-/// that it calls none (`method_calls`).
-type MethodCalls = HashMap<(u32, u32), Option<String>>;
+/// What a method call calls, by the call's place (`method_calls`).
+type MethodCalls = HashMap<(u32, u32), Called>;
+
+/// What a method call calls.
+enum Called {
+    /// This function of the program.
+    Fn(String),
+    /// None of them: a built-in, or a variant.
+    None,
+    /// Any of them: an effect's operation, or a function held in a field.
+    Any,
+}
 
 /// What the checker found each method call to be: a function of the program,
-/// by its own name, a module's, or an `impl`'s; or none, a built-in, a
-/// variant, an effect's operation or a function held in a field, so that
-/// `b.xs.push(x)` in the program's own `push` is no call of itself. Left out:
+/// by its own name, a module's, or an `impl`'s; or a built-in or a variant, so
+/// that `b.xs.push(x)` in the program's own `push` is no call of itself; or
+/// one that calls what a value holds. Left out:
 /// a call through a bound, whose `impl` the type decides, one the checker has
 /// no record of, and one whose place a call of another name has too.
 fn method_calls(modules: &[&AstModule], facts: &grasm_sema::tirfacts::TirFacts) -> MethodCalls {
@@ -477,11 +486,14 @@ fn method_calls(modules: &[&AstModule], facts: &grasm_sema::tirfacts::TirFacts) 
                 MethodRes::Module | MethodRes::Ufcs | MethodRes::Interface,
                 Some(CallRes::Fn(f, _)),
             ) => {
-                out.insert(*at, Some(f.clone()));
+                out.insert(*at, Called::Fn(f.clone()));
             }
             (MethodRes::Module | MethodRes::Ufcs | MethodRes::Interface, _) => {}
-            _ => {
-                out.insert(*at, None);
+            (MethodRes::EffectOp(..) | MethodRes::FieldFn, _) => {
+                out.insert(*at, Called::Any);
+            }
+            (MethodRes::Builtin | MethodRes::Variant, _) => {
+                out.insert(*at, Called::None);
             }
         }
     }
@@ -4756,12 +4768,23 @@ fn const_node(module: &str, name: &str) -> String {
     format!("{module}::<const {name}>")
 }
 
-/// Every function that can reach itself, directly or through others.
+fn is_const_node(key: &str) -> bool {
+    key.ends_with('>')
+}
+
+/// The functions that may be running already when they are called, as
+/// `module::name`: the ones that can reach themselves by calls this can
+/// follow, and every one that makes a call it cannot.
 ///
 /// Only these need a stack check, so a straight-line program pays nothing for
-/// it. A function taking a function *parameter* counts too: the call it makes
-/// through that parameter is opaque here and can close a cycle this cannot
-/// see.
+/// it. What a value holds may be any function of the program, so a cycle
+/// through such a call is there whatever the other functions look like, and
+/// the one that makes the call is on it: `(b.f)(b, n - 1)`, `OPS[0](n - 1)`,
+/// `xs.map(f)`, a parameter, an effect's operation, a C function that calls
+/// back. Followed by name alone, `go` with `(b.f)(b, n - 1)` in it had no
+/// check where only `main` wrote `Box{ f: go }`, and ran off the stack:
+/// SIGSEGV, exit 139, empty stderr, which is what [E-RECURSION-DEPTH] rules
+/// out. A closure's own frame checks for itself (`body_can_call`).
 fn recursive_functions(
     views: &[(
         String,
@@ -4772,136 +4795,86 @@ fn recursive_functions(
 ) -> std::collections::HashSet<String> {
     let mut calls: HashMap<String, Vec<String>> = HashMap::new();
     let mut out: std::collections::HashSet<String> = std::collections::HashSet::new();
-    // Every function name in the program, unqualified — enough to tell a
-    // mention of a function from a mention of a local.
-    let fn_names: std::collections::HashSet<String> = views
-        .iter()
-        .flat_map(|(_, m, _)| m.decls.iter())
-        .filter_map(|d| match d {
-            Decl::Fn(f) => Some(f.name.name.clone()),
-            _ => None,
-        })
-        .collect();
-    // A module-level constant is computed by evaluating its initializer, so
-    // the initializer is a node in this graph like any body — and a function
-    // that *reads* the constant can re-enter it. `let A = f()` beside
-    // `fn f() -> i64 { A }` is a cycle that runs off the stack for real:
-    // SIGSEGV, exit 139, empty stderr, which is what [E-RECURSION-DEPTH]
-    // rules out. Neither half of the cycle is a call this graph could see
-    // without the constant in it.
-    let const_names: std::collections::HashSet<String> = views
-        .iter()
-        .flat_map(|(_, m, _)| m.decls.iter())
-        .filter_map(|d| match d {
-            Decl::Const(c) => Some(c.name.name.clone()),
-            _ => None,
-        })
-        .collect();
-    // `x.f(y)` is `f(x, y)` of the same module ([L-UFCS]), `f` of the module
-    // `x`, or the `f` an `impl` gives the receiver's type ([T-INTERFACE]).
-    // The checker found which (`method_calls`); where it has no answer, and
-    // for a bound, the module's `f` and each `impl` of that name count.
-    // Passing method calls over left a function that calls itself only so
-    // without the check, and it ran off the stack: SIGSEGV, where
-    // [E-RECURSION-DEPTH] promises a panic. Counting them all put the check
-    // on every small `push`, `get` and `add` that calls a list's own.
-    let mut impl_methods: HashMap<&str, Vec<String>> = HashMap::new();
+    let mut names = Declared::default();
     for (module, m, _) in views {
-        for decl in &m.decls {
-            if let Decl::Impl(i) = decl {
-                for (method, f) in &i.methods {
-                    impl_methods
-                        .entry(method.name.as_str())
-                        .or_default()
-                        .push(format!("{module}::{f}"));
+        for d in &m.decls {
+            match d {
+                Decl::Fn(f) => {
+                    names.fns.insert(&f.name.name);
+                    // Spliced into its caller, a body makes the caller's calls.
+                    if inline_candidate(f).is_some() {
+                        names.spliced.insert(format!("{module}::{}", f.name.name));
+                    }
                 }
+                Decl::Extern(e) => {
+                    names.externs.insert(&e.name.name);
+                }
+                // A module-level constant is computed by evaluating its
+                // initializer, so the initializer is a node in this graph like
+                // any body -- and a function that *reads* the constant can
+                // re-enter it. `let A = f()` beside `fn f() -> i64 { A }` is a
+                // cycle that runs off the stack for real, and neither half of
+                // it is a call this graph could see without the constant.
+                Decl::Const(c) => {
+                    names.consts.insert(&c.name.name);
+                }
+                Decl::Impl(i) => {
+                    for (method, f) in &i.methods {
+                        names
+                            .impls
+                            .entry(method.name.as_str())
+                            .or_default()
+                            .push(format!("{module}::{f}"));
+                    }
+                }
+                _ => {}
             }
         }
     }
-    let by_method = |module: &str, parts: &mut dyn Iterator<Item = Part<'_>>| {
-        let mut names = Vec::new();
-        for p in parts {
-            uses::methods(p, &mut names);
-        }
-        let mut out: Vec<String> = Vec::new();
-        for (n, at) in names {
-            if let Some(known) = methods.get(&at) {
-                out.extend(known.clone());
-                continue;
-            }
-            out.extend(impl_methods.get(n.as_str()).into_iter().flatten().cloned());
-            out.push(format!("{module}::{n}"));
-        }
-        out
-    };
+    let mut unknown: std::collections::HashSet<String> = std::collections::HashSet::new();
     for (module, m, imports) in views {
         for decl in &m.decls {
-            if let Decl::Const(c) = decl {
-                let mut named: Vec<(String, Vec<Expr>)> = Vec::new();
-                collect_named_calls_expr(&c.init, &mut named);
-                let mut callees: Vec<String> = named
-                    .into_iter()
-                    .map(|(name, _)| match name.split_once('.') {
-                        Some((alias, callee)) => match imports.get(alias) {
-                            Some(target) => format!("{target}::{callee}"),
-                            None => format!("{module}::{name}"),
-                        },
-                        None => format!("{module}::{name}"),
-                    })
-                    .collect();
-                callees.extend(by_method(module, &mut std::iter::once(Part::Expr(&c.init))));
-                calls.insert(const_node(module, &c.name.name), callees);
-                continue;
-            }
-            let Decl::Fn(f) = decl else { continue };
-            let key = format!("{module}::{}", f.name.name);
-            if f.params
-                .iter()
-                .any(|p| matches!(p.ty, grasm_syntax::ast::TypeExpr::Fn { .. }))
-            {
-                out.insert(key.clone());
-            }
-            let mut named = Vec::new();
-            collect_named_calls_block(&f.body, &mut named);
-            // A function *value* handed somewhere — `Box{ f: down }`,
-            // `[shout]`, a return — can be called back through later, and that
-            // call is invisible to this graph. Without it, recursion through a
-            // struct field ran off the stack for real: SIGSEGV, exit 139,
-            // empty stderr, which is what [E-RECURSION-DEPTH] rules out.
-            // Naming one is enough to need the check; calling it by name is
-            // the ordinary case the graph already sees.
-            let mut idents = Vec::new();
-            collect_idents_block(&f.body, &mut idents);
-            let called: std::collections::HashSet<&str> =
-                named.iter().map(|(n, _)| n.as_str()).collect();
-            if idents
-                .iter()
-                .any(|i| !called.contains(i.as_str()) && fn_names.contains(i))
-            {
-                out.insert(key.clone());
-            }
-            let mut callees: Vec<String> = named
-                .into_iter()
-                .map(|(name, _)| match name.split_once('.') {
-                    // A qualified call names another module through an alias.
-                    Some((alias, callee)) => match imports.get(alias) {
-                        Some(target) => format!("{target}::{callee}"),
-                        None => format!("{module}::{name}"),
-                    },
-                    None => format!("{module}::{name}"),
-                })
-                .collect();
-            callees.extend(by_method(module, &mut f.body.stmts.iter().map(Part::Stmt)));
-            // Reading a constant runs its initializer, so the read is an edge.
-            for id in &idents {
-                if const_names.contains(id) {
-                    callees.push(const_node(module, id));
+            let mut made = CallsMade {
+                module,
+                imports,
+                methods,
+                names: &names,
+                known: Vec::new(),
+                unknown: false,
+            };
+            let key = match decl {
+                Decl::Const(c) => {
+                    made.scan(Part::Expr(&c.init));
+                    const_node(module, &c.name.name)
                 }
+                Decl::Fn(f) => {
+                    f.body.stmts.iter().for_each(|s| made.scan(Part::Stmt(s)));
+                    format!("{module}::{}", f.name.name)
+                }
+                _ => continue,
+            };
+            if made.unknown {
+                unknown.insert(key.clone());
             }
-            calls.insert(key, callees);
+            calls.insert(key, made.known);
         }
     }
     for start in calls.keys() {
+        // What a constant's initializer does, or a spliced body, is done in
+        // the frame of the function that reads the one or calls the other.
+        let mut here: Vec<&str> = vec![start];
+        let mut looked: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        while let Some(at) = here.pop() {
+            if !looked.insert(at) {
+                continue;
+            }
+            if unknown.contains(at) {
+                out.insert(start.clone());
+                break;
+            }
+            let inside = calls.get(at).into_iter().flatten().map(String::as_str);
+            here.extend(inside.filter(|f| names.spliced.contains(*f) || is_const_node(f)));
+        }
         let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
         let mut stack: Vec<&str> = calls[start].iter().map(String::as_str).collect();
         while let Some(next) = stack.pop() {
@@ -4919,6 +4892,125 @@ fn recursive_functions(
     }
     out
 }
+
+/// The program's declared names, as `recursive_functions` asks about them.
+#[derive(Default)]
+struct Declared<'a> {
+    fns: std::collections::HashSet<&'a str>,
+    consts: std::collections::HashSet<&'a str>,
+    externs: std::collections::HashSet<&'a str>,
+    /// Each method name, and the functions `impl`s give it.
+    impls: HashMap<&'a str, Vec<String>>,
+    /// The functions whose body may be spliced into a caller's.
+    spliced: std::collections::HashSet<String>,
+}
+
+/// The calls one body makes.
+struct CallsMade<'a> {
+    module: &'a str,
+    imports: &'a std::collections::HashMap<String, String>,
+    methods: &'a MethodCalls,
+    names: &'a Declared<'a>,
+    /// The functions it calls or hands on, and the constants it reads.
+    known: Vec<String>,
+    /// Whether it calls what no name says.
+    unknown: bool,
+}
+
+impl CallsMade<'_> {
+    /// `walk::parts` has no wildcard arm, so a new form of expression cannot
+    /// hide a call from this.
+    fn scan(&mut self, p: Part<'_>) {
+        match p {
+            // A function's name is an edge wherever it stands: called, or
+            // handed to what will call it.
+            Part::Expr(Expr::Ident(id)) => {
+                if self.names.consts.contains(id.name.as_str()) {
+                    self.known.push(const_node(self.module, &id.name));
+                }
+                if self.names.fns.contains(id.name.as_str()) {
+                    self.known.push(format!("{}::{}", self.module, id.name));
+                }
+            }
+            Part::Expr(e @ Expr::Field { .. }) => self.known.extend(self.imported(e)),
+            Part::Expr(Expr::Call { callee, args, .. }) => match &**callee {
+                Expr::Ident(id) => {
+                    let n = id.name.as_str();
+                    // A variable's name says which one it is (`names`); a
+                    // function's, a built-in's and a variant's is the source's.
+                    self.unknown |= names::plain(n) != n
+                        || self.names.consts.contains(n)
+                        || self.names.externs.contains(n)
+                        || (n == "net_workers" && self.any_function(args));
+                }
+                Expr::Closure { .. } => {}
+                e => self.unknown |= self.imported(e).is_none(),
+            },
+            Part::Expr(Expr::MethodCall {
+                name, args, span, ..
+            }) => match self.methods.get(&(span.start, span.end)) {
+                Some(Called::Fn(f)) => self.known.push(f.clone()),
+                Some(Called::Any) => self.unknown = true,
+                Some(Called::None) => {
+                    self.unknown |= CALLS_ITS_ARGUMENT.contains(&name.name.as_str())
+                        && self.any_function(args);
+                }
+                // `x.f(y)` is `f(x, y)` of the same module ([L-UFCS]), `f` of
+                // the module `x`, or the `f` an `impl` gives the receiver's
+                // type ([T-INTERFACE]). The checker found which
+                // (`method_calls`); where it has no answer, and for a bound,
+                // the module's `f` and each `impl` of that name count. Passing
+                // method calls over left a function that calls itself only so
+                // without the check. Counting them all put the check on every
+                // small `push`, `get` and `add` that calls a list's own.
+                None => {
+                    let n = name.name.as_str();
+                    let by_impl = self.names.impls.get(n);
+                    self.unknown |= by_impl.is_none() && !self.names.fns.contains(n);
+                    self.known.extend(by_impl.into_iter().flatten().cloned());
+                    self.known.push(format!("{}::{n}", self.module));
+                }
+            },
+            _ => {}
+        }
+        grasm_syntax::walk::parts(p, &mut |q| self.scan(q));
+    }
+
+    /// `m.f`, the function `f` of the imported module `m`.
+    fn imported(&self, e: &Expr) -> Option<String> {
+        let Expr::Field { recv, name, .. } = e else {
+            return None;
+        };
+        let Expr::Ident(m) = &**recv else { return None };
+        let module = self.imports.get(&m.name)?;
+        Some(format!("{module}::{}", name.name))
+    }
+
+    /// Whether the function a built-in is given, its last argument, may be
+    /// any: neither a closure written here, whose body this scans, nor a
+    /// function's name, which is an edge.
+    fn any_function(&self, args: &[Expr]) -> bool {
+        match args.last() {
+            None | Some(Expr::Closure { .. }) => false,
+            Some(Expr::Ident(id)) => !self.names.fns.contains(id.name.as_str()),
+            Some(e) => self.imported(e).is_none(),
+        }
+    }
+}
+
+/// The built-in methods that call the function they are given.
+const CALLS_ITS_ARGUMENT: &[&str] = &[
+    "map",
+    "par_map",
+    "filter",
+    "par_filter",
+    "fold",
+    "any",
+    "all",
+    "find",
+    "sort_by",
+    "each",
+];
 
 /// Every `f(args...)` in a block where `f` is a plain name, innermost first.
 /// Every struct literal a statement contains, as (type path, fields).
@@ -5298,12 +5390,9 @@ fn collect_calls_expr(e: &Expr, bound: &[String], out: &mut HashMap<String, Vec<
 fn body_can_call(e: &Expr) -> bool {
     let mut names = Vec::new();
     collect_idents(e, &mut names);
-    if !names.is_empty() {
-        return true;
-    }
-    let mut calls: Vec<(String, Vec<Expr>)> = Vec::new();
-    collect_named_calls_expr(e, &mut calls);
-    !calls.is_empty()
+    let mut methods = Vec::new();
+    uses::methods(Part::Expr(e), &mut methods);
+    !names.is_empty() || !methods.is_empty()
 }
 
 /// Whether this closure body can fail, and so cannot run on a parallel worker.

@@ -13,7 +13,8 @@ programs they build -- and a defect that is in both commands counts here;
 toolchain alone, which go with the crates at part six unless their fix is
 shared.
 
-**The Grasm toolchain.** **Open S1: none.** **Open S2: none.**
+**The Grasm toolchain.** **Open S1: one, a recursion through a function in a
+struct's field that ends in a crash, natively.** **Open S2: none.**
 Open S3: twenty-one -- a map literal's keys checked before its values, a linear value
 whose name is bound again dropped without a word, and a generic function over `ref`s that
 runs `par_map` accepted as a value and refused as a call, each by both checkers; a text appended to what a closure returned, and a
@@ -282,6 +283,42 @@ write then went to another element, or read one and wrote the next. And the
 index of an element that is a struct kept as its
 words ran after the value ([E-ORDER-LTR]). 1.1.1 and 1.0.0 were not run for
 it. The Grasm toolchain is right. [E-ORDER-LTR] holds them.
+
+**A recursion through a function kept in a value ends in a crash -- *closed
+2026-12-26 for 1.1.2, was S1, the Rust command's native builds*.**
+
+```
+type B = { f: fn(B, i64) -> i64 }
+
+fn go(b: B, n: i64) -> i64 {
+    if n == 0 { 0 } else { 1 + (b.f)(b, n - 1) }
+}
+
+fn main() {
+    print("{go(B{ f: go }, 100000000)}")
+}
+```
+
+has to stop with "stack overflow: recursion too deep" ([E-RECURSION-DEPTH]);
+the published 1.1.0 built it to end in exit 139 with no message. So with the
+function in a constant's list, a tuple, an option or a map, or handed to
+`sort_by`. Only a function that can reach itself checks its stack, and what it
+calls was read from the names in it; a call of what a value holds was passed
+over in the function that makes it. It counts as a call of any function now, as
+do one of an effect's operation, of a C function, and of a built-in that is
+given a function from a variable; and the names are read by the walk that has
+no form left out. The Grasm command's own builds still end so where the
+function is in a field: open, S1, the next entry. 1.1.1 and 1.0.0 were not run for
+it. `depthtest` holds four of the kinds.
+
+**A recursion through a function in a struct's field ends in a crash -- *open,
+S1, the Grasm toolchain's native builds only*.** The program above, built by
+the Grasm command, ends in exit 139 with no message where [E-RECURSION-DEPTH]
+promises a panic; and so with `b.f(b, n - 1)`, with the function in an option
+in the field, and where a method of an interface calls the field. The Rust
+command did so too, until the entry above. A constant's list, a tuple, a map
+and `sort_by` are right there. It does not hold 1.1.2, whose command is the
+Rust one; it blocks the release in which the Grasm toolchain takes its place.
 
 ## Found on 2026-12-24 and 2026-12-25 in what a native build keeps by a name
 

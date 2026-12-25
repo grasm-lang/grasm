@@ -130,8 +130,9 @@ esac
 
 # A native build checks the stack only in a function that can reach itself, so
 # it has to see every way there is of doing that: by method, by a method of
-# another function, through an interface, from inside a map or a handler. A
-# way it does not see ends in a signal.
+# another function, through an interface, from inside a map or a handler, and
+# through a function that a value holds, which may be any. A way it does not
+# see ends in a signal.
 echo "past the native build's stack, by every kind of call"
 deeps=0
 deep() { # NAME PROGRAM
@@ -185,6 +186,39 @@ fn f(n: i64) -> i64 {
     r
 }
 fn main() { print("{f(100000000)}") }'
+deep "a call of what a constant's list holds" 'let OPS: [fn(i64) -> i64] = [f]
+fn f(n: i64) -> i64 { if n == 0 { 0 } else { 1 + OPS[0](n - 1) } }
+fn main() { print("{f(100000000)}") }'
+deep "a call in a constant that a function reads" 'let OPS: [fn(i64) -> i64] = [f]
+let NEXT = OPS[0](5)
+fn f(n: i64) -> i64 { if n == 0 { 0 } else { 1 + NEXT } }
+fn main() { print("{f(100000000)}") }'
+deep "a call of what a function gives back" 'let OPS: [fn(i64) -> i64] = [f]
+fn pick(k: i64) -> fn(i64) -> i64 { OPS[k] }
+fn step(n: i64) -> i64 { pick(0)(n) }
+fn f(n: i64) -> i64 { if n == 0 { 0 } else { 1 + step(n - 1) } }
+fn main() { print("{f(100000000)}") }'
+deep "a function handed to a built-in by a variable" 'let OPS: [fn(i64) -> i64] = [f]
+fn f(n: i64) -> i64 {
+    if n == 0 { return 0 }
+    var xs = [n - 1]
+    let by = OPS[0]
+    xs.sort_by(by)
+    xs[0]
+}
+fn main() { print("{f(100000000)}") }'
+# Through a struct's field the Grasm command's own build still runs off the
+# stack (docs/known-issues.md), so these two are asked of the Rust command's.
+if "$GRASM" build "$WORK/g.gr" --native -o "$WORK/g.native" 2>&1 | grep -q Cranelift; then
+    deep "a call of a struct's field" 'type B = { f: fn(B, i64) -> i64 }
+fn f(b: B, n: i64) -> i64 { if n == 0 { 0 } else { 1 + (b.f)(b, n - 1) } }
+fn main() { print("{f(B{ f: f }, 100000000)}") }'
+    deep "a call of a struct's field, as a method" 'type B = { f: fn(B, i64) -> i64 }
+fn go(b: B, n: i64) -> i64 { if n == 0 { 0 } else { 1 + b.f(b, n - 1) } }
+fn main() { print("{go(B{ f: go }, 100000000)}") }'
+else
+    echo "    a call of a struct's field: NOT RUN, two kinds, open for this command"
+fi
 
 if [ "$cap" -lt "$FLOOR" ]; then
     echo
