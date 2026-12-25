@@ -668,8 +668,13 @@ struct Codegen<'m> {
     /// Lifted handler bodies to compile after the main functions.
     pending_handlers: Vec<PendingHandler>,
     /// Handler struct literals bound to a name, so `handled_by store` finds
-    /// the literal this pass has to lift closures out of.
-    handler_lits: HashMap<String, Expr>,
+    /// the literal this pass has to lift closures out of: by the place the
+    /// name is read at, since the name alone is that of every `store` in the
+    /// program (`uses::let_bound`).
+    handler_lits: HashMap<(u32, String), Expr>,
+    /// The variables each literal bound to a name took copies of, by where
+    /// the literal is written (`snapshot_handler_captures`).
+    handler_taken: HashMap<u32, Vec<String>>,
     /// Lifted closure bodies, likewise.
     pending_closures: Vec<PendingClosure>,
     /// Lifted `par_map` bodies, compiled with the scalar-bits ABI.
@@ -881,6 +886,7 @@ impl<'m> Codegen<'m> {
             handler_captures: HashMap::new(),
             pending_handlers: Vec::new(),
             handler_lits: HashMap::new(),
+            handler_taken: HashMap::new(),
             pending_closures: Vec::new(),
             pending_par_maps: Vec::new(),
             par_map_seq: 0,
@@ -1561,6 +1567,16 @@ impl<'m> Codegen<'m> {
             }
             for decl in &m.decls {
                 if let Decl::Fn(f) = decl {
+                    let params: Vec<String> =
+                        f.params.iter().map(|p| p.name.name.clone()).collect();
+                    let bound =
+                        uses::let_bound(&params, &f.body, &|e| self.is_handler_literal(e));
+                    match bound {
+                        Ok(at) => self.handler_lits.extend(at),
+                        Err(at) => {
+                            return nope(Span::new(at, at + 1), "a handler named at this place")
+                        }
+                    }
                     self.collect_handlers_block(&f.body)?;
                 }
             }
@@ -2954,15 +2970,6 @@ arguments nor the type this is bound to",
 
     fn collect_handlers_block(&mut self, b: &grasm_syntax::ast::Block) -> CResult<()> {
         for st in &b.stmts {
-            // A handler bound to a name before `handled_by` uses it. This pass
-            // lifts each op's closure into its own function, so it needs the
-            // literal itself, not the name standing for it. Statements are
-            // walked in order, so the binding is always recorded first.
-            if let Stmt::Let { name, init, .. } = st {
-                if matches!(init, Expr::StructLit { .. }) {
-                    self.handler_lits.insert(name.name.clone(), init.clone());
-                }
-            }
             self.collect_handlers_stmt(st)?;
         }
         Ok(())
@@ -2986,9 +2993,21 @@ arguments nor the type this is bound to",
     fn handler_literal(&self, handler: &Expr) -> Option<Expr> {
         match handler {
             Expr::StructLit { .. } => Some(handler.clone()),
-            Expr::Ident(id) => self.handler_lits.get(&id.name).cloned(),
+            Expr::Ident(id) => self
+                .handler_lits
+                .get(&(id.span.start, id.name.clone()))
+                .cloned(),
             _ => None,
         }
+    }
+
+    /// The effect a handler literal, or a name bound to one, handles.
+    fn handler_of(&self, handler: &Expr) -> Option<String> {
+        let Some(Expr::StructLit { name, .. }) = self.handler_literal(handler) else {
+            return None;
+        };
+        let eff = name.segments[0].name.strip_suffix("Handler")?;
+        self.effects.contains_key(eff).then(|| eff.to_string())
     }
 
     /// Lifts a handler literal's operations into top-level functions.
@@ -4269,11 +4288,22 @@ struct FnCx<'a, 'm> {
     /// one. A function that was not needs to ask the runtime before it can
     /// call one that was.
     floor: Option<Value>,
-    /// Per block: the `let` names whose value exists only to be a map key,
-    /// and the builder each one's text was written into.
-    built_keys: Vec<(Vec<String>, HashMap<String, Value>)>,
+    /// Per block: the texts that exist only to be a map's key.
+    built_keys: Vec<BuiltKeys>,
     /// The boxed key of a counter bump, between evaluating it and using it.
     pending_key: Option<Value>,
+}
+
+/// The `let` names of one block whose value exists only to be a map key.
+struct BuiltKeys {
+    /// Each name with the place of its value, since a block may bind a name
+    /// twice.
+    eligible: Vec<(String, u32)>,
+    /// The builder each one's text was written into.
+    held: HashMap<String, Value>,
+    /// How many scopes were open at the block: the same name bound in a
+    /// deeper one is another variable.
+    depth: usize,
 }
 
 /// What a block knows that a closure inside it needs.
@@ -9678,7 +9708,11 @@ impl FnCx<'_, '_> {
     ) -> CResult<(Option<(Value, VType)>, bool)> {
         self.push_scope();
         let keyed = self.built_key_lets(blk);
-        self.built_keys.push((keyed, HashMap::new()));
+        self.built_keys.push(BuiltKeys {
+            eligible: keyed,
+            held: HashMap::new(),
+            depth: self.vars.len(),
+        });
         let mut hints = collect_block_hints(blk);
         self.declared_fn_arg_types(blk, &mut hints);
         self.closure_hints.push(hints);
@@ -9717,7 +9751,7 @@ impl FnCx<'_, '_> {
         // The builders go back to the thread when the block closes. A block
         // that terminated is not eligible for one in the first place, so there
         // is nothing to give back on that path.
-        if let Some((_, held)) = self.built_keys.pop() {
+        if let Some(BuiltKeys { held, .. }) = self.built_keys.pop() {
             if !terminated && !self.is_filled() {
                 for at in held.into_values() {
                     self.call_rt("grasm_str_build_discard", &[at]);
@@ -9773,15 +9807,20 @@ impl FnCx<'_, '_> {
                 if self
                     .built_keys
                     .last()
-                    .is_some_and(|(eligible, _)| eligible.contains(&name.name))
+                    .is_some_and(|keys| {
+                        let at = init.span().start;
+                        keys.eligible
+                            .iter()
+                            .any(|(n, a)| *n == name.name && *a == at)
+                    })
                 {
                     let at = self.call_rt("grasm_str_build", &[]).unwrap();
                     match init {
                         Expr::Str(pieces, _) => self.emit_pieces(at, pieces)?,
                         other => self.emit_concat_into(at, other)?,
                     }
-                    if let Some((_, held)) = self.built_keys.last_mut() {
-                        held.insert(name.name.clone(), at);
+                    if let Some(keys) = self.built_keys.last_mut() {
+                        keys.held.insert(name.name.clone(), at);
                     }
                     return Ok(StmtOut::Value(None));
                 }
@@ -10698,14 +10737,7 @@ this case",
                     // written, when there is one. The name recorded is still
                     // the original — that is what the operation's body reads.
                     let lit_span = resolved_span;
-                    let captures: Vec<(String, VType)> = free
-                        .iter()
-                        .filter_map(|n| {
-                            self.lookup(&Self::snapshot_name(lit_span, n))
-                                .or_else(|| self.lookup(n))
-                                .map(|(_, vt)| (n.clone(), vt))
-                        })
-                        .collect();
+                    let captures = self.handler_captured(lit_span, &free, *span)?;
                     // A slot in this frame. The frame cannot return while the
                     // handler is installed, so the pointer stays good for as
                     // long as anything can call the operation — including from
@@ -10723,10 +10755,7 @@ this case",
                                 3,
                             ));
                     for (i, (cname, cvt)) in captures.iter().enumerate() {
-                        let Some((var, _)) = self
-                            .lookup(&Self::snapshot_name(lit_span, cname))
-                            .or_else(|| self.lookup(cname))
-                        else {
+                        let Some(var) = self.captured_var(lit_span, cname) else {
                             continue;
                         };
                         let v = self.b.use_var(var);
@@ -10843,6 +10872,54 @@ this case",
         format!("__hcap{lit_span}#{name}")
     }
 
+    /// The variables the operations of the handler literal at `lit_span` take
+    /// with them, of the names `free` they read.
+    ///
+    /// A literal bound to a name took them where it was written, and what it
+    /// did not take then is a constant or a function. A variable of that name
+    /// here is another one: `let k = 3; let h = CfgHandler{ value: || k }` and
+    /// `|k| ask(h)` answered with the closure's own `k`. Where the copies
+    /// cannot be reached, which is inside a closure, nothing is guessed.
+    fn handler_captured(
+        &self,
+        lit_span: u32,
+        free: &[String],
+        span: Span,
+    ) -> CResult<Vec<(String, VType)>> {
+        let mut out: Vec<(String, VType)> = Vec::new();
+        let taken = self.cg.handler_taken.get(&lit_span);
+        for n in free {
+            let found = match taken {
+                Some(names) if !names.contains(n) => continue,
+                Some(_) => match self.lookup(&Self::snapshot_name(lit_span, n)) {
+                    Some(found) => found,
+                    None => {
+                        return nope(
+                            span,
+                            format!("a handler that reads `{n}`, used inside a closure"),
+                        )
+                    }
+                },
+                None => match self.lookup(n) {
+                    Some(found) => found,
+                    None => continue,
+                },
+            };
+            out.push((n.clone(), found.1));
+        }
+        Ok(out)
+    }
+
+    /// The variable `handler_captured` found for `name`.
+    fn captured_var(&self, lit_span: u32, name: &str) -> Option<Variable> {
+        let found = if self.cg.handler_taken.contains_key(&lit_span) {
+            self.lookup(&Self::snapshot_name(lit_span, name))
+        } else {
+            self.lookup(name)
+        };
+        found.map(|(var, _)| var)
+    }
+
     /// Copies every binding a handler literal's operations read into a hidden
     /// local, at the point the literal is written.
     ///
@@ -10865,10 +10942,12 @@ this case",
         }
         free.sort();
         free.dedup();
+        let mut taken = Vec::new();
         for n in free {
             let Some((var, vt)) = self.lookup(&n) else {
                 continue;
             };
+            taken.push(n.clone());
             let v = self.b.use_var(var);
             // The copy holds a reference of its own, the same way the `with`
             // site's does: the original binding may be reassigned or dropped
@@ -10878,6 +10957,7 @@ this case",
             self.b.def_var(copy, v);
             self.bind(&Self::snapshot_name(span.start, &n), copy, vt);
         }
+        self.cg.handler_taken.insert(span.start, taken);
     }
 
     /// A counted loop over `ivar` up to `end_var`: four iterations at a time
@@ -12067,7 +12147,7 @@ this case",
     fn handler_value(&mut self, e: &Expr, eff: &str) -> CResult<(Value, VType)> {
         // Already a handler value — a parameter passed straight on, or a name
         // bound to one.
-        if let Expr::Ident(id) = e {
+        if let (Expr::Ident(id), None) = (e, self.cg.handler_literal(e)) {
             if let Some((var, VType::Handler(got))) = self.lookup(&id.name) {
                 if got == eff {
                     let v = self.b.use_var(var);
@@ -12122,21 +12202,11 @@ this case",
                 return nope(fname.span, format!("the operation `{}`", fname.name));
             };
             let fid = self.handler_op_func(&opcode, *lit_span)?;
-            let captures: Vec<(String, VType)> = free
-                .iter()
-                .filter_map(|n| {
-                    self.lookup(&Self::snapshot_name(lit_span.start, n))
-                        .or_else(|| self.lookup(n))
-                        .map(|(_, vt)| (n.clone(), vt))
-                })
-                .collect();
+            let captures = self.handler_captured(lit_span.start, &free, e.span())?;
             let n = self.b.ins().iconst(types::I64, captures.len() as i64);
             let env = self.call_rt("grasm_env_new", &[n]).unwrap();
             for (i, (cname, cvt)) in captures.iter().enumerate() {
-                let Some((var, _)) = self
-                    .lookup(&Self::snapshot_name(lit_span.start, cname))
-                    .or_else(|| self.lookup(cname))
-                else {
+                let Some(var) = self.captured_var(lit_span.start, cname) else {
                     continue;
                 };
                 let v = self.b.use_var(var);
@@ -12437,6 +12507,16 @@ this case",
                 let init = self.const_of(&id.name).expect("just checked");
                 self.eval_expr(&init)
             }
+            // A handler bound to a name, used as a value rather than installed.
+            // It builds the value now -- the literal is recorded, and a handler
+            // value is a value like any other. Before the variables: the name
+            // has none, and one found would be an outer variable's.
+            Expr::Ident(_) if self.cg.handler_literal(e).is_some() => {
+                let Some(eff) = self.cg.handler_of(e) else {
+                    return nope(e.span(), "a handler of an unknown effect");
+                };
+                self.handler_value(e, &eff).map(Some)
+            }
             Expr::Ident(id) => match self.lookup(&id.name) {
                 Some((var, VType::Val(s))) if self.split_vals.contains_key(&var.as_u32()) => {
                     let at = self.split_materialize(var, &s);
@@ -12483,19 +12563,6 @@ this case",
                     if id.name == "None" {
                         let v = self.make_variant("Option", "None", &[])?;
                         return Ok(Some((v, VType::Option(Box::new(VType::Any)))));
-                    }
-                    // A handler bound to a name, used as a value rather than
-                    // installed. It builds the value now — the literal is
-                    // recorded, and a handler value is a value like any other.
-                    if let Some(lit) = self.cg.handler_lits.get(&id.name).cloned() {
-                        if let Expr::StructLit { name, .. } = &lit {
-                            if let Some(eff) = name.segments[0].name.strip_suffix("Handler") {
-                                if self.cg.effects.contains_key(eff) {
-                                    let eff = eff.to_string();
-                                    return self.handler_value(&lit, &eff).map(Some);
-                                }
-                            }
-                        }
                     }
                     nope(id.span, format!("the name `{}` here", id.name))
                 }
@@ -13250,11 +13317,11 @@ this case",
     ///
     /// Only for a block that runs to its end: the builder is given back when
     /// the block closes, and a `break` past that point would strand it.
-    fn built_key_lets(&mut self, blk: &grasm_syntax::ast::Block) -> Vec<String> {
+    fn built_key_lets(&mut self, blk: &grasm_syntax::ast::Block) -> Vec<(String, u32)> {
         if body_leaves_early(blk) {
             return Vec::new();
         }
-        let mut out: Vec<String> = Vec::new();
+        let mut out: Vec<(String, u32)> = Vec::new();
         for (i, st) in blk.stmts.iter().enumerate() {
             let Stmt::Let { name, init, .. } = st else {
                 continue;
@@ -13264,7 +13331,7 @@ this case",
                 continue;
             }
             if only_map_key_uses(&name.name, &blk.stmts[i + 1..]) {
-                out.push(name.name.clone());
+                out.push((name.name.clone(), init.span().start));
             }
         }
         out
@@ -13275,10 +13342,19 @@ this case",
         let Expr::Ident(id) = e else {
             return None;
         };
-        self.built_keys
+        let (at, depth) = self
+            .built_keys
             .iter()
             .rev()
-            .find_map(|(_, held)| held.get(&id.name).copied())
+            .find_map(|keys| Some((*keys.held.get(&id.name)?, keys.depth)))?;
+        // `Some(w) -> m.get(w)` inside the block reads the pattern's `w`, as
+        // does a parameter `w` of a function spliced there.
+        let inner = self
+            .vars
+            .iter()
+            .skip(depth)
+            .any(|scope| scope.contains_key(&id.name));
+        (!inner).then_some(at)
     }
 
     /// The builder's bytes, as the pair the byte-keyed map entries take.
@@ -13796,7 +13872,7 @@ this case",
         let mut named = Vec::new();
         collect_idents_block(&decl.body, &mut named);
         if named.iter().any(|n| {
-            self.lookup(n).is_some()
+            (self.lookup(n).is_some() || self.built_keys.iter().any(|k| k.held.contains_key(n)))
                 && !decl.params.iter().any(|p| p.name.name == *n)
                 // Bound in the body, but it may be read before that.
                 && (!bound.contains(n) || self.const_of(n).is_some() || self.lookup_fn(n).is_some())
@@ -20151,6 +20227,12 @@ fields, not the type this is bound to, not an enclosing generic",
                 let init = self.const_of(&id.name).expect("just checked");
                 self.probe_type(&init)?
             }
+            Expr::Ident(_) if self.cg.handler_literal(e).is_some() => {
+                match self.cg.handler_of(e) {
+                    Some(eff) => VType::Handler(eff),
+                    None => return nope(e.span(), "a handler of an unknown effect"),
+                }
+            }
             Expr::Ident(id) => match self.probed_name(&id.name) {
                 Some(Some(vt)) => vt,
                 Some(None) => {
@@ -20163,20 +20245,6 @@ fields, not the type this is bound to, not an enclosing generic",
                         VType::Option(Box::new(VType::Any))
                     } else if let Some(sig) = self.lookup_fn(&id.name) {
                         VType::Fn(sig.params.clone(), Box::new(sig.ret.clone()))
-                    } else if let Some(eff) = self
-                        .cg
-                        .handler_lits
-                        .get(&id.name)
-                        .and_then(|lit| match lit {
-                            Expr::StructLit { name, .. } => name.segments[0]
-                                .name
-                                .strip_suffix("Handler")
-                                .map(str::to_string),
-                            _ => None,
-                        })
-                        .filter(|eff| self.cg.effects.contains_key(eff))
-                    {
-                        VType::Handler(eff)
                     } else {
                         return nope(id.span, format!("the type of `{}`", id.name));
                     }

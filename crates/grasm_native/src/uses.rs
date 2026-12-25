@@ -17,7 +17,7 @@
 //! are named, and any other mention, at any depth, is a refusal.
 
 use grasm_syntax::ast::{Block, ElseBranch, Expr, Pattern, Stmt, StrPiece};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// One thing directly inside an expression or a statement.
 #[derive(Clone, Copy)]
@@ -514,6 +514,196 @@ impl AppendUses {
                     None => self.refuse(Part::Stmt(st)),
                 },
             }
+        }
+    }
+}
+
+/// What an unscoped name means at one place: the literal a `let` bound it to,
+/// or something else.
+type Meaning<'a> = Option<&'a Expr>;
+
+/// Which of a function's names stand, where they are read, for a value `want`
+/// accepts, bound by `let`: the place and name of each, with that value.
+///
+/// A table from a name to the value would answer for the whole program: a
+/// second `let h` anywhere, in another function or an inner block, and the
+/// parameter `h` of a third, all read as the last one written.
+///
+/// An error names a place that would mean two things, which a name read twice
+/// at one place could; nothing is guessed then.
+pub(crate) fn let_bound(
+    params: &[String],
+    body: &Block,
+    want: &dyn Fn(&Expr) -> bool,
+) -> Result<HashMap<(u32, String), Expr>, u32> {
+    let mut w = LetBound {
+        want,
+        scopes: vec![params.iter().map(|n| (n.as_str(), None)).collect()],
+        out: HashMap::new(),
+        clash: None,
+    };
+    w.block(body);
+    if let Some(at) = w.clash {
+        return Err(at);
+    }
+    Ok(w.out
+        .into_iter()
+        .filter_map(|(k, v)| v.map(|e| (k, e.clone())))
+        .collect())
+}
+
+struct LetBound<'a, 'w> {
+    want: &'w dyn Fn(&Expr) -> bool,
+    scopes: Vec<Vec<(&'a str, Meaning<'a>)>>,
+    out: HashMap<(u32, String), Meaning<'a>>,
+    clash: Option<u32>,
+}
+
+impl<'a> LetBound<'a, '_> {
+    fn bind(&mut self, name: &'a str, to: Meaning<'a>) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.push((name, to));
+        }
+    }
+
+    fn scoped(&mut self, f: impl FnOnce(&mut Self)) {
+        self.scopes.push(Vec::new());
+        f(self);
+        self.scopes.pop();
+    }
+
+    fn block(&mut self, b: &'a Block) {
+        self.scoped(|w| {
+            for st in &b.stmts {
+                w.stmt(st);
+            }
+        });
+    }
+
+    fn rest(&mut self, p: Part<'a>) {
+        let mut inside = Vec::new();
+        parts(p, &mut |q| inside.push(q));
+        for q in inside {
+            match q {
+                Part::Expr(e) => self.expr(e),
+                Part::Stmt(s) => self.stmt(s),
+                Part::Binds(n) => self.bind(n, None),
+            }
+        }
+    }
+
+    fn stmt(&mut self, st: &'a Stmt) {
+        match st {
+            // The value first: `let h = f(h)` reads the outer one.
+            Stmt::Let { name, init, .. } => {
+                self.expr(init);
+                let to = (self.want)(init).then_some(init);
+                self.bind(&name.name, to);
+            }
+            Stmt::LetTuple { names, init, .. } => {
+                self.expr(init);
+                for n in names {
+                    self.bind(&n.name, None);
+                }
+            }
+            Stmt::While { cond, body, .. } => {
+                self.expr(cond);
+                self.block(body);
+            }
+            Stmt::For {
+                var, iter, body, ..
+            } => {
+                self.expr(iter);
+                self.scoped(|w| {
+                    w.bind(&var.name, None);
+                    w.block(body);
+                });
+            }
+            Stmt::Parallel { body, .. } | Stmt::Spawn { body, .. } => self.block(body),
+            Stmt::With { handler, body, .. } => {
+                self.expr(handler);
+                self.block(body);
+            }
+            Stmt::Assign { .. }
+            | Stmt::Expr(_)
+            | Stmt::Return(..)
+            | Stmt::Break(_)
+            | Stmt::Continue(_) => self.rest(Part::Stmt(st)),
+        }
+    }
+
+    fn expr(&mut self, e: &'a Expr) {
+        match e {
+            Expr::Ident(id) => {
+                let to = self
+                    .scopes
+                    .iter()
+                    .rev()
+                    .find_map(|s| s.iter().rev().find(|(n, _)| *n == id.name))
+                    .and_then(|(_, to)| *to);
+                let at = (id.span.start, id.name.clone());
+                if let Some(before) = self.out.insert(at, to) {
+                    let place = |m: Meaning<'_>| m.map(|x| x.span().start);
+                    if place(before) != place(to) {
+                        self.clash = Some(id.span.start);
+                    }
+                }
+            }
+            Expr::Block(b) | Expr::Region(b) | Expr::Unsafe(b) => self.block(b),
+            Expr::If {
+                cond,
+                then_block,
+                else_branch,
+                ..
+            } => {
+                self.expr(cond);
+                self.block(then_block);
+                match else_branch.as_deref() {
+                    Some(ElseBranch::Else(b)) => self.block(b),
+                    Some(ElseBranch::ElseIf(x)) => self.expr(x),
+                    None => {}
+                }
+            }
+            Expr::Match {
+                scrutinee, arms, ..
+            } => {
+                self.expr(scrutinee);
+                for a in arms {
+                    self.scoped(|w| {
+                        pattern_parts(&a.pattern, &mut |q| {
+                            if let Part::Binds(n) = q {
+                                w.bind(n, None);
+                            }
+                        });
+                        if let Some(g) = &a.guard {
+                            w.expr(g);
+                        }
+                        w.expr(&a.body);
+                    });
+                }
+            }
+            Expr::Closure { params, body, .. } => self.scoped(|w| {
+                for p in params {
+                    w.bind(&p.name, None);
+                }
+                w.expr(body);
+            }),
+            Expr::Int(..)
+            | Expr::Float(..)
+            | Expr::Bool(..)
+            | Expr::Str(..)
+            | Expr::List(..)
+            | Expr::Tuple(..)
+            | Expr::Map(..)
+            | Expr::StructLit { .. }
+            | Expr::Call { .. }
+            | Expr::MethodCall { .. }
+            | Expr::Field { .. }
+            | Expr::Index { .. }
+            | Expr::Unary { .. }
+            | Expr::Try { .. }
+            | Expr::Binary { .. }
+            | Expr::Range { .. } => self.rest(Part::Expr(e)),
         }
     }
 }
