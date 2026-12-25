@@ -17812,12 +17812,21 @@ stack. A task that lends a variable is not independent of the others. A
 constant's value counts with the functions' bodies where the backend asks what
 a type is used for, and is computed among its own module's names. A function
 with an `inout` parameter is no value ([T-FN-VALUE-INOUT]).
-`scripts/fuzz_writes.py` holds these: four generators, by the order of effects,
-by structs copied over one another, by actors' methods and by texts and lists
-built in place, each program run by `grasm run` and by its native build with
-freed memory written over, and counted for what it leaves. With the published
-1.1.0 as the command it finds 31 wrong answers and leaks in twelve programs of
-each of the first three; the fourth's have a builder 1.1.0 does not know.
+Each is held by a
+program written for it: [E-VALUE-SEMANTICS], [E-NOT-PARALLEL], [E-ORDER-LTR],
+[E-INOUT-WRITEBACK], [E-CONST] and [T-FN-VALUE-INOUT] built natively by
+`difftest` or refused, `panictest`'s loops and writes, `depthtest`'s kinds of
+call. The command built with nine of these mends taken out, one at a time, is
+caught by one of them each time.
+
+`scripts/fuzz_writes.py` looks for more of the kind: four generators, by the
+order of effects, by structs copied over one another, by actors' methods and
+by texts and lists built in place, each program run by `grasm run` and by its
+native build with freed memory written over, and counted for what it leaves.
+With the published 1.1.0 as the command it finds 31 wrong answers and leaks in
+twelve programs of each of the first three; the fourth's have a builder 1.1.0
+does not know. It is no guard of every mend above: of the nine taken out it
+sees the struct's copy, and not the others.
 
 **The reference changes with them**, and with the version, which rustc puts
 in every crate's symbols: every line of `scripts/lib/rust-final.sha256` for
