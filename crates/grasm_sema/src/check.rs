@@ -1121,6 +1121,17 @@ struct DeferredClosure {
     unsafe_depth: u32,
 }
 
+/// A `match` arm that is checked after the others, for its type is theirs.
+struct LateArm<'e> {
+    /// Which arm it is.
+    at: usize,
+    body: &'e Expr,
+    /// What its pattern binds.
+    scope: HashMap<String, Binding>,
+    /// Which values had been given away after its pattern and guard.
+    moved: MoveSnapshot,
+}
+
 /// Makes `name` what it `was` in `scope`, and gives back what it is now.
 fn put(scope: &mut HashMap<String, Binding>, name: &str, was: Option<Binding>) -> Option<Binding> {
     match was {
@@ -10503,8 +10514,8 @@ bind the component to a `var`, or use a struct when the parts have names worth w
         let mut has_irrefutable = false;
         let before = self.moved_snapshot();
         let mut arm_states: Vec<Vec<Vec<(String, bool)>>> = Vec::new();
-        let mut deferred_literals: Vec<&Expr> = Vec::new();
-        for arm in arms {
+        let mut deferred_literals: Vec<LateArm> = Vec::new();
+        for (i, arm) in arms.iter().enumerate() {
             // Each arm starts from the state before the match: at most one of
             // them runs, so a move in an earlier arm has not happened here.
             self.restore_moved(&before);
@@ -10540,8 +10551,9 @@ bind the component to a `var`, or use a struct when the parts have names worth w
             // Checked in order, the first arm decided for all of them — the
             // asymmetry [T-INT-TO-FLOAT-CARRIED] says is fixed, and was, for
             // every carrier except this one.
-            if Self::defers_to_its_context(&arm.body) {
-                deferred_literals.push(&arm.body);
+            let late = Self::defers_to_its_context(&arm.body);
+            let moved = if late {
+                self.moved_snapshot()
             } else {
                 // One arm may build the whole `T ! E` while another gives the
                 // ok half, which a fallible body may do either way
@@ -10583,13 +10595,22 @@ bind the component to a `var`, or use a struct when the parts have names worth w
                         }
                     }
                 }
-            }
+                Vec::new()
+            };
             // Drained before the scope goes, as in a block and in a closure
             // body. Checking one deferred body can defer another, so this is a
             // loop rather than a pass.
             self.settle_scope();
             let scope = self.scopes.pop().unwrap_or_default();
             arm_states.push(self.moved_snapshot());
+            if late {
+                deferred_literals.push(LateArm {
+                    at: i,
+                    body: &arm.body,
+                    scope,
+                    moved,
+                });
+            }
         }
         // A body that *builds* the whole `T ! E` decides the match's type; a
         // bare one adopts whatever that turns out to be. Both defer — `Ok(2)`
@@ -10598,12 +10619,21 @@ bind the component to a `var`, or use a struct when the parts have names worth w
         // `Ok` arm was then refused against it. Only nesting reached this:
         // written directly at a fallible position the result is seeded from
         // the outside and there is nothing left to decide.
-        deferred_literals.sort_by_key(|body| {
-            !matches!(body, Expr::Call { callee, .. }
+        deferred_literals.sort_by_key(|arm| {
+            !matches!(arm.body, Expr::Call { callee, .. }
                 if matches!(&**callee, Expr::Ident(id)
                     if matches!(id.name.as_str(), "Ok" | "Err")))
         });
-        for body in deferred_literals {
+        for arm in deferred_literals {
+            let body = arm.body;
+            // Its arm is opened again: a map waits by its values, and a key is
+            // any expression. `Some(k) -> {k: 1}` had the `k` around the
+            // `match`, of whatever type, or none; and what a key gave away was
+            // given back.
+            self.scopes.push(arm.scope);
+            self.deferred_closures.push(Vec::new());
+            self.deferred_fields.push(Vec::new());
+            self.restore_moved(&arm.moved);
             // As above: a literal arm beside an `Err(e)` arm is the ok half —
             // unless it *is* the whole fallible, which `Ok(3)` is. A body may
             // give either ([T-OK-ERR-RETURN]), and taking the ok half for both
@@ -10625,10 +10655,15 @@ bind the component to a `var`, or use a struct when the parts have names worth w
                             .insert((body.span().start, body.span().end), r.clone());
                     }
                     self.check_expr(body, &ok);
-                    continue;
+                } else {
+                    self.check_expr(body, &result);
                 }
+            } else {
+                self.check_expr(body, &result);
             }
-            self.check_expr(body, &result);
+            self.settle_scope();
+            self.scopes.pop();
+            arm_states[arm.at] = self.moved_snapshot();
         }
         self.restore_moved(&before);
         let voters = arm_states

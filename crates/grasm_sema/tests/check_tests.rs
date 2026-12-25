@@ -4436,6 +4436,92 @@ fn main() {
     }
 }
 
+/// A `match` arm made only of literals is checked after the others, and in its
+/// own arm all the same: a map waits by its values, and its key is any
+/// expression ([T-INT-TO-FLOAT-CARRIED]).
+#[test]
+fn a_late_arm_is_checked_in_its_arm() {
+    let of = "fn give(own xs: [i64]) -> i64 { xs.len() }\n";
+    let arms = |before: &str, some: &str, none: &str, after: &str| {
+        format!("{of}fn main() {{\n    {before}\n    let o: Option[i64] = Some(4)\n    let q = match o {{\n        {some}\n        {none}\n    }}\n    {after}\n}}\n")
+    };
+    for (before, some, none, after) in [
+        ("", "Some(k) -> {k: 1}", "None -> {3: 7}", "print(q)"),
+        (
+            "let k = \"k\"",
+            "Some(k) -> {k: 1}",
+            "None -> {3: 7}",
+            "print(\"{q} {k}\")",
+        ),
+        ("", "Some(k) -> [{k: 1}]", "None -> [map()]", "print(q)"),
+        (
+            "",
+            "Some(k) -> Some({(k, [k].map(|x| x + k).len()): 1})",
+            "None -> None",
+            "print(\"{q}\")",
+        ),
+        (
+            "let b: Map[str, u64] = map()",
+            "Some(k) -> b",
+            "None -> {\"a\": 1}",
+            "print(q)",
+        ),
+        (
+            "let xs = [1]",
+            "Some(k) -> {give(xs): 1}",
+            "None -> {xs.len(): 7}",
+            "print(q)",
+        ),
+    ] {
+        check_ok(&arms(before, some, none, after));
+    }
+    for (before, some, none, after, said) in [
+        (
+            "let k = 1",
+            "Some(k) -> {\"{k}\": 1}",
+            "None -> {k: 7}",
+            "print(q)",
+            "type mismatch",
+        ),
+        (
+            "",
+            "Some(k) -> {k: 1}",
+            "None -> {k: 7}",
+            "print(q)",
+            "unknown name `k`",
+        ),
+        (
+            "let xs = [1]",
+            "Some(k) -> {give(xs): 1}",
+            "None -> {5: 7}",
+            "print(\"{q} {xs}\")",
+            "use of moved value `xs`",
+        ),
+        (
+            "let xs = [1]",
+            "Some(k) if give(xs) > 0 -> {xs.len(): 1}",
+            "_ -> {5: 7}",
+            "print(q)",
+            "use of moved value `xs`",
+        ),
+    ] {
+        check_err(&arms(before, some, none, after), said);
+    }
+    // Two late arms each start from the moves of their own pattern, not from
+    // each other's: a value given away in both is used once.
+    let linear = |after: &str| {
+        format!(
+            "linear type Tx = {{ id: i64 }}\n\
+             fn commit(own t: Tx) -> i64 {{ t.id }}\n\
+             fn main() {{\n    let t = Tx{{ id: 1 }}\n    let o: Option[i64] = Some(4)\n    \
+             let m = match o {{\n        Some(k) -> {{commit(t): 1}}\n        \
+             None -> {{commit(t): 2}}\n    }}\n    print(m)\n{after}}}\n"
+        )
+    };
+    check_ok(&linear(""));
+    check_err(&linear("    print(commit(t))\n"), "use of moved value `t`");
+}
+
 /// Whether a type is settled is asked of the types in it, not of the letters
 /// of its name: one with a `_` was taken for a type nobody settled, and right
 /// programs were refused.
