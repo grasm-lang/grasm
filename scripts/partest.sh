@@ -159,7 +159,7 @@ fault net-unasked '^ref/own-net-fails$' par.gr \
 
 echo "controls: $planted   caught: $caught"
 # A corpus or a list of faults that shrank has checked less than it says.
-if [ "$good" -ne 0 ] || [ "$caught" -ne "$planted" ] || [ "$planted" -ne 5 ] || [ "$all" -lt 57 ]; then
+if [ "$good" -ne 0 ] || [ "$caught" -ne "$planted" ] || [ "$planted" -ne 5 ] || [ "$all" -lt 90 ]; then
     echo "PARTEST FAILED"
     exit 1
 fi

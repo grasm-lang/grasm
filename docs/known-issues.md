@@ -760,8 +760,9 @@ wrong finding. [E-NOT-PARALLEL] holds a parameter, a struct, a function value
 and a type parameter.
 
 **The program ended by the wrong task or element -- *closed 2026-12-26 for
-1.1.2 in the Rust runtime, was S1, native builds: tasks of a `parallel` block
-with the Rust command, `par_map` and `par_filter` with both*.** `panic` and
+1.1.2 in the Rust runtime and in the Grasm one, was S1, native builds: tasks of
+a `parallel` block with the Rust command, `par_map` and `par_filter` with
+both*.** `panic` and
 `exit` perform no effect, so elements and tasks that may call them run on
 several cores, and the one that got there first ended the program:
 
@@ -850,7 +851,9 @@ of them the program stops looking and runs the call in order. `net_workers`
 with more than one worker panics instead, under `grasm run` too, since its
 first worker may serve until the program ends; there the looking has no limit.
 `scripts/fixtures/par/ref` holds the programs, and says of each whether it may
-start a thread. [T-PAR-MAP-PURE] and [L-LIB-NET-WORKERS] have the rule.
+start a thread. [T-PAR-MAP-PURE] and [L-LIB-NET-WORKERS] have the rule. In the
+Grasm toolchain: mended in `compiler/mir` and `compiler/rt`
+(docs/self-hosting.md §6.75).
 
 **`par_map` with a function read from a field or a list is refused -- *open,
 S3, the Rust command's native builds only*.** `xs.par_map(h.f)` and
@@ -1673,8 +1676,7 @@ the same. Such tasks run in order now, as they did before v1.1.0.
 
 **Of several elements of a `par_map` that end the program, any could win --
 *S1 (S9 part five, 2026-12-26), both runtimes: mended in `compiler/rt`
-(docs/self-hosting.md §6.74); the Rust runtime's mend is a commit of its
-own*.** A slow second element that calls `exit(3)` and a quick third that
+(docs/self-hosting.md §6.74), and in the Rust one (above)*.** A slow second element that calls `exit(3)` and a quick third that
 calls `exit(4)`: `grasm run` exits 3, the built program exited 4. With two
 panics the later one's message was printed. `par_filter`, and a `parallel`
 block's tasks run on threads, did the same. The earliest one's ending is the
