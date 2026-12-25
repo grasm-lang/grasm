@@ -1769,23 +1769,18 @@ impl<'m> Codegen<'m> {
         self.c_entries()?;
         for (name, m, _) in views {
             self.current_module = name.clone();
-            if !self.emitting_current() {
-                continue;
-            }
             for decl in &m.decls {
-                if let Decl::Fn(f) = decl {
-                    let params: Vec<&Ident> = f.params.iter().map(|p| &p.name).collect();
-                    let bound = uses::let_bound(&params, &f.body, &|e| self.is_handler_literal(e));
-                    match bound {
-                        Ok(at) => self.handler_lits.extend(
-                            at.into_iter()
-                                .map(|((at, n), lit)| ((at, names::plain(&n).to_string()), lit)),
-                        ),
-                        Err(at) => {
-                            return nope(Span::new(at, at + 1), "a handler named at this place")
-                        }
+                match decl {
+                    Decl::Fn(f) if self.emitting_current() => {
+                        let params: Vec<&Ident> = f.params.iter().map(|p| &p.name).collect();
+                        let body: Vec<Part<'_>> = f.body.stmts.iter().map(Part::Stmt).collect();
+                        self.name_handlers(&params, &body)?;
+                        self.collect_handlers_block(&f.body)?;
                     }
-                    self.collect_handlers_block(&f.body)?;
+                    // Compiled in every function that reads it, another
+                    // module's too.
+                    Decl::Const(c) => self.name_handlers(&[], &[Part::Expr(&c.init)])?,
+                    _ => {}
                 }
             }
         }
@@ -3252,6 +3247,20 @@ arguments nor the type this is bound to",
     // ------------------------------------------------------------------
     // N5: effect handler lifting
     // ------------------------------------------------------------------
+
+    /// Which handler literal each name read in this body stands for.
+    fn name_handlers(&mut self, params: &[&Ident], body: &[Part<'_>]) -> CResult<()> {
+        match uses::let_bound(params, body, &|e| self.is_handler_literal(e)) {
+            Ok(at) => {
+                let plain = at
+                    .into_iter()
+                    .map(|((at, n), lit)| ((at, names::plain(&n).to_string()), lit));
+                self.handler_lits.extend(plain);
+                Ok(())
+            }
+            Err(at) => nope(Span::new(at, at + 1), "a handler named at this place"),
+        }
+    }
 
     fn collect_handlers_block(&mut self, b: &grasm_syntax::ast::Block) -> CResult<()> {
         for st in &b.stmts {
@@ -4955,8 +4964,8 @@ impl CallsMade<'_> {
                 Some(Called::Fn(f)) => self.known.push(f.clone()),
                 Some(Called::Any) => self.unknown = true,
                 Some(Called::None) => {
-                    self.unknown |= CALLS_ITS_ARGUMENT.contains(&name.name.as_str())
-                        && self.any_function(args);
+                    self.unknown |=
+                        CALLS_ITS_ARGUMENT.contains(&name.name.as_str()) && self.any_function(args);
                 }
                 // `x.f(y)` is `f(x, y)` of the same module ([L-UFCS]), `f` of
                 // the module `x`, or the `f` an `impl` gives the receiver's

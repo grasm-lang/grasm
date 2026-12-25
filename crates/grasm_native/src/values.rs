@@ -11,7 +11,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use grasm_syntax::ast::{
-    Block, Decl, ElseBranch, Expr, Module, ParamMode, Stmt, StrPiece, TypeBody, TypeExpr,
+    Block, Decl, ElseBranch, Expr, FnDecl, FnSig, Module, ParamMode, Stmt, StrPiece, TypeBody,
+    TypeExpr,
 };
 
 /// The struct types of `modules` that can be values, given the checker's
@@ -118,25 +119,69 @@ pub fn eligible(modules: &[&Module], types: &HashMap<(u32, u32), String>) -> BTr
                     // which is generic by construction.
                     out.bad.insert(i.type_name.clone());
                 }
-                _ => {}
+                // A constant is a `let` of every function that reads it.
+                Decl::Const(c) => {
+                    if let Some(t) = &c.ty {
+                        out.type_uses(t, true);
+                    }
+                }
+                // An operation is answered by a closure, and a method of an
+                // interface called without its type: both by a generic call.
+                Decl::Effect(e) => e.ops.iter().for_each(|op| out.signature(op)),
+                Decl::Interface(i) => i.methods.iter().for_each(|m| out.signature(m)),
+                Decl::Import(_)
+                | Decl::Extern(_)
+                | Decl::ThreadLocal(_)
+                | Decl::ProcessLocal(_)
+                | Decl::Test(_)
+                | Decl::Bench(_) => {}
             }
         }
     }
-    for m in modules {
-        for d in &m.decls {
-            if let Decl::Fn(f) = d {
-                if f.generics.is_empty() {
-                    out.block(&f.body, true);
-                } else {
-                    out.in_closure += 1;
-                    out.block(&f.body, false);
-                    out.in_closure -= 1;
-                }
+    for d in modules.iter().flat_map(|m| &m.decls) {
+        match body_of(d) {
+            Some(Body::Of(f)) if f.generics.is_empty() => out.block(&f.body, true),
+            Some(Body::Of(f)) => {
+                out.in_closure += 1;
+                out.block(&f.body, false);
+                out.in_closure -= 1;
             }
+            Some(Body::Init(e)) => out.expr(e, true),
+            None => {}
         }
     }
     candidates.retain(|c| !out.bad.contains(c));
     candidates
+}
+
+/// What a declaration has a native build compile.
+enum Body<'a> {
+    Of(&'a FnDecl),
+    /// A constant's value, compiled in each function that reads it. Passed
+    /// over here, a use only a constant makes left its type as fit for a value
+    /// as the functions' uses did, and `[mk(1)].contains(mk(1))` in one asked
+    /// the runtime about words that are no box.
+    Init(&'a Expr),
+}
+
+/// Every declaration by name, so that a new kind has to be thought of here.
+fn body_of(d: &Decl) -> Option<Body<'_>> {
+    match d {
+        Decl::Fn(f) => Some(Body::Of(f)),
+        Decl::Const(c) => Some(Body::Init(&c.init)),
+        // Tests and benchmarks are the interpreter's; the rest have no body,
+        // an `impl`'s methods being functions of their own.
+        Decl::Test(_)
+        | Decl::Bench(_)
+        | Decl::Import(_)
+        | Decl::Type(_)
+        | Decl::Effect(_)
+        | Decl::Interface(_)
+        | Decl::Impl(_)
+        | Decl::Extern(_)
+        | Decl::ThreadLocal(_)
+        | Decl::ProcessLocal(_) => None,
+    }
 }
 
 /// The parameter modes of every function whose arguments may be values, by its
@@ -206,6 +251,12 @@ impl Walk<'_> {
             .filter(|w| self.candidates.contains(*w))
             .map(str::to_string)
             .collect()
+    }
+
+    /// The types of an operation or an interface's method.
+    fn signature(&mut self, f: &FnSig) {
+        let written = f.params.iter().map(|p| &p.ty).chain(&f.ret).chain(&f.err);
+        written.for_each(|t| self.type_uses(t, false));
     }
 
     /// A type written in a declaration. `ok`: the position may hold a value
@@ -542,11 +593,11 @@ pub fn inline_fields(
         types,
         bad: HashSet::new(),
     };
-    for m in modules {
-        for d in &m.decls {
-            if let Decl::Fn(f) = d {
-                w.block(&f.body);
-            }
+    for d in modules.iter().flat_map(|m| &m.decls) {
+        match body_of(d) {
+            Some(Body::Of(f)) => w.block(&f.body),
+            Some(Body::Init(e)) => w.expr(e),
+            None => {}
         }
     }
     candidates.retain(|c| !w.bad.contains(c));

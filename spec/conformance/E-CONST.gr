@@ -16,6 +16,9 @@
 //! 51 6 [3, 4, 12]
 //! [4, 5, 6]
 //! [1003, 1004, 1005] [2, 4, 6]
+//! the third entry 3
+//! true 1 [2, 3] the second entry true
+//! the first entry 2 5
 // A module-level `let` is a constant. Without them every layout constant had
 // to be a zero-argument function, which is what a program ends up full of.
 let TABLE_WIDTH = 77
@@ -63,6 +66,7 @@ fn main() {
     print("{NEXT} {ROW}")
     every_binding()
     beside_threads()
+    of_structs()
 }
 
 // Nor in a constant's own value, whoever reads it first: `STEP` below is 3 in
@@ -140,4 +144,44 @@ fn beside_threads() {
     let BY = 1000
     let r = XS.par_map(|x| x + SCALED[0] + BY)
     print("{r} {SCALED}")
+}
+
+// What a constant does with a struct counts as the program's use of it, for how
+// the struct may be kept, and so does what an effect's operation is given.
+// Nothing outside these constants compares an entry, maps over a list of them
+// or hands one to a generic function.
+type Entry = { name: str, at: i64 }
+
+effect Ask {
+    fn ask(e: Entry) -> i64
+}
+
+fn entry(k: i64) -> Entry {
+    Entry{ name: "the {["zeroth", "first", "second", "third"][k]} entry", at: k }
+}
+
+fn itself[T](x: T) -> T {
+    x
+}
+
+let HAS_FIRST = [entry(2), entry(1)].contains(entry(1))
+let LATER = (0..3).map(|k| entry(k)).filter(|e| e.at > 1).len()
+let PLACES = [entry(1), entry(2)].map(|e| e.at + 1)
+let SECOND = itself(entry(2)).name
+let DIFFER = entry(1) != entry(2)
+let FIRST = [entry(1)]
+let ASKED = {
+    let h = AskHandler{ ask: |e| e.at + 2 }
+    var r = 0
+    with Ask handled_by h {
+        r = Ask.ask(entry(3))
+    }
+    r
+}
+
+fn of_structs() {
+    let e = entry(3)
+    print("{e.name} {e.at}")
+    print("{HAS_FIRST} {LATER} {PLACES} {SECOND} {DIFFER}")
+    print("{FIRST[0].name} {FIRST[0].at + FIRST.len()} {ASKED}")
 }

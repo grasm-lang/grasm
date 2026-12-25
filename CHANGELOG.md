@@ -55,6 +55,10 @@ everything under 1.1.1 below as well.
 
 ### Fixed
 
+- **A native build kept a struct in a form that a constant could not use**, where
+  only the constant used it so: `[mk(1), mk(2)].contains(mk(1))` in a
+  module-level `let` stopped with "expected a list", a `map` there with exit 133,
+  and the compiler itself stopped on some. Shown in 1.1.0.
 - **A struct assigned from a variable or an element shared its text or its list
   with it**, natively, where the program only reads that field: `q = p` or
   `rows[0] = rows[2]` ended the program with exit 134, or left other text in

@@ -66,7 +66,9 @@ inheriting that pipe, S1 were a program to reach it.
 **The Rust command only.** **Open S1: none.** **Open S2: one, `grasm dap`
 running a program without the checker's facts**, so that it computes other
 values than `grasm run` with no error; the Grasm adapter runs it as `grasm
-run` does. Open S3: twelve -- a constant's function refused where it is called by the constant's name;
+run` does. Open S3: fourteen -- a constant's function refused where it is called by the constant's name;
+a field of a constant that is a struct, refused; a function named `get` or `set` refused
+where it is given a text built just before;
 `par_map` refused with a function read from a field or a list;
 a generic function used at a type only inside a closure, which does not link;
 four uses of a closure or a handler's name it refuses; a function named `fill` refused where it is
@@ -359,6 +361,77 @@ run. No closure is needed; one in a constant,
 own module's names alone now. The native build was mended the day before, with
 the names below. 1.1.1 and 1.0.0 were not run for it. The Grasm toolchain is
 right. [E-CONST] holds it for numbers, lists, a struct and closures.
+
+**A constant's use of a struct is not looked at -- *closed 2026-12-26 for
+1.1.2, was S1, the Rust command's native builds*.**
+
+```
+type P = { name: str, v: i64 }
+
+fn mk(i: i64) -> P {
+    P{ name: "a long enough name {i}", v: i }
+}
+
+let SAME = [mk(1), mk(2)].contains(mk(1))
+
+fn main() {
+    print("{mk(3).name} {SAME}")
+}
+```
+
+prints "a long enough name 3 true"; the published 1.1.0 built it to stop with
+"expected a list", and a constant with a `map` and a `filter` over such structs
+to stop with exit 133. Whether a struct may be kept as its words is asked of
+every use the program makes of it, and the uses in a constant's value were
+passed over, as were those in the types of an effect's operations and of an
+interface's methods. They are looked at now. The same omission made the
+compiler stop on `let A = "{mk(8)}"` and on a struct handed to a generic
+function in a constant, and refuse a constant whose block names a handler by a
+`let`; those build now. 1.1.1 and 1.0.0 were not run for it. `grasm run` was
+right, and so is the Grasm toolchain. [E-CONST] holds it.
+
+**A field of a constant that is a struct is refused natively -- *open, S3, the
+Rust command*.**
+
+```
+type P = { name: str, v: i64 }
+
+let ORIGIN = P{ name: "origin", v: 0 }
+
+fn main() {
+    print("{ORIGIN.name}")
+}
+```
+
+prints "origin" under `grasm run`, and the native build says it "does not yet
+support field access on non-structs", in 1.1.0 and now; not where the program
+keeps `P` in a box for another reason. `let o = ORIGIN` and `o.name` build. The
+Grasm toolchain builds both.
+
+**A method named `get` or `set` is refused with a text built just before --
+*open, S3, the Rust command*.**
+
+```
+type Box = { t: str }
+
+fn get(b: Box, k: str) -> str {
+    b.t + k
+}
+
+fn main() {
+    let b = Box{ t: "-" }
+    for i in 0..2 {
+        let k = "key {i}"
+        print(b.get(k))
+    }
+}
+```
+
+prints "-key 0" and "-key 1" under `grasm run`, and the native build says it does
+not yet support "the name `k`", in 1.1.0 and now. A text that is only ever a
+map's key is looked up piece by piece and never made, and which calls take a
+key is told by the method's name alone. Written `get(b, k)`, or with another
+name, it builds. The Grasm toolchain builds it.
 
 ## Found on 2026-12-24 and 2026-12-25 in what a native build keeps by a name
 

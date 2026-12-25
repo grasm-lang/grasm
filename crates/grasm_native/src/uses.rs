@@ -374,11 +374,10 @@ type Meaning<'a> = Option<(u32, Option<&'a Expr>)>;
 /// at one place could; nothing is guessed then.
 pub(crate) fn let_bound(
     params: &[&Ident],
-    body: &Block,
+    body: &[Part<'_>],
     want: &dyn Fn(&Expr) -> bool,
 ) -> Result<HashMap<(u32, String), Expr>, u32> {
-    let body: Vec<Part<'_>> = body.stmts.iter().map(Part::Stmt).collect();
-    let found = meanings(params, &body, want, &|_| true)?;
+    let found = meanings(params, body, want, &|_| true)?;
     Ok(found
         .into_iter()
         .filter_map(|(k, m)| Some((k, m?.1?.clone())))
