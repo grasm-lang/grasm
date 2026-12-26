@@ -1440,10 +1440,20 @@ impl Parser {
     fn actor_state_reads(&mut self, fields: &[String]) {
         // From here to the end of the method's body: the first `{` opens it.
         let mut depth = 0i32;
+        // One that follows a `/` before that is an effect row's, in the type
+        // of a parameter or after the answer's, and closes before the body.
         let mut seen_body = false;
+        let mut in_row = false;
         let mut end = self.toks.len();
         for (j, t) in self.toks.iter().enumerate().skip(self.i) {
+            if in_row {
+                in_row = t.kind != TokenKind::RBrace;
+                continue;
+            }
             match t.kind {
+                TokenKind::LBrace if !seen_body && self.toks[j - 1].kind == TokenKind::Slash => {
+                    in_row = true;
+                }
                 TokenKind::LBrace => {
                     depth += 1;
                     seen_body = true;
