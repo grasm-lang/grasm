@@ -76,6 +76,11 @@ everything under 1.1.1 below as well.
   `at` only reads `v`, 0.76 s before and 2.07 s now for 200 million of them.
   It is the price of the fix for `v[f(v)]` below; `v[k]` and `v[v.len() - 1 - k]`
   compile to the same instructions as before.
+- **What the packages of a program perform in it is worked out once**, not once for
+  each package whose manifest has `capabilities`. A program is checked a second
+  time now where its functions perform more than their types say (above), and `grasm
+  check` of the Grasm compiler, where both hold, takes 2.65 million million
+  instructions, 2.81 before.
 - **Some programs cost a little more than in 1.1.0.** Under `grasm run`, a
   method that changes an element or a field in place, `v[i].push(x)` or
   `s.xs.push(x)`, takes about a quarter and an eighth more cycles in a loop of

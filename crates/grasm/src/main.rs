@@ -1457,6 +1457,9 @@ fn check_dependency_ceilings(
         Err(e) => return Err(vec![(e, None)]),
     };
     let mut violations: Vec<(String, Option<String>)> = Vec::new();
+    // What each package performs in this program: one answer for them all, and
+    // a check of the whole program to get it.
+    let mut in_program = None;
     for pkg in &resolution.packages {
         if pkg.capabilities.is_none() {
             continue;
@@ -1477,7 +1480,8 @@ build against a dependency whose reach is unknown",
         // its own, and printed through one the consumer handed it.
         let mut performed = performed;
         if let Some(p) = program {
-            let by_pkg = grasm_sema::effects::effects_by_package(p);
+            let by_pkg =
+                in_program.get_or_insert_with(|| grasm_sema::effects::effects_by_package(p));
             if let Some(extra) = by_pkg.get(&pkg.name) {
                 performed.extend(extra.iter().cloned());
             }

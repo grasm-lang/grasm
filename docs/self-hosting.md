@@ -17226,6 +17226,13 @@ the same rows, which were read before they were complete: two tasks that print b
 actor's or an `impl`'s method ran at once, 10 runs of 10 built by the published
 1.1.0. That is the S1 again.
 
+A second round costs a second check. For `compiler/grasm`, which needs one, `check` went from
+2.81 to 5.34 million million instructions, and its build from 214 s to 387: the ceiling test
+in `crates/grasm/src/main.rs` asked what the packages perform in the program once for
+each package with a ceiling, and each time the whole program was checked for the same answer. It asks once
+now, at the first such package that can be analysed: 2.65. What is left is mostly each package's own
+effects, which are worked out from its own modules as before.
+
 All 2,297 tracked `.gr` files get the same diagnostics as before, alone and without their
 packages' ceilings; 90 of them are checked twice, most of them of `compiler/rt`,
 `compiler/rtwasm` and the servers, where a `mem` or an `io` comes by a value. The parser has the
