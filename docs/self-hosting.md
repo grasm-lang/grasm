@@ -17085,6 +17085,52 @@ programs git tracks none is refused by it, and `check` says of each what it said
 An actor's fields cannot be lent, in its own methods either (docs/known-issues.md,
 S3); [E-ACTOR] says so now, and that a method with plain `self` may write them.
 
+### 6.89 An interpolation inside an interpolation is where it stands
+
+Written 2026-12-26. An interpolation's text is lexed again by itself, and its
+tokens were moved to where it stands in the file; the interpolations in its own
+strings were not. So `{g(3)}` in `"a{"..{g(3)}"}"` had an offset counted from the
+start of the outer interpolation, and in an imported module no base either:
+somewhere in the first line or two of the entry file. This was known, as carets in
+the wrong place, S4, and copied from the Rust parser on purpose. But the checker
+keeps its facts by offset, a pair of numbers for each expression, and two
+expressions with one pair share what is known of either. With 32 dots before
+`{g(3)}`, `g` taking an `f64`, the literal's type fell on the `2` of `print(a / 2)`
+in the entry file: 3.5 for 7 / 2 under `grasm run`, and natively no program, "a copy
+between a double and an integer". The mark of a literal past `i64` ([T-U64]) went
+the same way and had a right program refused.
+
+`parse_interp` moves the parts' offsets with the tokens, so every level is moved
+by all that are around it. What was there to keep such nodes apart is gone: the
+walk that found them in `prog.gr`, the parser's flag for its diagnostics, and in
+the language server the module that was never reused for having one. The Rust
+parser is mended in the same way.
+
+**Whether two facts can still share a key.** Asked of the 2,090 `.gr` files git
+tracks, each as a program, 20.4 million expressions, patterns and names: 48 lay
+outside their own module before, and none does now. A module's base is past the
+last offset of the one before it by one, so no two modules have an offset in
+common. Inside one file no two expressions and no two patterns have the same two
+offsets. 35 pairs of names do, each a declaration's that the parser makes: an
+interface's `Self`, and the functions and types of an `impl` or an `actor`. No fact
+is kept for those by offset.
+
+**What the TIR takes from it** is the offsets it writes, and each fact at its own
+expression. 19 files in the tree have such an interpolation; the tree, the
+diagnostics and the TIR of each are the Rust command's, byte for byte.
+
+**Checked** against the Rust command with its own mend (96f69e76). Of the 2,261
+programs git tracks, the 2,083 outside `compiler/`: `check` the same bytes for all,
+`tir` for the 1,978 both accept; `front tir` words a refusal in its own way, and both
+refuse the other 105. The 178 of `compiler/`, whose ceilings take minutes each
+here: `check` NOT RUN, `tir` and querytest running when this was written. The
+programs for 0 to 64 dots print 3, run and built. latetest passes and has three more:
+`right/nest-01`, with a number after each of 0 to 72 dots, three levels, and a
+literal past `i64`; `refused/nest-02`, mistakes two and three levels deep in both
+files; and `refused/nest-03`, the parser's own diagnostics there. Two planted
+faults, `nest-unmoved` and `nest-inner`, are caught. The gates are NOT RUN whole; those
+that compare with a Rust command older than its mend differ on such programs.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names

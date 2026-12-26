@@ -3737,7 +3737,9 @@ offset which integer literal is a float, so the `3` in `"a{"..{half(3)}"}"`,
 with `half` taking an `f64`, made a float of any integer at that offset, in
 another module or in the same file: with 32 dots, `7 / 2` was `3.5` under
 `grasm run`, and natively the bits of a float read as an integer. The offsets
-inside the string are moved with it now. `crates/grasm_sema/tests/span_tests.rs`
+inside the string are moved with it now, by both parsers (docs/self-hosting.md
+§6.89 for `compiler/front`), and a literal past `i64` in such a string no longer
+has another number refused. `crates/grasm_sema/tests/span_tests.rs`
 holds that no two expressions of a program have one span, over the corpus,
 the fixtures, the examples and `compiler/`; the modules of a program follow
 each other in one range of offsets, so none shares one with another.

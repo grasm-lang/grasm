@@ -13,15 +13,13 @@ import cst
 import ast
 
 /// A module's parse: the AST and the parser's diagnostics, in the file's
-/// own offsets, each with whether it was made inside an interpolation
-/// inside an interpolation (whose offsets are never moved by a base).
+/// own offsets.
 type Parsed = {
     m: ModuleAst,
     d_s: [i64],
     d_e: [i64],
     d_msg: [str],
     d_help: [str],
-    d_deep: [bool],
 }
 
 /// The parses kept, by text. `on` false keeps nothing (every command but
@@ -50,7 +48,7 @@ pub fn parse_fresh(src: str) -> Parsed {
     let p = parse.parse(sb, lx)
     let c = cst.build(p)
     let m = ast.build(c, sb, p.wide_ints, lx.doc_start, lx.doc_end, lx.doc_text)
-    Parsed{ m: m, d_s: p.d_s, d_e: p.d_e, d_msg: p.d_msg, d_help: p.d_help, d_deep: p.d_deep }
+    Parsed{ m: m, d_s: p.d_s, d_e: p.d_e, d_msg: p.d_msg, d_help: p.d_help }
 }
 
 /// The text's parse, from the memo when it is there.

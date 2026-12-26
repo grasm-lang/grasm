@@ -1,0 +1,4 @@
+// What refused/nest-03 imports.
+pub fn wrong() -> str {
+    "a {"b {}"} {"c {1 +}"}"
+}

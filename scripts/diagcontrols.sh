@@ -32,6 +32,9 @@
 #                   written type was refused                               latetest
 #   late-lent-value a function that takes a parameter `inout` is let through
 #                   as a value (§6.82)                                     latetest
+#   nest-*          the offsets of an interpolation inside another are left
+#                   where they stood in the outer one's text, or a level
+#                   deeper is (§6.89)                                      latetest
 #   write-*         a constant written by a method, a name no local has lent
 #                   `inout`, a constant written under its module's name, or
 #                   an outside name lent in a task is let through (§6.83)
@@ -237,6 +240,10 @@ late_control late-key-twice 'LATE FAILED: refused/key-04-' sema.gr \
     '                c.refused_keys.push(tys.resolve(t, ra[0]))
 ' '                let _ = tys.resolve(t, ra[0])
 '
+late_control nest-unmoved 'LATE FAILED: refused/nest-02-' parse.gr \
+    'sub.part_off[q] = sub.part_off[q] + offset' 'sub.part_off[q] = sub.part_off[q]'
+late_control nest-inner 'LATE FAILED: refused/nest-02-' parse.gr \
+    'sub.part_off[q] = sub.part_off[q] + offset' 'sub.part_off[q] = sub.part_off[q] + (if p.reg == 0 { offset } else { 0 })'
 
 # write_control NAME KIND FILE OLD NEW...: plant, then writetable against the
 # planted build must fail on names of KIND.
@@ -302,4 +309,4 @@ echo "controls: $ran   caught: $caught   missed: $missed"
 if [ ${#MISSED[@]} -gt 0 ]; then
     printf '  %s\n' "${MISSED[@]}"
 fi
-[ "$missed" -eq 0 ] && [ "$caught" -eq "$ran" ] && [ "$ran" -ge 32 ]
+[ "$missed" -eq 0 ] && [ "$caught" -eq "$ran" ] && [ "$ran" -ge 34 ]

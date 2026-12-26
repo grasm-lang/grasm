@@ -1,0 +1,23 @@
+refused/nest-03-the-parser-in-a-nested-interpolation.gr:5:22: error: expected an expression but found end of file
+        print("a {"b {1 +}"} {"c {1 2}"}")
+                         ^
+refused/nest-03-the-parser-in-a-nested-interpolation.gr:5:15: error: invalid expression inside string interpolation
+        print("a {"b {1 +}"} {"c {1 2}"}")
+                  ^^^^^^^^^
+refused/nest-03-the-parser-in-a-nested-interpolation.gr:5:33: error: unexpected extra input inside `{...}` — an interpolation holds one expression
+        print("a {"b {1 +}"} {"c {1 2}"}")
+                                    ^
+  help: close the interpolation before this, or join the parts with an operator
+refused/parts/nest_parse.gr:3:9: error: expected an expression but found invalid token (an empty `{}` in a string interpolates nothing — write `\{}` for literal braces, or put an expression between them)
+        "a {"b {}"} {"c {1 +}"}"
+            ^^^^^
+refused/parts/nest_parse.gr:3:5: error: invalid expression inside string interpolation
+        "a {"b {}"} {"c {1 +}"}"
+        ^^^^^^^^^^^^^^^^^^^^^^^^
+refused/parts/nest_parse.gr:3:25: error: expected an expression but found end of file
+        "a {"b {}"} {"c {1 +}"}"
+                            ^
+refused/parts/nest_parse.gr:3:18: error: invalid expression inside string interpolation
+        "a {"b {}"} {"c {1 +}"}"
+                     ^^^^^^^^^
+7 error(s) found

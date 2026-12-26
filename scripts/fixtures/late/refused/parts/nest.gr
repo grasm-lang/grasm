@@ -1,0 +1,8 @@
+// What refused/nest-02 imports: what is wrong two and three interpolations deep.
+fn half(x: f64) -> f64 {
+    x / 2.0
+}
+
+pub fn wrong() -> str {
+    "é {"b {half("two")}"} {"c {"d {missing}"}"}"
+}

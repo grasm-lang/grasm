@@ -1,0 +1,7 @@
+// So is what the parser says of one (docs/self-hosting.md §6.89).
+import parts.nest_parse
+
+fn main() {
+    print("a {"b {1 +}"} {"c {1 2}"}")
+    print(nest_parse.wrong())
+}

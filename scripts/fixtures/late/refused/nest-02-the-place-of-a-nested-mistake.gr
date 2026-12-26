@@ -1,0 +1,8 @@
+// A mistake in an interpolation inside another is shown where it stands, in this
+// file and in an imported one (docs/self-hosting.md §6.89).
+import parts.nest
+
+fn main() {
+    print("a {"b {1 + "two"}"} {"c {"d {missing}"}"}")
+    print(nest.wrong())
+}

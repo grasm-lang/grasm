@@ -1,0 +1,10 @@
+import parts.nest
+
+fn main() {
+    let a = 7
+    print(a / 2)
+    print(nest.all().replace(".", "").len())
+    print(nest.three())
+    print(nest.others())
+    print("{"{a / 2}"} {"{"{a / 2} {7.0 / 2.0}"}"}")
+}

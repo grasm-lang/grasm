@@ -41,7 +41,6 @@ type ModMemo = {
     text: bytes,
     ctx: str,
     crow: str,
-    deep: bool,
     facts: Facts,
     /// Its effect-row summaries -- the first pass's, made before any body is
     /// checked, and the second's, told the rows its check found -- and its
@@ -73,14 +72,11 @@ type Engine = {
     prog_texts: [[str]],
     prog_check: [ProgMemo],
     has_check: [bool],
-    /// Whether a module's AST has nodes two interpolations deep, by text.
-    deep_by_text: Map[str, bool],
     verify: bool,
     stats_path: str,
     n_checks: i64,
     n_reused: i64,
     n_checked: i64,
-    n_deep: i64,
     n_verified: i64,
     /// The effect rows: summaries and parts of the effect pass reused and
     /// made; checks whose functions' rows changed, and checks where only a
@@ -96,7 +92,7 @@ type Engine = {
 pub fn new_engine() -> Engine {
     let verify = (env("GRASM_LSP_VERIFY") ?? "") == "1"
     let stats_path = env("GRASM_LSP_STATS") ?? ""
-    Engine{ rev: 0, pm: memo.new_memo(), prog_uri: [], prog_texts: [], prog_check: [], has_check: [], deep_by_text: map(), verify: verify, stats_path: stats_path, n_checks: 0, n_reused: 0, n_checked: 0, n_deep: 0, n_verified: 0, n_summ_reused: 0, n_summ_made: 0, n_eff_reused: 0, n_eff_made: 0, n_rows_changed: 0, n_closure_rows_only: 0 }
+    Engine{ rev: 0, pm: memo.new_memo(), prog_uri: [], prog_texts: [], prog_check: [], has_check: [], verify: verify, stats_path: stats_path, n_checks: 0, n_reused: 0, n_checked: 0, n_verified: 0, n_summ_reused: 0, n_summ_made: 0, n_eff_reused: 0, n_eff_made: 0, n_rows_changed: 0, n_closure_rows_only: 0 }
 }
 
 fn no_check() -> ProgMemo {
@@ -180,15 +176,6 @@ pub fn end_revision(inout q: Engine, open_texts: [str]) {
         keep.set(t, true)
     }
     memo.sweep(q.pm, keep)
-    var drop: [str] = []
-    for k in q.deep_by_text.keys() {
-        if not keep.has(k) {
-            drop.push(k)
-        }
-    }
-    for k in drop {
-        q.deep_by_text.delete(k)
-    }
 }
 
 /// What the server reuses, written to `GRASM_LSP_STATS` when it ends.
@@ -196,7 +183,7 @@ pub fn write_stats(q: Engine) {
     if q.stats_path == "" {
         return
     }
-    let text = "revisions {q.rev}\nchecks {q.n_checks}\nmodules reused {q.n_reused}\nmodules checked {q.n_checked}\nmodules checked for nested interpolation {q.n_deep}\nmodules verified {q.n_verified}\neffect summaries reused {q.n_summ_reused}\neffect summaries made {q.n_summ_made}\neffect parts reused {q.n_eff_reused}\neffect parts made {q.n_eff_made}\nchecks with a function's row changed {q.n_rows_changed}\nchecks with only a closure's row changed {q.n_closure_rows_only}\nparses reused {q.pm.hits}\nparses made {q.pm.misses}\nprograms kept {q.prog_uri.len()}\nparses kept {q.pm.by_text.len()}\n"
+    let text = "revisions {q.rev}\nchecks {q.n_checks}\nmodules reused {q.n_reused}\nmodules checked {q.n_checked}\nmodules verified {q.n_verified}\neffect summaries reused {q.n_summ_reused}\neffect summaries made {q.n_summ_made}\neffect parts reused {q.n_eff_reused}\neffect parts made {q.n_eff_made}\nchecks with a function's row changed {q.n_rows_changed}\nchecks with only a closure's row changed {q.n_closure_rows_only}\nparses reused {q.pm.hits}\nparses made {q.pm.misses}\nprograms kept {q.prog_uri.len()}\nparses kept {q.pm.by_text.len()}\n"
     match write_file(q.stats_path, text) {
         Ok(_) -> ()
         Err(_) -> ()
@@ -224,11 +211,7 @@ pub fn check(inout q: Engine, uri: str, l: Loaded) -> Ck {
     let decls = program_decls(p)
     let same_decls = old.decls == decls and old.mods.len() == n
     let x1 = effrows.indexed(p, map(), map(), [])
-    var deeps: [bool] = []
-    for mi in 0..n {
-        deeps.push(deep_of(q, l, mi))
-    }
-    let summ1 = first_summaries(q, p, x1, uri, same_decls, deeps, old)
+    let summ1 = first_summaries(q, p, x1, uri, same_decls, old)
     let ef1 = effrows.solve_summaries(x1, summ1)
     let cr1 = effrows.closure_rows_of(ef1, summ1)
     let (c0, t0) = sema.collect_with(p, ef1, cr1)
@@ -246,10 +229,9 @@ pub fn check(inout q: Engine, uri: str, l: Loaded) -> Ck {
         let text = p.m_src[mi]
         let ctx = module_ctx(p, mi)
         let crow = closure_rows_of(p, c0, t, mi)
-        let deep = deeps[mi]
         var f = split.no_facts()
         var reused = false
-        if same_program and not deep {
+        if same_program {
             match reused_facts(old.mods[mi], p, mi, ctx, crow, text, old.bases) {
                 Some(x) -> {
                     f = x
@@ -267,12 +249,9 @@ pub fn check(inout q: Engine, uri: str, l: Loaded) -> Ck {
         } else {
             f = split.check_module_alone(c0, t0, p, mi)
             q.n_checked += 1
-            if deep {
-                q.n_deep += 1
-            }
         }
         reused_mods.push(reused)
-        memos.push(ModMemo{ name: p.m_name[mi], text: text, ctx: ctx, crow: crow, deep: deep, facts: f, summ1: summ1[mi], summ2: summ1[mi], eff: effcheck.no_part() })
+        memos.push(ModMemo{ name: p.m_name[mi], text: text, ctx: ctx, crow: crow, facts: f, summ1: summ1[mi], summ2: summ1[mi], eff: effcheck.no_part() })
         mods.push(f)
     }
     let eff = effects(q, p, uri, coll, mods, reused_mods, old, memos)
@@ -295,14 +274,14 @@ fn count_row_changes(inout q: Engine, had: bool, old: ProgMemo, rows1: str, crow
 
 /// The first effect pass's summaries, every module's: reused where the
 /// module and the program's declarations are what they were.
-fn first_summaries(inout q: Engine, p: Prog, x1: Eff, uri: str, same_decls: bool, deeps: [bool], old: ProgMemo) -> [Summ] {
+fn first_summaries(inout q: Engine, p: Prog, x1: Eff, uri: str, same_decls: bool, old: ProgMemo) -> [Summ] {
     let bases = p.m_base
     var summ1: [Summ] = []
     for mi in 0..p.m_name.len() {
         var made = true
-        if same_decls and not deeps[mi] {
+        if same_decls {
             let om = old.mods[mi]
-            if not om.deep and om.name == p.m_name[mi] and om.ctx == module_ctx(p, mi) and om.text == p.m_src[mi] {
+            if om.name == p.m_name[mi] and om.ctx == module_ctx(p, mi) and om.text == p.m_src[mi] {
                 let sm = moved_summ(om.summ1, old.bases, bases)
                 summ1.push(sm)
                 made = false
@@ -380,7 +359,7 @@ type Effs = {
 /// it was made from is what it would be made from now: the module's text
 /// and place, and the rows of its closures.
 fn reused_facts(om: ModMemo, p: Prog, mi: i64, ctx: str, crow: str, text: bytes, old_bases: [i64]) -> Option[Facts] {
-    if om.deep or om.name != p.m_name[mi] or om.ctx != ctx or om.crow != crow or om.text != text {
+    if om.name != p.m_name[mi] or om.ctx != ctx or om.crow != crow or om.text != text {
         return None
     }
     Some(relocated(om.facts, old_bases, p.m_base))
@@ -403,25 +382,6 @@ fn verify_reuse(c0: Ck, t0: Tys, p: Prog, mi: i64, f: Facts, uri: str) {
     let g = if i < got.len() { got[i] } else { "" }
     eprint("lsp error: stale query: the check of module `{p.m_name[mi]}` reused for {uri} is not what checking it again gives: `{g}` where `{w}`")
     exit(1)
-}
-
-/// Whether module `mi`'s AST has a node two interpolations deep, whose
-/// spans the Rust parser leaves in the file's own offsets: such a module's
-/// offsets cannot be moved, so its check is never reused.
-fn deep_of(inout q: Engine, l: Loaded, mi: i64) -> bool {
-    let key = l.srcs[mi].to_str()
-    match q.deep_by_text.get(key) {
-        Some(d) -> return d
-        None -> ()
-    }
-    var d = false
-    for x in prog.nested_interpolation(l.mods[mi].a) {
-        if x {
-            d = true
-        }
-    }
-    q.deep_by_text.set(key, d)
-    d
 }
 
 /// A module's name, alias, path, place and imports: what its check reads of

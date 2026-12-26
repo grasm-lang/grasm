@@ -1,0 +1,15 @@
+refused/nest-02-the-place-of-a-nested-mistake.gr:6:23: error: type mismatch: expected `i64`, found `str`
+        print("a {"b {1 + "two"}"} {"c {"d {missing}"}"}")
+                          ^^^^^
+refused/nest-02-the-place-of-a-nested-mistake.gr:6:41: error: unknown name `missing`
+        print("a {"b {1 + "two"}"} {"c {"d {missing}"}"}")
+                                            ^^^^^^^
+  help: check the spelling, or declare it with `let` first
+refused/parts/nest.gr:7:19: error: type mismatch: expected `f64`, found `str`
+        "é {"b {half("two")}"} {"c {"d {missing}"}"}"
+                      ^^^^^
+refused/parts/nest.gr:7:38: error: unknown name `missing`
+        "é {"b {half("two")}"} {"c {"d {missing}"}"}"
+                                         ^^^^^^^
+  help: check the spelling, or declare it with `let` first
+4 error(s) found

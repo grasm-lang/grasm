@@ -1542,27 +1542,17 @@ fn load_diag(inout out: Loaded, s: i64, e: i64, msg: str, help: str) {
     out.d_help.push(help)
 }
 
-/// A module's parse diagnostics, moved to the program's offsets -- all but
-/// those made inside an interpolation inside an interpolation, which the
-/// Rust parser leaves where they were.
+/// A module's parse diagnostics, moved to the program's offsets.
 fn parse_diags(inout out: Loaded, ps: Parser, base: i64) {
     for i in 0..ps.d_msg.len() {
-        if ps.d_deep[i] {
-            load_diag(out, ps.d_s[i], ps.d_e[i], ps.d_msg[i], ps.d_help[i])
-        } else {
-            load_diag(out, ps.d_s[i] + base, ps.d_e[i] + base, ps.d_msg[i], ps.d_help[i])
-        }
+        load_diag(out, ps.d_s[i] + base, ps.d_e[i] + base, ps.d_msg[i], ps.d_help[i])
     }
 }
 
 /// `parse_diags` of a memoised parse.
 fn parsed_diags(inout out: Loaded, pd: Parsed, base: i64) {
     for i in 0..pd.d_msg.len() {
-        if pd.d_deep[i] {
-            load_diag(out, pd.d_s[i], pd.d_e[i], pd.d_msg[i], pd.d_help[i])
-        } else {
-            load_diag(out, pd.d_s[i] + base, pd.d_e[i] + base, pd.d_msg[i], pd.d_help[i])
-        }
+        load_diag(out, pd.d_s[i] + base, pd.d_e[i] + base, pd.d_msg[i], pd.d_help[i])
     }
 }
 

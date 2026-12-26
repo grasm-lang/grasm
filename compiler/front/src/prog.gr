@@ -129,25 +129,10 @@ pub fn build(l: Loaded) -> Prog {
         let id0 = k.len()
         let p0 = pool.len()
         let f0 = fl.len()
-        let deep = nested_interpolation(a)
-        var deep_ints: Map[i64, bool] = map()
-        var flat_ints: Map[i64, bool] = map()
-        for id in 0..a.k.len() {
-            if a.k[id] == ast.E_INT {
-                if deep[id] {
-                    deep_ints.set(a.s[id], true)
-                } else {
-                    flat_ints.set(a.s[id], true)
-                }
-            }
-        }
         for id in 0..a.k.len() {
             let kind = a.k[id]
             k.push(kind)
-            if deep[id] {
-                s.push(a.s[id])
-                e.push(a.e[id])
-            } else if a.s[id] >= 0 {
+            if a.s[id] >= 0 {
                 s.push(a.s[id] + base)
                 e.push(a.e[id] + base)
             } else {
@@ -160,7 +145,7 @@ pub fn build(l: Loaded) -> Prog {
             // and the Rust parser writes that start in the program's
             // offsets.
             let txt = a.t[id]
-            if kind == ast.A_IDENT and txt.starts_with("\u{1}wild") and not deep[id] {
+            if kind == ast.A_IDENT and txt.starts_with("\u{1}wild") {
                 let num = txt.substr(5, txt.len() - 5).parse_int() ?? 0
                 t.push("\u{1}wild{num + base}")
             } else {
@@ -187,11 +172,7 @@ pub fn build(l: Loaded) -> Prog {
         }
         decls.push(ds)
         for w in m.wide_ints {
-            if deep_ints.has(w) and not flat_ints.has(w) {
-                wide.set(w, true)
-            } else {
-                wide.set(w + base, true)
-            }
+            wide.set(w + base, true)
         }
         for di in 0..m.doc_keys.len() {
             docs.set(m.doc_keys[di] + base, m.doc_vals[di])
@@ -202,42 +183,6 @@ pub fn build(l: Loaded) -> Prog {
         rt.push(name)
     }
     Prog{ a: Ast{ k: k, s: s, e: e, off: off, n: n, t: t, pool: pool, fl: fl }, m_name: l.names, m_alias: l.aliases, m_path: l.paths, m_base: l.bases, m_src: l.srcs, m_decls: decls, m_imp_alias: l.imp_alias, m_imp_full: l.imp_full, wide: wide, runtime: rt, deps: l.deps, docs: docs }
-}
-
-/// The nodes inside an interpolation inside an interpolation. The Rust
-/// parser lexes an interpolation's text again to parse it, and the offsets of
-/// the interpolations in that text are counted from its start and never
-/// moved by the module's base: their spans are the same in every module, so
-/// they stay as the module's own AST has them. Children are made before
-/// their parents, so one pass from the last node down settles every depth.
-pub fn nested_interpolation(a: Ast) -> [bool] {
-    var depth: [i64] = []
-    for _ in 0..a.k.len() {
-        depth.push(0)
-    }
-    var id = a.k.len() - 1
-    while id >= 0 {
-        let kind = a.k[id]
-        let mask = id_mask(kind)
-        var d = depth[id]
-        if kind == ast.PC_EXPR {
-            d += 1
-        }
-        if kind != ast.E_FLOAT {
-            for i in 0..a.n[id] {
-                let v = a.pool[a.off[id] + i]
-                if (mask == -1 or (mask / pow2(i)) % 2 == 1) and v >= 0 and v < id and depth[v] < d {
-                    depth[v] = d
-                }
-            }
-        }
-        id -= 1
-    }
-    var out: [bool] = []
-    for x in depth {
-        out.push(x >= 2)
-    }
-    out
 }
 
 fn pow2(i: i64) -> i64 {
