@@ -3625,3 +3625,44 @@ fn a_new_listener_is_not_taken_for_the_ready_one_it_follows() {
         std::fs::remove_file(&port).unwrap();
     }
 }
+
+/// A task has the program's sockets, not a table of its own: `main`'s are
+/// open in it, one it opens has another number, and what it opens or closes
+/// is so for `main` afterwards.
+#[test]
+fn a_task_has_the_programs_sockets() {
+    let src = r#"fn port(h: i64) -> i64 / {io, net} {
+    net_port(h) ?? -1
+}
+
+fn main() / {io, net, async} {
+    let a = tcp_listen(0) ?? -1
+    let b = tcp_listen(0) ?? -1
+    let pa = port(a)
+    let pb = port(b)
+    let ch: Chan[i64] = chan_new(1)
+    concurrent {
+        go {
+            let mine = tcp_listen(0) ?? -1
+            print("{mine} {port(a) == pa} {port(mine) != pa}")
+            net_close(a)
+            chan_send(ch, mine)
+        }
+        go {
+            let c = tcp_connect("127.0.0.1", pb) ?? -1
+            match tcp_write(c, "from a task") {
+                Ok(_) -> print("{c}")
+                Err(e) -> print("{e}")
+            }
+        }
+    }
+    let theirs = chan_recv(ch) ?? -1
+    print("{port(b) == pb} {theirs} {port(theirs) > 0}")
+    print(tcp_read(tcp_accept(b) ?? -1) ?? "none")
+}
+"#;
+    let [interpreted, built] = run_and_built("task_sockets", src);
+    assert_eq!(interpreted, built);
+    // The second task's connection has the number of the one just closed.
+    assert_eq!(built, "2 true true\n0\ntrue 2 true\nfrom a task\n");
+}

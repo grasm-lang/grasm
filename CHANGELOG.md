@@ -79,6 +79,10 @@ everything under 1.1.1 below as well.
 
 ### Fixed
 
+- **`grasm run` gave a `go` task no socket but its own.** One opened outside it
+  was "not open" there, and one it opened had the number of another of the
+  program's, so a task could write to another connection than the one meant. It
+  was closed with the task. A native build has one table. Shown in 1.1.0.
 - **`grasm run` numbered sockets otherwise than a native build** after a
   `net_close`: the next one gets the lowest free handle in both now. And a
   `tcp_accept` could fail with "no connection is waiting" on a listener whose

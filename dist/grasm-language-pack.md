@@ -2590,7 +2590,9 @@ reading the choice back it could not name, dial, or print the port it bound.
 
 `net_wait` is what lets one thread hold many conversations. Every other call
 here blocks, and `spawn` does not carry `net`, so without it a server serves one
-client at a time; several such loops at once are [L-LIB-NET-WORKERS].
+client at a time; several such loops at once are [L-LIB-NET-WORKERS]. A call that
+blocks holds every task: a `go` gives way at a channel operation only
+([E-SCHEDULE]), so a `tcp_accept` in one waits for a dialler outside the program.
 
 It answers with the subset of `hs` that will not block, **in the order they were
 asked in** rather than whichever order the kernel reports, so a program that

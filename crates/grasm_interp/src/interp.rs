@@ -171,7 +171,7 @@ fn accept_once(
     }
 }
 
-enum NetSocket {
+pub(crate) enum NetSocket {
     Listener(std::net::TcpListener),
     Stream(std::net::TcpStream),
     /// A datagram socket, in the same table as the stream kinds so that
@@ -244,14 +244,14 @@ pub struct Interp<'a, W: Write> {
     pub(crate) contract_mode: bool,
     pub(crate) contract_discards: u32,
     /// Listeners and connections opened by the `net` builtins, by handle.
-    sockets: Vec<Option<NetSocket>>,
+    pub(crate) sockets: Vec<Option<NetSocket>>,
     /// Listeners the last `net_wait` reported ready. A `tcp_accept` on one of
     /// them does not wait: under `net_workers` another worker may have taken
     /// the connection in between, and waiting for the next one would stall
     /// everything else that worker serves ([L-LIB-NET-WORKERS]). One thread
     /// here, so nobody does — but the rule is the language's, not the
     /// runtime's, and both engines keep it.
-    accept_ready: Vec<i64>,
+    pub(crate) accept_ready: Vec<i64>,
     /// Closure literals whose own type is fallible, by start offset.
     ///
     /// `fail(e)` raises the error branch of the enclosing fallible function,

@@ -36,7 +36,7 @@ the end of the buffer dropped; a block whose value is a map literal refused
 by both parsers; and four in the manifest reader (`grasm_pkg::toml`,
 and the Grasm toolchain's `packages/toml` with it): a string cut at an
 escaped quote, escapes not undone, a multi-line string read with its
-quotes, and text after a string taken into it. Open S4: twenty-two -- `bigio`
+quotes, and text after a string taken into it. Open S4: twenty-three -- `bigio`
 with no run on arm64 macOS, for memory; `(b.f)(5)` calling the function `f`
 where the field `b.f` may be meant, in both commands; five in
 `grasm lsp` and `grasm dap` -- a panic's message not said by the adapter, a surrogate pair read as two U+FFFD, an
@@ -44,7 +44,8 @@ unparsable `Content-Length` after a good one, `terminate` not stopping the
 program, registry packages not resolved by the adapter -- two in the
 manifest readers, non-TOML accepted and quoted and spaced names taken
 literally; a nested interpolation's spans, a backslash at the end of a
-file, a space `grasm fmt` drops before a brace, `grasm bench`'s name column
+file, a space `grasm fmt` drops before a brace, what a task runs not counted by
+`grasm test --coverage`, `grasm bench`'s name column
 padded by bytes, `grasm doc` and the doc-example runner taking a fence or a
 hidden line behind any whitespace; six in `grasm check`'s diagnostics:
 carets placed by bytes, "did you mean" in hash order, a type shown as `_`,
@@ -159,6 +160,31 @@ load, investigated since 2026-10-26, closed as not the toolchain's.
 other than the four release triples (CI's `cross-emit` writes riscv64 and
 s390x Linux objects with the Rust command), lost at the cutover unless it is
 ported -- the owner's to decide.**
+
+**A task cannot use a socket opened outside it -- *closed 2026-12-26 for
+1.1.2, was S1, `grasm run` of the Rust command*.** Each `go` task's
+interpreter had a socket table of its own, empty at first:
+
+```
+fn main() / {io, net, async} {
+    let b = tcp_listen(0) ?? -1
+    concurrent {
+        go {
+            print((net_port(b) ?? -1) > 0)
+        }
+    }
+}
+```
+
+printed `false`, and a `tcp_write` there was `IoFailed(socket 0 is not open)`;
+a native build prints `true` and writes. A socket the task opened itself had
+the number of one of `main`'s, and was closed with the task: sent back on a
+channel, its handle named `main`'s other socket. The one table goes from
+interpreter to interpreter at every switch now, as the `ref`s' does.
+
+**`grasm test --coverage` does not count what a task runs -- *open, S4, both
+commands*.** Lines that run only inside a `go` task, in the task or in a
+function it calls, are listed as uncovered.
 
 ## Found on 2026-12-26 by a second review
 

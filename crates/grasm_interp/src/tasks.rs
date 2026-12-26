@@ -22,7 +22,7 @@ use std::rc::Rc;
 
 use grasm_syntax::ast::Block;
 
-use crate::interp::{EResult, Flow, Interp, STACK_BUDGET, STACK_FLOOR};
+use crate::interp::{EResult, Flow, Interp, NetSocket, STACK_BUDGET, STACK_FLOOR};
 use crate::value::Value;
 
 /// A `go` body waiting for its block to start it, with the scopes it sees.
@@ -70,16 +70,23 @@ pub struct Chans {
     /// Ids handed to `concurrent` blocks, so a nested block's slots are not
     /// mistaken for its parent's.
     pub(crate) next_block: u64,
-    /// Tier 2's slab, while it is in transit between interpreters. A `ref`
-    /// (an actor's state is one) names a slot in *the* slab, so there can be
-    /// only one; each task's interpreter holds it while it runs and puts it
+    /// Tier 2's slab and the socket table, while they are in transit between
+    /// interpreters. A `ref` (an actor's state is one) names a slot in *the*
+    /// slab and a handle one in *the* table, so there can be only one of
+    /// each; the task's interpreter holds them while it runs and puts them
     /// here when it gives way, and the scheduler does the same around each
-    /// resume. Only one interpreter runs at a time, so it is never needed in
-    /// two places at once.
-    pub(crate) slab_hold: Option<Slab>,
+    /// resume. Only one interpreter runs at a time, so they are never needed
+    /// in two places at once.
+    pub(crate) hold: Option<Held>,
 }
 
-pub(crate) type Slab = (Vec<(Option<Value>, u32)>, Vec<u32>);
+/// What a program has one of, however many interpreters run it.
+pub(crate) struct Held {
+    slab: Vec<(Option<Value>, u32)>,
+    slab_free: Vec<u32>,
+    sockets: Vec<Option<NetSocket>>,
+    accept_ready: Vec<i64>,
+}
 
 /// Which `concurrent` block a waiting task belongs to, and which of its
 /// slots it is.
@@ -245,20 +252,25 @@ enum Run<'b> {
 }
 
 impl<'a, W: Write> Interp<'a, W> {
-    /// Puts this interpreter's slab where the next one to run will take it.
-    pub(crate) fn park_slab(&mut self) {
-        let slab = (
-            std::mem::take(&mut self.slab),
-            std::mem::take(&mut self.slab_free),
-        );
-        self.chans.borrow_mut().slab_hold = Some(slab);
+    /// Puts this interpreter's slab and sockets where the next one to run
+    /// will take them.
+    pub(crate) fn park_tables(&mut self) {
+        let held = Held {
+            slab: std::mem::take(&mut self.slab),
+            slab_free: std::mem::take(&mut self.slab_free),
+            sockets: std::mem::take(&mut self.sockets),
+            accept_ready: std::mem::take(&mut self.accept_ready),
+        };
+        self.chans.borrow_mut().hold = Some(held);
     }
 
-    /// Takes the slab the last interpreter to run left.
-    pub(crate) fn take_slab(&mut self) {
-        if let Some((slab, free)) = self.chans.borrow_mut().slab_hold.take() {
-            self.slab = slab;
-            self.slab_free = free;
+    /// Takes the slab and the sockets the last interpreter to run left.
+    pub(crate) fn take_tables(&mut self) {
+        if let Some(held) = self.chans.borrow_mut().hold.take() {
+            self.slab = held.slab;
+            self.slab_free = held.slab_free;
+            self.sockets = held.sockets;
+            self.accept_ready = held.accept_ready;
         }
     }
 
@@ -285,9 +297,9 @@ impl<'a, W: Write> Interp<'a, W> {
                         }
                     }
                 }
-                self.park_slab();
+                self.park_tables();
                 grasm_fiber::suspend();
-                self.take_slab();
+                self.take_tables();
                 Ok(())
             }
             Wait::Deadlock => Err(Flow::Panic(format!(
@@ -459,9 +471,9 @@ impl<'a, W: Write> Interp<'a, W> {
             let end2 = ending.clone();
             // What the task runs, once it has a fiber to run on.
             let body: Box<dyn FnOnce() + '_> = Box::new(move || {
-                task.take_slab();
+                task.take_tables();
                 let r = task.eval_block(&body).map(|_| ());
-                task.park_slab();
+                task.park_tables();
                 let r = match r {
                     Err(Flow::Return(_)) => Ok(()),
                     other => other,
@@ -527,9 +539,9 @@ impl<'a, W: Write> Interp<'a, W> {
                     unreachable!("started above")
                 };
                 let outer = STACK_FLOOR.with(|f| f.replace(*floor));
-                self.park_slab();
+                self.park_tables();
                 let ended = fiber.resume();
-                self.take_slab();
+                self.take_tables();
                 STACK_FLOOR.with(|f| f.set(outer));
                 // Output in the order it was written, as every engine prints.
                 let bytes = std::mem::take(&mut *shared.borrow_mut());
