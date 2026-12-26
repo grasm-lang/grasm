@@ -8,9 +8,9 @@ answer depends on when and where the run happened -- the clock, entropy,
 ports and peers: the only ones that differed between two recordings of the
 corpus by the Rust `grasm` (docs/self-hosting.md §6.22) -- are set aside;
 2 when what differs is a failed name lookup's `IoFailed` text -- the Rust
-interpreter's `std` says "failed to lookup address information: ...", and
-both runtimes report the lookup as ENOENT, the code `getaddrinfo` gave
-dropped, so the TIR interpreter's text is "No such file or directory"
+command says "failed to lookup address information: ...", and the Grasm
+runtime reports the lookup as ENOENT, the code `getaddrinfo` gave dropped,
+so the TIR interpreter's text is "No such file or directory"
 (docs/known-issues.md; docs/self-hosting.md §6.23, §6.34); 3 when what differs is only socket
 handles numbered otherwise after a `net_close`; 1 otherwise, saying where.
 

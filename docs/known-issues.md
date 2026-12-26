@@ -13,10 +13,11 @@ programs they build -- and a defect that is in both commands counts here;
 toolchain alone, which go with the crates at part six unless their fix is
 shared.
 
-**The Grasm toolchain.** **Open S1: two, a recursion through a function in a
-struct's field that ends in a crash, natively, and a file's name cut at a NUL
-in it.** **Open S2: none.**
-Open S3: twenty-two -- an actor's field not lent `inout` in its own
+**The Grasm toolchain.** **Open S1: three, a recursion through a function in a
+struct's field that ends in a crash, natively; a file's name cut at a NUL in
+it; and a failed name lookup worded as `ENOENT`, not as the system describes
+it.** **Open S2: none.**
+Open S3: twenty-one -- an actor's field not lent `inout` in its own
 methods, by both checkers; a map literal's keys checked before its values, a linear value
 whose name is bound again dropped without a word, and a generic function over `ref`s that
 runs `par_map` accepted as a value and refused as a call, each by both checkers; a text appended to what a closure returned, and a
@@ -29,8 +30,7 @@ guarantees; one in the Grasm playground, which no release ships yet -- with
 no stack switched (an engine without JS promise integration) a recursion
 refused at 334 to 1,774 calls; one in `compiler/vcode`, a frame of more
 than 4,095 slots refused by the Grasm backend; a printed string of 2^31 + 1
-bytes holding three times its size in the Grasm runtime; the Grasm engines wording a
-failed name lookup as `ENOENT`, not as the system describes it; four in `grasm lsp`, `grasm dap` and the
+bytes holding three times its size in the Grasm runtime; four in `grasm lsp`, `grasm dap` and the
 journal -- a replay leaving records unread in silence, a breakpoint by
 another path's spelling never stopping, positions as bytes, a diagnostic at
 the end of the buffer dropped; a block whose value is a map literal refused
@@ -67,7 +67,7 @@ bound to its library where ld binds it by weak lookup; and on macOS a child
 some other code starts between a runtime's `pipe` and its `fcntl`
 inheriting that pipe, S1 were a program to reach it.
 
-**The Rust command only.** **Open S1: none.** **Open S2: none.** Open S3: thirteen -- a constant's function refused where it is called by the constant's name;
+**The Rust command only.** **Open S1: none.** **Open S2: none.** Open S3: twelve -- a constant's function refused where it is called by the constant's name;
 a field of a constant that is a struct, refused; `+=` on a text in a struct, refused; a function named `get` or `set` refused
 where it is given a text built just before;
 `par_map` refused with a function read from a field or a list;
@@ -77,9 +77,7 @@ called as a method of a place; allocations left behind when a method's argument,
 the index of a temporary, a later argument of a call into another module, or
 a `fold`, `all` or `find` closure leaves the function, and a map key's builder left behind by `continue`, output right in
 each; two in the Rust-built playground module, a
-recursion of 174 calls trapping and an `eprint`'s text lost; `grasm run` wording a failed name lookup as `getaddrinfo` does where the
-native build says `ENOENT`;
-and a statement `if` whose branches' values differ, refused by the
+recursion of 174 calls trapping and an `eprint`'s text lost; and a statement `if` whose branches' values differ, refused by the
 Cranelift build. Open S4: two -- the Rust-built playground module reading
 a line's `\r` where `grasm run` drops it, and the Rust loader reading a dependency's path a second way.
 Latent: one, the Rust runtime's region sweep, which no compiled program
@@ -2050,8 +2048,8 @@ generated program, `compiler/aarch64/src/isel.gr`). The fix
 -- a frame address built in a scratch register past one load's reach -- is
 a change to how every frame access is rewritten, not made in part three.
 
-**The Grasm engines word a failed name lookup as `ENOENT` -- *open, S3
-(the coordinator's, 2026-12-02), in `compiler/rt`*.** [L-LIB-IO] says an
+**The Grasm engines word a failed name lookup as `ENOENT` -- *open, S1
+(the coordinator's, 2026-12-26; S3 until then), in `compiler/rt`*.** [L-LIB-IO] says an
 `IoFailed`'s text is the system's description of the failure. For a name
 that does not resolve, that is `getaddrinfo`'s code in `gai_strerror`'s
 words; `compiler/rt`'s `net.gr` turns any `getaddrinfo` failure into
@@ -2073,7 +2071,12 @@ fn main() / {io, net} {
 
 The fix -- the runtime carrying `gai_strerror`'s text -- is queued after
 part three (the coordinator's decision); it does not block part three's
-exit.
+exit. Since 2026-12-26 it is for the cutover, and with it a corpus program
+under [L-LIB-NET]: the words are the system's for every built-in that
+resolves a name, an empty host is a failed lookup, and `localhost` is tried
+at each of its addresses. The Rust command is held to it by
+`a_failed_lookup_is_worded_alike_in_every_engine`
+(`crates/grasm/tests/cli_tests.rs`).
 
 **A string of 2^31 + 1 bytes printed holds three times its size --
 *open, S3 (the coordinator's, 2026-12-02), in `compiler/rt`*.** `bigio`'s
@@ -2551,8 +2554,8 @@ refused here.
 `scripts/fixtures/stack/task-past.gr`, counted by `clidiff`'s `stack`
 section.
 
-**Both runtimes report a failed name lookup as `ENOENT` -- *open, S3, in
-the Rust command only since 2026-12-02 (the coordinator's); the Grasm
+**Both runtimes report a failed name lookup as `ENOENT` -- *closed 2026-12-26
+for 1.1.2 in the Rust command, was S1 (marked S3 until then); the Grasm
 toolchain's part is its own entry (S9 part three, above)*.** `tcp_connect` to a name that does not
 resolve answers `IoFailed("No such file or directory")` from a native
 program, built by either toolchain: `grasm_sys` and `compiler/rt/src/net.gr`
@@ -2578,8 +2581,15 @@ directory)`. The coordinator's decision, 2026-12-02: in the Rust command,
 prints `ENOENT`'s stays S3 and goes with the crates at part six (decision
 (11) of §6.31), and `clidiff`'s one-record exemption stays as it is, its cap
 included; the Grasm toolchain's engines, which agree on words that are not
-the system's description of the failure, are an S3 of their own (the entry
-in the S9 part three section).
+the system's description of the failure, are an entry of their own (in
+the S9 part three section).
+
+Closed on 2026-12-26: the Rust runtime words it as `grasm run` does, from
+`getaddrinfo`'s own code, wherever a name is resolved. Two differences went
+with it. An empty host was this machine to a native build, since the resolver
+was asked for the port as well, and is a failed lookup now; and
+`tcp_listen_on("localhost", p)` tried the first of the two addresses only, so
+it failed with `p` taken there where `grasm run` listened on the other.
 
 ```
 fn main() / {io, net} {

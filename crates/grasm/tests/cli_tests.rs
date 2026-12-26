@@ -3600,6 +3600,44 @@ fn main() / {io, proc, net} {
     assert_eq!(built, want);
 }
 
+/// A name that does not resolve is reported in the resolver's words, which
+/// [L-LIB-IO] promises, by every call that resolves one; an empty host is such
+/// a name; and `localhost`, which may be two addresses, is listened on at the
+/// first that is free. A native build said "No such file or directory", took
+/// an empty host for this machine, and tried one address.
+#[test]
+fn a_failed_lookup_is_worded_alike_in_every_engine() {
+    let src = r#"fn show(r: i64!IoError) -> str {
+    match r {
+        Ok(v) -> "ok"
+        Err(e) -> "{e}"
+    }
+}
+
+fn main() / {io, net} {
+    let u = udp_bind(0) ?? -1
+    for host in ["no.such.host.invalid", "", "a b", "[::1]"] {
+        print("{show(tcp_connect(host, 1))}")
+        print("{show(tcp_listen_on(host, 0))}")
+        print("{show(udp_send(u, host, 9, "a".to_bytes()))}")
+    }
+    print("{show(tcp_listen_on("127.0.0.1", 0))} {show(udp_send(u, "localhost", 9, "a".to_bytes()))}")
+    let first = tcp_listen_on("localhost", 0) ?? -1
+    print("second: {show(tcp_listen_on("localhost", net_port(first) ?? -1))}")
+}
+"#;
+    let [interpreted, built] = run_and_built("lookup", src);
+    assert_eq!(interpreted, built);
+    let lines: Vec<&str> = built.lines().collect();
+    for l in &lines[..12] {
+        assert!(
+            l.starts_with("IoFailed(failed to lookup address information: "),
+            "{built}"
+        );
+    }
+    assert_eq!(lines[12], "ok ok");
+}
+
 /// A socket takes the lowest handle free, in every engine.
 #[test]
 fn a_closed_sockets_handle_is_given_out_again() {

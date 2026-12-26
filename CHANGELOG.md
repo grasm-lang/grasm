@@ -79,6 +79,11 @@ everything under 1.1.1 below as well.
 
 ### Fixed
 
+- **A native build said "No such file or directory" of a host it could not
+  find**, where `grasm run` gives the resolver's words, "failed to lookup
+  address information: ..." ([L-LIB-IO]). It also took an empty host for this
+  machine, and `tcp_listen_on("localhost", p)` failed where `p` was taken on
+  the first of its two addresses only. Shown in 1.1.0.
 - **A native build cut a file's name at a NUL character.** A program that checks
   how a name ends and then opens it could be led to another file:
   `"private.key\u{0}.txt"` opened `private.key`. The same held for every

@@ -397,6 +397,9 @@ pub mod io {
     enum Cause {
         /// An errno.
         Os(i32),
+        /// What `getaddrinfo` answered for a name that did not resolve: a
+        /// code of its own, in words of its own (`gai_strerror`).
+        Lookup(i32),
         /// A name or a path with a NUL in it, which the system would read as
         /// a shorter one.
         NulInName,
@@ -413,6 +416,11 @@ pub mod io {
 
         pub fn from_raw_os_error(code: i32) -> Error {
             Error(Cause::Os(code))
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        pub(crate) fn of_lookup(code: i32) -> Error {
+            Error(Cause::Lookup(code))
         }
 
         pub fn raw_os_error(&self) -> Option<i32> {
@@ -476,6 +484,23 @@ pub mod io {
         core::str::from_utf8(unsafe { c_bytes(at) }).ok()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn lookup_text(code: i32) -> Option<&'static str> {
+        extern "C" {
+            fn gai_strerror(code: i32) -> *const u8;
+        }
+        let at = unsafe { gai_strerror(code) };
+        if at.is_null() {
+            return None;
+        }
+        core::str::from_utf8(unsafe { c_bytes(at) }).ok()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn lookup_text(_code: i32) -> Option<&'static str> {
+        None
+    }
+
     #[cfg(target_arch = "wasm32")]
     fn errno_text(_code: i32) -> Option<&'static str> {
         None
@@ -486,6 +511,13 @@ pub mod io {
             // `std`'s words, which `grasm run` prints ([L-LIB-IO]).
             let code = match self.0 {
                 Cause::Os(code) => code,
+                Cause::Lookup(code) => {
+                    return write!(
+                        f,
+                        "failed to lookup address information: {}",
+                        lookup_text(code).unwrap_or("unknown error")
+                    )
+                }
                 Cause::NulInName => {
                     return f.write_str("file name contained an unexpected NUL byte")
                 }
@@ -1660,6 +1692,12 @@ pub mod net {
     #[cfg(not(target_os = "macos"))]
     pub const AF_INET6: i32 = 10;
 
+    /// `getaddrinfo`'s "see errno".
+    #[cfg(target_os = "macos")]
+    const EAI_SYSTEM: i32 = 11;
+    #[cfg(not(target_os = "macos"))]
+    const EAI_SYSTEM: i32 = -11;
+
     impl Addr {
         /// A sender's address, clamped to the buffer it was read into.
         ///
@@ -1766,8 +1804,11 @@ pub mod net {
     /// server listening on the second, which is every IPv4-only service on
     /// a machine whose resolver prefers IPv6 -- `connect_to` did exactly
     /// that and could not reach a local HTTPS server at all.
+    ///
+    /// The port is not put to the resolver, as `std` does not: with one, an
+    /// empty `host` resolved to this machine instead of failing.
     pub fn resolve_all(host: &str, port: u16) -> Result<Vec<Addr>> {
-        let (h, p) = (CText::name(host)?, CText::name(&alloc::format!("{port}"))?);
+        let h = CText::name(host)?;
         let hint = AddrInfo {
             flags: 0,
             family: 0,
@@ -1779,19 +1820,27 @@ pub mod net {
             next: core::ptr::null(),
         };
         let mut found: *const AddrInfo = core::ptr::null();
-        let r = unsafe { getaddrinfo(h.as_ptr(), p.as_ptr(), &hint, &mut found) };
+        let r = unsafe { getaddrinfo(h.as_ptr(), core::ptr::null(), &hint, &mut found) };
+        // `getaddrinfo` reports through its own return value, and through
+        // errno only when it says so.
+        if r == EAI_SYSTEM {
+            return Err(Error::last_os_error());
+        }
         if r != 0 || found.is_null() {
-            // `getaddrinfo` reports through its own return value, not errno.
-            return Err(Error::from_raw_os_error(crate::io::ENOENT));
+            return Err(Error::of_lookup(r));
         }
         let mut out = Vec::new();
         let mut node = found;
         while !node.is_null() {
             unsafe {
                 let len = (*node).addrlen as usize;
-                if !(*node).addr.is_null() && len > 0 {
+                if !(*node).addr.is_null() && len >= 4 {
+                    let mut bytes = core::slice::from_raw_parts((*node).addr, len).to_vec();
+                    // Where IPv4's and IPv6's addresses both keep the port,
+                    // in network order.
+                    bytes[2..4].copy_from_slice(&port.to_be_bytes());
                     out.push(Addr {
-                        bytes: core::slice::from_raw_parts((*node).addr, len).to_vec(),
+                        bytes,
                         family: (*node).family,
                     });
                 }
@@ -1807,42 +1856,16 @@ pub mod net {
 
     /// The first address of `family` that `host` resolves to, or the first
     /// of any family when it has none: an address a socket of that family can
-    /// send to. `resolve` takes the first answer, which for `localhost` on
+    /// send to. The first answer for `localhost` on
     /// macOS is `::1`, and a datagram socket bound to `0.0.0.0` that is given
     /// it fails `EINVAL`.
     pub fn resolve_for(host: &str, port: u16, family: i32) -> Result<Addr> {
         let all = resolve_all(host, port)?;
         let i = all.iter().position(|a| a.family == family).unwrap_or(0);
-        Ok(all.into_iter().nth(i).expect("resolve_all answers at least one"))
-    }
-
-    pub fn resolve(host: &str, port: u16) -> Result<Addr> {
-        let (h, p) = (CText::name(host)?, CText::name(&alloc::format!("{port}"))?);
-        let hint = AddrInfo {
-            flags: 0,
-            family: 0,
-            socktype: SOCK_STREAM,
-            protocol: 0,
-            addrlen: 0,
-            addr: core::ptr::null(),
-            canonname: core::ptr::null(),
-            next: core::ptr::null(),
-        };
-        let mut found: *const AddrInfo = core::ptr::null();
-        let r = unsafe { getaddrinfo(h.as_ptr(), p.as_ptr(), &hint, &mut found) };
-        if r != 0 || found.is_null() {
-            // `getaddrinfo` reports through its own return value, not errno.
-            return Err(Error::from_raw_os_error(crate::io::ENOENT));
-        }
-        let addr = unsafe {
-            let len = (*found).addrlen as usize;
-            Addr {
-                bytes: core::slice::from_raw_parts((*found).addr, len).to_vec(),
-                family: (*found).family,
-            }
-        };
-        unsafe { freeaddrinfo(found) };
-        Ok(addr)
+        Ok(all
+            .into_iter()
+            .nth(i)
+            .expect("resolve_all answers at least one"))
     }
 
     fn check(r: i32) -> Result<()> {
@@ -2039,13 +2062,30 @@ pub mod net {
 
     /// `SO_REUSEADDR` before `bind`, as `std` sets it: without it a listener
     /// cannot be restarted until the kernel releases the port.
+    ///
+    /// The first address of `host` that can be listened on, as `std` takes
+    /// it, and as `connect_to` below: `localhost` may be two.
     pub fn listen_on(host: &str, port: u16) -> Result<Socket> {
-        let addr = resolve(host, port)?;
-        let sock = open_socket(SOCK_STREAM, addr.family)?;
-        set_opt(sock.fd, SOL_SOCKET, SO_REUSEADDR, true)?;
-        check(unsafe { bind(sock.fd, addr.bytes.as_ptr(), addr.bytes.len() as u32) })?;
-        check(unsafe { listen(sock.fd, 1024) })?;
-        Ok(sock)
+        first_that(host, port, |addr| {
+            let sock = open_socket(SOCK_STREAM, addr.family)?;
+            set_opt(sock.fd, SOL_SOCKET, SO_REUSEADDR, true)?;
+            check(unsafe { bind(sock.fd, addr.bytes.as_ptr(), addr.bytes.len() as u32) })?;
+            check(unsafe { listen(sock.fd, 1024) })?;
+            Ok(sock)
+        })
+    }
+
+    /// What `open` makes of the first address of `host` it can make a socket
+    /// of, or what it said of the last.
+    fn first_that(host: &str, port: u16, open: impl Fn(&Addr) -> Result<Socket>) -> Result<Socket> {
+        let mut last = Error::from_raw_os_error(crate::io::ENOENT);
+        for addr in resolve_all(host, port)? {
+            match open(&addr) {
+                Ok(sock) => return Ok(sock),
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
     }
 
     /// Connect to the first address of `host` that accepts.
@@ -2058,19 +2098,11 @@ pub mod net {
     /// all fail is the last one, which is the one about the address most
     /// likely to have been right.
     pub fn connect_to(host: &str, port: u16) -> Result<Socket> {
-        let addrs = resolve_all(host, port)?;
-        let mut last = Error::from_raw_os_error(crate::io::ENOENT);
-        for addr in addrs {
-            let sock = match open_socket(SOCK_STREAM, addr.family) {
-                Ok(s) => s,
-                Err(e) => {
-                    // A family the kernel will not give a socket for -- an
-                    // IPv6 address on a host with IPv6 switched off -- is a
-                    // reason to try the next address, not to stop.
-                    last = e;
-                    continue;
-                }
-            };
+        first_that(host, port, |addr| {
+            // A family the kernel will not give a socket for -- an IPv6
+            // address on a host with IPv6 switched off -- is a reason to try
+            // the next address, not to stop.
+            let sock = open_socket(SOCK_STREAM, addr.family)?;
             // `EINTR` means the attempt was interrupted, not that it
             // failed, so it retries this address rather than moving on.
             loop {
@@ -2079,19 +2111,18 @@ pub mod net {
                     return Ok(sock);
                 }
                 if errno() != EINTR {
-                    last = Error::last_os_error();
-                    break;
+                    return Err(Error::last_os_error());
                 }
             }
-        }
-        Err(last)
+        })
     }
 
     pub fn udp_on(host: &str, port: u16) -> Result<Socket> {
-        let addr = resolve(host, port)?;
-        let sock = open_socket(SOCK_DGRAM, addr.family)?;
-        check(unsafe { bind(sock.fd, addr.bytes.as_ptr(), addr.bytes.len() as u32) })?;
-        Ok(sock)
+        first_that(host, port, |addr| {
+            let sock = open_socket(SOCK_DGRAM, addr.family)?;
+            check(unsafe { bind(sock.fd, addr.bytes.as_ptr(), addr.bytes.len() as u32) })?;
+            Ok(sock)
+        })
     }
 }
 
@@ -3486,10 +3517,13 @@ mod tests {
     /// parse as IPv4 and come back as wrong text with no error.
     #[test]
     fn a_resolved_address_reads_back() {
-        let v4 = crate::net::resolve("127.0.0.1", 8080).unwrap();
+        let v4 = crate::net::resolve_all("127.0.0.1", 8080)
+            .unwrap()
+            .remove(0);
         assert_eq!(v4.parts(), ("127.0.0.1".to_string(), 8080));
 
-        if let Ok(v6) = crate::net::resolve("::1", 9090) {
+        if let Ok(mut v6) = crate::net::resolve_all("::1", 9090) {
+            let v6 = v6.remove(0);
             let (text, port) = v6.parts();
             assert_eq!(port, 9090);
             assert_eq!(text, "::1", "an IPv6 address read as IPv4 gives this away");

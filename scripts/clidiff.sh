@@ -1675,9 +1675,9 @@ if want journal; then
         why=$(python3 scripts/lib/jnorm.py "$WORK/jr.jrnl" "$WORK/jg.jrnl")
         case $? in
         0) ;;
-        # A failed name lookup, which both runtimes report as ENOENT, the
-        # code `getaddrinfo` gave dropped, where the Rust interpreter says
-        # `std`'s "failed to lookup address information: ..."
+        # A failed name lookup, which the Grasm runtime reports as ENOENT,
+        # the code `getaddrinfo` gave dropped, where the Rust command says
+        # "failed to lookup address information: ..."
         # (docs/known-issues.md; the coordinator's decision, §6.23): counted,
         # printed, held to one. Every other IoFailed text is the reference's.
         2)
