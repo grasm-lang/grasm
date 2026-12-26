@@ -220,6 +220,15 @@ and `proc_pipeline`. The Rust command is held to it by
 `a_name_with_a_nul_is_refused_and_never_cut` (`crates/grasm/tests/cli_tests.rs`),
 under `grasm run` and built.
 
+The gate `fuzz_rtsys` holds the two runtimes to each other, and holds this one
+difference exactly, in a program of its own (`compiler/rtsys/nulname.gr`): the
+Rust runtime refuses to write, to make a directory and to rename under such a
+name, and makes nothing; `compiler/rt` makes the file and the directory of the
+shorter names. It fails if the Rust side cuts a name again, and it fails when
+`compiler/rt` is mended, until the name is one of `sysfuzz.gr`'s again, whose
+answers must be equal. **The cutover may not happen while this check still
+expects a difference.**
+
 ## Found on 2026-12-26 by a second review
 
 **A copied struct shares its text or its list with the one it was copied from

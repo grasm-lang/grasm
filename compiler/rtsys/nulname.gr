@@ -1,0 +1,24 @@
+// A name with a NUL in it, on the Rust runtime and on the Grasm runtime, for
+// `scripts/fuzz_rtsys.sh`, which builds this twice as it does `sysfuzz.gr`.
+// The two do not agree yet: the Rust runtime refuses such a name, and
+// `compiler/rt` hands it to the system, which reads it up to the NUL
+// (docs/known-issues.md, an open S1 of the toolchain). So `sysfuzz.gr` draws
+// no such name, and this asks for the three ways to make something under
+// one, each with a name of its own. The script holds each side to exactly
+// what it answers today, and to what is in the directory afterwards.
+//
+//     nulname <dir>       <dir> holds one directory, `from`
+
+fn show_unit(r: () ! IoError) -> str {
+    match r {
+        Ok(_) -> "ok"
+        Err(e) -> "err {e}"
+    }
+}
+
+fn main() / {io} {
+    let dir = args()[0]
+    print("write: " + show_unit(write_file(dir + "/w\u{0}hidden", "text")))
+    print("mkdir: " + show_unit(make_dir(dir + "/m\u{0}hidden")))
+    print("rename: " + show_unit(rename_file(dir + "/from", dir + "/w\u{0}hidden")))
+}

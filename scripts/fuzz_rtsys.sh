@@ -29,6 +29,14 @@
 #     journal or ends mid-record or mid-value, bytes after a value, a tag
 #     unknown, a C call -- the same on both. Some journals must replay whole
 #     and some be refused, or the generator compared one kind only.
+#   * `nulname.gr`, the one known difference: a file, a directory and a
+#     rename under a name with a NUL in it. The Rust runtime refuses each and
+#     makes nothing; `compiler/rt` cuts the name at the NUL, an open S1
+#     (docs/known-issues.md). Each side is held to exactly that, so the gate
+#     fails if the Rust side cuts a name again, and fails on the day
+#     `compiler/rt` is mended: `nulname.gr`'s name then goes back into
+#     `sysfuzz.gr`, which asks for equality, and this part goes. Its controls
+#     put each side's answers in the other's place, and must be refused.
 #
 #   RTSYS_SEEDS (12) seeds of RTSYS_ROUNDS (60) rounds; RTSYS_NET (6) network
 #   seeds; RTSYS_JOURNALS (200) hand-written journals. `RT_OBJ=`, `S3=` and
@@ -62,7 +70,7 @@ NET=${RTSYS_NET:-6}
 JOURNALS=${RTSYS_JOURNALS:-200}
 PY=${PYTHON:-python3}
 
-for p in sysfuzz netfuzz jfuzz; do
+for p in sysfuzz netfuzz jfuzz nulname; do
     mkdir -p "$WORK/$p"
     if ! "$REF" build "compiler/rtsys/$p.gr" --native -o "$WORK/$p/f" >"$WORK/build.log" 2>&1 || [ ! -x "$WORK/$p/f.swap" ]; then
         echo "error: compiler/rtsys/$p.gr does not build:"
@@ -83,6 +91,7 @@ need_names() {
 need_names "$WORK/sysfuzz/f.swaplog" read_file write_file append_bytes read_bytes read_bytes_at file_size file_exists remove_file rename_file make_dir make_dir_new list_dir sync_file write_bytes proc_run proc_pipeline args env input mem_alloc str_c_new
 need_names "$WORK/netfuzz/f.swaplog" tcp_listen tcp_connect tcp_accept tcp_read tcp_read_bytes tcp_write tcp_write_bytes tcp_peer net_close net_wait net_port udp_bind udp_send udp_recv udp_recv_from
 need_names "$WORK/jfuzz/f.swaplog" now_millis monotonic_millis monotonic_nanos sleep_millis random_bytes foreign_call
+need_names "$WORK/nulname/f.swaplog" write_file make_dir rename_file
 taken=$(cat "$WORK"/*/f.swaplog | grep '^grasm ' | LC_ALL=C sort -u | awk '{ print $2 }' | LC_ALL=C comm -12 - <(awk '$1 == "sys" { print $2 }' "$RT_FAMILIES" | LC_ALL=C sort -u) | grep -c .)
 
 DIR="$WORK/scratch"
@@ -187,6 +196,54 @@ while [ "$k" -le "$NET" ]; do
     k=$((k + 1))
 done
 
+# The known difference: what `nulname.gr` answers, its exit, what it wrote to
+# standard error, and what is in the directory afterwards.
+nulrun() {
+    local code
+    rm -rf "$DIR"
+    mkdir -p "$DIR/from"
+    "$1" "$DIR" >"$WORK/nul.out" 2>"$WORK/nul.err" </dev/null
+    code=$?
+    cat "$WORK/nul.out" "$WORK/nul.err"
+    echo "exit $code, in the directory: $(cd "$DIR" && LC_ALL=C ls -A | tr '\n' ' ')"
+}
+NUL_WORDS='err IoFailed(file name contained an unexpected NUL byte)'
+NUL_RUST="write: $NUL_WORDS
+mkdir: $NUL_WORDS
+rename: $NUL_WORDS
+exit 0, in the directory: from "
+NUL_GRASM="write: ok
+mkdir: ok
+rename: err IoFailed(Not a directory)
+exit 0, in the directory: from m w "
+# Whether `$1`, the Rust runtime's, and `$2`, the Grasm runtime's, are what
+# each is known to answer; else what the Rust side or the Grasm side said.
+nul_known() {
+    if [ "$1" != "$NUL_RUST" ]; then
+        echo "the Rust runtime does not refuse a name with a NUL as it did:"
+        printf '%s\n' "$1"
+        return 1
+    fi
+    if [ "$2" != "$NUL_GRASM" ]; then
+        echo "the Grasm runtime no longer cuts a name at a NUL as it did (if it refuses it now, give the name back to sysfuzz.gr and close the S1 in docs/known-issues.md):"
+        printf '%s\n' "$2"
+        return 1
+    fi
+}
+nul_a=$(nulrun "$WORK/nulname/f")
+nul_b=$(nulrun "$WORK/nulname/f.swap")
+if ! why=$(nul_known "$nul_a" "$nul_b"); then
+    echo "FAIL: nulname: $why"
+    exit 1
+fi
+nul_caught=0
+case "$(nul_known "$nul_a" "$nul_a")" in "the Grasm runtime no longer"*) nul_caught=$((nul_caught + 1)) ;; esac
+case "$(nul_known "$nul_b" "$nul_b")" in "the Rust runtime does not"*) nul_caught=$((nul_caught + 1)) ;; esac
+if [ "$nul_caught" -ne 2 ]; then
+    echo "FAIL: nulname: one side's answers pass in the other's place ($nul_caught of 2 controls caught)"
+    exit 1
+fi
+
 js=0
 whole=0
 refused=0
@@ -218,4 +275,5 @@ fi
 echo "files, input, environment, programs: seeds identical: $same of $SEEDS ($((SEEDS * ROUNDS)) rounds)   journals recorded byte-identical: $recorded   replayed on the other runtime as recorded: $replayed   panics and exits identical: $panics of 6"
 echo "network: seeds identical: $net of $NET ($((NET * ROUNDS)) rounds)"
 echo "hand-written journals identical: $js of $JOURNALS ($whole replayed whole, $refused refused)   names of the family taken from Grasm: $taken"
+echo "known difference, open S1: a name cut at a NUL in compiler/rt (the Rust runtime refuses it; controls: 2   caught: $nul_caught)"
 [ "$same" -eq "$SEEDS" ] && [ "$net" -eq "$NET" ] && [ "$js" -eq "$JOURNALS" ] && [ "$SEEDS" -ge 1 ]
