@@ -73,6 +73,11 @@ pub fn float_text(v: f64) -> String {
     }
 }
 
+/// How far down a value is compared, or freed, by calls; what lies deeper is
+/// put on a list and done after. A program can build a value deeper than any
+/// stack, and few values are as deep as this.
+const WALK_DEPTH: usize = 256;
+
 #[derive(Debug, Clone)]
 pub enum Value {
     Int(i64),
@@ -358,7 +363,39 @@ impl Value {
     }
 
     /// Structural equality (used by `==` and `assert_eq`).
+    ///
+    /// What lies deeper than [`WALK_DEPTH`] is compared after the rest, off a
+    /// list, not in a call: a list built three million deep is an ordinary
+    /// value, and comparing it ended the process ([E-RECURSION-DEPTH] allows
+    /// a panic there and never an abort).
     pub fn eq_value(&self, other: &Value) -> bool {
+        let mut later = Vec::new();
+        if !self.eq_within(other, 0, &mut later) {
+            return false;
+        }
+        while let Some((a, b)) = later.pop() {
+            if !a.eq_within(b, 0, &mut later) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Whether the two are equal as far as `WALK_DEPTH` levels down; the
+    /// pairs below that are put on `later`.
+    fn eq_within<'a>(
+        &'a self,
+        other: &'a Value,
+        depth: usize,
+        later: &mut Vec<(&'a Value, &'a Value)>,
+    ) -> bool {
+        let mut same = |x: &'a Value, y: &'a Value| {
+            if depth == WALK_DEPTH {
+                later.push((x, y));
+                return true;
+            }
+            x.eq_within(y, depth + 1, later)
+        };
         match (self, other) {
             (Value::Int(a), Value::Int(b)) => a == b,
             (Value::U64(a), Value::U64(b)) => a == b,
@@ -388,13 +425,13 @@ impl Value {
                 a1 == b1 && a2 == b2 && a3 == b3
             }
             (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b)) => {
-                a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.eq_value(y))
+                a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| same(x, y))
             }
             (Value::Map(a), Value::Map(b)) => {
                 a.len() == b.len()
                     && a.iter()
                         .zip(b.iter())
-                        .all(|((k1, v1), (k2, v2))| k1 == k2 && v1.eq_value(v2))
+                        .all(|((k1, v1), (k2, v2))| k1 == k2 && same(v1, v2))
             }
             (
                 Value::Struct {
@@ -411,7 +448,7 @@ impl Value {
                     && f1
                         .iter()
                         .zip(f2.iter())
-                        .all(|((k1, v1), (k2, v2))| k1 == k2 && v1.eq_value(v2))
+                        .all(|((k1, v1), (k2, v2))| k1 == k2 && same(v1, v2))
             }
             (
                 Value::Variant {
@@ -428,9 +465,9 @@ impl Value {
                 t1 == t2
                     && v1 == v2
                     && f1.len() == f2.len()
-                    && f1.iter().zip(f2.iter()).all(|(x, y)| x.eq_value(y))
+                    && f1.iter().zip(f2.iter()).all(|(x, y)| same(x, y))
             }
-            (Value::Ok(a), Value::Ok(b)) | (Value::Err(a), Value::Err(b)) => a.eq_value(b),
+            (Value::Ok(a), Value::Ok(b)) | (Value::Err(a), Value::Err(b)) => same(a, b),
             // Two function values are the same function when they name the
             // same one. Falling through made `dbl == dbl` false and
             // `assert_eq(dbl, dbl)` fail — the one type that was not equal to
@@ -459,7 +496,7 @@ impl Value {
                     && e1
                         .iter()
                         .zip(e2.iter())
-                        .all(|((k1, v1), (k2, v2))| k1 == k2 && v1.eq_value(v2))
+                        .all(|((k1, v1), (k2, v2))| k1 == k2 && same(v1, v2))
             }
             _ => false,
         }
@@ -469,93 +506,133 @@ impl Value {
 /// Display form used by `print` and string interpolation.
 impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Value::Int(v) => write!(f, "{v}"),
-            Value::U64(v) => write!(f, "{v}"),
-            // Printing a reference prints the slot it names, not the value —
-            // the value may be gone, and reading it to render a message would
-            // be the exact use-after-free the tier prevents.
-            Value::Ref(i, g) => write!(f, "ref#{i}.{g}"),
-            Value::Float(v) => write!(f, "{}", crate::value::float_text(*v)),
-            Value::Bool(v) => write!(f, "{v}"),
-            Value::Str(s) => write!(f, "{s}"),
-            // Hex, two digits per byte, no separator. Not the text it might
-            // decode to: a `bytes` is shown as bytes, which is the whole point
-            // of it being a different type from `str` ([L-LIB-BYTES]).
-            Value::Bytes(b) | Value::ByteBuf(b) => {
-                write!(f, "0x")?;
-                for byte in b.iter() {
-                    write!(f, "{byte:02x}")?;
+        write_text(self, f)
+    }
+}
+
+/// A value whose text is part written: what is left of what it holds, and
+/// what closes it.
+enum Part<'a> {
+    Values(std::slice::Iter<'a, Value>, &'static str),
+    Fields(std::slice::Iter<'a, (String, Value)>),
+    Entries(std::collections::btree_map::Iter<'a, MapKey, Value>),
+}
+
+/// Writes a value's text. The values it is inside of are on a list, not in
+/// calls, so how deep a value nests is no concern of the stack's
+/// ([E-RECURSION-DEPTH]).
+fn write_text(v: &Value, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    let Some(part) = open_text(v, f)? else {
+        return Ok(());
+    };
+    let mut open = vec![(part, true)];
+    while let Some((part, first)) = open.last_mut() {
+        let comma = if *first { "" } else { ", " };
+        let next = match part {
+            Part::Values(rest, close) => match rest.next() {
+                Some(v) => {
+                    f.write_str(comma)?;
+                    v
                 }
-                Ok(())
-            }
-            // A builder prints what it holds, as the `str` or `bytes` it
-            // would become.
-            Value::StrBuf(b) => write!(f, "{}", b.text),
-            Value::Unit => write!(f, "()"),
-            Value::Range(a, b, incl) => {
-                write!(f, "{a}..{}{b}", if *incl { "=" } else { "" })
-            }
-            Value::List(items) => {
-                write!(f, "[")?;
-                for (i, v) in items.iter().enumerate() {
-                    if i > 0 {
-                        write!(f, ", ")?;
-                    }
-                    write!(f, "{v}")?;
+                None => {
+                    f.write_str(close)?;
+                    open.pop();
+                    continue;
                 }
-                write!(f, "]")
-            }
-            Value::Map(entries) => {
-                write!(f, "{{")?;
-                for (i, (k, v)) in entries.iter().enumerate() {
-                    if i > 0 {
-                        write!(f, ", ")?;
-                    }
-                    write!(f, "{}: {v}", k.to_value())?;
+            },
+            Part::Fields(rest) => match rest.next() {
+                Some((name, v)) => {
+                    write!(f, "{comma}{name}: ")?;
+                    v
                 }
-                write!(f, "}}")
-            }
-            Value::Tuple(items) => {
-                write!(f, "(")?;
-                for (i, v) in items.iter().enumerate() {
-                    if i > 0 {
-                        write!(f, ", ")?;
-                    }
-                    write!(f, "{v}")?;
+                None => {
+                    f.write_str("}")?;
+                    open.pop();
+                    continue;
                 }
-                write!(f, ")")
-            }
-            Value::Struct { name, fields } => {
-                write!(f, "{name}{{")?;
-                for (i, (k, v)) in fields.iter().enumerate() {
-                    if i > 0 {
-                        write!(f, ", ")?;
-                    }
-                    write!(f, "{k}: {v}")?;
+            },
+            Part::Entries(rest) => match rest.next() {
+                Some((k, v)) => {
+                    write!(f, "{comma}{}: ", k.to_value())?;
+                    v
                 }
-                write!(f, "}}")
-            }
-            Value::Variant {
-                variant, fields, ..
-            } => {
-                write!(f, "{variant}")?;
-                if !fields.is_empty() {
-                    write!(f, "(")?;
-                    for (i, v) in fields.iter().enumerate() {
-                        if i > 0 {
-                            write!(f, ", ")?;
-                        }
-                        write!(f, "{v}")?;
-                    }
-                    write!(f, ")")?;
+                None => {
+                    f.write_str("}")?;
+                    open.pop();
+                    continue;
                 }
-                Ok(())
-            }
-            Value::Ok(v) => write!(f, "Ok({v})"),
-            Value::Err(v) => write!(f, "Err({v})"),
-            Value::Closure { .. } => write!(f, "<closure>"),
-            Value::FnRef(name) => write!(f, "<fn {name}>"),
+            },
+        };
+        *first = false;
+        if let Some(part) = open_text(next, f)? {
+            open.push((part, true));
         }
     }
+    Ok(())
+}
+
+/// Writes the whole of a value that holds no other, or the opening of one
+/// that does and answers what is to follow.
+fn open_text<'a>(v: &'a Value, f: &mut fmt::Formatter<'_>) -> Result<Option<Part<'a>>, fmt::Error> {
+    match v {
+        Value::Int(v) => write!(f, "{v}")?,
+        Value::U64(v) => write!(f, "{v}")?,
+        // Printing a reference prints the slot it names, not the value —
+        // the value may be gone, and reading it to render a message would
+        // be the exact use-after-free the tier prevents.
+        Value::Ref(i, g) => write!(f, "ref#{i}.{g}")?,
+        Value::Float(v) => write!(f, "{}", float_text(*v))?,
+        Value::Bool(v) => write!(f, "{v}")?,
+        Value::Str(s) => write!(f, "{s}")?,
+        // Hex, two digits per byte, no separator. Not the text it might
+        // decode to: a `bytes` is shown as bytes, which is the whole point
+        // of it being a different type from `str` ([L-LIB-BYTES]).
+        Value::Bytes(b) | Value::ByteBuf(b) => {
+            write!(f, "0x")?;
+            for byte in b.iter() {
+                write!(f, "{byte:02x}")?;
+            }
+        }
+        // A builder prints what it holds, as the `str` or `bytes` it
+        // would become.
+        Value::StrBuf(b) => write!(f, "{}", b.text)?,
+        Value::Unit => write!(f, "()")?,
+        Value::Range(a, b, incl) => write!(f, "{a}..{}{b}", if *incl { "=" } else { "" })?,
+        Value::Closure { .. } => write!(f, "<closure>")?,
+        Value::FnRef(name) => write!(f, "<fn {name}>")?,
+        Value::List(items) => {
+            write!(f, "[")?;
+            return Ok(Some(Part::Values(items.iter(), "]")));
+        }
+        Value::Tuple(items) => {
+            write!(f, "(")?;
+            return Ok(Some(Part::Values(items.iter(), ")")));
+        }
+        Value::Map(entries) => {
+            write!(f, "{{")?;
+            return Ok(Some(Part::Entries(entries.iter())));
+        }
+        Value::Struct { name, fields } => {
+            write!(f, "{name}{{")?;
+            return Ok(Some(Part::Fields(fields.iter())));
+        }
+        Value::Variant {
+            variant, fields, ..
+        } => {
+            write!(f, "{variant}")?;
+            if !fields.is_empty() {
+                write!(f, "(")?;
+                return Ok(Some(Part::Values(fields.iter(), ")")));
+            }
+        }
+        Value::Ok(v) => {
+            write!(f, "Ok(")?;
+            return Ok(Some(Part::Values(std::slice::from_ref(&**v).iter(), ")")));
+        }
+        Value::Err(v) => {
+            write!(f, "Err(")?;
+            return Ok(Some(Part::Values(std::slice::from_ref(&**v).iter(), ")")));
+        }
+    }
+    Ok(None)
 }

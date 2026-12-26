@@ -79,6 +79,8 @@ everything under 1.1.1 below as well.
 
 ### Fixed
 
+- **`grasm run` crashed comparing or printing a very deep value**, a list of
+  3,000,000 structs each holding the next. Shown in 1.1.0.
 - **`grasm dap` crashed on a deep recursion**, in the middle of a session, where
   `grasm run` reports a panic. Shown in 1.1.0.
 - **`grasm dap` computed other values than `grasm run`.** The debugger ran a

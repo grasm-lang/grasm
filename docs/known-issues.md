@@ -65,7 +65,7 @@ bound to its library where ld binds it by weak lookup; and on macOS a child
 some other code starts between a runtime's `pipe` and its `fcntl`
 inheriting that pipe, S1 were a program to reach it.
 
-**The Rust command only.** **Open S1: none.** **Open S2: none.** Open S3: fifteen -- a constant's function refused where it is called by the constant's name;
+**The Rust command only.** **Open S1: none.** **Open S2: none.** Open S3: fourteen -- a constant's function refused where it is called by the constant's name;
 a field of a constant that is a struct, refused; `+=` on a text in a struct, refused; a function named `get` or `set` refused
 where it is given a text built just before;
 `par_map` refused with a function read from a field or a list;
@@ -75,8 +75,7 @@ called as a method of a place; allocations left behind when a method's argument,
 the index of a temporary, a later argument of a call into another module, or
 a `fold`, `all` or `find` closure leaves the function, and a map key's builder left behind by `continue`, output right in
 each; two in the Rust-built playground module, a
-recursion of 174 calls trapping and an `eprint`'s text lost; the Rust
-interpreter aborting on an `==` of a value nested 3,000,000 deep; `grasm
+recursion of 174 calls trapping and an `eprint`'s text lost; `grasm
 run` numbering sockets otherwise than a native build after a `net_close`;
 `grasm run` wording a failed name lookup as `getaddrinfo` does where the
 native build says `ENOENT`;
@@ -2436,13 +2435,19 @@ tasks hand on with their turns, as the reference's are.
 `schedules` section.
 
 **The Rust interpreter aborts comparing a value nested 3,000,000 deep --
-*open, S3 (the agent's)*.** `==` walks a value on the interpreter thread's
+*closed 2026-12-26 for 1.1.2, was S1 (marked S3 until then)*.** `==` walked a
+value on the interpreter thread's
 own stack, past the recursion budget it keeps for calls, and a list nested
-3,000,000 deep overflows it: "thread '<unknown>' has overflowed its stack",
+3,000,000 deep overflowed it: "thread '<unknown>' has overflowed its stack",
 "fatal runtime error: stack overflow, aborting", SIGABRT, exit 134
-(1,000,000 deep compares and prints). An abort is what [E-RECURSION-DEPTH]
-says a program never meets; not copied: the Grasm command walks values with
-a stack of its own and answers (§6.23).
+(1,000,000 deep compared and printed). An abort is what [E-RECURSION-DEPTH]
+says a program never meets; the Grasm command walks values with
+a stack of its own and answers (§6.23). So did a value's text, at the same
+depth, and at 1,000,000 where the value is a struct with a list of itself in
+it. Both keep what is still to be done on a list now, `==` past 256 levels.
+Freeing such a value had it too, and is the next commit's. A native build
+answers `==` at any depth and stops with the clause's panic where the text of
+a value nests past its stack.
 
 ```
 type L = | Nil | Cons(h: i64, t: L)
