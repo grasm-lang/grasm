@@ -650,3 +650,108 @@ fn an_unreadable_journal_fails_the_launch() {
         "a failed launch must terminate the session"
     );
 }
+
+/// What the program printed and how it ended, under the adapter and under
+/// `grasm run`: a debugger that computes other values is worse than none.
+fn dap_and_run(name: &str, src: &str) -> [(String, i64); 2] {
+    let fx = Fixture::new(name, src);
+    let out = run(
+        &fx,
+        &[
+            init(1),
+            launch(2, &fx, false),
+            request(3, "configurationDone", Json::obj(vec![])),
+        ],
+    );
+    let printed: String = events(&out, "output")
+        .iter()
+        .filter(|e| e.path("body.category").and_then(Json::as_str) == Some("stdout"))
+        .filter_map(|e| e.path("body.output").and_then(Json::as_str))
+        .collect();
+    let ended = events(&out, "exited")[0]
+        .path("body.exitCode")
+        .and_then(Json::as_i64)
+        .unwrap();
+    let program = grasm_sema::loader::load_from_disk(&fx.entry).unwrap();
+    let mut plain = Vec::new();
+    let code = grasm_interp::run_program(&program, &[], &mut plain);
+    [
+        (printed, ended),
+        (String::from_utf8(plain).unwrap(), i64::from(code)),
+    ]
+}
+
+/// The checker's facts reach the debugger's interpreter too. Without them an
+/// integer literal in a `[f64]` stayed an integer, a `u8` did not wrap and a
+/// `u64` was signed: `[3]`, `260`, `0`, and exit 0.
+#[test]
+fn a_program_computes_under_the_adapter_what_run_computes() {
+    let src = "fn main() {\n    var xs: [f64] = []\n    xs.push(3)\n    print(xs)\n    let b: u8 = 250\n    print(b + 10)\n    let u: u64 = 18446744073709551615\n    print(u / 2)\n}\n";
+    let [dap, plain] = dap_and_run("facts", src);
+    assert_eq!(dap, plain);
+    assert_eq!(dap, ("[3.0]\n4\n9223372036854775807\n".to_string(), 0));
+}
+
+/// Raw memory, `call_c`, an interface's methods and an actor's from a task
+/// were "not resolved", or panicked at the first `go`.
+#[test]
+fn the_corpus_programs_that_need_the_checkers_facts_run_under_the_adapter() {
+    let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/conformance");
+    for tag in [
+        "E-ACTOR",
+        "L-LIB-MEM",
+        "L-LIB-CALL-C",
+        "T-INTERFACE",
+        "T-U64",
+        "T-OK-ERR-RETURN",
+        "T-FIELD-CALL",
+        "E-INOUT-WRITEBACK",
+    ] {
+        let src = std::fs::read_to_string(corpus.join(format!("{tag}.gr"))).unwrap();
+        let [dap, plain] = dap_and_run(&tag.to_lowercase(), &src);
+        assert_eq!(dap, plain, "{tag}");
+        assert_eq!(dap.1, 0, "{tag}");
+    }
+}
+
+/// A `u64` reads as one in the variables pane: it showed an `i64` of -1.
+#[test]
+fn the_variables_pane_shows_a_u64_as_one() {
+    let fx = Fixture::new(
+        "pane",
+        "fn main() {\n    let u: u64 = 18446744073709551615\n    print(u)\n}\n",
+    );
+    let out = run(
+        &fx,
+        &[
+            init(1),
+            breakpoints(2, &fx, &[3]),
+            launch(3, &fx, false),
+            request(4, "configurationDone", Json::obj(vec![])),
+            request(5, "stackTrace", Json::obj(vec![])),
+            request(6, "scopes", Json::obj(vec![("frameId", Json::int(0))])),
+            request(
+                7,
+                "variables",
+                Json::obj(vec![("variablesReference", Json::int(1))]),
+            ),
+            request(8, "continue", Json::obj(vec![])),
+        ],
+    );
+    let vars = responses(&out, "variables")[0]
+        .path("body.variables")
+        .unwrap();
+    let Json::Arr(vars) = vars else {
+        panic!("variables must be an array");
+    };
+    let shown: Vec<(Option<&str>, Option<&str>)> = vars
+        .iter()
+        .map(|v| {
+            (
+                v.get("value").and_then(Json::as_str),
+                v.get("type").and_then(Json::as_str),
+            )
+        })
+        .collect();
+    assert_eq!(shown, [(Some("18446744073709551615"), Some("u64"))]);
+}

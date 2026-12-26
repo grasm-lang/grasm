@@ -79,6 +79,11 @@ everything under 1.1.1 below as well.
 
 ### Fixed
 
+- **`grasm dap` computed other values than `grasm run`.** The debugger ran a
+  program without what the checker had found: `xs.push(3)` on a `[f64]` kept
+  an integer, a `u8` did not wrap, and an actor's method called from a task
+  stopped the program, shown in 1.1.0; a `u64` was signed, and raw memory and
+  `call_c`, which 1.1.0 does not have, were "not resolved".
 - **A native build kept a struct in a form that a constant could not use**, where
   only the constant used it so: `[mk(1), mk(2)].contains(mk(1))` in a
   module-level `let` stopped with "expected a list", a `map` there with exit 133,

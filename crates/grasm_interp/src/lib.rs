@@ -144,17 +144,7 @@ pub fn run_src_capturing_fault_with_stdin<W: Write + Send>(
                 .iter()
                 .map(|f| (f.name.clone(), &f.module, f.imports.clone()))
                 .collect();
-            let mut interp = Interp::new_program(&files, out);
-            interp.set_float_literals(analysis.float_literals);
-            interp.set_narrow_ints(analysis.narrow_ints);
-            interp.set_mem_ops(analysis.mem_ops);
-            interp.set_c_facts(analysis.c_facts);
-            interp.set_ok_wrapped(analysis.ok_wrapped);
-            interp.set_field_calls(analysis.field_calls, analysis.lent_calls);
-
-            interp.set_interfaces(analysis.iface_calls.clone(), analysis.impl_fns.clone());
-            interp.set_fallible_closures(analysis.fallible_closures);
-            interp.set_float_sums(analysis.float_sums);
+            let mut interp = Interp::new_program(&files, out, &analysis);
             if let Some(lines) = stdin {
                 interp.set_stdin(lines);
             }
@@ -214,20 +204,8 @@ fn run_program_traced_here(
         .iter()
         .map(|f| (f.name.clone(), &f.module, f.imports.clone()))
         .collect();
-    let mut interp = Interp::new_program(&files, out);
-    // Which integer literals are `f64` is a fact only the checker has
-    // ([T-INT-TO-FLOAT]); this engine has no types of its own.
-    let analysis = grasm_sema::check::check_program(program);
-    interp.set_float_literals(analysis.float_literals);
-    interp.set_narrow_ints(analysis.narrow_ints);
-    interp.set_mem_ops(analysis.mem_ops);
-    interp.set_c_facts(analysis.c_facts);
-    interp.set_ok_wrapped(analysis.ok_wrapped);
-    interp.set_field_calls(analysis.field_calls, analysis.lent_calls);
-
-    interp.set_interfaces(analysis.iface_calls.clone(), analysis.impl_fns.clone());
-    interp.set_fallible_closures(analysis.fallible_closures);
-    interp.set_float_sums(analysis.float_sums);
+    let found = grasm_sema::check::check_program(program);
+    let mut interp = Interp::new_program(&files, out, &found);
     interp.program_args = program_args.to_vec();
     let code = interp.run_main();
     report_fault(&interp.fault);
@@ -254,20 +232,8 @@ fn run_program_here(
         .iter()
         .map(|f| (f.name.clone(), &f.module, f.imports.clone()))
         .collect();
-    let mut interp = Interp::new_program(&files, out);
-    // Which integer literals are `f64` is a fact only the checker has
-    // ([T-INT-TO-FLOAT]); this engine has no types of its own.
-    let analysis = grasm_sema::check::check_program(program);
-    interp.set_float_literals(analysis.float_literals);
-    interp.set_narrow_ints(analysis.narrow_ints);
-    interp.set_mem_ops(analysis.mem_ops);
-    interp.set_c_facts(analysis.c_facts);
-    interp.set_ok_wrapped(analysis.ok_wrapped);
-    interp.set_field_calls(analysis.field_calls, analysis.lent_calls);
-
-    interp.set_interfaces(analysis.iface_calls.clone(), analysis.impl_fns.clone());
-    interp.set_fallible_closures(analysis.fallible_closures);
-    interp.set_float_sums(analysis.float_sums);
+    let found = grasm_sema::check::check_program(program);
+    let mut interp = Interp::new_program(&files, out, &found);
     interp.program_args = program_args.to_vec();
     let code = interp.run_main();
     report_fault(&interp.fault);
@@ -305,20 +271,8 @@ fn test_program_here(
         .iter()
         .map(|f| (f.name.clone(), &f.module, f.imports.clone()))
         .collect();
-    let mut interp = Interp::new_program(&files, out);
-    // Which integer literals are `f64` is a fact only the checker has
-    // ([T-INT-TO-FLOAT]); this engine has no types of its own.
-    let analysis = grasm_sema::check::check_program(program);
-    interp.set_float_literals(analysis.float_literals);
-    interp.set_narrow_ints(analysis.narrow_ints);
-    interp.set_mem_ops(analysis.mem_ops);
-    interp.set_c_facts(analysis.c_facts);
-    interp.set_ok_wrapped(analysis.ok_wrapped);
-    interp.set_field_calls(analysis.field_calls, analysis.lent_calls);
-
-    interp.set_interfaces(analysis.iface_calls.clone(), analysis.impl_fns.clone());
-    interp.set_fallible_closures(analysis.fallible_closures);
-    interp.set_float_sums(analysis.float_sums);
+    let found = grasm_sema::check::check_program(program);
+    let mut interp = Interp::new_program(&files, out, &found);
     if opts.coverage {
         interp.enable_coverage();
     }
@@ -667,16 +621,7 @@ fn run_examples_together(
     let mut chunks: Vec<(usize, usize, Result<(), String>)> = Vec::new();
     {
         let mut sink = shared.clone();
-        let mut interp = Interp::new_program(&files, &mut sink);
-        interp.set_float_literals(analysis.float_literals.clone());
-        interp.set_narrow_ints(analysis.narrow_ints.clone());
-        interp.set_mem_ops(analysis.mem_ops.clone());
-        interp.set_c_facts(analysis.c_facts.clone());
-        interp.set_ok_wrapped(analysis.ok_wrapped.clone());
-        interp.set_field_calls(analysis.field_calls.clone(), analysis.lent_calls.clone());
-        interp.set_interfaces(analysis.iface_calls.clone(), analysis.impl_fns.clone());
-        interp.set_fallible_closures(analysis.fallible_closures.clone());
-        interp.set_float_sums(analysis.float_sums.clone());
+        let mut interp = Interp::new_program(&files, &mut sink, analysis);
         if coverage {
             interp.enable_coverage();
         }
@@ -774,16 +719,7 @@ fn run_one_example(
         return (false, hits);
     };
     let outcome = {
-        let mut interp = Interp::new_program(&files, &mut buf);
-        interp.set_float_literals(analysis.float_literals.clone());
-        interp.set_narrow_ints(analysis.narrow_ints.clone());
-        interp.set_mem_ops(analysis.mem_ops.clone());
-        interp.set_c_facts(analysis.c_facts.clone());
-        interp.set_ok_wrapped(analysis.ok_wrapped.clone());
-        interp.set_field_calls(analysis.field_calls.clone(), analysis.lent_calls.clone());
-        interp.set_interfaces(analysis.iface_calls.clone(), analysis.impl_fns.clone());
-        interp.set_fallible_closures(analysis.fallible_closures.clone());
-        interp.set_float_sums(analysis.float_sums.clone());
+        let mut interp = Interp::new_program(&files, &mut buf, analysis);
         if coverage {
             interp.enable_coverage();
         }
@@ -924,20 +860,8 @@ fn bench_program_here(
         .iter()
         .map(|f| (f.name.clone(), &f.module, f.imports.clone()))
         .collect();
-    let mut interp = Interp::new_program(&files, out);
-    // Which integer literals are `f64` is a fact only the checker has
-    // ([T-INT-TO-FLOAT]); this engine has no types of its own.
-    let analysis = grasm_sema::check::check_program(program);
-    interp.set_float_literals(analysis.float_literals);
-    interp.set_narrow_ints(analysis.narrow_ints);
-    interp.set_mem_ops(analysis.mem_ops);
-    interp.set_c_facts(analysis.c_facts);
-    interp.set_ok_wrapped(analysis.ok_wrapped);
-    interp.set_field_calls(analysis.field_calls, analysis.lent_calls);
-
-    interp.set_interfaces(analysis.iface_calls.clone(), analysis.impl_fns.clone());
-    interp.set_fallible_closures(analysis.fallible_closures);
-    interp.set_float_sums(analysis.float_sums);
+    let found = grasm_sema::check::check_program(program);
+    let mut interp = Interp::new_program(&files, out, &found);
     let mut results = Vec::new();
     // Every module's benchmarks, the way `grasm test` runs every module's
     // tests. Scanning only the entry file reported "no benchmarks found" for a

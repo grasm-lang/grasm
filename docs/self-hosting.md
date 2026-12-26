@@ -6584,7 +6584,9 @@ and never hands it the checker's facts that `grasm run` hands it -- the
 literal a `[f64]` stores, an integer's width, raw memory, `call_c`,
 interface calls -- so under `grasm dap` a program computes other values than
 under `grasm run`, with no error. The Grasm adapter runs it as `grasm run`
-does. Nor copied, found by the journal section: the Rust interpreter never
+does. (Mended in the Rust command on 2026-12-26 for 1.1.2, with its own
+stack's overflow, and `clidiff` lets no session through for either since.)
+Nor copied, found by the journal section: the Rust interpreter never
 gives a closed socket's handle out again, where the Rust runtime and the
 Grasm one take the lowest free (docs/known-issues.md, S3 by the coordinator,
 2026-11-17), so `grasm run` and `--native` number sockets otherwise after a
@@ -14107,7 +14109,9 @@ proposal, the proposal is kept as written and this is what holds.
   and shown on Linux on CI.
 - **(F6), (F7): approved.** The ASP entry closed with its evidence, its
   reopening condition, and the wording gap said openly.
-- **(F8): left to part six**, Rust-only, with the crates.
+- **(F8): left to part six**, Rust-only, with the crates. (Mended before that,
+  on 2026-12-26: 1.1.2 is a release of the Rust command, and S2 holds one
+  back.)
 - **(F9): approved**, the header split into the Grasm toolchain and the
   Rust command only.
 
@@ -17539,7 +17543,7 @@ Measured, not estimated; each line is a gate's result on master.
   releases; nothing of Rust has been removed.
 - **S9 part three done** (§6.34, 2026-12-03): S1 and S2 at zero for the
   Grasm toolchain (`docs/known-issues.md`; the Rust command's S2, `dap`,
-  goes with the crates at part six). A `^` chain is charged to the nesting
+  mended on 2026-12-26 for 1.1.2). A `^` chain is charged to the nesting
   cap in both parsers (`deepshape`); an `else if` chain of 100,000 arms
   builds natively; `IoFailed` carries the system's message alone on every
   engine, [L-LIB-IO] saying so (the owner's decision); a read or write of

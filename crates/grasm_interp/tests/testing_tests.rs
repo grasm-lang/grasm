@@ -357,7 +357,8 @@ fn property_outcome_reports_the_case_that_failed() {
         .map(|f| (f.name.clone(), &f.module, f.imports.clone()))
         .collect();
     let mut out = Vec::new();
-    let mut interp = grasm_interp::Interp::new_program(&files, &mut out);
+    let found = grasm_sema::check::check_program(&program);
+    let mut interp = grasm_interp::Interp::new_program(&files, &mut out, &found);
     let grasm_syntax::ast::Decl::Test(t) = &program.files[0].module.decls[0] else {
         panic!("expected a test");
     };
@@ -495,7 +496,8 @@ fn a_property_false_at_a_boundary_fails_in_the_default_run() {
             .map(|f| (f.name.clone(), &f.module, f.imports.clone()))
             .collect();
         let mut out = Vec::new();
-        let mut interp = grasm_interp::Interp::new_program(&files, &mut out);
+        let found = grasm_sema::check::check_program(&program);
+        let mut interp = grasm_interp::Interp::new_program(&files, &mut out, &found);
         let grasm_syntax::ast::Decl::Test(t) = &program.files[0].module.decls[0] else {
             panic!("expected the test declaration first");
         };
@@ -529,7 +531,8 @@ j = j + 1\n        }\n        i = i + 1\n    }\n}\n\nfn main() {\n}\n",
         .map(|f| (f.name.clone(), &f.module, f.imports.clone()))
         .collect();
     let mut out = Vec::new();
-    let mut interp = grasm_interp::Interp::new_program(&files, &mut out);
+    let found = grasm_sema::check::check_program(&program);
+    let mut interp = grasm_interp::Interp::new_program(&files, &mut out, &found);
 
     let grasm_syntax::ast::Decl::Test(pair) = &program.files[0].module.decls[0] else {
         panic!("expected the pair property first");
@@ -580,7 +583,8 @@ fn parameters_that_must_agree_shrink_together() {
         .map(|f| (f.name.clone(), &f.module, f.imports.clone()))
         .collect();
     let mut out = Vec::new();
-    let mut interp = grasm_interp::Interp::new_program(&files, &mut out);
+    let found = grasm_sema::check::check_program(&program);
+    let mut interp = grasm_interp::Interp::new_program(&files, &mut out, &found);
     let grasm_syntax::ast::Decl::Test(t) = &program.files[0].module.decls[0] else {
         panic!("expected the test declaration first");
     };

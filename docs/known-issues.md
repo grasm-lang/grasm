@@ -65,10 +65,7 @@ bound to its library where ld binds it by weak lookup; and on macOS a child
 some other code starts between a runtime's `pipe` and its `fcntl`
 inheriting that pipe, S1 were a program to reach it.
 
-**The Rust command only.** **Open S1: none.** **Open S2: one, `grasm dap`
-running a program without the checker's facts**, so that it computes other
-values than `grasm run` with no error; the Grasm adapter runs it as `grasm
-run` does. Open S3: fifteen -- a constant's function refused where it is called by the constant's name;
+**The Rust command only.** **Open S1: none.** **Open S2: none.** Open S3: fifteen -- a constant's function refused where it is called by the constant's name;
 a field of a constant that is a struct, refused; `+=` on a text in a struct, refused; a function named `get` or `set` refused
 where it is given a text built just before;
 `par_map` refused with a function read from a field or a list;
@@ -2538,13 +2535,13 @@ Rust. Severities are the coordinator's (2026-11-15) but for the dropped
 diagnostic, rated S3 here for the reason the coordinator gave the first
 two: it quietly gives the wrong answer.
 
-**The debug adapter runs a program without the checker's facts -- *open,
-S2, in the Rust command only*.** `grasm_dap::serve` makes its interpreter with `Interp::new_program`
-and never hands it what `grasm run` hands it from the checker
+**The debug adapter runs a program without the checker's facts -- *closed
+2026-12-26 for 1.1.2, was S2, in the Rust command only*.** `grasm_dap::serve` made its interpreter with `Interp::new_program`
+and never handed it what `grasm run` hands it from the checker
 (`set_float_literals`, `set_narrow_ints`, `set_mem_ops`, `set_c_facts`,
 `set_ok_wrapped`, `set_field_calls`, `set_interfaces`,
 `set_fallible_closures`, `set_float_sums`; `crates/grasm_interp/src/lib.rs`).
-So under `grasm dap` a program computes otherwise than under `grasm run`:
+So under `grasm dap` a program computed otherwise than under `grasm run`:
 an integer literal a `[f64]` stores stays an integer, a `u8` does not wrap,
 a `u64` is signed, `call_c` and raw memory are "not resolved", and an
 actor's methods called from a task panic (`spec/conformance/E-ACTOR.gr`
@@ -2575,7 +2572,15 @@ instead, and counts it; a session that differs only in the variables pane (a
 adapter showing the right type and value (docs/self-hosting.md §6.22).
 Confirmed 2026-12-01 (§6.34): the Rust adapter reports `[3]`, `260`, `0`
 and the stage-2 adapter `[3.0]`, `4`, `9223372036854775807`, as `grasm run`.
-It goes with the crates at part six (the coordinator's decision (F8)).
+It was to go with the crates at part six (the coordinator's decision (F8)).
+
+Closed on 2026-12-26, since 1.1.2 ships the Rust command and an S2 holds a
+release back: `Interp::new_program` asks for the checker's result and takes
+every fact from it, so an interpreter without them does not compile. The
+seven other places that listed them had the same nine each. The Rust adapter
+and the stage-2 one now answer `E-ACTOR`, `L-LIB-MEM` and `L-LIB-CALL-C` byte
+for byte alike, stepped 200 times or run through, and `clidiff` lets no
+session through for this any more.
 
 **A replay that ends with records unread says nothing -- *open, S3*.**
 docs/replay.md: "A replay that ends with records unread says so". It does

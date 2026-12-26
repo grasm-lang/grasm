@@ -793,7 +793,8 @@ pub fn serve<I: BufRead + 'static, O: Write + 'static>(
         .iter()
         .map(|f| (f.name.clone(), &f.module, f.imports.clone()))
         .collect();
-    let mut interp = Interp::new_program(&files, &mut sink);
+    let found = grasm_sema::check::check_program(&program);
+    let mut interp = Interp::new_program(&files, &mut sink, &found);
     interp.attach_debugger(Box::new(Suspender {
         session: shared.clone(),
     }));

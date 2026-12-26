@@ -210,7 +210,8 @@ pub struct Interp<'a, W: Write> {
     /// See `Analysis::narrow_ints`: the width each fixed-width integer
     /// operation wraps to, by span. Empty for a program that uses none.
     narrow: std::collections::HashMap<(u32, u32), u8>,
-    /// See `Analysis::ok_wrapped`.
+    /// See `Analysis::ok_wrapped`: the branch tails the checker accepted as
+    /// the bare ok half.
     ok_wrapped: std::collections::HashSet<(u32, u32)>,
     /// See `Analysis::mem_ops`: every raw-memory call, resolved.
     mem_ops: HashMap<(u32, u32), grasm_sema::mem::MemOp>,
@@ -220,13 +221,22 @@ pub struct Interp<'a, W: Write> {
     /// interpreter as the channel table is, and never borrowed across a
     /// switch.
     pub(crate) mem: Rc<std::cell::RefCell<crate::mem::Heap>>,
-    /// Method calls the checker resolved to a struct field. See
-    /// `set_field_calls`.
+    /// Method calls the checker resolved to a struct field holding a
+    /// function.
+    ///
+    /// This engine resolves a method name by looking for a free function of
+    /// that name, which is right for UFCS and wrong when the free function
+    /// cannot take the receiver at all ([L-UFCS] requires that it can). Only
+    /// the checker knows, so it decides and this reads the decision.
     field_calls: grasm_sema::check::SpanSet,
-    /// Method calls that lend their receiver. See `Analysis::lent_calls`.
+    /// Method calls resolved to a free function that takes the receiver
+    /// `inout`: decided before the receiver is touched, which this engine
+    /// evaluates first where it has to look for the method by its value.
     lent_calls: grasm_sema::check::SpanSet,
-    /// Method calls that resolve through an `impl`, and the impl table, from
-    /// `Analysis` ([T-INTERFACE]). See `set_interfaces`.
+    /// Method calls that resolve through an `impl`, and which function each
+    /// `(type, method)` is ([T-INTERFACE]). Such a call is found by the
+    /// receiver's runtime type -- two types may each have a `show`, and
+    /// inside a generic body which one is meant is only known to the checker.
     iface_calls: grasm_sema::check::SpanSet,
     impl_fns: HashMap<(String, String), String>,
     /// Set while `grasm test --contracts` runs a function's contracts, and
@@ -1085,56 +1095,42 @@ impl<'a, W: Write> Interp<'a, W> {
     pub fn new(module: &'a Module, out: &'a mut W) -> Self {
         let mut me = Self::raw_new(out);
         me.register_module("main", module);
-        // Asked for here rather than by each caller. Which integer literals
-        // are `f64` is a fact only the checker has ([T-INT-TO-FLOAT-CARRIED]),
-        // and a caller that forgets to pass it gets silently wrong arithmetic
-        // — so no caller is asked to remember.
-        let a = grasm_sema::check::check(module);
-        me.float_literals = a.float_literals;
-        me.narrow = a.narrow_ints;
-        me.mem_ops = a.mem_ops;
-        me.c_facts = Rc::new(a.c_facts);
-        me.ok_wrapped = a.ok_wrapped;
-        me.field_calls = a.field_calls;
-        me.lent_calls = a.lent_calls;
-        me.iface_calls = a.iface_calls;
-        me.impl_fns = a.impl_fns;
-        me.float_sums = a.float_sums;
-        me.fallible_closures = a.fallible_closures;
+        me.take_facts(&grasm_sema::check::check(module));
         me
     }
 
     /// files: (module name, module, alias→target imports); files[0] is entry.
+    ///
+    /// `found` is what the checker found out about the program. This engine
+    /// has no types of its own, so an integer literal that is an `f64`, a
+    /// `u8`'s width, or the function an interface's method is, are facts it
+    /// can only be told. Asked for here, and handed over in one place: each
+    /// caller used to pass them one by one, and the debug adapter passed
+    /// none, so a program computed other values under `grasm dap`.
     pub fn new_program(
         files: &'a [(String, &'a Module, HashMap<String, String>)],
         out: &'a mut W,
+        found: &grasm_sema::check::Analysis,
     ) -> Self {
-        Self::build(files, out)
+        let mut me = Self::build(files, out);
+        me.take_facts(found);
+        me
     }
 
-    /// The integer literals the checker resolved to `f64`, from `Analysis`.
-    ///
-    /// Every path that runs a program checks it first, so this is always
-    /// available; a caller that skips it gets the old behaviour, which is
-    /// wrong but not worse than it was.
-    pub fn set_float_literals(&mut self, spans: std::collections::HashSet<u32>) {
-        self.float_literals = spans;
-    }
-
-    /// The fixed-width integer operations and their widths, from `Analysis`
-    /// ([T-INT-FIXED]). Without it a `u8` computes as the `i64` it is held in.
-    pub fn set_narrow_ints(&mut self, spans: std::collections::HashMap<(u32, u32), u8>) {
-        self.narrow = spans;
-    }
-
-    /// The raw-memory operations, from `Analysis` ([L-LIB-MEM]).
-    pub fn set_mem_ops(&mut self, ops: HashMap<(u32, u32), grasm_sema::mem::MemOp>) {
-        self.mem_ops = ops;
-    }
-
-    /// The C boundary, from `Analysis` ([T-FN-ADDR], [L-LIB-CALL-C]).
-    pub fn set_c_facts(&mut self, c: grasm_sema::mem::CFacts) {
-        self.c_facts = Rc::new(c);
+    /// Everything the checker found that running a program needs. Without
+    /// one of them the program runs, and computes something else.
+    fn take_facts(&mut self, found: &grasm_sema::check::Analysis) {
+        self.float_literals = found.float_literals.clone();
+        self.narrow = found.narrow_ints.clone();
+        self.mem_ops = found.mem_ops.clone();
+        self.c_facts = Rc::new(found.c_facts.clone());
+        self.ok_wrapped = found.ok_wrapped.clone();
+        self.field_calls = found.field_calls.clone();
+        self.lent_calls = found.lent_calls.clone();
+        self.iface_calls = found.iface_calls.clone();
+        self.impl_fns = found.impl_fns.clone();
+        self.fallible_closures = found.fallible_closures.clone();
+        self.float_sums = found.float_sums.clone();
     }
 
     /// A raw-memory operation the checker resolved. The receiver, if any, is
@@ -1206,12 +1202,6 @@ impl<'a, W: Write> Interp<'a, W> {
             (Value::Int(i), Some(k)) => Value::Int(k.wrap(i)),
             (v, _) => v,
         }
-    }
-
-    /// The branch tails the checker accepted as the bare ok half, from
-    /// `Analysis`.
-    pub fn set_ok_wrapped(&mut self, spans: std::collections::HashSet<(u32, u32)>) {
-        self.ok_wrapped = spans;
     }
 
     /// Which of these handles can be read from without waiting.
@@ -1670,48 +1660,6 @@ impl<'a, W: Write> Interp<'a, W> {
             }
             _ => fail(format!("`{which}` is not a network operation")),
         }
-    }
-
-    /// The method calls the checker resolved to a struct field holding a
-    /// function, from `Analysis`.
-    ///
-    /// This engine resolves a method name by looking for a free function of
-    /// that name, which is right for UFCS and wrong when the free function
-    /// cannot take the receiver at all ([L-UFCS] requires that it can). Only
-    /// the checker knows, so it decides and this reads the decision. `lent`
-    /// are the calls it resolved to a free function that takes the receiver
-    /// `inout`: decided before the receiver is touched, which this engine
-    /// evaluates first where it has to look for the method by its value.
-    pub fn set_field_calls(
-        &mut self,
-        spans: grasm_sema::check::SpanSet,
-        lent: grasm_sema::check::SpanSet,
-    ) {
-        self.field_calls = spans;
-        self.lent_calls = lent;
-    }
-
-    /// The method calls the checker resolved through an `impl`, and which
-    /// function each `(type, method)` is ([T-INTERFACE]). Such a call is found
-    /// by the receiver's runtime type -- two types may each have a `show`, and
-    /// inside a generic body which one is meant is only known here.
-    pub fn set_interfaces(
-        &mut self,
-        spans: grasm_sema::check::SpanSet,
-        fns: HashMap<(String, String), String>,
-    ) {
-        self.iface_calls = spans;
-        self.impl_fns = fns;
-    }
-
-    /// The closure literals the checker typed as fallible, from `Analysis`.
-    pub fn set_fallible_closures(&mut self, spans: std::collections::HashSet<u32>) {
-        self.fallible_closures = spans;
-    }
-
-    /// The `sum()` calls the checker resolved to `f64`.
-    pub fn set_float_sums(&mut self, spans: std::collections::HashSet<u32>) {
-        self.float_sums = spans;
     }
 
     fn build(files: &'a [(String, &'a Module, HashMap<String, String>)], out: &'a mut W) -> Self {
@@ -5986,7 +5934,7 @@ fn compare_values(a: &Value, b: &Value) -> std::cmp::Ordering {
 }
 
 /// An `extern fn`'s C signature read off its declaration, for an interpreter
-/// that was not handed the checker's (`set_c_facts`): every written name is
+/// that was not handed the checker's (`Interp::take_facts`): every written name is
 /// what it says, and anything else is a word.
 fn sig_of_decl(e: &grasm_syntax::ast::ExternDecl) -> grasm_sema::mem::CSig {
     use grasm_sema::mem::{CTy, MemTy};
