@@ -122,9 +122,12 @@ export fn grt_env_new(n: i64) -> addr {
     e
 }
 
-/// One capture: its bits, and whether they are a box (whose count the
-/// environment takes).
-export fn grt_env_set(e: addr, i: i64, bits: i64, is_boxed: i8) {
+/// One capture: its bits, and in `how`'s bit 0 whether they are a box (whose
+/// count the environment takes). The Rust compiler says in bit 1 that the
+/// capture is or may reach a `ref`, which is for the Rust runtime's walk
+/// before a parallel call: a `ref` is no box, and comes with a 2. The walk
+/// here takes every environment for one that reaches one (`par.reaches_ref`).
+export fn grt_env_set(e: addr, i: i64, bits: i64, how: i8) {
     if tag(e) != layout.TAG_ENV {
         unsafe { panic.say(mem_static("env_set: not an environment"), mem_static_len("env_set: not an environment")) }
     }
@@ -133,7 +136,7 @@ export fn grt_env_set(e: addr, i: i64, bits: i64, is_boxed: i8) {
         let words = e.offset(layout.ENV_WORDS)
         if at < words.offset(layout.VEC_LEN).load_i64() {
             words.offset(layout.VEC_PTR).load_addr().offset(8 * at).store_i64(bits)
-            e.offset(layout.ENV_BOXED).offset(layout.VEC_PTR).load_addr().offset(at).store_u8(if is_boxed != 0 { 1.as_u8() } else { 0.as_u8() })
+            e.offset(layout.ENV_BOXED).offset(layout.VEC_PTR).load_addr().offset(at).store_u8(how.as_i64().bit_and(1).as_u8())
         }
     }
 }

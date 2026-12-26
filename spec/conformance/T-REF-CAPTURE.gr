@@ -1,6 +1,7 @@
 //! tag: T-REF-CAPTURE
 //! expect: output
 //! [started, finished] 2
+//! [started, finished, started, finished] [other, started, finished]
 // A captured `ref` may be written through, and that is what lets an effect
 // handler accumulate.
 //
@@ -12,6 +13,9 @@
 // obvious spelling was refused and so was the reference that answers it, which
 // is what made `inout` on an effect operation look like the only option left
 // ([E-EFFECT-NO-INOUT]) — and that silently discarded the write.
+//
+// A handler that is a value is let go of like any other, and so is what its
+// operations captured: the reference is no box to be released with it.
 type Sink = { lines: [str] }
 
 effect Audit {
@@ -23,10 +27,22 @@ fn work() / {Audit} {
     Audit.record("finished")
 }
 
+fn into(sink: ref Sink) -> AuditHandler {
+    AuditHandler{ record: |e| sink.lines.push(e) }
+}
+
 fn main() {
     let sink = ref(Sink{ lines: [] })
     with Audit handled_by AuditHandler{ record: |e| sink.lines.push(e) } {
         work()
     }
     print("{sink.lines} {sink.lines.len()}")
+    let other = ref(Sink{ lines: ["other"] })
+    for to in [sink, other] {
+        let keep = into(to)
+        with Audit handled_by keep {
+            work()
+        }
+    }
+    print("{sink.lines} {other.lines}")
 }

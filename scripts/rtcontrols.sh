@@ -97,6 +97,7 @@
 #   net-handle-high a closed socket's handle never taken again
 #   proc-swap       a program's standard output and error swapped
 #   cstr-nul        a string holding a NUL handed to C without the panic
+#   env-ref         a `ref` a handler's operation captured, taken for a box
 #   par-skip        a spread map's first chunk never taken
 #   par-order       a parallel filter's survivors kept last first
 #   net-order       network workers' answers in reverse order
@@ -738,6 +739,13 @@ if control cstr-nul; then
     plant cstr-nul src/cmem.gr 'if unsafe { p.offset(i).load_u8() }.as_i64() == 0 {' 'if unsafe { p.offset(i).load_u8() }.as_i64() == 256 {' ||
         { echo "error: cstr-nul does not build"; exit 1; }
     expect cstr-nul 'panic case 0: the two runtimes differ' env RTSYS_SEEDS=1 RTSYS_ROUNDS=10 RTSYS_NET=0 RTSYS_JOURNALS=0 bash scripts/fuzz_rtsys.sh
+fi
+
+# A capture that is a `ref` comes with a 2 (§6.97).
+if control env-ref; then
+    plant env-ref src/funcs.gr 'store_u8(how.as_i64().bit_and(1).as_u8())' 'store_u8(if how != 0 { 1.as_u8() } else { 0.as_u8() })' ||
+        { echo "error: env-ref does not build"; exit 1; }
+    expect env-ref 'FAIL: spec/conformance/T-REF-CAPTURE.gr \(Cranelift\)' env RT_S3=0 RT_POISON= RT_PROGRAMS='^spec/conformance/T-REF-CAPTURE' bash scripts/rtswap.sh
 fi
 
 # The parallel workers (§6.12).
