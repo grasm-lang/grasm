@@ -345,6 +345,13 @@ A doc example that calls a method, a field or a value is counted in its
 package's ceiling by what the example's own program performs; it was read without
 types, and counted for nothing.
 
+**`check` is slow where many packages have a ceiling -- *open, S4, both commands,
+1.1.0 too*.** To hold a package to its `capabilities`, each of its source files is
+loaded and checked as a program of its own, with all it imports, and one whose
+functions perform more than their types say is checked twice there as well. `grasm check` of
+`compiler/grasm` takes 2.65 million million instructions, 166 s when it was timed under load, most of
+it so. Every answer is right.
+
 **An actor's method that declares a row cannot read the actor's fields --
 *closed 2026-12-26 for 1.1.2, was S3, both commands*.** `fn told(self) -> i64 / {io} {
 self.held }` was refused with "`Tally` has no field `held`", and so was a method with a

@@ -80,7 +80,7 @@ everything under 1.1.1 below as well.
   each package whose manifest has `capabilities`. A program is checked a second
   time now where its functions perform more than their types say (above), and `grasm
   check` of the Grasm compiler, where both hold, takes 2.65 million million
-  instructions, 2.81 before.
+  instructions; it took 2.81 with neither change.
 - **Some programs cost a little more than in 1.1.0.** Under `grasm run`, a
   method that changes an element or a field in place, `v[i].push(x)` or
   `s.xs.push(x)`, takes about a quarter and an eighth more cycles in a loop of
