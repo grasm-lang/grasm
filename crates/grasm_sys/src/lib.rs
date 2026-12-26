@@ -418,7 +418,7 @@ pub mod io {
             Error(Cause::Os(code))
         }
 
-        #[cfg(not(target_arch = "wasm32"))]
+        /// What `getaddrinfo` answered, if not that `errno` says it.
         pub(crate) fn of_lookup(code: i32) -> Error {
             Error(Cause::Lookup(code))
         }
