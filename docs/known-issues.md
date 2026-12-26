@@ -13,8 +13,9 @@ programs they build -- and a defect that is in both commands counts here;
 toolchain alone, which go with the crates at part six unless their fix is
 shared.
 
-**The Grasm toolchain.** **Open S1: one, a recursion through a function in a
-struct's field that ends in a crash, natively.** **Open S2: none.**
+**The Grasm toolchain.** **Open S1: two, a recursion through a function in a
+struct's field that ends in a crash, natively, and a file's name cut at a NUL
+in it.** **Open S2: none.**
 Open S3: twenty-two -- an actor's field not lent `inout` in its own
 methods, by both checkers; a map literal's keys checked before its values, a linear value
 whose name is bound again dropped without a word, and a generic function over `ref`s that
@@ -185,6 +186,40 @@ interpreter to interpreter at every switch now, as the `ref`s' does.
 **`grasm test --coverage` does not count what a task runs -- *open, S4, both
 commands*.** Lines that run only inside a `go` task, in the task or in a
 function it calls, are listed as uncovered.
+
+## Found on 2026-12-26 by holding this page to the release's bar
+
+**A name with a NUL in it is cut there -- *closed 2026-12-26 for 1.1.2, was
+S1, in the Rust command's native builds; open, S1, in the Grasm toolchain*.**
+A program that checks a name's ending and opens it can be led to another file:
+
+```
+fn main() / {io} {
+    let name = "private.key\u{0}.txt"
+    if name.ends_with(".txt") {
+        print(read_file(name) ?? "refused")
+    }
+}
+```
+
+`grasm run` answers `IoFailed(file name contained an unexpected NUL byte)`. A
+native build handed the text to the system, which reads a name up to its first
+NUL, and printed what is in `private.key`. So did every built-in that takes a
+path, creating, changing or removing the file of the shorter name; a host's
+name; `env`, which found the shorter variable; and `proc_run` and
+`proc_pipeline`, which ran the shorter program with the shorter arguments. In
+every version that has them. The Rust runtime makes a C string in one place
+now, and it refuses a NUL in `grasm run`'s words. A `str` handed to an `extern
+fn` was refused already ([T-EXTERN-POINTER]), and a NUL in what is read,
+written or sent is data, as it was.
+
+The Grasm runtime (`compiler/rt`) cuts names the same, under the Grasm
+command's `grasm run` too. Queued for the cutover, and with it the corpus
+program that would be red there until then: under [L-LIB-IO], every built-in
+that takes a name given one with a NUL, and `env`, `file_exists`, `proc_run`
+and `proc_pipeline`. The Rust command is held to it by
+`a_name_with_a_nul_is_refused_and_never_cut` (`crates/grasm/tests/cli_tests.rs`),
+under `grasm run` and built.
 
 ## Found on 2026-12-26 by a second review
 

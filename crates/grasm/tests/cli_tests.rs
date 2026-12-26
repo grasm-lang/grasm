@@ -3540,6 +3540,66 @@ fn both_ways(w: &Work, file: &Path) -> [String; 2] {
     [said("run", interpreted), said("built", Command::new(&bin))]
 }
 
+/// A path, a host, a variable's name or a program's argument with a NUL in it
+/// is refused, by every call that hands one to the system. A native build cut
+/// it there, so a program that checks a name's ending and opens it could be
+/// led to another file: `secret\0.txt` was `secret` ([L-LIB-IO]).
+#[test]
+fn a_name_with_a_nul_is_refused_and_never_cut() {
+    let src = r#"fn show[T](r: T!IoError) -> str {
+    match r {
+        Ok(v) -> "{v}"
+        Err(e) -> "{e}"
+    }
+}
+
+fn main() / {io, proc, net} {
+    let z = "\u{0}"
+    let _ = write_file("f", "hello") ?? ()
+    print("{show(read_file("f{z}x"))}")
+    print("{show(read_bytes("f{z}x"))}")
+    print("{show(read_bytes_at("f{z}x", 0, 2))}")
+    print("{show(file_size("f{z}x"))}")
+    print("{show(write_file("w{z}x", "a"))}")
+    print("{show(write_bytes("v{z}x", "a".to_bytes()))}")
+    print("{show(append_bytes("f{z}x", "a".to_bytes()))}")
+    print("{show(sync_file("f{z}x"))}")
+    print("{show(make_dir("d{z}x"))}")
+    print("{show(make_dir("d/e{z}x/g"))}")
+    print("{show(make_dir_new("n{z}x"))}")
+    print("{show(list_dir(".{z}x"))}")
+    print("{show(rename_file("f{z}x", "g"))}")
+    print("{show(rename_file("f", "g{z}x"))}")
+    print("{show(remove_file("f{z}x"))}")
+    print("{show(tcp_connect("127.0.0.1{z}x", 1))}")
+    print("{show(tcp_listen_on("127.0.0.1{z}x", 0))}")
+    print("{show(udp_send(udp_bind(0) ?? -1, "127.0.0.1{z}x", 9, "a".to_bytes()))}")
+    print("{file_exists("f{z}x")} {env("PATH{z}x").is_some()} {list_dir(".") ?? []}")
+    match proc_run("echo", ["a{z}b"]) {
+        Ok(r) -> print("{r}")
+        Err(e) -> print("{e}")
+    }
+    match proc_run("echo{z}x", ["a"]) {
+        Ok(r) -> print("{r}")
+        Err(e) -> print("{e}")
+    }
+    match proc_pipeline([("echo", ["a{z}b"])], "") {
+        Ok(r) -> print("{r}")
+        Err(e) -> print("{e}")
+    }
+    print("{read_file("f") ?? "gone"}")
+}
+"#;
+    let refused = "IoFailed(file name contained an unexpected NUL byte)\n".repeat(18);
+    let given = "nul byte found in provided data";
+    let want = format!(
+        "{refused}false false [f]\nIoFailed(echo: {given})\nIoFailed(echo\0x: {given})\nIoFailed(echo: {given})\nhello\n"
+    );
+    let [interpreted, built] = run_and_built("nul", src);
+    assert_eq!(interpreted, want);
+    assert_eq!(built, want);
+}
+
 /// A socket takes the lowest handle free, in every engine.
 #[test]
 fn a_closed_sockets_handle_is_given_out_again() {

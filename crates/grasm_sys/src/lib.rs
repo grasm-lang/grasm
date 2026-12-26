@@ -391,30 +391,76 @@ pub mod io {
     }
 
     #[derive(Clone, Copy, Debug)]
-    pub struct Error(i32);
+    pub struct Error(Cause);
+
+    #[derive(Clone, Copy, Debug)]
+    enum Cause {
+        /// An errno.
+        Os(i32),
+        /// A name or a path with a NUL in it, which the system would read as
+        /// a shorter one.
+        NulInName,
+        /// The same in a program's name or an argument for it.
+        NulInArgument,
+    }
 
     pub type Result<T> = core::result::Result<T, Error>;
 
     impl Error {
         pub fn last_os_error() -> Error {
-            Error(errno())
+            Error(Cause::Os(errno()))
         }
 
         pub fn from_raw_os_error(code: i32) -> Error {
-            Error(code)
+            Error(Cause::Os(code))
         }
 
         pub fn raw_os_error(&self) -> Option<i32> {
-            Some(self.0)
+            match self.0 {
+                Cause::Os(code) => Some(code),
+                _ => None,
+            }
         }
 
         pub fn kind(&self) -> ErrorKind {
             match self.0 {
-                ENOENT => ErrorKind::NotFound,
-                EINTR => ErrorKind::Interrupted,
-                EAGAIN => ErrorKind::WouldBlock,
+                Cause::Os(ENOENT) => ErrorKind::NotFound,
+                Cause::Os(EINTR) => ErrorKind::Interrupted,
+                Cause::Os(EAGAIN) => ErrorKind::WouldBlock,
                 _ => ErrorKind::Other,
             }
+        }
+    }
+
+    /// Text as C reads it: up to the first NUL. Only `name` and `argument`
+    /// make one, and both refuse a text that holds a NUL of its own. Cut
+    /// there, `secret\0.txt` opened the file `secret` for a program that had
+    /// checked how the name ends.
+    pub(crate) struct CText(Vec<u8>);
+
+    impl CText {
+        /// A path, a host or a variable's name.
+        pub(crate) fn name(text: &str) -> Result<CText> {
+            CText::of(text.as_bytes(), Cause::NulInName)
+        }
+
+        /// A program's name or an argument for it.
+        pub(crate) fn argument(text: &[u8]) -> Result<CText> {
+            CText::of(text, Cause::NulInArgument)
+        }
+
+        fn of(text: &[u8], refused: Cause) -> Result<CText> {
+            if text.contains(&0) {
+                return Err(Error(refused));
+            }
+            let mut owned = Vec::with_capacity(text.len() + 1);
+            owned.extend_from_slice(text);
+            owned.push(0);
+            Ok(CText(owned))
+        }
+
+        pub(crate) fn as_ptr(&self) -> *const u8 {
+            self.0.as_ptr()
         }
     }
 
@@ -437,9 +483,17 @@ pub mod io {
 
     impl fmt::Display for Error {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            match errno_text(self.0) {
+            // `std`'s words, which `grasm run` prints ([L-LIB-IO]).
+            let code = match self.0 {
+                Cause::Os(code) => code,
+                Cause::NulInName => {
+                    return f.write_str("file name contained an unexpected NUL byte")
+                }
+                Cause::NulInArgument => return f.write_str("nul byte found in provided data"),
+            };
+            match errno_text(code) {
                 Some(text) => f.write_str(text),
-                None => write!(f, "os error {}", self.0),
+                None => write!(f, "os error {code}"),
             }
         }
     }
@@ -667,7 +721,7 @@ pub mod io {
 /// child blocks writing, the parent blocks reading, and neither moves. So
 /// both descriptors go through one `poll` loop.
 pub mod process {
-    use crate::io::{errno, Error, Result, EINTR};
+    use crate::io::{errno, CText, Error, Result, EINTR};
     use alloc::string::String;
     use alloc::vec::Vec;
 
@@ -760,30 +814,23 @@ pub mod process {
     /// The argument vector, owned, so that every pointer handed to
     /// `posix_spawnp` points into something that outlives the call.
     struct Argv {
-        _owned: Vec<Vec<u8>>,
+        _owned: Vec<CText>,
         pointers: Vec<*const u8>,
     }
 
-    fn c_string(bytes: &[u8]) -> Vec<u8> {
-        let mut c = Vec::with_capacity(bytes.len() + 1);
-        c.extend_from_slice(bytes);
-        c.push(0);
-        c
-    }
-
-    fn argv_of(program: &str, args: &[String]) -> Argv {
+    fn argv_of(program: &str, args: &[String]) -> Result<Argv> {
         let mut owned = Vec::with_capacity(args.len() + 1);
-        owned.push(c_string(program.as_bytes()));
+        owned.push(CText::argument(program.as_bytes())?);
         for arg in args {
-            owned.push(c_string(arg.as_bytes()));
+            owned.push(CText::argument(arg.as_bytes())?);
         }
         let mut pointers: Vec<*const u8> = owned.iter().map(|a| a.as_ptr()).collect();
         // The vector ends with a null, as `exec` reads it.
         pointers.push(core::ptr::null());
-        Argv {
+        Ok(Argv {
             _owned: owned,
             pointers,
-        }
+        })
     }
 
     pub struct Pipe {
@@ -964,7 +1011,7 @@ pub mod process {
         stdout: Option<i32>,
         stderr: Option<i32>,
     ) -> Result<i32> {
-        let argv = argv_of(program, args);
+        let argv = argv_of(program, args)?;
         let spawn = Spawn::new(stdin, stdout, stderr)?;
         match spawn.run(argv.pointers[0], &argv.pointers, true) {
             Ok(pid) => Ok(pid),
@@ -1004,7 +1051,7 @@ pub mod process {
         }
         let mut seen_eacces = false;
         for c in candidates {
-            let path = c_string(&c);
+            let path = CText::argument(&c)?;
             let mut with_path = argv.pointers.clone();
             with_path[0] = path.as_ptr();
             match spawn.run(path.as_ptr(), &with_path, false) {
@@ -1189,6 +1236,7 @@ pub mod process {
 /// there is no such path today. The guard does not depend on that staying
 /// true.
 pub mod thread {
+    use crate::io::CText;
     use alloc::boxed::Box;
     use alloc::string::String;
     use alloc::vec::Vec;
@@ -1255,17 +1303,16 @@ pub mod thread {
         // exactly one thread, and taken back here exactly once.
         let start = unsafe { Box::from_raw(arg as *mut Start) };
         if let Some(name) = &start.name {
-            let mut owned = Vec::with_capacity(name.len() + 1);
-            owned.extend_from_slice(name.as_bytes());
-            owned.push(0);
-            #[cfg(target_os = "macos")]
-            unsafe {
-                pthread_setname_np(owned.as_ptr())
-            };
-            #[cfg(not(target_os = "macos"))]
-            unsafe {
-                pthread_setname_np(pthread_self(), owned.as_ptr())
-            };
+            if let Ok(name) = CText::name(name) {
+                #[cfg(target_os = "macos")]
+                unsafe {
+                    pthread_setname_np(name.as_ptr())
+                };
+                #[cfg(not(target_os = "macos"))]
+                unsafe {
+                    pthread_setname_np(pthread_self(), name.as_ptr())
+                };
+            }
         }
         (start.body)();
         core::ptr::null_mut()
@@ -1505,7 +1552,7 @@ pub mod thread {
 /// Grasm code and may be a name rather than a literal address -- which is
 /// also what `std` does underneath.
 pub mod net {
-    use crate::io::{errno, Error, Result, EINTR};
+    use crate::io::{errno, CText, Error, Result, EINTR};
     use alloc::string::String;
     use alloc::vec::Vec;
 
@@ -1704,13 +1751,6 @@ pub mod net {
         })
     }
 
-    fn c_str(text: &str) -> Vec<u8> {
-        let mut owned = Vec::with_capacity(text.len() + 1);
-        owned.extend_from_slice(text.as_bytes());
-        owned.push(0);
-        owned
-    }
-
     /// The resolved bytes of one socket address, copied out before
     /// `freeaddrinfo` takes the list back.
     pub struct Addr {
@@ -1727,7 +1767,7 @@ pub mod net {
     /// a machine whose resolver prefers IPv6 -- `connect_to` did exactly
     /// that and could not reach a local HTTPS server at all.
     pub fn resolve_all(host: &str, port: u16) -> Result<Vec<Addr>> {
-        let (h, p) = (c_str(host), c_str(&alloc::format!("{port}")));
+        let (h, p) = (CText::name(host)?, CText::name(&alloc::format!("{port}"))?);
         let hint = AddrInfo {
             flags: 0,
             family: 0,
@@ -1777,7 +1817,7 @@ pub mod net {
     }
 
     pub fn resolve(host: &str, port: u16) -> Result<Addr> {
-        let (h, p) = (c_str(host), c_str(&alloc::format!("{port}")));
+        let (h, p) = (CText::name(host)?, CText::name(&alloc::format!("{port}"))?);
         let hint = AddrInfo {
             flags: 0,
             family: 0,
@@ -2062,7 +2102,7 @@ pub mod net {
 /// wants. Narrowing on purpose: every line here is unsafe code in the crate
 /// every compiled program links.
 pub mod fs {
-    use crate::io::{errno, Error, Result, EINTR};
+    use crate::io::{errno, CText, Error, Result, EINTR};
     use alloc::string::String;
     use alloc::vec::Vec;
 
@@ -2167,14 +2207,6 @@ pub mod fs {
         name: [u8; 256],
     }
 
-    /// `open` and friends want a NUL-terminated path and Rust strings are not.
-    fn c_path(path: &str) -> Vec<u8> {
-        let mut owned = Vec::with_capacity(path.len() + 1);
-        owned.extend_from_slice(path.as_bytes());
-        owned.push(0);
-        owned
-    }
-
     fn check(r: i32) -> Result<()> {
         if r < 0 {
             Err(Error::last_os_error())
@@ -2197,7 +2229,7 @@ pub mod fs {
         }
 
         pub fn with_flags(path: &str, flags: i32, mode: u32) -> Result<File> {
-            let at = c_path(path);
+            let at = CText::name(path)?;
             loop {
                 let fd = unsafe { sys_open(at.as_ptr() as *const core::ffi::c_char, flags, mode) };
                 if fd >= 0 {
@@ -2400,18 +2432,20 @@ pub mod fs {
     }
 
     pub fn rename(from: &str, to: &str) -> Result<()> {
-        let (a, b) = (c_path(from), c_path(to));
+        let (a, b) = (CText::name(from)?, CText::name(to)?);
         check(unsafe { sys_rename(a.as_ptr(), b.as_ptr()) })
     }
 
     pub fn remove_file(path: &str) -> Result<()> {
-        let at = c_path(path);
+        let at = CText::name(path)?;
         check(unsafe { unlink(at.as_ptr()) })
     }
 
     /// Each component in turn, treating "it is already there" as success --
     /// which is what makes this `_all` and not `mkdir`.
     pub fn create_dir_all(path: &str) -> Result<()> {
+        // The whole path first: one that is refused makes no directory.
+        CText::name(path)?;
         let mut so_far = String::new();
         if path.starts_with('/') {
             so_far.push('/');
@@ -2421,7 +2455,7 @@ pub mod fs {
                 so_far.push('/');
             }
             so_far.push_str(part);
-            let at = c_path(&so_far);
+            let at = CText::name(&so_far)?;
             let r = unsafe { mkdir(at.as_ptr(), 0o777) };
             if r < 0 && errno() != EEXIST {
                 return Err(Error::last_os_error());
@@ -2444,7 +2478,7 @@ pub mod fs {
     /// intermediate components, because creating them would reintroduce
     /// exactly the ambiguity it is here to remove.
     pub fn create_dir_new(path: &str) -> Result<()> {
-        let at = c_path(path);
+        let at = CText::name(path)?;
         // 0o700: a temporary directory is for the process that made it, and
         // the mode is not left to the umask because a world-readable one is
         // how a secret written inside it leaks.
@@ -2454,8 +2488,7 @@ pub mod fs {
     /// `Path::exists`, which is one `access` call and does not need the
     /// file opened.
     pub fn exists(path: &str) -> bool {
-        let at = c_path(path);
-        unsafe { access(at.as_ptr(), F_OK) == 0 }
+        CText::name(path).is_ok_and(|at| unsafe { access(at.as_ptr(), F_OK) == 0 })
     }
 
     pub struct Metadata {
@@ -2492,7 +2525,7 @@ pub mod fs {
     /// Names only, which is what the one caller wants. The directory handle
     /// is closed on every path out, including the error ones.
     pub fn read_dir(path: &str) -> Result<Vec<String>> {
-        let at = c_path(path);
+        let at = CText::name(path)?;
         let dir = unsafe { opendir(at.as_ptr()) };
         if dir.is_null() {
             return Err(Error::last_os_error());
@@ -2527,6 +2560,7 @@ pub mod fs {
 /// `core::time::Duration`, so that stays.
 pub mod sys {
     use crate::c_bytes;
+    use crate::io::CText;
     use core::time::Duration;
 
     pub const CLOCK_REALTIME: i32 = 0;
@@ -2601,10 +2635,9 @@ pub mod sys {
     pub fn env_var(name: &str) -> Option<alloc::string::String> {
         // `getenv` wants a C string and `name` is a Rust one, so a copy with
         // a terminator is unavoidable.
-        let mut owned = alloc::vec::Vec::with_capacity(name.len() + 1);
-        owned.extend_from_slice(name.as_bytes());
-        owned.push(0);
-        let at = unsafe { getenv(owned.as_ptr()) };
+        // No variable's name holds a NUL.
+        let name = CText::name(name).ok()?;
+        let at = unsafe { getenv(name.as_ptr()) };
         if at.is_null() {
             return None;
         }

@@ -79,6 +79,11 @@ everything under 1.1.1 below as well.
 
 ### Fixed
 
+- **A native build cut a file's name at a NUL character.** A program that checks
+  how a name ends and then opens it could be led to another file:
+  `"private.key\u{0}.txt"` opened `private.key`. The same held for every
+  built-in that takes a path, for a host's name, `env`, `proc_run` and
+  `proc_pipeline`. They fail now, as they did under `grasm run`. Shown in 1.1.0.
 - **`grasm run` gave a `go` task no socket but its own.** One opened outside it
   was "not open" there, and one it opened had the number of another of the
   program's, so a task could write to another connection than the one meant. It
