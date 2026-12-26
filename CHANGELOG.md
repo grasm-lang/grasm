@@ -34,6 +34,19 @@ everything under 1.1.1 below as well.
   `delete`, in a generic function called with such a type or used as a value for
   it, and where the type is known only later. 1.1.0 accepted these, and the
   program stopped with "invalid map key" when it got there.
+- **What a method performs, its caller performs** ([T-EFFECT-ROW],
+  [T-EFFECT-DISCHARGE]). A call of an actor's method, or of an `impl`'s method on
+  a value of a concrete type, was charged nothing, so a program could reach an effect
+  nobody handles and stop with "unhandled effect". Such a program is refused now,
+  and so is a function that declares `/ {}` and prints by a method, an actor's
+  method that waits by another of its own, and a package that performs more so
+  than its manifest permits. Shown in 1.1.0. Handle the effect around the call,
+  or declare it.
+- **A function that performs something by a call through a field, a value or a
+  parameter is refused where one that performs nothing is asked for**
+  ([T-PAR-MAP-PURE], [T-FN-TYPE-ROW]): `boxes.par_map(field)`, where `field` calls `b.f(1)`
+  and `f` prints. 1.1.0 accepted it, and a native build printed from several threads,
+  in another order each time. Use `map`, or a function that prints nothing.
 - **A module-level `let` changed in place is refused**, as [T-LET-IMMUTABLE] and
   [T-INOUT-MUTABLE] have it: `C.push(4)`, `C[0].push(1)`, `lib.C.push(1)`, and
   `add(C, 3)` with an `inout` parameter; and so is a function's name, or a
@@ -136,6 +149,11 @@ everything under 1.1.1 below as well.
   `spawn { a = next(n) }` beside `spawn { b = next(n) }` gave `1 1 0` for
   `1 2 2`, and a list lost what was pushed. Such tasks run in order now. Shown
   in 1.1.0.
+- **Tasks of a `parallel` block that print by an actor's or an `impl`'s method ran
+  at once**, natively, and their lines came in any order. They run in order now, as
+  under `grasm run`. Shown in 1.1.0.
+- **An actor's method that declares a row could not read the actor's fields**:
+  `fn told(self) -> i64 / {io} { self.held }` was refused with "has no field `held`".
 - **`grasm run` lost what an actor's method wrote to an `inout` argument.** A
   native build kept it. Shown in 1.1.0.
 - **A native build's loop over `bytes` missed its "index out of bounds"** where

@@ -265,6 +265,98 @@ command's to 48 MB, and the Grasm command's to the right answer in more than 48 
 and at most 400, so that it fails if the hold grows and on the day it is mended.
 **The cutover may not happen while this check still expects a difference.**
 
+## Found on 2026-12-26 by asking what a caller performs
+
+**What a method performs, its caller does not -- *closed 2026-12-26 for 1.1.2,
+was S2, both commands*.**
+
+```
+effect Ask {
+    fn ask() -> i64
+}
+
+actor Tally(n: i64) {
+    var held: i64 = n
+
+    fn told(self) -> i64 {
+        self.held + Ask.ask()
+    }
+}
+
+fn main() {
+    let t = Tally(1)
+    print("{t.told()}")
+}
+```
+
+was accepted and stopped with "unhandled effect `Ask.ask`", under `grasm run` and
+built; [T-EFFECT-DISCHARGE] refuses it. In 1.1.0 and 1.1.1 too, the first by its
+published binary, the second by its source. A call of an actor's method was
+charged nothing, and nor was one of an `impl`'s method on a value of a concrete
+type, `Coin{ v: 1 }.save()`, whose interface declares a row; a call through a type
+parameter was right. So a function that declares `/ {}` could print, an actor's
+method could perform `async` through another method of its own, and a package
+that may do nothing could do it so. The caller is charged the method's own row
+now, less what a `with` around the call handles.
+
+**A function that prints runs on several threads -- *closed 2026-12-26 for 1.1.2,
+was S1, both commands*.**
+
+```
+type Box = { f: fn(i64) -> i64 / {io}, k: i64 }
+
+fn loud(x: i64) -> i64 {
+    print("n {x}")
+    x
+}
+
+fn field(b: Box) -> i64 {
+    b.f(b.k)
+}
+
+fn main() {
+    var bs: [Box] = []
+    for i in 0..400 { bs.push(Box{ f: loud, k: i }) }
+    print(bs.par_map(field).len())
+}
+```
+
+A native build printed the lines in another order each time, where `grasm run` has
+one; [T-PAR-MAP-PURE] refuses it. 1.1.0 and 1.1.1 as above. What a function performs is
+part of its type, and the types were made before the calls were understood that
+only a type explains: through a field, of a value taken out of one, of a
+parameter, of a method. `field` had the type of a function that performs nothing, so
+it also passed for a parameter, a field, a list or a name that says so. And two
+`spawn` tasks of a `parallel` block that call a function which prints by an actor's or an
+`impl`'s method ran at once, natively, and printed in any order: 9 runs of 10 were
+not `grasm run`'s, and 10 of 10 built by the published 1.1.0.
+
+Both checkers now compare what each function and each closure performs with what
+its type was made to say, and where a type says too little they check the program
+again with the right one, until none grows (docs/self-hosting.md §6.95). Of 2,297
+programs of the repository 90 are checked twice, and none is refused that was
+accepted. The gate `rowtable` holds 28 ways for a function to perform something to
+16 uses of a function value.
+
+A doc example that calls a method, a field or a value is counted in its
+package's ceiling by what the example's own program performs; it was read without
+types, and counted for nothing.
+
+**An actor's method that declares a row cannot read the actor's fields --
+*closed 2026-12-26 for 1.1.2, was S3, both commands*.** `fn told(self) -> i64 / {io} {
+self.held }` was refused with "`Tally` has no field `held`", and so was a method with a
+row in the type of a parameter or of its answer: the row's `}` was taken for the
+body's end. In 1.1.0 too, by its source.
+
+**A `ref` in a handler that is a value crashes a program built by the Rust command
+and run on the Grasm runtime -- *closed 2026-12-26; no release ships that pair*.**
+Since the walk for a `ref` before a `par_map` (above), the Rust command says of each
+word a handler's operation captured whether it is a box and, with a second bit,
+whether it may reach a `ref`. `compiler/rt` took any flag for a box, and let go of a
+`ref`'s number as if it were an address. The gate `rtswap` found it in log-demo,
+metrics-demo and trace-demo, whose sinks collect into a `ref`. It reads the one bit
+now; [T-REF-CAPTURE] has the program, and `rtcontrols` the fault, `env-ref`.
+
 ## Found on 2026-12-26 by a second review
 
 **A copied struct shares its text or its list with the one it was copied from

@@ -143,6 +143,10 @@ pub struct Analysis {
     /// whose callee is not an expression of its own. See `value_tables`.
     pub value_rows: SpanMap<std::collections::BTreeSet<String>>,
     pub callee_rows: SpanMap<std::collections::BTreeSet<String>>,
+    /// Method-call spans that reach a function an `impl` or an actor
+    /// provides, with its qualified name, `module::method@Type`. The effect
+    /// pass charges the caller that function's row ([T-EFFECT-ROW]).
+    pub impl_callees: SpanMap<String>,
     /// Method-call spans the checker resolved to a *struct field* holding a
     /// function, rather than to a method or a UFCS free function. The engines
     /// resolve by name and would otherwise disagree with the types.
@@ -247,14 +251,18 @@ pub struct ModuleView<'a> {
 /// function value came from — and a `capabilities = []` library taking a
 /// `[fn(i64) -> i64 / {io, unsafe}]` and calling one element would be
 /// certified as performing nothing.
+///
+/// The third table is `Analysis::impl_callees`: the method calls that reach a
+/// function an `impl` or an actor provides.
 pub type ValueTables = (
     SpanMap<std::collections::BTreeSet<String>>,
     SpanMap<std::collections::BTreeSet<String>>,
+    SpanMap<String>,
 );
 
 pub fn value_tables(program: &crate::loader::Program) -> ValueTables {
     let a = check_program(program);
-    (a.value_rows, a.callee_rows)
+    (a.value_rows, a.callee_rows, a.impl_callees)
 }
 
 /// Every method a range answers, for the diagnostic that names them.
@@ -457,28 +465,19 @@ fn check_modules(files: &[ModuleView]) -> Analysis {
     )
 }
 
-/// `check_modules`, told which module names are dependency packages.
-///
-/// Only the effect pass needs it, and only to decide where a handler's own
-/// effects are charged: a handler written by a *consumer* runs on the
-/// consumer's authority ([E-HANDLER-OWN-ROW]). The capability pass was told
-/// and the row pass was not, so one `grasm deps` run reported
-/// `lib performs []  permits []` — no violation — while refusing the same
-/// function's declared row for a `print` written entirely in the consumer.
-fn check_modules_in(
+/// Collects every declaration and checks every body, given the row of each
+/// function and of each closure literal.
+fn check_bodies(
     files: &[ModuleView],
-    packages: &std::collections::BTreeSet<String>,
     record_tir: bool,
     runtime: &std::collections::BTreeMap<String, String>,
-) -> Analysis {
+    rows: &crate::effects::Rows,
+) -> Checker {
     let mut c = Checker::new();
     c.record_tir = record_tir;
     c.runtime_modules = runtime.keys().cloned().collect();
-    // The effect fixpoint runs first: a function's row is part of its type,
-    // and nothing can be typed until the rows are known ([T-FN-TYPE-ROW]).
-    let (rows, closure_rows) = crate::effects::rows_and_closures(files);
-    c.fn_rows = rows;
-    c.closure_rows = closure_rows;
+    c.fn_rows = rows.0.clone();
+    c.closure_rows = rows.1.clone();
     for f in files {
         c.module_imports.insert(f.name.clone(), f.imports.clone());
         c.wide_ints.extend(f.module.wide_ints.iter().copied());
@@ -550,6 +549,49 @@ fn check_modules_in(
         c.check_module(f.module);
         c.refused_keys.truncate(declared);
     }
+    c
+}
+
+/// `check_modules`, told which module names are dependency packages.
+///
+/// Only the effect pass needs it, and only to decide where a handler's own
+/// effects are charged: a handler written by a *consumer* runs on the
+/// consumer's authority ([E-HANDLER-OWN-ROW]). The capability pass was told
+/// and the row pass was not, so one `grasm deps` run reported
+/// `lib performs []  permits []` — no violation — while refusing the same
+/// function's declared row for a `print` written entirely in the consumer.
+fn check_modules_in(
+    files: &[ModuleView],
+    packages: &std::collections::BTreeSet<String>,
+    record_tir: bool,
+    runtime: &std::collections::BTreeMap<String, String>,
+) -> Analysis {
+    // The effect fixpoint runs first: a function's row is part of its type,
+    // and nothing can be typed until the rows are known ([T-FN-TYPE-ROW]).
+    //
+    // That first answer is made without types, so what a call through a field,
+    // a parameter or a method performs is missing from it, and a function whose
+    // only effect came that way was typed as one that performs nothing: it went
+    // to `par_map`'s workers and printed there. The effect pass knows better
+    // once the bodies are checked. Where it finds an effect the types were made
+    // without, the program is checked again with that effect added, and what
+    // this check said is dropped with it. Each repeat adds an effect to a
+    // function or a closure and none is taken away, so there are at most as
+    // many as there are functions and closures times effects.
+    let mut rows = crate::effects::rows_and_closures(files);
+    let (mut c, solved) = loop {
+        let c = check_bodies(files, record_tir, runtime, &rows);
+        let solved = crate::effects::solve(
+            files,
+            packages,
+            &c.value_rows,
+            &c.callee_rows,
+            &c.impl_callees,
+        );
+        if !solved.adds_to(&mut rows) {
+            break (c, solved);
+        }
+    };
     // Every body has been walked, so a generic's own use of its type
     // parameters as map keys is known ([T-MAP-KEY-GENERIC]).
     c.flush_key_checks();
@@ -679,12 +721,7 @@ fn check_modules_in(
         None
     };
     let mut diagnostics = c.diags;
-    diagnostics.extend(crate::effects::check_effects_multi_with(
-        files,
-        packages,
-        &c.value_rows,
-        &c.callee_rows,
-    ));
+    diagnostics.extend(crate::effects::report(files, &solved));
     // Source order. The effect pass walks a hash map, so the *same* file
     // reported its errors in a different order on every run — and `grasm run`
     // and `grasm build` could disagree about the order of the same two — which
@@ -721,6 +758,7 @@ fn check_modules_in(
         narrow_ints,
         value_rows: c.value_rows.clone(),
         callee_rows: c.callee_rows.clone(),
+        impl_callees: c.impl_callees.clone(),
         field_calls: c.field_calls.clone(),
         lent_calls: c.lent_calls.clone(),
         iface_calls: c.iface_calls.clone(),
@@ -924,6 +962,8 @@ struct Checker {
     /// expression in its own right — `t.0(1)`, `b.f(1)`. Keyed by the call's
     /// whole span.
     callee_rows: SpanMap<std::collections::BTreeSet<String>>,
+    /// See `Analysis::impl_callees`.
+    impl_callees: SpanMap<String>,
     field_calls: SpanSet,
     lent_calls: SpanSet,
     /// Interfaces by name. They share the program-wide type namespace.
@@ -1317,6 +1357,7 @@ impl Checker {
             wide_ints: std::collections::HashSet::new(),
             value_rows: SpanMap::default(),
             callee_rows: SpanMap::default(),
+            impl_callees: SpanMap::default(),
             field_calls: SpanSet::default(),
             lent_calls: SpanSet::default(),
             interfaces: HashMap::new(),
@@ -2458,6 +2499,10 @@ nothing says who owns it, how long it lives, or how long it is"
         full_args.push(recv.clone());
         full_args.extend(args.iter().cloned());
         self.iface_calls.insert((span.start, span.end));
+        // The effect pass sees a method's name and not its receiver's type,
+        // so the call says which function it reaches ([T-EFFECT-ROW]).
+        self.impl_callees
+            .insert((span.start, span.end), qual.clone());
         self.tir_method(span, crate::tirfacts::MethodRes::Interface);
         Some(self.check_fn_call_in(&owner, &fname, &info, &full_args, span))
     }

@@ -60,6 +60,10 @@ struct Ctx<'a> {
     /// The row of the function a call reaches, for calls whose callee is not
     /// an expression of its own. Keyed by the call's whole span.
     callee_rows: crate::check::SpanMap<BTreeSet<String>>,
+    /// The function a method call reaches through an `impl` or an actor, by
+    /// the call's whole span. A name and not a row: that function's row is
+    /// itself the fixpoint's to find.
+    impl_callees: crate::check::SpanMap<String>,
     /// Operation result types, held until the alias and type-row tables that
     /// resolve them are built.
     pending_op_rets: Vec<(String, TypeExpr)>,
@@ -223,9 +227,10 @@ pub fn effects_by_package(
     // guessing where a function value came from, and a `capabilities = []`
     // library taking a `[fn(i64) -> i64 / {io, unsafe}]` and calling one
     // element was certified as performing nothing.
-    let (value_rows, callee_rows) = crate::check::value_tables(program);
+    let (value_rows, callee_rows, impl_callees) = crate::check::value_tables(program);
     ctx.value_rows = value_rows;
     ctx.callee_rows = callee_rows;
+    ctx.impl_callees = impl_callees;
     solve_rows(&mut ctx);
     let mut out: std::collections::BTreeMap<String, BTreeSet<String>> =
         std::collections::BTreeMap::new();
@@ -291,6 +296,7 @@ pub fn effects_of_program(program: &crate::loader::Program) -> BTreeSet<String> 
         op_rows: HashMap::new(),
         value_rows: Default::default(),
         callee_rows: Default::default(),
+        impl_callees: Default::default(),
         pending_op_rets: Vec::new(),
         externs: HashSet::new(),
         rows: HashMap::new(),
@@ -340,9 +346,10 @@ pub fn effects_of_program(program: &crate::loader::Program) -> BTreeSet<String> 
     }
     // As in `effects_by_package`: the rows the checker worked out, so a call
     // through a value this pass cannot see the origin of is still charged.
-    let (value_rows, callee_rows) = crate::check::value_tables(program);
+    let (value_rows, callee_rows, impl_callees) = crate::check::value_tables(program);
     ctx.value_rows = value_rows;
     ctx.callee_rows = callee_rows;
+    ctx.impl_callees = impl_callees;
     ctx.rows = ctx
         .fns
         .keys()
@@ -431,6 +438,17 @@ pub fn effects_of_program(program: &crate::loader::Program) -> BTreeSet<String> 
     // `capabilities = []` package could put `write_file` and
     // `unsafe { getpid() }` in one and `grasm deps` reported `performs []`,
     // manifest and lockfile agreeing that it did nothing.
+    //
+    // An example is parsed here on its own, so nothing the checker found
+    // belongs to its places. One that needs a type to say what it calls -- a
+    // method, a field, a value -- is checked as the program `grasm test` makes
+    // of it, unless that program is refused, which never runs.
+    let names = names_called_by_type(program);
+    let tables = (
+        std::mem::take(&mut ctx.value_rows),
+        std::mem::take(&mut ctx.callee_rows),
+        std::mem::take(&mut ctx.impl_callees),
+    );
     for ex in crate::docs::examples(program) {
         let module = ex.owner.rsplit_once("::").map(|(m, _)| m).unwrap_or("main");
         let module = module.split(" #").next().unwrap_or(module).to_string();
@@ -450,6 +468,12 @@ pub fn effects_of_program(program: &crate::loader::Program) -> BTreeSet<String> 
         }
         for d in &parsed.module.decls {
             let Decl::Fn(f) = d else { continue };
+            if calls_by_type(&ex.source, f, &module, &names, &ctx) {
+                if let Some(row) = example_row(program, &ex) {
+                    all.extend(row);
+                    continue;
+                }
+            }
             let mut row = BTreeSet::new();
             let mut active = Vec::new();
             let mut fnb = FnBindings::default();
@@ -458,6 +482,7 @@ pub fn effects_of_program(program: &crate::loader::Program) -> BTreeSet<String> 
             all.extend(row);
         }
     }
+    (ctx.value_rows, ctx.callee_rows, ctx.impl_callees) = tables;
 
     // Tests and benchmarks count. They are not part of the package's
     // interface, and a reader reasonably expects the ceiling to be about what
@@ -492,6 +517,101 @@ pub fn effects_of_program(program: &crate::loader::Program) -> BTreeSet<String> 
     all
 }
 
+/// The names a `.name` may reach only through its receiver's type: a method
+/// of an `impl` or an actor, and a field.
+fn names_called_by_type(program: &crate::loader::Program) -> BTreeSet<&str> {
+    let mut names = BTreeSet::new();
+    for d in program.files.iter().flat_map(|f| &f.module.decls) {
+        match d {
+            Decl::Impl(im) => names.extend(im.methods.iter().map(|(n, _)| n.name.as_str())),
+            Decl::Type(t) => {
+                if let TypeBody::Struct(fields) = &t.body {
+                    names.extend(fields.iter().map(|f| f.name.name.as_str()));
+                }
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
+/// Whether an example may call something only its type can name.
+fn calls_by_type(
+    source: &str,
+    parsed: &FnDecl,
+    module: &str,
+    names: &BTreeSet<&str>,
+    ctx: &Ctx,
+) -> bool {
+    // An element called where it is read, and a call's answer.
+    if source.contains("](") || source.contains(")(") {
+        return true;
+    }
+    if source.split('.').skip(1).any(|rest| {
+        let end = rest
+            .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .unwrap_or(rest.len());
+        names.contains(&rest[..end])
+    }) {
+        return true;
+    }
+    let mut calls = Vec::new();
+    collect_calls_block(&parsed.body, &mut calls);
+    calls.iter().any(|(name, _, _)| {
+        !name.contains('.')
+            && !name.starts_with(char::is_uppercase)
+            && !crate::check::BUILTIN_FREE_FNS.contains(&name.as_str())
+            && ctx.resolve_call(module, name).is_none()
+            && !ctx.externs.contains(&format!("{module}::{name}"))
+    })
+}
+
+/// What a doc example performs, as the program `grasm test` runs it in; none
+/// if that program is refused.
+fn example_row(
+    program: &crate::loader::Program,
+    ex: &crate::docs::Example,
+) -> Option<BTreeSet<String>> {
+    let made = crate::docs::example_program(program, ex);
+    if !made.diagnostics.is_empty() {
+        return None;
+    }
+    let found = crate::check::check_program(&made);
+    if !found.diagnostics.is_empty() {
+        return None;
+    }
+    let views: Vec<ModuleView> = made
+        .files
+        .iter()
+        .map(|f| ModuleView {
+            name: f.name.clone(),
+            module: &f.module,
+            imports: f.imports.clone(),
+        })
+        .collect();
+    let Solved(ctx) = solve(
+        &views,
+        &made.deps.iter().cloned().collect(),
+        &found.value_rows,
+        &found.callee_rows,
+        &found.impl_callees,
+    );
+    let name = ex.owner.replace('"', "'");
+    let mut row = BTreeSet::new();
+    for f in views.iter().filter(|f| f.name == "main") {
+        for d in &f.module.decls {
+            let Decl::Test(t) = d else { continue };
+            if t.name != name {
+                continue;
+            }
+            let mut fnb = FnBindings::default();
+            collect_fn_bindings(&t.body, &ctx, &f.name, &mut fnb);
+            walk_block(&t.body, &f.name, &mut Vec::new(), &ctx, &fnb, &mut row);
+        }
+    }
+    Some(row)
+}
+
 /// Does this expression take a reference anywhere inside it?
 fn makes_ref(e: &Expr) -> bool {
     let mut found = false;
@@ -522,6 +642,7 @@ fn build_ctx_in<'a>(files: &'a [ModuleView<'a>], packages: &BTreeSet<String>) ->
         op_rows: HashMap::new(),
         value_rows: Default::default(),
         callee_rows: Default::default(),
+        impl_callees: Default::default(),
         pending_op_rets: Vec::new(),
         externs: HashSet::new(),
         rows: HashMap::new(),
@@ -794,6 +915,13 @@ pub fn rows_of_modules(files: &[ModuleView]) -> HashMap<String, BTreeSet<String>
     rows_and_closures(files).0
 }
 
+/// The row of every function, by qualified name, and of every closure
+/// literal, by where it starts.
+pub type Rows = (
+    HashMap<String, BTreeSet<String>>,
+    HashMap<u32, BTreeSet<String>>,
+);
+
 /// Function rows, and the row of every closure *literal* in the program.
 ///
 /// A closure's row is part of its type just as a named function's is
@@ -806,10 +934,7 @@ pub fn rows_of_modules(files: &[ModuleView]) -> HashMap<String, BTreeSet<String>
 /// A named function was checked on every route; only closures leaked.
 pub fn rows_and_closures(
     files: &[ModuleView],
-) -> (
-    HashMap<String, BTreeSet<String>>,
-    HashMap<u32, BTreeSet<String>>,
-) {
+) -> Rows {
     let mut ctx = build_ctx(files);
     solve_rows(&mut ctx);
     let closures = compute_closure_rows(&ctx);
@@ -966,7 +1091,16 @@ pub fn check_effects_multi_in(
     files: &[ModuleView],
     packages: &BTreeSet<String>,
 ) -> Vec<Diagnostic> {
-    check_effects_multi_with(files, packages, &Default::default(), &Default::default())
+    report(
+        files,
+        &solve(
+            files,
+            packages,
+            &Default::default(),
+            &Default::default(),
+            &Default::default(),
+        ),
+    )
 }
 
 /// As above, given the rows the *type checker* worked out for every
@@ -979,16 +1113,49 @@ pub fn check_effects_multi_in(
 /// of the last two weeks lived. Where the table has an answer it is *the*
 /// answer; the syntactic path remains only for what the checker could not
 /// type.
-pub fn check_effects_multi_with(
-    files: &[ModuleView],
+pub fn solve<'a>(
+    files: &'a [ModuleView<'a>],
     packages: &BTreeSet<String>,
     value_rows: &crate::check::SpanMap<BTreeSet<String>>,
     callee_rows: &crate::check::SpanMap<BTreeSet<String>>,
-) -> Vec<Diagnostic> {
+    impl_callees: &crate::check::SpanMap<String>,
+) -> Solved<'a> {
     let mut ctx = build_ctx_in(files, packages);
     ctx.value_rows = value_rows.clone();
     ctx.callee_rows = callee_rows.clone();
+    ctx.impl_callees = impl_callees.clone();
     solve_rows(&mut ctx);
+    Solved(ctx)
+}
+
+/// The program's rows, found with what the checker knows.
+pub struct Solved<'a>(Ctx<'a>);
+
+impl Solved<'_> {
+    /// Adds to `rows`, which the types were made from, every effect found
+    /// since. Whether there was one: a type that lacks an effect lets the
+    /// function go where it may not.
+    pub fn adds_to(&self, rows: &mut Rows) -> bool {
+        let mut grew = false;
+        for (key, row) in &self.0.rows {
+            let had = rows.0.entry(key.clone()).or_default();
+            for e in row {
+                grew |= had.insert(e.clone());
+            }
+        }
+        for (at, row) in compute_closure_rows(&self.0) {
+            let had = rows.1.entry(at).or_default();
+            for e in row {
+                grew |= had.insert(e);
+            }
+        }
+        grew
+    }
+}
+
+/// What the rows refuse.
+pub fn report(files: &[ModuleView], solved: &Solved) -> Vec<Diagnostic> {
+    let ctx = &solved.0;
 
     let mut diags = Vec::new();
 
@@ -1023,7 +1190,7 @@ once inside `main`",
             let mut row = BTreeSet::new();
             let mut active = Vec::new();
             let fnb = FnBindings::default();
-            walk_expr(&c.init, &current, &mut active, &ctx, &fnb, &mut row);
+            walk_expr(&c.init, &current, &mut active, ctx, &fnb, &mut row);
             if !row.is_empty() {
                 let names: Vec<String> = row.iter().cloned().collect();
                 diags.push(
@@ -1198,8 +1365,8 @@ is installed, not around the calls to it ([E-HANDLER-OWN-ROW])",
                 let mut row = BTreeSet::new();
                 let mut active = Vec::new();
                 let mut fnb = FnBindings::default();
-                collect_fn_bindings(body, &ctx, &f.name, &mut fnb);
-                walk_block(body, &f.name, &mut active, &ctx, &fnb, &mut row);
+                collect_fn_bindings(body, ctx, &f.name, &mut fnb);
+                walk_block(body, &f.name, &mut active, ctx, &fnb, &mut row);
                 let leftover: Vec<&String> = row.iter().filter(|e| !is_capability(e)).collect();
                 if !leftover.is_empty() {
                     let list = leftover
@@ -1229,14 +1396,14 @@ is installed, not around the calls to it ([E-HANDLER-OWN-ROW])",
             };
             let mut fnb = FnBindings::default();
             seed_params(params, &mut fnb);
-            collect_fn_bindings(body, &ctx, &f.name, &mut fnb);
-            check_par_map_block(body, &f.name, &ctx, &fnb, &mut diags);
-            check_fn_args_block(body, &f.name, &ctx, &fnb, &mut diags);
+            collect_fn_bindings(body, ctx, &f.name, &mut fnb);
+            check_par_map_block(body, &f.name, ctx, &fnb, &mut diags);
+            check_fn_args_block(body, &f.name, ctx, &fnb, &mut diags);
             let mut declared_bindings = HashMap::new();
             check_declared_rows_block(
                 body,
                 &f.name,
-                &ctx,
+                ctx,
                 &fnb,
                 &mut declared_bindings,
                 &mut diags,
@@ -2718,6 +2885,19 @@ fn walk_expr(
             // an expression of its own: `t.0(1)`, `b.f(1)`.
             if let Some(row) = ctx.callee_rows.get(&(e.span().start, e.span().end)) {
                 out.extend(row.iter().filter(|x| !active.contains(x)).cloned());
+                walk_expr(recv, current, active, ctx, fnb, out);
+                for a in args {
+                    walk_expr(a, current, active, ctx, fnb, out);
+                }
+                return;
+            }
+            // A method an `impl` or an actor provides is a function like any
+            // other, and the caller performs what it performs. Nothing said
+            // which one the call reached: `t.told()` was charged nothing, and
+            // an effect nobody handles stopped the program as it ran
+            // ([T-EFFECT-ROW], [T-EFFECT-DISCHARGE]).
+            if let Some(qual) = ctx.impl_callees.get(&(e.span().start, e.span().end)) {
+                contribute(qual, active, ctx, out);
                 walk_expr(recv, current, active, ctx, fnb, out);
                 for a in args {
                     walk_expr(a, current, active, ctx, fnb, out);

@@ -17206,6 +17206,47 @@ and in a result's, both at once, `inout self`, a lone `}` in a string, an interp
 field that holds a closure, and a method after them all. It prints the same interpreted and built.
 latetest passes; the planted fault `actor-row` is caught. The gates are NOT RUN.
 
+### 6.97 The Rust half of 6.95, its table, and the word with a capture
+
+Written 2026-12-26.
+
+**The Rust checker** follows section 6.95's rule. `check_bodies` checks the program with
+function types made from a set of rows, `effects::solve` finds what each function and
+closure performs with what the checker recorded, and where one performs more than the set
+has, the set grows and the program is checked again, all it had said thrown away. So
+the messages are the last round's, once each. Every round but the last adds an effect to
+a function or closure, so there are at most as many rounds as functions and
+closures times effects; nothing is given up at that number, since it cannot be passed. The
+deepest chain among the table's programs takes three. A `parallel` block's tasks are judged by
+the same rows, which were read before they were complete: two tasks that print by an
+actor's or an `impl`'s method ran at once, 10 runs of 10 built by the published
+1.1.0. That is the S1 again.
+
+All 2,297 tracked `.gr` files get the same diagnostics as before, alone and without their
+packages' ceilings; 90 of them are checked twice, most of them of `compiler/rt`,
+`compiler/rtwasm` and the servers, where a `mem` or an `io` comes by a value. The parser has the
+rule of section 6.96.
+
+**The table.** `scripts/rowtable.py`, a gate, has 28 ways for a function to come to
+perform an effect and 16 uses of a function value, handed over by name, from another
+module, as a closure that calls it and as a closure with the call in it, with a
+function that prints and with one that does not: 3,584 programs. Where the use
+performs nothing the loud one is refused, in the same words by both commands, and all else is
+accepted and prints the same run and built, ten times. Its planted fault is
+`table-once` in `scripts/diagcontrols.sh`: the comparison of the rows left out.
+
+**The word with a capture.** Since section 6.78 a build by Cranelift gives
+`grasm_env_set` two bits for each word a closure captured: whether it is a box, and whether it
+may reach a `ref`. `grt_env_set` in `compiler/rt` stored any flag but 0 as "a box", so a `ref`,
+which comes with a 2 and is a number and no address, was let go of as one. The Grasm
+backend passes 0 or 1, and no release ships the Rust command with the Grasm runtime; the
+gate `rtswap` builds that pair, and log-demo, metrics-demo and trace-demo crashed there. They
+capture a `ref` in the closures of a handler that is a value; a closure in a variable,
+par_map's and a `go` task's go another way. The runtime reads bit 0 now. [T-REF-CAPTURE] has the
+shape: with the old runtime it crashes, with the new it prints what the Rust runtime
+prints, and so do the three. `rtcontrols` plants the fault as `env-ref`. rtcontrols, rtswap whole,
+xrtswap and s3rc: NOT RUN on it when this was written.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names
