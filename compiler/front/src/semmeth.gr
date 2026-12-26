@@ -6,6 +6,7 @@ import tys
 import sema
 import semcall
 import builtin_rows
+import effrows
 
 pub fn infer_field(inout c: Ck, inout t: Tys, p: Prog, e: i64) -> i64 {
     let recv = prog.sl(p, e, 0)
@@ -617,6 +618,9 @@ fn interface_method(inout c: Ck, inout t: Tys, p: Prog, recv_res: i64, recv: i64
     for a in args {
         full.push(a)
     }
+    // The caller performs what the method does ([T-EFFECT-DISCHARGE]): the
+    // method is named, its row being the effect pass's to find.
+    c.callee_rows.set(key, tys.row_of(t, [effrows.callee(qual)]))
     sema.tir_method(c, key, sema.MR_INTERFACE, "", "")
     semcall.check_fn_call_in(c, t, p, owner, fname, fid, full, s, e)
 }

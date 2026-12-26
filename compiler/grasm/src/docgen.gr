@@ -7,10 +7,10 @@
 // are `grasm api`'s too (api.gr).
 import front
 import front.ast
+import front.docex
 import front.loader
 import gfmt.fmt
 import build
-import testing
 
 // ---------------------------------------------------------------------
 // The AST
@@ -338,7 +338,7 @@ pub fn trim_start_ws(s: str) -> str {
 fn without_hidden_lines(doc: str) -> str {
     var out: [str] = []
     var in_block = false
-    for line in testing.text_lines(doc) {
+    for line in docex.text_lines(doc) {
         let trimmed = trim_start_ws(line)
         if trimmed.starts_with("```") {
             in_block = not in_block

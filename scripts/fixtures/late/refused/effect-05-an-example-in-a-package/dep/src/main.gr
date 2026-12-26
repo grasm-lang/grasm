@@ -1,0 +1,16 @@
+actor Note(n: i64) {
+    var held: i64 = n
+
+    fn told(self) -> i64 {
+        print("told")
+        self.held
+    }
+}
+
+pub fn note(n: i64) -> Note {
+    Note(n)
+}
+
+pub fn silent() -> i64 {
+    2
+}

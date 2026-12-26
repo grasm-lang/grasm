@@ -17131,6 +17131,63 @@ files; and `refused/nest-03`, the parser's own diagnostics there. Two planted
 faults, `nest-unmoved` and `nest-inner`, are caught. The gates are NOT RUN whole; those
 that compare with a Rust command older than its mend differ on such programs.
 
+### 6.95 What a method performs, its caller performs
+
+Written 2026-12-26. Two holes in the effect rows, both in both commands and in
+1.1.0.
+
+**S2, [T-EFFECT-DISCHARGE].** The effect pass walks names, and a method is found by its
+receiver's type, which only the checker knows. So a call of an actor's method, or of an
+`impl`'s method whose interface declares a row, on a concrete type, was charged nothing: `main`
+could call a method that performs `Ask` with no handler, `check` said yes, and the
+program stopped with "unhandled effect `Ask.ask`". A declared row `/ {}` was passed the
+same way. A call through a bound was right.
+
+**S1, [T-PAR-MAP-PURE].** The rows in function types are made before any body is
+checked. A function that performs `io` by a call through a struct's field, a value taken
+out of one, or its own function parameter had an empty row in its type, and
+`xs.par_map(f)` ran it on several cores: 400 lines printed in another order at each run.
+The second pass, which knows these calls, read the row in the type and not the body.
+
+**The mend.** Where the checker resolves a method to an `impl`'s function it now
+keeps that function's name for the call, beside the rows it keeps for calls through
+fields. The second pass charges the caller the row of the method itself, minus what a
+`with` around the call handles, walks the receiver and the arguments, and looks at
+nothing else: a function of the same name in the caller's module is no longer charged.
+Then the types. When the second pass finds a function or a closure literal with an
+effect that its type does not have, the program is checked again from the start, with
+types made from the larger rows, until none grows. A round adds an effect to a row and
+takes none away, so it ends. A row that is smaller in the second pass changes nothing. The
+diagnostics are the last round's, and the TIR and the ceilings read its state. The words
+are those the checks had, and so is their order. The Rust checker does the same, by the
+same rule.
+
+A closure in a `test`, a `bench` or a constant has no row in its type, before and now;
+the second pass walks it where it is given.
+
+**Documentation examples.** A package's ceiling counts what its `///` examples perform.
+An example was parsed by itself and walked with the tables of the program, whose keys are
+places: its calls were charged nothing, or what stood at the same place in the
+program. It is now walked without them, and one that names a method or a field of the
+program, or calls a value, is checked as the program `grasm test` makes of it, and that
+row counts. If that program is refused, the row by the words is used, as before.
+
+**The language server** keeps what it kept: the first round of every check. A program
+that needs a second round is checked whole each time from there on, with nothing
+reused; its statistics count such checks. Reuse for these programs is left for later.
+
+**Checked**, with a frontend built from this tree. latetest passes against it; its new programs
+are `refused/effect-01` to `effect-05` and `right/31`, the last run and built by the Rust
+command. Four planted faults are caught: `effect-method`, `effect-once`,
+`effect-closures` and `effect-example`. The Rust checker with its own mend gives the same
+bytes for `effect-01` to `effect-04`; `effect-05` is a ceiling, which only its whole command
+has, NOT RUN. The table of ways by uses (`rowtable.py`, which comes with the Rust half),
+3,328 programs: 0 failed. The 19,006-line program the compile speed is measured by has no such
+call: 0.3 to 0.4% more instructions for the comparison, and cycles within the noise of two
+runs each, at load 6 to 9, provisional. When this was written the comparison of `check`
+before and after over the 2,083 tracked programs outside `compiler/`, and querytest whole, were
+running; their results are in section 6.96. The other gates are NOT RUN.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names

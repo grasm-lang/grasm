@@ -582,39 +582,122 @@ pub fn row_of_qualified(c: Ck, inout t: Tys, module: str, name: str) -> i64 {
 
 /// Checks the program, recording for TIR.
 pub fn check_program(p: Prog) -> (Ck, Tys) {
-    let (c0, t0) = collect_program(p)
-    var c = c0
-    var t = t0
-    for mi in 0..p.m_name.len() {
-        check_bodies_of(c, t, p, mi)
+    let ef = effrows.build(p)
+    check_with(p, first_rows(ef, effrows.closure_rows(ef, p)))
+}
+
+/// The rows a check's types are made with: every function's, by its index
+/// in the effect pass's table, and every closure literal's, by its start.
+type Rows = {
+    keys: [str],
+    fns: [[str]],
+    closures: Map[i64, [str]],
+}
+
+pub fn first_rows(ef: Eff, cr: Map[i64, [str]]) -> Rows {
+    Rows{ keys: ef.keys, fns: ef.rows, closures: cr }
+}
+
+/// The program checked with types made from `r0`. What a call performs
+/// through a function value or a method is known only once the bodies are
+/// checked; a function or a closure that then performs more than its type
+/// says has the program checked again, with that in its type, until none
+/// does ([T-FN-TYPE-ROW], [T-PAR-MAP-PURE]). A round adds an effect to a row
+/// and takes none away, so it ends. The diagnostics are the last round's.
+pub fn check_with(p: Prog, r0: Rows) -> (Ck, Tys) {
+    var r = r0
+    while true {
+        let (c0, t0) = collect_with(p, r)
+        var c = c0
+        var t = t0
+        for mi in 0..p.m_name.len() {
+            check_bodies_of(c, t, p, mi)
+        }
+        finish(c, t, p)
+        let (vr, cr) = value_tables(c, t)
+        let x = effrows.build_with(p, vr, cr, p.deps)
+        if not grown(r, x, effrows.closure_rows(x, p)) {
+            // The effect pass that reports, told what the checker found.
+            let (es, ee, em, eh) = effcheck.check_rows(p, x)
+            for i in 0..es.len() {
+                push_diag(c, es[i], ee[i], em[i], eh[i])
+            }
+            sort_diags(c)
+            return (c, t)
+        }
     }
-    finish_program(c, t, p)
-    (c, t)
+    (new_ck(), tys.new_tys())
+}
+
+/// Whether a function or a closure performs, by the second effect pass, what
+/// `r` does not have; `r` has it afterwards.
+pub fn grown(inout r: Rows, x: Eff, closures: Map[i64, [str]]) -> bool {
+    var more = false
+    for i in 0..r.fns.len() {
+        if adds(r.fns[i], x.rows[i]) {
+            r.fns[i] = joined(r.fns[i], x.rows[i])
+            more = true
+        }
+    }
+    for k in closures.keys() {
+        let now = closures.get(k) ?? []
+        let had = r.closures.get(k) ?? []
+        if adds(had, now) {
+            r.closures.set(k, joined(had, now))
+            more = true
+        }
+    }
+    more
+}
+
+fn adds(had: [str], now: [str]) -> bool {
+    for e in now {
+        if not had.contains(e) {
+            return true
+        }
+    }
+    false
+}
+
+fn joined(a: [str], b: [str]) -> [str] {
+    var out = a
+    for e in b {
+        if not out.contains(e) {
+            out.push(e)
+        }
+    }
+    out.sort()
+    out
+}
+
+/// What the checker found for the effect pass: the rows of function values
+/// and of calls through fields, and the methods calls resolve to.
+pub fn value_tables(c: Ck, t: Tys) -> (Map[i64, [str]], Map[i64, [str]]) {
+    var vr: Map[i64, [str]] = map()
+    for k in c.value_rows.keys() {
+        vr.set(k, tys.row_names(t, c.value_rows.get(k) ?? -1))
+    }
+    var cr: Map[i64, [str]] = map()
+    for k in c.callee_rows.keys() {
+        cr.set(k, tys.row_names(t, c.callee_rows.get(k) ?? -1))
+    }
+    (vr, cr)
 }
 
 /// What `check_program` has before any body is checked: the effect rows
 /// and every declaration collected. The language server's query engine
 /// checks each module's bodies from here (docs/self-hosting.md §6.27).
-pub fn collect_program(p: Prog) -> (Ck, Tys) {
-    let ef = effrows.build(p)
-    collect_with(p, ef, effrows.closure_rows(ef, p))
-}
-
-/// `collect_program` given the effect rows: every function's (`ef`) and
-/// every closure literal's (`cr`, by its start) -- the query engine's, made
-/// from summaries (docs/self-hosting.md §6.27).
-pub fn collect_with(p: Prog, ef: Eff, cr: Map[i64, [str]]) -> (Ck, Tys) {
+pub fn collect_with(p: Prog, r: Rows) -> (Ck, Tys) {
     var c = new_ck()
     var t = tys.new_tys()
     for m in p.runtime {
         c.runtime_mods.set(m, true)
     }
-    for q in ef.keys {
-        let r = effrows.row_of(ef, q) ?? []
-        c.fn_rows.set(q, tys.row_of(t, r))
+    for i in 0..r.keys.len() {
+        c.fn_rows.set(r.keys[i], tys.row_of(t, r.fns[i]))
     }
-    for k in cr.keys() {
-        c.closure_rows.set(k, tys.row_of(t, cr.get(k) ?? []))
+    for k in r.closures.keys() {
+        c.closure_rows.set(k, tys.row_of(t, r.closures.get(k) ?? []))
     }
     let nm = p.m_name.len()
     for mi in 0..nm {
@@ -683,26 +766,6 @@ pub fn check_bodies_of(inout c: Ck, inout t: Tys, p: Prog, mi: i64) {
     while c.refused_keys.len() > told {
         c.refused_keys.pop()
     }
-}
-
-/// What `check_program` does once every body is checked: what the bodies
-/// left settled, the effect pass that reports, the sort.
-pub fn finish_program(inout c: Ck, inout t: Tys, p: Prog) {
-    finish(c, t, p)
-    // The effect pass that reports, told what the checker found.
-    var vr: Map[i64, [str]] = map()
-    for k in c.value_rows.keys() {
-        vr.set(k, tys.row_names(t, c.value_rows.get(k) ?? -1))
-    }
-    var cr: Map[i64, [str]] = map()
-    for k in c.callee_rows.keys() {
-        cr.set(k, tys.row_names(t, c.callee_rows.get(k) ?? -1))
-    }
-    let (es, ee, em, eh) = effcheck.check(p, vr, cr)
-    for i in 0..es.len() {
-        push_diag(c, es[i], ee[i], em[i], eh[i])
-    }
-    sort_diags(c)
 }
 
 /// Source order, as `diagnostics.sort_by_key(|d| d.span.start)` gives it:

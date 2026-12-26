@@ -11,6 +11,7 @@
 // So a failure prints the counterexample and the replay line the Rust
 // command prints.
 import front
+import front.docex
 import front.loader
 import front.emit
 import front.ast
@@ -1375,28 +1376,6 @@ pub fn cmd_bench(a: [str]) {
 // Doc examples
 // ---------------------------------------------------------------------
 
-/// `str::lines`: split at `\n`, a `\r` before it dropped, no last empty
-/// line for a text that ends in one.
-pub fn text_lines(s: str) -> [str] {
-    var out: [str] = []
-    if s == "" {
-        return out
-    }
-    let parts = s.split("\n")
-    for i in 0..parts.len() {
-        var x = parts[i]
-        if i == parts.len() - 1 and x == "" {
-            continue
-        }
-        if i < parts.len() - 1 and x.ends_with("\r") {
-            let b = x.to_bytes()
-            x = b.slice(0, b.len() - 1).to_str()
-        }
-        out.push(x)
-    }
-    out
-}
-
 /// The bodies of a doc comment's fenced blocks that are Grasm, `# ` markers
 /// stripped (`fenced_blocks`).
 fn fenced_blocks(doc: str) -> [str] {
@@ -1404,7 +1383,7 @@ fn fenced_blocks(doc: str) -> [str] {
     var cur: [str] = []
     var open = false
     var skipping = false
-    for line in text_lines(doc) {
+    for line in docex.text_lines(doc) {
         let trimmed = line.trim_start()
         if trimmed.starts_with("```") {
             if skipping {
@@ -1494,100 +1473,6 @@ fn doc_examples(l: Loaded) -> ([str], [str]) {
     (owners, sources)
 }
 
-/// The module before an owner's `::`.
-fn owner_module(owner: str) -> str {
-    match owner.index_of("::") {
-        Some(i) -> owner.substr(0, i)
-        None -> owner
-    }
-}
-
-/// The synthesized program of some examples of one module
-/// (`example_group_program`): the owner's source inlined, its imports as
-/// the loader resolved them, each example a `test` named for it; the
-/// program's entry kept as `__doc_host` when the owner is not it.
-fn group_program(l: Loaded, owners: [str], sources: [str]) -> Loaded {
-    let om = owner_module(owners[0])
-    var oi = 0
-    var found = false
-    for f in 0..l.names.len() {
-        if not found and l.names[f] == om {
-            oi = f
-            found = true
-        }
-    }
-    var entry = str_builder()
-    if l.names.len() > 0 {
-        for line in text_lines(l.srcs[oi].to_str()) {
-            let ts = line.trim_start()
-            if ts.starts_with("import ") {
-                var w = ts
-                while w.starts_with("import ") {
-                    w = w.substr(7, w.len() - 7)
-                }
-                w = w.trim()
-                let ps = w.split(".")
-                let alias = ps[ps.len() - 1]
-                var full = "\0"
-                for j in 0..l.imp_alias[oi].len() {
-                    if l.imp_alias[oi][j] == alias {
-                        full = l.imp_full[oi][j]
-                    }
-                }
-                if full != "\0" {
-                    entry.push_str("import ")
-                    entry.push_str(full)
-                } else {
-                    entry.push_str(line)
-                }
-                entry.push_str("\n")
-                continue
-            }
-            entry.push_str(line)
-            entry.push_str("\n")
-        }
-    }
-    for i in 0..owners.len() {
-        entry.push_str("\ntest \"")
-        entry.push_str(owners[i].replace("\"", "'"))
-        entry.push_str("\" \{\n")
-        for line in text_lines(sources[i]) {
-            entry.push_str("    ")
-            entry.push_str(line)
-            entry.push_str("\n")
-        }
-        entry.push_str("}\n")
-    }
-    var names: [str] = []
-    var srcs: [str] = []
-    var host = "\0"
-    for f in 0..l.names.len() {
-        if l.names[f] == "main" {
-            if host == "\0" {
-                host = l.srcs[f].to_str()
-            }
-        } else {
-            names.push(l.names[f])
-            srcs.push(l.srcs[f].to_str())
-        }
-    }
-    var with_host = ""
-    if host != "\0" and om != "main" {
-        names.push("__doc_host")
-        srcs.push(host)
-        with_host = "import __doc_host\n"
-    }
-    names.push("main")
-    srcs.push(with_host + entry.to_str())
-    var resolved: Map[str, str] = map()
-    for f in 0..l.names.len() {
-        for j in 0..l.imp_alias[f].len() {
-            resolved.set(l.names[f] + "\t" + l.imp_alias[f][j], l.imp_full[f][j])
-        }
-    }
-    loader.load_sources(names, srcs, l.deps, om, resolved)
-}
-
 /// A synthesized program checked: its TIR, or "\0" and the first
 /// diagnostic's message.
 fn checked_group(g: Loaded) -> (str, str) {
@@ -1664,7 +1549,7 @@ fn hits_in_original(g: Loaded, l: Loaded, om: str, offs: Map[i64, bool], inout h
         }
         if l.names[f] == om and owner_path == "\0" {
             owner_path = l.paths[f]
-            owner_lines = text_lines(l.srcs[f].to_str()).len()
+            owner_lines = docex.text_lines(l.srcs[f].to_str()).len()
         }
     }
     let prefix = if has_main and om != "main" { 1 } else { 0 }
@@ -1725,7 +1610,7 @@ fn run_doc_examples(inout r: TestRunner, filter: str, coverage: bool, inout hits
         if filter != "" and not all_o[i].contains(filter) {
             continue
         }
-        let om = owner_module(all_o[i])
+        let om = docex.owner_module(all_o[i])
         var k = -1
         for j in 0..mods.len() {
             if mods[j] == om {
@@ -1746,7 +1631,7 @@ fn run_doc_examples(inout r: TestRunner, filter: str, coverage: bool, inout hits
         }
     }
     for k in 0..mods.len() {
-        let grp = group_program(r.l, g_o[k], g_s[k])
+        let grp = docex.group_program(r.l, g_o[k], g_s[k])
         let (text, _why) = checked_group(grp)
         if text != "\0" {
             var oks: [bool] = []
@@ -1762,7 +1647,7 @@ fn run_doc_examples(inout r: TestRunner, filter: str, coverage: bool, inout hits
             continue
         }
         for i in 0..g_o[k].len() {
-            let one = group_program(r.l, [g_o[k][i]], [g_s[k][i]])
+            let one = docex.group_program(r.l, [g_o[k][i]], [g_s[k][i]])
             let (t1, why) = checked_group(one)
             if t1 == "\0" {
                 print("doc example {g_o[k][i]} ... FAILED to compile: {why}")

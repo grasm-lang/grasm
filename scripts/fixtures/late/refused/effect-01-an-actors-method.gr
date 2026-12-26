@@ -1,0 +1,112 @@
+effect Ask {
+    fn ask() -> i64
+}
+
+actor Tally(n: i64) {
+    var held: i64 = n
+
+    fn told(self) -> i64 {
+        self.held + Ask.ask()
+    }
+
+    fn twice(self) -> i64 {
+        self.told() * 2
+    }
+
+    fn loud(self) -> i64 {
+        print("loud")
+        self.held
+    }
+
+    fn still(self) -> i64 {
+        self.held
+    }
+}
+
+actor Outer(t: Tally) {
+    var inner: Tally = t
+
+    fn through(self) -> i64 {
+        self.inner.twice()
+    }
+}
+
+type Held = { t: Tally }
+
+interface Shown {
+    fn shown(self) -> i64
+}
+
+impl Shown for Tally {
+    fn shown(self) -> i64 {
+        self.loud()
+    }
+}
+
+fn direct(t: Tally) -> i64 / {} {
+    t.told()
+}
+
+fn in_a_field(h: Held) -> i64 / {} {
+    h.t.told()
+}
+
+fn just_made() -> i64 / {} {
+    Tally(1).told()
+}
+
+fn in_a_list(ts: [Tally]) -> i64 / {} {
+    ts[0].told()
+}
+
+fn in_a_closure(t: Tally) -> i64 / {} {
+    let f = || t.told()
+    f()
+}
+
+fn mapped(ts: [Tally]) -> [i64] / {} {
+    ts.map(|t| t.told())
+}
+
+fn in_a_text(t: Tally) -> str / {} {
+    "it says {t.told()}"
+}
+
+fn in_a_match(t: Tally) -> i64 / {} {
+    match t.still() {
+        1 -> t.loud()
+        _ -> 0
+    }
+}
+
+fn by_its_own_method(t: Tally) -> i64 / {} {
+    t.twice()
+}
+
+fn by_another_actor(t: Tally) -> i64 / {} {
+    Outer(t).through()
+}
+
+fn inside_the_with(t: Tally) -> i64 / {} {
+    var n = 0
+    with Ask handled_by AskHandler{ ask: || 1 } {
+        n = t.told()
+    }
+    n
+}
+
+fn after_the_with(t: Tally) -> i64 / {} {
+    inside_the_with(t) + t.told()
+}
+
+fn quiet(t: Tally) -> i64 / {} {
+    t.still()
+}
+
+test "asks" {
+    print(Tally(1).told())
+}
+
+fn main() {
+    print(Outer(Tally(1)).through())
+}

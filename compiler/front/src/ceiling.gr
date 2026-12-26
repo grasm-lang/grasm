@@ -15,6 +15,7 @@ import lex
 import parse
 import cst
 import builtin_rows
+import docex
 
 /// The breaches, one message each; none when the program is within every
 /// ceiling or is not in a package.
@@ -351,22 +352,10 @@ fn site_one(p: Prog, e: i64, externs: Map[str, bool], effects: Map[str, bool], i
     -1
 }
 
-fn value_tables(c: Ck, inout t: Tys) -> (Map[i64, [str]], Map[i64, [str]]) {
-    var vr: Map[i64, [str]] = map()
-    for k in c.value_rows.keys() {
-        vr.set(k, tys.row_names(t, c.value_rows.get(k) ?? -1))
-    }
-    var cr: Map[i64, [str]] = map()
-    for k in c.callee_rows.keys() {
-        cr.set(k, tys.row_names(t, c.callee_rows.get(k) ?? -1))
-    }
-    (vr, cr)
-}
-
 /// What each package performs in this program, by the prefix its modules
 /// carry ("" for the entry package): the rows of what escapes it.
 pub fn effects_by_package(p: Prog, c: Ck, inout t: Tys) -> Map[str, [str]] {
-    let (vr, cr) = value_tables(c, t)
+    let (vr, cr) = sema.value_tables(c, t)
     let x = effrows.build_with(p, vr, cr, p.deps)
     var acc: Map[str, Map[str, bool]] = map()
     for i in 0..x.keys.len() {
@@ -454,7 +443,7 @@ fn effects_of_file(path: str, owng: Map[str, str]) -> (bool, str, [str]) {
     if c.d_s.len() > 0 {
         return (false, failure(l, c.d_s[0], c.d_msg[0], path), [])
     }
-    (true, "", effects_of_program(p, c, t))
+    (true, "", effects_of_program(l, p, c, t))
 }
 
 /// grasm_pkg `first_failure`: the file the first diagnostic is in, tidied,
@@ -487,8 +476,8 @@ fn is_foreign(p: Prog, module: str) -> bool {
 /// What a program needs from outside its package: the rows of what escapes
 /// it, its exports (and `unsafe` for each), its documentation examples, its
 /// tests and benchmarks.
-fn effects_of_program(p: Prog, c: Ck, inout t: Tys) -> [str] {
-    let (vr, cr) = value_tables(c, t)
+fn effects_of_program(l: Loaded, p: Prog, c: Ck, inout t: Tys) -> [str] {
+    let (vr, cr) = sema.value_tables(c, t)
     let x = effrows.build_rows_only(p, vr, cr, p.deps)
     let entry_module = p.m_name[0]
     var all: Map[str, bool] = map()
@@ -510,6 +499,12 @@ fn effects_of_program(p: Prog, c: Ck, inout t: Tys) -> [str] {
             all.set("unsafe", true)
         }
     }
+    let typed = typed_names(p)
+    // An example's places are its own: the checker's rows, kept by place,
+    // are not for it.
+    var bare = x
+    bare.vrows = map()
+    bare.crows = map()
     for mi in 0..p.m_name.len() {
         let module = p.m_name[mi]
         if is_foreign(p, module) {
@@ -519,7 +514,7 @@ fn effects_of_program(p: Prog, c: Ck, inout t: Tys) -> [str] {
             match p.docs.get(prog.s(p, d)) {
                 Some(doc) -> {
                     for src in fenced_blocks(doc) {
-                        for e in example_row(x, p, mi, module, src) {
+                        for e in example_row(bare, l, typed, p, mi, module, src) {
                             all.set(e, true)
                         }
                     }
@@ -552,9 +547,86 @@ fn effects_of_program(p: Prog, c: Ck, inout t: Tys) -> [str] {
     effrows.sorted_keys(all)
 }
 
+/// The names whose calls only the checker can resolve: every method of an
+/// `impl` or an actor, and every struct field.
+fn typed_names(p: Prog) -> Map[str, bool] {
+    var out: Map[str, bool] = map()
+    for mi in 0..p.m_name.len() {
+        for d in p.m_decls[mi] {
+            let k = prog.kind(p, d)
+            if k == ast.D_FN {
+                let name = prog.name(p, prog.sl(p, d, 2))
+                match name.index_of("@") {
+                    Some(at) -> out.set(name.substr(0, at), true)
+                    None -> ()
+                }
+            } else if k == ast.D_TYPE {
+                let body = prog.sl(p, d, 4)
+                if prog.kind(p, body) == ast.B_STRUCT {
+                    for f in prog.items(p, prog.sl(p, body, 0)) {
+                        out.set(prog.name(p, prog.sl(p, f, 0)), true)
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether what an example performs may not be known from its words: it
+/// names a method or a field, or calls a value.
+fn needs_types(lx: Lexed, f: Fnb, typed: Map[str, bool]) -> bool {
+    for i in 1..lx.kind.len() {
+        let k = lx.kind[i]
+        let before = lx.kind[i - 1]
+        if k == lex.T_IDENT and before == lex.T_DOT and typed.has(lx.text[lx.ival[i]]) {
+            return true
+        }
+        if k == lex.T_LPAREN {
+            if before == lex.T_RPAREN or before == lex.T_RBRACKET {
+                return true
+            }
+            if before == lex.T_IDENT and f.at.has(lx.text[lx.ival[i - 1]]) {
+                return true
+            }
+        }
+    }
+    for i in 0..lx.part_kind.len() {
+        if lx.part_kind[i] == 1 and needs_types(lex.lex(lx.part_text[i].to_bytes(), true), f, typed) {
+            return true
+        }
+    }
+    false
+}
+
+/// The row of an example checked as the program `grasm test` runs; none
+/// (as "\0") when that is refused.
+fn checked_example_row(l: Loaded, module: str, src: str) -> [str] {
+    let g = docex.group_program(l, [module + "::__doc_example"], [src])
+    if g.fatal != "" or g.diags.len() > 0 {
+        return ["\0"]
+    }
+    let p = prog.build(g)
+    let (c, t) = sema.check_program(p)
+    if c.d_s.len() > 0 {
+        return ["\0"]
+    }
+    let (vr, cr) = sema.value_tables(c, t)
+    let x = effrows.build_rows_only(p, vr, cr, p.deps)
+    // The example is the entry's last declaration.
+    let ds = p.m_decls[0]
+    let body = prog.sl(p, ds[ds.len() - 1], 1)
+    var f = Fnb{ at: map() }
+    effrows.collect_fn_bindings(p, body, f)
+    var row: Map[str, bool] = map()
+    var active: [str] = []
+    effrows.walk_block(x, p, 0, p.m_name[0], body, active, f, row)
+    effrows.sorted_keys(row)
+}
+
 /// The row of one documentation example, run as the body of a function in
 /// the module it documents; none when it does not parse.
-fn example_row(x: Eff, p: Prog, mi: i64, module: str, src: str) -> [str] {
+fn example_row(x: Eff, l: Loaded, typed: Map[str, bool], p: Prog, mi: i64, module: str, src: str) -> [str] {
     let wrapped = "fn __doc_example() \{\n" + src + "\n}\n"
     let sb = wrapped.to_bytes()
     let lx = lex.lex(sb, true)
@@ -573,6 +645,12 @@ fn example_row(x: Eff, p: Prog, mi: i64, module: str, src: str) -> [str] {
         let body = prog.sl(fp, d, 9)
         var f = Fnb{ at: map() }
         effrows.collect_fn_bindings(fp, body, f)
+        if needs_types(lx, f, typed) {
+            let got = checked_example_row(l, module, src)
+            if got.len() == 0 or got[0] != "\0" {
+                return got
+            }
+        }
         var active: [str] = []
         effrows.walk_block(x, fp, 0, module, body, active, f, row)
     }

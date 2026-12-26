@@ -1,0 +1,9 @@
+refused/effect-03-a-method-that-waits.gr:4:8: error: `waits` of actor `Inner` performs `async`, and an actor's method runs to its end before any other task does
+        fn waits(self) -> i64 {
+           ^^^^^
+  help: waiting inside a method would let another task call the actor halfway through -- do the channel work in the caller ([E-ACTOR])
+refused/effect-03-a-method-that-waits.gr:14:8: error: `asks` of actor `Outer` performs `async`, and an actor's method runs to its end before any other task does
+        fn asks(self) -> i64 {
+           ^^^^
+  help: waiting inside a method would let another task call the actor halfway through -- do the channel work in the caller ([E-ACTOR])
+2 error(s) found

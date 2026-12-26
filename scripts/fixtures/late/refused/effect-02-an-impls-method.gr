@@ -1,0 +1,39 @@
+effect Ask {
+    fn ask() -> i64
+}
+
+interface Save {
+    fn save(self) -> i64 / {Ask, io}
+}
+
+type Coin = { v: i64 }
+
+type Note = { v: i64 }
+
+impl Save for Coin {
+    fn save(self) -> i64 / {Ask, io} {
+        self.v + Ask.ask()
+    }
+}
+
+impl Save for Note {
+    fn save(self) -> i64 / {Ask, io} {
+        self.v
+    }
+}
+
+fn on_the_type(c: Coin) -> i64 / {} {
+    c.save()
+}
+
+fn through_a_bound[T: Save](c: T) -> i64 / {} {
+    c.save()
+}
+
+fn one_that_performs_nothing(n: Note) -> i64 / {} {
+    n.save()
+}
+
+fn main() {
+    print(Coin{ v: 1 }.save())
+}

@@ -51,8 +51,8 @@ fn shown_row(allowed: [str]) -> str {
 }
 
 /// The diagnostics, as (start, end, message, help).
-pub fn check(p: Prog, vrows: Map[i64, [str]], crows: Map[i64, [str]]) -> ([i64], [i64], [str], [str]) {
-    let x = effrows.build_with(p, vrows, crows, p.deps)
+/// `x` is the second pass's table.
+pub fn check_rows(p: Prog, x: Eff) -> ([i64], [i64], [str], [str]) {
     var mods: [Ec] = []
     let ec0 = prepare(p, x)
     for mi in 0..p.m_name.len() {

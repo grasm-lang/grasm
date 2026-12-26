@@ -1,0 +1,76 @@
+effect Ask {
+    fn ask() -> i64
+}
+
+interface Save {
+    fn save(self) -> i64 / {Ask}
+}
+
+type Coin = { v: i64 }
+
+type Box = { f: fn(i64) -> i64, n: i64 }
+
+impl Save for Coin {
+    fn save(self) -> i64 / {Ask} {
+        self.v + Ask.ask()
+    }
+}
+
+actor Tally(n: i64) {
+    var held: i64 = n
+
+    fn told(inout self) -> i64 {
+        self.held += Ask.ask()
+        self.held
+    }
+
+    fn even(self, n: i64) -> bool {
+        n == 0 or self.odd(n - 1)
+    }
+
+    fn odd(self, n: i64) -> bool {
+        n != 0 and self.even(n - 1)
+    }
+}
+
+fn asks(t: Tally) -> i64 / {Ask} {
+    t.told()
+}
+
+fn handled(t: Tally) -> i64 / {} {
+    var n = 0
+    with Ask handled_by AskHandler{ ask: || 10 } {
+        n = asks(t) + t.told() + Coin{ v: 1 }.save()
+    }
+    n
+}
+
+fn parity(t: Tally) -> bool / {} {
+    t.even(7)
+}
+
+fn made(n: i64) -> i64 {
+    if Tally(n).even(4) { n } else { 0 }
+}
+
+fn boxed(b: Box) -> i64 {
+    let f = b.f
+    f(b.n) + b.f(b.n)
+}
+
+fn given(f: fn(Tally) -> i64 / {Ask}, t: Tally) -> i64 / {Ask} {
+    f(t)
+}
+
+fn main() {
+    let t = Tally(1)
+    print(handled(t))
+    print(parity(t))
+    print([1, 2, 3].par_map(made))
+    print([Box{ f: |n| n * 2, n: 3 }].par_map(boxed))
+    with Ask handled_by AskHandler{ ask: || 100 } {
+        print([t, t].map(|x| x.told()))
+        print(given(asks, t))
+        print(Coin{ v: 2 }.save())
+    }
+}

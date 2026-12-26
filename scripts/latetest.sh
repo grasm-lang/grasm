@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What the checker decides late, it decides as if it had not waited
-# (docs/self-hosting.md §6.70 to §6.89).
+# (docs/self-hosting.md §6.70 to §6.95).
 #
 # A closure whose parameter types nothing says where it is written, and a
 # match arm that is a literal, are checked after what follows them, and a map
@@ -9,7 +9,8 @@
 #
 #   right/NAME.gr    is accepted, and prints right/NAME.out interpreted and
 #                    built (`grasm run`, `grasm build --native`);
-#   refused/NAME.gr  is refused with refused/NAME.txt, every word and place;
+#   refused/NAME.gr  is refused with refused/NAME.txt, every word and place
+#                    (refused/NAME/src/main.gr, where it needs packages);
 #   tasks/NAME.gr    is as right/ is, and its first line says what the checker
 #                    decides once a `parallel` block is read: whether its tasks
 #                    are proved independent, as `tir` writes it;
@@ -112,7 +113,7 @@ for f in right/*.gr tasks/*.gr; do
         bad "$f built, exit $code: $(diff "$n.out" "$WORK/o" | head -4 | tr '\n' ' ') $(head -2 "$WORK/o.err" | tr '\n' ' ')"
     fi
 done
-for f in refused/*.gr; do
+for f in refused/*.gr refused/*/src/main.gr; do
     n=${f%.gr}
     if [ ! -s "$n.txt" ]; then
         bad "$n.txt is missing or empty"
@@ -201,7 +202,7 @@ if [ -z "${FRONT:-}" ]; then
 fi
 # A corpus that shrank has checked less than it says.
 echo "tasks: $tasks as said"
-if [ $((checked + ran + refused)) -lt 89 ] || [ "$tasks" -lt 13 ]; then
+if [ $((checked + ran + refused)) -lt 95 ] || [ "$tasks" -lt 13 ]; then
     bad "too few programs"
 fi
 if [ "$failed" -ne 0 ]; then

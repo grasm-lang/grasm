@@ -1,0 +1,8 @@
+[package]
+name = "doc"
+version = "0.1.0"
+entry = "src/main.gr"
+capabilities = []
+
+[dependencies.dep]
+path = "../dep"

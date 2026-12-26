@@ -431,6 +431,9 @@ value or `fail`s, exactly as a fallible function's body does.
 
 **[T-EFFECT-ROW]** Every function has an inferred set of effects. A declared
 row `/ {io, E}` is an upper bound: performing an effect outside it is an error.
+A call performs what is called performs, an actor's method and an `impl`'s on a
+concrete type like a function; and a function's type, or a closure's, has the
+row its body has, whatever its calls go through.
 
 **[T-EFFECT-BUILTIN]** `io` is performed by `print` and the filesystem
 builtins. `async` is performed by `parallel`/`spawn`, `concurrent`/`go` and

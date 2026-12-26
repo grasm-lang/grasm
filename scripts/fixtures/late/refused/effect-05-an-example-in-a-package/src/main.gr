@@ -1,0 +1,5 @@
+import doc
+
+fn main() {
+    print(doc.one())
+}

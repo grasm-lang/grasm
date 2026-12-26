@@ -1,0 +1,13 @@
+refused/effect-02-an-impls-method.gr:25:4: error: function `on_the_type` performs effect(s) `Ask` not in its declared row
+    fn on_the_type(c: Coin) -> i64 / {} {
+       ^^^^^^^^^^^
+  help: add them to the `/ { ... }` clause or handle them inside
+refused/effect-02-an-impls-method.gr:29:4: error: function `through_a_bound` performs effect(s) `Ask`, `io` not in its declared row
+    fn through_a_bound[T: Save](c: T) -> i64 / {} {
+       ^^^^^^^^^^^^^^^
+  help: add them to the `/ { ... }` clause or handle them inside
+refused/effect-02-an-impls-method.gr:37:4: error: `main` has unhandled effect(s) `Ask`
+    fn main() {
+       ^^^^
+  help: wrap the calls in `with <Effect> handled_by <handler> { ... }` — and if the effect comes from a *handler's own body*, the `with` goes around where that handler is installed, not around the calls to it ([E-HANDLER-OWN-ROW])
+3 error(s) found

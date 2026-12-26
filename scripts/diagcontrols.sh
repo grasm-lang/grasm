@@ -35,6 +35,10 @@
 #   nest-*          the offsets of an interpolation inside another are left
 #                   where they stood in the outer one's text, or a level
 #                   deeper is (§6.89)                                      latetest
+#   effect-*        what a method performs is not its caller's; a program
+#                   whose functions perform more than their types say is not
+#                   checked again, or its closures are not asked; an example
+#                   that calls a method is read without types (§6.95)      latetest
 #   write-*         a constant written by a method, a name no local has lent
 #                   `inout`, a constant written under its module's name, or
 #                   an outside name lent in a task is let through (§6.83)
@@ -245,6 +249,15 @@ late_control nest-unmoved 'LATE FAILED: refused/nest-02-' parse.gr \
 late_control nest-inner 'LATE FAILED: refused/nest-02-' parse.gr \
     'sub.part_off[q] = sub.part_off[q] + offset' 'sub.part_off[q] = sub.part_off[q] + (if p.reg == 0 { offset } else { 0 })'
 
+late_control effect-method 'LATE FAILED: refused/effect-01-' semmeth.gr \
+    'c.callee_rows.set(key, tys.row_of(t, [effrows.callee(qual)]))' 'c.callee_rows.set(key, tys.row_of(t, []))'
+late_control effect-once 'LATE FAILED: refused/effect-04-' sema.gr \
+    'if not grown(r, x, effrows.closure_rows(x, p)) {' 'if not grown(r, x, effrows.closure_rows(x, p)) or true {'
+late_control effect-closures 'LATE FAILED: refused/effect-04-.*this closure performs' sema.gr \
+    'grown(r, x, effrows.closure_rows(x, p))' 'grown(r, x, map())'
+late_control effect-example 'LATE FAILED: refused/effect-05-' ceiling.gr \
+    'if needs_types(lx, f, typed) {' 'if false {'
+
 # write_control NAME KIND FILE OLD NEW...: plant, then writetable against the
 # planted build must fail on names of KIND.
 write_control() {
@@ -309,4 +322,4 @@ echo "controls: $ran   caught: $caught   missed: $missed"
 if [ ${#MISSED[@]} -gt 0 ]; then
     printf '  %s\n' "${MISSED[@]}"
 fi
-[ "$missed" -eq 0 ] && [ "$caught" -eq "$ran" ] && [ "$ran" -ge 34 ]
+[ "$missed" -eq 0 ] && [ "$caught" -eq "$ran" ] && [ "$ran" -ge 38 ]

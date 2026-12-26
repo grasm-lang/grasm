@@ -1,0 +1,3 @@
+error: package `doc` performs `io` but its manifest only permits nothing
+  help: either add the capability to that package's manifest, or stop it from performing the effect
+  performed: `io` at refused/effect-05-an-example-in-a-package/dep/src/main.gr:5:9

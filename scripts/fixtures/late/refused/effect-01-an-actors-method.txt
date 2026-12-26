@@ -1,0 +1,57 @@
+refused/effect-01-an-actors-method.gr:41:8: error: `shown` for `Tally` performs `io`, and an interface method performs nothing
+        fn shown(self) -> i64 {
+           ^^^^^
+  help: declare it on the interface's method, move it to the caller, or handle it inside ([T-INTERFACE-EFFECTS])
+refused/effect-01-an-actors-method.gr:46:4: error: function `direct` performs effect(s) `Ask` not in its declared row
+    fn direct(t: Tally) -> i64 / {} {
+       ^^^^^^
+  help: add them to the `/ { ... }` clause or handle them inside
+refused/effect-01-an-actors-method.gr:50:4: error: function `in_a_field` performs effect(s) `Ask` not in its declared row
+    fn in_a_field(h: Held) -> i64 / {} {
+       ^^^^^^^^^^
+  help: add them to the `/ { ... }` clause or handle them inside
+refused/effect-01-an-actors-method.gr:54:4: error: function `just_made` performs effect(s) `Ask` not in its declared row
+    fn just_made() -> i64 / {} {
+       ^^^^^^^^^
+  help: add them to the `/ { ... }` clause or handle them inside
+refused/effect-01-an-actors-method.gr:58:4: error: function `in_a_list` performs effect(s) `Ask` not in its declared row
+    fn in_a_list(ts: [Tally]) -> i64 / {} {
+       ^^^^^^^^^
+  help: add them to the `/ { ... }` clause or handle them inside
+refused/effect-01-an-actors-method.gr:62:4: error: function `in_a_closure` performs effect(s) `Ask` not in its declared row
+    fn in_a_closure(t: Tally) -> i64 / {} {
+       ^^^^^^^^^^^^
+  help: add them to the `/ { ... }` clause or handle them inside
+refused/effect-01-an-actors-method.gr:67:4: error: function `mapped` performs effect(s) `Ask` not in its declared row
+    fn mapped(ts: [Tally]) -> [i64] / {} {
+       ^^^^^^
+  help: add them to the `/ { ... }` clause or handle them inside
+refused/effect-01-an-actors-method.gr:71:4: error: function `in_a_text` performs effect(s) `Ask` not in its declared row
+    fn in_a_text(t: Tally) -> str / {} {
+       ^^^^^^^^^
+  help: add them to the `/ { ... }` clause or handle them inside
+refused/effect-01-an-actors-method.gr:75:4: error: function `in_a_match` performs effect(s) `io` not in its declared row
+    fn in_a_match(t: Tally) -> i64 / {} {
+       ^^^^^^^^^^
+  help: add them to the `/ { ... }` clause or handle them inside
+refused/effect-01-an-actors-method.gr:82:4: error: function `by_its_own_method` performs effect(s) `Ask` not in its declared row
+    fn by_its_own_method(t: Tally) -> i64 / {} {
+       ^^^^^^^^^^^^^^^^^
+  help: add them to the `/ { ... }` clause or handle them inside
+refused/effect-01-an-actors-method.gr:86:4: error: function `by_another_actor` performs effect(s) `Ask` not in its declared row
+    fn by_another_actor(t: Tally) -> i64 / {} {
+       ^^^^^^^^^^^^^^^^
+  help: add them to the `/ { ... }` clause or handle them inside
+refused/effect-01-an-actors-method.gr:98:4: error: function `after_the_with` performs effect(s) `Ask` not in its declared row
+    fn after_the_with(t: Tally) -> i64 / {} {
+       ^^^^^^^^^^^^^^
+  help: add them to the `/ { ... }` clause or handle them inside
+refused/effect-01-an-actors-method.gr:106:1: error: test "asks" has unhandled effect(s) `Ask`
+    test "asks" {
+    ^^^^^^^^^^^^^
+  help: install a test handler with `with <Effect> handled_by ...`
+refused/effect-01-an-actors-method.gr:110:4: error: `main` has unhandled effect(s) `Ask`
+    fn main() {
+       ^^^^
+  help: wrap the calls in `with <Effect> handled_by <handler> { ... }` — and if the effect comes from a *handler's own body*, the `with` goes around where that handler is installed, not around the calls to it ([E-HANDLER-OWN-ROW])
+14 error(s) found

@@ -117,6 +117,13 @@ pub fn contribute(x: Eff, f: i64, active: [str], inout out: Map[str, bool]) {
     }
 }
 
+/// A function's own row, in the place of effects in the rows the checker
+/// gives for calls (`crows`): a call of an `impl`'s or an actor's method,
+/// which only the checker can resolve.
+pub fn callee(q: str) -> str {
+    "\u{3}" + q
+}
+
 /// An empty table, for asking questions that need no rows.
 pub fn build_empty() -> Eff {
     Eff{ keys: [], decl: [], module: [], index: map(), effect_names: map(), externs: map(), rows: [], h_eff: [], h_mod: [], h_row: [], vrows: map(), crows: map(), pkgs: [], sym: false }
@@ -723,7 +730,14 @@ fn walk_expr_one(x: Eff, p: Prog, mi: i64, current: str, e: i64, inout active: [
         match x.crows.get(prog.ekey(p, e)) {
             Some(r) -> {
                 for ef in r {
-                    add(out, ef, active)
+                    if ef.starts_with("\u{3}") {
+                        let q = x.index.get(ef.substr(1, ef.len() - 1)) ?? -1
+                        if q >= 0 {
+                            contribute(x, q, active, out)
+                        }
+                    } else {
+                        add(out, ef, active)
+                    }
                 }
                 walk_expr(x, p, mi, current, recv, active, f, out)
                 for a in prog.items(p, prog.sl(p, e, 2)) {

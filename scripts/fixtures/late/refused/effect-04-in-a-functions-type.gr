@@ -1,0 +1,64 @@
+type Box = { f: fn(i64) -> i64 / {io}, n: i64 }
+
+actor Tally(n: i64) {
+    var held: i64 = n
+
+    fn told(self) -> i64 {
+        print("told")
+        self.held
+    }
+}
+
+fn say(n: i64) -> i64 {
+    print("said {n}")
+    n
+}
+
+fn by_a_field(b: Box) -> i64 {
+    b.f(1)
+}
+
+fn by_a_name(b: Box) -> i64 {
+    let f = b.f
+    f(1)
+}
+
+fn by_a_parameter(f: fn(i64) -> i64 / {io}) -> i64 {
+    f(1)
+}
+
+fn by_a_method(n: i64) -> i64 {
+    Tally(n).told()
+}
+
+fn two_away(b: Box) -> i64 {
+    by_a_name(b)
+}
+
+fn given(f: fn(Box) -> i64, b: Box) -> i64 / {} {
+    f(b)
+}
+
+fn main() {
+    let bs = [Box{ f: say, n: 1 }]
+    print(bs.par_map(by_a_field))
+    print(bs.par_map(by_a_name))
+    print(bs.par_map(two_away))
+    print([say].par_map(by_a_parameter))
+    print([1, 2].par_map(by_a_method))
+    print([1, 2].par_map(|n| Tally(n).told()))
+    print(bs.par_map(|b| b.f(1)))
+    print(bs.par_map(|b| two_away(b)))
+    print(given(by_a_field, bs[0]))
+    print(given(|b| two_away(b), bs[0]))
+    let g: fn(Box) -> i64 = two_away
+    print(bs.par_map(g))
+    let gs: [fn(Box) -> i64] = [by_a_name]
+    print(gs[0](bs[0]))
+}
+
+test "in a test" {
+    let bs = [Box{ f: say, n: 1 }]
+    print(bs.par_map(|b| b.f(1)))
+    print(given(|b| two_away(b), bs[0]))
+}

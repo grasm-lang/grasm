@@ -1,0 +1,77 @@
+refused/effect-04-in-a-functions-type.gr:44:11: error: this parallel operation needs an effect-free function, but the one given performs `io`
+        print(bs.par_map(by_a_field))
+              ^^^^^^^^^^^^^^^^^^^^^^
+  help: elements are processed on several cores, so an effect would interleave differently between runs — use `map` for effectful work
+refused/effect-04-in-a-functions-type.gr:45:11: error: this parallel operation needs an effect-free function, but the one given performs `io`
+        print(bs.par_map(by_a_name))
+              ^^^^^^^^^^^^^^^^^^^^^
+  help: elements are processed on several cores, so an effect would interleave differently between runs — use `map` for effectful work
+refused/effect-04-in-a-functions-type.gr:46:11: error: this parallel operation needs an effect-free function, but the one given performs `io`
+        print(bs.par_map(two_away))
+              ^^^^^^^^^^^^^^^^^^^^
+  help: elements are processed on several cores, so an effect would interleave differently between runs — use `map` for effectful work
+refused/effect-04-in-a-functions-type.gr:47:11: error: this parallel operation needs an effect-free function, but the one given performs `io`
+        print([say].par_map(by_a_parameter))
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: elements are processed on several cores, so an effect would interleave differently between runs — use `map` for effectful work
+refused/effect-04-in-a-functions-type.gr:48:11: error: this parallel operation needs an effect-free function, but the one given performs `io`
+        print([1, 2].par_map(by_a_method))
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: elements are processed on several cores, so an effect would interleave differently between runs — use `map` for effectful work
+refused/effect-04-in-a-functions-type.gr:49:11: error: this parallel operation needs an effect-free function, but the one given performs `io`
+        print([1, 2].par_map(|n| Tally(n).told()))
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: elements are processed on several cores, so an effect would interleave differently between runs — use `map` for effectful work
+refused/effect-04-in-a-functions-type.gr:50:11: error: this parallel operation needs an effect-free function, but the one given performs `io`
+        print(bs.par_map(|b| b.f(1)))
+              ^^^^^^^^^^^^^^^^^^^^^^
+  help: elements are processed on several cores, so an effect would interleave differently between runs — use `map` for effectful work
+refused/effect-04-in-a-functions-type.gr:51:11: error: this parallel operation needs an effect-free function, but the one given performs `io`
+        print(bs.par_map(|b| two_away(b)))
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  help: elements are processed on several cores, so an effect would interleave differently between runs — use `map` for effectful work
+refused/effect-04-in-a-functions-type.gr:52:17: error: this expects a function that performs nothing, but this one performs `io`
+        print(given(by_a_field, bs[0]))
+                    ^^^^^^^^^^
+  help: widen the written row — `fn(..) -> .. / {io}` — or use a function that does not perform it
+refused/effect-04-in-a-functions-type.gr:52:17: error: `f` expects a function that performs nothing, but this one performs `io`
+        print(given(by_a_field, bs[0]))
+                    ^^^^^^^^^^
+  help: widen the parameter's type — `fn(..) -> .. / {io}` — or pass a function that does not perform it
+refused/effect-04-in-a-functions-type.gr:53:17: error: this closure performs `io`, which the expected type does not allow
+        print(given(|b| two_away(b), bs[0]))
+                    ^^^^^^^^^^^^^^^
+  help: widen the type's effect row, or move the effect out of the closure
+refused/effect-04-in-a-functions-type.gr:53:17: error: this expects a function that performs nothing, but this one performs `io`
+        print(given(|b| two_away(b), bs[0]))
+                    ^^^^^^^^^^^^^^^
+  help: widen the written row — `fn(..) -> .. / {io}` — or use a function that does not perform it
+refused/effect-04-in-a-functions-type.gr:53:17: error: `f` expects a function that performs nothing, but this one performs `io`
+        print(given(|b| two_away(b), bs[0]))
+                    ^^^^^^^^^^^^^^^
+  help: widen the parameter's type — `fn(..) -> .. / {io}` — or pass a function that does not perform it
+refused/effect-04-in-a-functions-type.gr:54:29: error: this expects a function that performs nothing, but this one performs `io`
+        let g: fn(Box) -> i64 = two_away
+                                ^^^^^^^^
+  help: widen the written row — `fn(..) -> .. / {io}` — or use a function that does not perform it
+refused/effect-04-in-a-functions-type.gr:54:29: error: this type says the function performs nothing, but the value performs `io`
+        let g: fn(Box) -> i64 = two_away
+                                ^^^^^^^^
+  help: widen the written type — `fn(..) -> .. / {io}` — or hand over a function that does not perform it
+refused/effect-04-in-a-functions-type.gr:56:32: error: this type says the function performs nothing, but the value performs `io`
+        let gs: [fn(Box) -> i64] = [by_a_name]
+                                   ^^^^^^^^^^^
+  help: widen the written type — `fn(..) -> .. / {io}` — or hand over a function that does not perform it
+refused/effect-04-in-a-functions-type.gr:56:33: error: this expects a function that performs nothing, but this one performs `io`
+        let gs: [fn(Box) -> i64] = [by_a_name]
+                                    ^^^^^^^^^
+  help: widen the written row — `fn(..) -> .. / {io}` — or use a function that does not perform it
+refused/effect-04-in-a-functions-type.gr:62:11: error: this parallel operation needs an effect-free function, but the one given performs `io`
+        print(bs.par_map(|b| b.f(1)))
+              ^^^^^^^^^^^^^^^^^^^^^^
+  help: elements are processed on several cores, so an effect would interleave differently between runs — use `map` for effectful work
+refused/effect-04-in-a-functions-type.gr:63:17: error: `f` expects a function that performs nothing, but this one performs `io`
+        print(given(|b| two_away(b), bs[0]))
+                    ^^^^^^^^^^^^^^^
+  help: widen the parameter's type — `fn(..) -> .. / {io}` — or pass a function that does not perform it
+19 error(s) found

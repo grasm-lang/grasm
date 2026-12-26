@@ -14,6 +14,7 @@ import tys
 import sema
 import semcall
 import effcheck
+import effrows
 
 /// What one module's bodies leave, in the program's offsets of the program
 /// they were checked in.
@@ -368,13 +369,6 @@ pub fn rows_maps(coll: Facts, mods: [Facts]) -> (Map[i64, [str]], Map[i64, [str]
     (vr, cr)
 }
 
-/// The effect pass over the whole program, as `check_program` runs it.
-pub fn effects_whole(p: Prog, coll: Facts, mods: [Facts]) -> EffList {
-    let (vr, cr) = rows_maps(coll, mods)
-    let (es, ee, em, eh) = effcheck.check(p, vr, cr)
-    EffList{ d_s: es, d_e: ee, d_msg: em, d_help: eh }
-}
-
 /// `flush_generic_checks`' fixpoint: a generic call whose type argument is
 /// a generic parameter of its caller hands the callee's constraint on to the
 /// caller. A function only named hands on what it asks of a key (`keys`).
@@ -414,12 +408,21 @@ fn propagate(all: [Facts], start: Map[str, [i64]], keys: bool) -> Map[str, [i64]
 /// language server's engine computes when nothing can be reused, and what
 /// `querytest` holds to `check_program`.
 pub fn check_split(p: Prog) -> Ck {
-    let (c0, t0) = sema.collect_program(p)
+    let ef = effrows.build(p)
+    var r = sema.first_rows(ef, effrows.closure_rows(ef, p))
+    let (c0, t0) = sema.collect_with(p, r)
     var t = t0
     let coll = facts_since(sema.new_ck(), c0, t)
     var mods: [Facts] = []
     for mi in 0..p.m_name.len() {
         mods.push(check_module_alone(c0, t0, p, mi))
     }
-    finish_facts(c0, coll, mods, effects_whole(p, coll, mods))
+    let (vr, cr) = rows_maps(coll, mods)
+    let x = effrows.build_with(p, vr, cr, p.deps)
+    if sema.grown(r, x, effrows.closure_rows(x, p)) {
+        let (c, _) = sema.check_with(p, r)
+        return c
+    }
+    let (es, ee, em, eh) = effcheck.check_rows(p, x)
+    finish_facts(c0, coll, mods, EffList{ d_s: es, d_e: ee, d_msg: em, d_help: eh })
 }

@@ -87,12 +87,13 @@ type Engine = {
     n_eff_made: i64,
     n_rows_changed: i64,
     n_closure_rows_only: i64,
+    n_again: i64,
 }
 
 pub fn new_engine() -> Engine {
     let verify = (env("GRASM_LSP_VERIFY") ?? "") == "1"
     let stats_path = env("GRASM_LSP_STATS") ?? ""
-    Engine{ rev: 0, pm: memo.new_memo(), prog_uri: [], prog_texts: [], prog_check: [], has_check: [], verify: verify, stats_path: stats_path, n_checks: 0, n_reused: 0, n_checked: 0, n_verified: 0, n_summ_reused: 0, n_summ_made: 0, n_eff_reused: 0, n_eff_made: 0, n_rows_changed: 0, n_closure_rows_only: 0 }
+    Engine{ rev: 0, pm: memo.new_memo(), prog_uri: [], prog_texts: [], prog_check: [], has_check: [], verify: verify, stats_path: stats_path, n_checks: 0, n_reused: 0, n_checked: 0, n_verified: 0, n_summ_reused: 0, n_summ_made: 0, n_eff_reused: 0, n_eff_made: 0, n_rows_changed: 0, n_closure_rows_only: 0, n_again: 0 }
 }
 
 fn no_check() -> ProgMemo {
@@ -183,7 +184,7 @@ pub fn write_stats(q: Engine) {
     if q.stats_path == "" {
         return
     }
-    let text = "revisions {q.rev}\nchecks {q.n_checks}\nmodules reused {q.n_reused}\nmodules checked {q.n_checked}\nmodules verified {q.n_verified}\neffect summaries reused {q.n_summ_reused}\neffect summaries made {q.n_summ_made}\neffect parts reused {q.n_eff_reused}\neffect parts made {q.n_eff_made}\nchecks with a function's row changed {q.n_rows_changed}\nchecks with only a closure's row changed {q.n_closure_rows_only}\nparses reused {q.pm.hits}\nparses made {q.pm.misses}\nprograms kept {q.prog_uri.len()}\nparses kept {q.pm.by_text.len()}\n"
+    let text = "revisions {q.rev}\nchecks {q.n_checks}\nmodules reused {q.n_reused}\nmodules checked {q.n_checked}\nmodules verified {q.n_verified}\neffect summaries reused {q.n_summ_reused}\neffect summaries made {q.n_summ_made}\neffect parts reused {q.n_eff_reused}\neffect parts made {q.n_eff_made}\nchecks with a function's row changed {q.n_rows_changed}\nchecks with only a closure's row changed {q.n_closure_rows_only}\nchecks made again with larger rows {q.n_again}\nparses reused {q.pm.hits}\nparses made {q.pm.misses}\nprograms kept {q.prog_uri.len()}\nparses kept {q.pm.by_text.len()}\n"
     match write_file(q.stats_path, text) {
         Ok(_) -> ()
         Err(_) -> ()
@@ -214,7 +215,8 @@ pub fn check(inout q: Engine, uri: str, l: Loaded) -> Ck {
     let summ1 = first_summaries(q, p, x1, uri, same_decls, old)
     let ef1 = effrows.solve_summaries(x1, summ1)
     let cr1 = effrows.closure_rows_of(ef1, summ1)
-    let (c0, t0) = sema.collect_with(p, ef1, cr1)
+    var r = sema.first_rows(ef1, cr1)
+    let (c0, t0) = sema.collect_with(p, r)
     var t = t0
     let coll = split.facts_since(sema.new_ck(), c0, t)
     let rows1 = rows_text(ef1)
@@ -258,6 +260,14 @@ pub fn check(inout q: Engine, uri: str, l: Loaded) -> Ck {
     if at >= 0 {
         q.prog_check[at] = ProgMemo{ sig: sig, decls: decls, rows2: eff.rows2, rows1: rows1, crows1: crows1, bases: bases, mods: memos }
         q.has_check[at] = true
+    }
+    if sema.grown(r, eff.x, eff.closures) {
+        // Its types were made with rows too small: checked again whole, with
+        // nothing kept of it. What is kept is this first round, which is
+        // what the next check begins with (docs/self-hosting.md §6.95).
+        let (c, _) = sema.check_with(p, r)
+        q.n_again += 1
+        return c
     }
     split.finish_facts(c0, coll, mods, eff.list)
 }
@@ -347,12 +357,14 @@ fn effects(inout q: Engine, p: Prog, uri: str, coll: Facts, mods: [Facts], reuse
         memos[mi].eff = kept
     }
     let (es, ee, em, eh, _) = effcheck.assemble(parts)
-    Effs{ list: EffList{ d_s: es, d_e: ee, d_msg: em, d_help: eh }, rows2: rows2 }
+    Effs{ list: EffList{ d_s: es, d_e: ee, d_msg: em, d_help: eh }, rows2: rows2, x: ef2, closures: effrows.closure_rows_of(ef2, summ2) }
 }
 
 type Effs = {
     list: EffList,
     rows2: str,
+    x: Eff,
+    closures: Map[i64, [str]],
 }
 
 /// Module `mi`'s last check, moved to where its module now starts, if what

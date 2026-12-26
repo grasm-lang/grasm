@@ -1,0 +1,21 @@
+actor Inner(n: i64) {
+    var held: i64 = n
+
+    fn waits(self) -> i64 {
+        let c = chan_new(2)
+        chan_send(c, self.held)
+        chan_recv(c) ?? 0
+    }
+}
+
+actor Outer(i: Inner) {
+    var inner: Inner = i
+
+    fn asks(self) -> i64 {
+        self.inner.waits()
+    }
+}
+
+fn main() {
+    print(Outer(Inner(1)).asks())
+}
