@@ -2716,11 +2716,17 @@ impl<'a, W: Write> Interp<'a, W> {
     /// The same, ready to be written through ([E-COW]): as cheap through a
     /// reference as in a local.
     fn slot_mut(&mut self, root: &str, segs: &[Seg]) -> Result<&mut Value, Flow> {
-        let (mut cur, from) = match self.last_ref(root, segs)? {
+        // With no steps there is no reference to look for on the way.
+        let past = match segs {
+            [] => None,
+            _ => self.last_ref(root, segs)?,
+        };
+        let (mut cur, from) = match past {
             Some((i, from)) => (self.slab[i].0.as_mut().expect("live"), from),
             None => {
                 let var = self.scopes.iter_mut().rev().find_map(|s| s.get_mut(root));
-                (var.expect("bound"), 0)
+                let var = var.ok_or_else(|| Flow::Panic(format!("unknown variable `{root}`")))?;
+                (var, 0)
             }
         };
         for seg in &segs[from..] {
@@ -4655,16 +4661,29 @@ build links it, `grasm run` can only reach what is already loaded"
         name: &Ident,
         args: &[Expr],
     ) -> Result<Mutated, Flow> {
-        let Some(root) = root_ident(recv).filter(|id| self.binding(&id.name).is_some()) else {
+        let Some(root) = root_ident(recv) else {
             return Ok(Mutated::Not(None));
         };
-        let Some(segs) = self.place_segs(recv)? else {
+        let Some(var) = self.binding(&root.name) else {
             return Ok(Mutated::Not(None));
         };
-        // A place that is not there is said after the arguments, as everywhere.
-        if let Ok(held) = self.slot(&root.name, &segs) {
-            if !has_mutator(held, &name.name) {
-                return Ok(Mutated::Not(Some(held.clone())));
+        let mut segs = Vec::new();
+        if matches!(recv, Expr::Ident(_)) {
+            // A variable by itself is its own place, and is in hand.
+            if !has_mutator(var, &name.name) {
+                return Ok(Mutated::Not(Some(var.clone())));
+            }
+        } else {
+            match self.place_segs(recv)? {
+                Some(path) => segs = path,
+                None => return Ok(Mutated::Not(None)),
+            }
+            // A place that is not there is said after the arguments, as
+            // everywhere.
+            if let Ok(held) = self.slot(&root.name, &segs) {
+                if !has_mutator(held, &name.name) {
+                    return Ok(Mutated::Not(Some(held.clone())));
+                }
             }
         }
         let mut vals = Vec::with_capacity(args.len());

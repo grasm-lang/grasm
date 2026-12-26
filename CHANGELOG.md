@@ -63,6 +63,15 @@ everything under 1.1.1 below as well.
   `at` only reads `v`, 0.76 s before and 2.07 s now for 200 million of them.
   It is the price of the fix for `v[f(v)]` below; `v[k]` and `v[v.len() - 1 - k]`
   compile to the same instructions as before.
+- **Some programs cost a little more than in 1.1.0.** Under `grasm run`, a
+  method that changes an element or a field in place, `v[i].push(x)` or
+  `s.xs.push(x)`, takes about a quarter and an eighth more cycles in a loop of
+  nothing else, and one on a plain variable up to a tenth: the place is looked
+  for before the arguments run and again after them, a reference on the way
+  followed each time. Passing a list `inout` takes a seventh of what it did. In a native build
+  `wordfreq` of the benchmarks runs 4.4 per cent more instructions; the likely
+  cause is the fix for an interpolation appended onto the string it reads,
+  below.
 - **A long chain of `^` is refused with a message.** Each `^` counts towards
   the nesting cap ([G-NEST-LIMIT]), so a chain past it is "code is nested too
   deeply". 1.1.0 accepted one of 100,000 terms and overflowed its stack on
