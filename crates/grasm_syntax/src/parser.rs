@@ -73,20 +73,7 @@ pub fn parse_with_offset(src: &str, offset: u32) -> ParseOutput {
     for d in &mut docs {
         d.0 = Span::new(d.0.start + offset, d.0.end + offset);
     }
-    for t in &mut tokens {
-        t.span = Span::new(t.span.start + offset, t.span.end + offset);
-    }
-    // Interpolation sub-parses re-lex from stored offsets; shift those too by
-    // patching StrPart offsets.
-    for t in &mut tokens {
-        if let TokenKind::Str(parts) = &mut t.kind {
-            for p in parts {
-                if let crate::token::StrPart::Interp { offset: o, .. } = p {
-                    *o += offset;
-                }
-            }
-        }
-    }
+    shift(&mut tokens, offset);
     let mut p = Parser::new(tokens);
     p.src = src.to_string();
     p.src_offset = offset;
@@ -95,6 +82,28 @@ pub fn parse_with_offset(src: &str, offset: u32) -> ParseOutput {
     ParseOutput {
         module,
         diagnostics: p.diags,
+    }
+}
+
+/// Moves `tokens`, lexed from a text of their own, to where that text stands:
+/// their spans, and the offsets of what a string among them interpolates,
+/// which is lexed again from there.
+///
+/// Both, wherever tokens are moved. The checker keeps what it finds by span,
+/// so two expressions at one offset read each other's facts: with the string
+/// inside an interpolation left behind, the `3` of `"a{"..{g(3)}"}"` stood at
+/// an offset near the file's start, and an integer written there was a float
+/// because `g` takes one.
+fn shift(tokens: &mut [Token], offset: u32) {
+    for t in tokens {
+        t.span = Span::new(t.span.start + offset, t.span.end + offset);
+        if let TokenKind::Str(parts) = &mut t.kind {
+            for p in parts {
+                if let crate::token::StrPart::Interp { offset: o, .. } = p {
+                    *o += offset;
+                }
+            }
+        }
     }
 }
 
@@ -169,9 +178,7 @@ fn parse_expr_src_at(
     actor_fields: Option<&[String]>,
 ) -> (Option<Expr>, Vec<Diagnostic>, Vec<u32>) {
     let mut tokens = lex(src);
-    for t in &mut tokens {
-        t.span = Span::new(t.span.start + offset, t.span.end + offset);
-    }
+    shift(&mut tokens, offset);
     // Inside an actor's method `"{self.n}"` reads the state, as `self.n` does
     // outside the quotes.
     if let Some(fields) = actor_fields {

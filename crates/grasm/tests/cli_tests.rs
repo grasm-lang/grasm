@@ -3764,3 +3764,40 @@ fn main() / {io, net, async} {
     // The second task's connection has the number of the one just closed.
     assert_eq!(built, "2 true true\n0\ntrue 2 true\nfrom a task\n");
 }
+
+/// Where a string stands inside another string's interpolation decides
+/// nothing. Its expressions had the offsets they would have in a file of
+/// their own, near the start of the program's, and the checker keeps what it
+/// finds by offset: the `3` a function takes as a float made a float of the
+/// integer written at that offset, in another module, and `7 / 2` was `3.5`.
+/// Every length of the text before it is tried, so that some length meets.
+#[test]
+fn a_nested_interpolation_changes_no_other_modules_numbers() {
+    for dots in 0..64 {
+        let w = Work::new("nested");
+        std::fs::write(
+            w.0.join("lib.gr"),
+            format!(
+                "pub fn half(x: f64) -> f64 {{\n    x / 2.0\n}}\n\npub fn t() -> str {{\n    \"a{{\"{}{{half(3)}}\"}}\"\n}}\n",
+                ".".repeat(dots)
+            ),
+        )
+        .unwrap();
+        let file = w.0.join("main.gr");
+        std::fs::write(
+            &file,
+            "import lib\n\nfn main() {\n    print(7 / 2)\n    print(9 / 2)\n    print(lib.t().len())\n}\n",
+        )
+        .unwrap();
+        let want = format!("3\n4\n{}\n", dots + 4);
+        // Built for a few: the fact is the same one, and a build is slow.
+        if dots % 16 == 3 {
+            let [interpreted, built] = both_ways(&w, &file);
+            assert_eq!(interpreted, want, "{dots} dots");
+            assert_eq!(built, want, "{dots} dots, built");
+        } else {
+            let (code, text) = run(&["run", file.to_str().unwrap()]);
+            assert_eq!((code, text), (0, want), "{dots} dots");
+        }
+    }
+}

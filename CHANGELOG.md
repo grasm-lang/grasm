@@ -79,6 +79,12 @@ everything under 1.1.1 below as well.
 
 ### Fixed
 
+- **A number changed because of a string elsewhere in the program.** An integer
+  in a string inside another string's `{...}`, as the `3` of
+  `"a{"b{half(3)}"}"` with `half` taking an `f64`, could make a float of an
+  integer anywhere else, in another module even: `7 / 2` was `3.5` under `grasm
+  run`, and another number altogether in a native build. It took an exact
+  distance to meet. Shown in 1.1.0.
 - **A native build said "No such file or directory" of a host it could not
   find**, where `grasm run` gives the resolver's words, "failed to lookup
   address information: ..." ([L-LIB-IO]). It also took an empty host for this

@@ -37,14 +37,14 @@ the end of the buffer dropped; a block whose value is a map literal refused
 by both parsers; and four in the manifest reader (`grasm_pkg::toml`,
 and the Grasm toolchain's `packages/toml` with it): a string cut at an
 escaped quote, escapes not undone, a multi-line string read with its
-quotes, and text after a string taken into it. Open S4: twenty-three -- `bigio`
+quotes, and text after a string taken into it. Open S4: twenty-two -- `bigio`
 with no run on arm64 macOS, for memory; `(b.f)(5)` calling the function `f`
 where the field `b.f` may be meant, in both commands; five in
 `grasm lsp` and `grasm dap` -- a panic's message not said by the adapter, a surrogate pair read as two U+FFFD, an
 unparsable `Content-Length` after a good one, `terminate` not stopping the
 program, registry packages not resolved by the adapter -- two in the
 manifest readers, non-TOML accepted and quoted and spaced names taken
-literally; a nested interpolation's spans, a backslash at the end of a
+literally; a backslash at the end of a
 file, a space `grasm fmt` drops before a brace, what a task runs not counted by
 `grasm test --coverage`, `grasm bench`'s name column
 padded by bytes, `grasm doc` and the doc-example runner taking a fence or a
@@ -77,7 +77,8 @@ called as a method of a place; allocations left behind when a method's argument,
 the index of a temporary, a later argument of a call into another module, or
 a `fold`, `all` or `find` closure leaves the function, and a map key's builder left behind by `continue`, output right in
 each; two in the Rust-built playground module, a
-recursion of 174 calls trapping and an `eprint`'s text lost; and a statement `if` whose branches' values differ, refused by the
+recursion of 174 calls trapping and an `eprint`'s text lost (it is none of the
+three engines docs/release-scope.md names, and in no release archive); and a statement `if` whose branches' values differ, refused by the
 Cranelift build. Open S4: two -- the Rust-built playground module reading
 a line's `\r` where `grasm run` drops it, and the Rust loader reading a dependency's path a second way.
 Latent: one, the Rust runtime's region sweep, which no compiled program
@@ -3711,14 +3712,14 @@ parser, and the inner map literal set it, so the outer reading, which failed
 at its own missing `:`, is taken as committed too. Saving the flag around
 each reading fixes it. The Grasm parser shares the flag the same way.
 
-**A nested interpolation's spans count from the wrong place -- *open,
-S4*.** In `"a{ "{b}" }c"` the AST gives `b` the span 3..4, an offset in the
+**A nested interpolation's spans count from the wrong place -- *closed
+2026-12-26 for 1.1.2, was S1 (marked S4 until then), both commands*.** In `"a{ "{b}" }c"` the AST gives `b` the span 3..4, an offset in the
 outer interpolation's text, not in the file (52..53 in a file where the
 string starts at 46). An interpolation's tokens are shifted to the file's
 offsets, but the offsets inside their string tokens are not, so an
 interpolation inside an interpolation is parsed at the inner text's offset
 alone; a diagnostic in it points at the start of the file. The Grasm parser
-reproduces the offsets. S2 part two found that they are not moved by a
+reproduced the offsets. S2 part two found that they are not moved by a
 module's base either: in an imported module they are the offsets they would
 be in the entry file, so a type error there is reported in the entry file
 (`main.gr:1:8` for one in `lib.gr`), and the checker's facts for those nodes,
@@ -3728,7 +3729,18 @@ in an imported module; `compiler/front` reproduces the spans there too. S2
 part three found the same of the parser's diagnostics: an expression missing
 inside such an interpolation in `lib.gr` is "expected an expression but found
 end of file" at `main.gr:1:8`, under the entry file's first line, before the
-right diagnostic in `lib.gr` -- and `compiler/front` renders both.
+right diagnostic in `lib.gr` -- and `compiler/front` rendered both.
+
+That those facts are filed under another node's key was written here from the
+start, and what it does was not tried until 2026-12-26. The checker keeps by
+offset which integer literal is a float, so the `3` in `"a{"..{half(3)}"}"`,
+with `half` taking an `f64`, made a float of any integer at that offset, in
+another module or in the same file: with 32 dots, `7 / 2` was `3.5` under
+`grasm run`, and natively the bits of a float read as an integer. The offsets
+inside the string are moved with it now. `crates/grasm_sema/tests/span_tests.rs`
+holds that no two expressions of a program have one span, over the corpus,
+the fixtures, the examples and `compiler/`; the modules of a program follow
+each other in one range of offsets, so none shares one with another.
 
 **A backslash at the end of a file is "unknown escape `\\0`" -- *open,
 S4*.** A file ending `"abc\` reports ``unknown escape `\\0` `` -- the byte
