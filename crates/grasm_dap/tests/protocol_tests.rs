@@ -755,3 +755,32 @@ fn the_variables_pane_shows_a_u64_as_one() {
         .collect();
     assert_eq!(shown, [(Some("18446744073709551615"), Some("u64"))]);
 }
+
+/// Endless recursion ends as under `run`, with its exit code and its trace.
+/// On the thread's own stack it ended the adapter itself, in the middle of
+/// the session.
+#[test]
+fn recursion_without_end_is_a_panic_under_the_adapter() {
+    let fx = Fixture::new(
+        "endless",
+        "fn down(n: i64) -> i64 {\n    down(n + 1) + 1\n}\n\nfn main() {\n    print(down(0))\n}\n",
+    );
+    let out = run(
+        &fx,
+        &[
+            init(1),
+            launch(2, &fx, false),
+            request(3, "configurationDone", Json::obj(vec![])),
+        ],
+    );
+    let said: String = events(&out, "output")
+        .iter()
+        .filter_map(|e| e.path("body.output").and_then(Json::as_str))
+        .collect();
+    assert!(said.contains("stack trace (innermost first)"));
+    assert!(said.contains("main::down at"), "{said:.300}");
+    assert_eq!(
+        events(&out, "exited")[0].path("body.exitCode"),
+        Some(&Json::Num(101.0))
+    );
+}

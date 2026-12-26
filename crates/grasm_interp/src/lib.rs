@@ -64,12 +64,12 @@ fn run_src_here(
 /// panic with a sentence. Recorded in the §11 gap table rather than hidden,
 /// because the alternative is a browser tab that dies without saying why.
 #[cfg(target_arch = "wasm32")]
-fn on_deep_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+pub fn on_deep_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
     f()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn on_deep_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+pub fn on_deep_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
     // Reserved, not committed — see `STACK_BUDGET`, which this must exceed.
     #[cfg(debug_assertions)]
     const STACK_BYTES: usize = 2048 * 1024 * 1024;

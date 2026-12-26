@@ -36,10 +36,10 @@ the end of the buffer dropped; a block whose value is a map literal refused
 by both parsers; and four in the manifest reader (`grasm_pkg::toml`,
 and the Grasm toolchain's `packages/toml` with it): a string cut at an
 escaped quote, escapes not undone, a multi-line string read with its
-quotes, and text after a string taken into it. Open S4: twenty-one -- `bigio`
+quotes, and text after a string taken into it. Open S4: twenty-two -- `bigio`
 with no run on arm64 macOS, for memory; `(b.f)(5)` calling the function `f`
-where the field `b.f` may be meant, in both commands; four in
-`grasm lsp` and `grasm dap` -- a surrogate pair read as two U+FFFD, an
+where the field `b.f` may be meant, in both commands; five in
+`grasm lsp` and `grasm dap` -- a panic's message not said by the adapter, a surrogate pair read as two U+FFFD, an
 unparsable `Content-Length` after a good one, `terminate` not stopping the
 program, registry packages not resolved by the adapter -- two in the
 manifest readers, non-TOML accepted and quoted and spaced names taken
@@ -81,9 +81,8 @@ run` numbering sockets otherwise than a native build after a `net_close`;
 `grasm run` wording a failed name lookup as `getaddrinfo` does where the
 native build says `ENOENT`;
 and a statement `if` whose branches' values differ, refused by the
-Cranelift build. Open S4: three -- the Rust-built playground module reading
-a line's `\r` where `grasm run` drops it, the Rust adapter's own stack
-overflowing, and the Rust loader reading a dependency's path a second way.
+Cranelift build. Open S4: two -- the Rust-built playground module reading
+a line's `\r` where `grasm run` drops it, and the Rust loader reading a dependency's path a second way.
 Latent: one, the Rust runtime's region sweep, which no compiled program
 reaches. Excluded from an oracle, not copied: one, Ruby 2.6's `Date` giving
 one day two dates in the reform's gap.
@@ -2682,13 +2681,21 @@ Both answer success and stop *stopping*; the program runs on to its end
 unsupervised, its output still sent as events. The capability is
 advertised as `supportsTerminateRequest`.
 
-**The adapter overflows its own stack and aborts -- *open, S4*.** Under
-`grasm dap` a program that recurses without end does not reach the
-interpreter's depth check: `serve` runs the interpreter on the thread's
-own stack, not the deep one `grasm run` gives it, and the process dies
+**The adapter overflows its own stack and aborts -- *closed 2026-12-26 for
+1.1.2, was S1 (marked S4 until then), the Rust command only*.** Under
+`grasm dap` a program that recurses without end did not reach the
+interpreter's depth check: `serve` ran the interpreter on the thread's
+own stack, not the deep one `grasm run` gives it, and the process died
 with "thread '<unknown>' has overflowed its stack", SIGABRT, exit 134,
-mid-protocol. `spec/conformance/E-PANIC-TRACE.gr` does it in a stepping
+mid-protocol. `spec/conformance/E-PANIC-TRACE.gr` did it in a stepping
 session; `grasm run` reports `panic: stack overflow: recursion too deep`.
+`serve` runs on the deep stack now, and the session ends with exit 101 and
+the trace.
+
+**The adapter does not say a panic's message -- *open, S4, both commands*
+(2026-12-26).** A program that panics under `grasm dap` ends with its trace
+as an `output` event and exit 101; the line `panic: ...` that `grasm run`
+writes is in neither the events nor the adapter's standard error.
 
 **The adapter does not resolve registry packages -- *open, S4*.**
 `launch` loads with `load_from_disk`, without the registry walk `run`,

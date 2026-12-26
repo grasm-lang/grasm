@@ -1812,25 +1812,25 @@ fi
 # compared as it arrives by length and SHA-256 (scripts/lib/streamsum.py),
 # with the status and stderr. A program that reads stdin is left out (the
 # protocol is its stdin, decision (5)); a session the Rust adapter does not
-# finish in 60 s, or ends by overflowing its own stack (exit 134), is counted
-# and not compared; a program whose stepping took Rust more than 10 s gets
-# no other session.
+# finish in 60 s is counted and not compared; a program whose stepping took
+# Rust more than 10 s gets no other session. The one difference let through
+# is how many times an endless recursion's frame is in its trace: where each
+# command stops one is its own ([E-RECURSION-DEPTH]). Until 2026-12-26 the
+# Rust adapter ran a program without the checker's facts and on a shallow
+# stack (docs/known-issues.md), and up to 30 sessions were let through for it.
 d_runs=0
 d_same=0
 d_reads_stdin=0
 d_rust_long=0
-d_rust_abort=0
 d_fixed=0
 d_skipped=0
-d_rust_otherwise=0
-d_pane_only=0
+d_depth=0
 d_replayed=0
 d_slow=0
 d_slow_s=0
 d_slow_at=""
 declare -a D_REPLAYED=()
-declare -a D_OTHERWISE=()
-declare -a D_PANE=()
+declare -a D_DEPTH=()
 DAP_LIMIT=${DAP_LIMIT:-60}
 dap_compare() { # label input
     local t0 t1
@@ -1841,10 +1841,6 @@ dap_compare() { # label input
     D_RUST_SECONDS=$((t1 - t0))
     if [ "$r_rc" = 124 ]; then
         d_rust_long=$((d_rust_long + 1))
-        return 0
-    fi
-    if [ "$r_rc" = 134 ]; then
-        d_rust_abort=$((d_rust_abort + 1))
         return 0
     fi
     d_runs=$((d_runs + 1))
@@ -1892,21 +1888,6 @@ dap_compare() { # label input
             return 0
         fi
     fi
-    # The Rust adapter runs a program without the checker's facts -- the
-    # literal a `[f64]` stores, a `u64`'s or a `u8`'s width, raw memory,
-    # `call_c`, interface calls (docs/known-issues.md) -- so where it prints
-    # or ends otherwise than `grasm run`, its session is not the one to hold
-    # the Grasm adapter to: counted, and the Grasm adapter held to `grasm
-    # run` instead.
-    if [ -n "${3:-}" ] && ! ran_as_run "$GRASM" "$3"; then
-        if ran_as_run "$G" "$3"; then
-            d_rust_otherwise=$((d_rust_otherwise + 1))
-            D_OTHERWISE+=("$3")
-            return 0
-        fi
-        fail "grasm dap $1 -- the Grasm adapter runs it otherwise than grasm run"
-        return 1
-    fi
     # A program that asks outside itself -- random bytes, the clock, a port
     # -- may take another path through itself from one run to the next
     # (L-LIB-RANDOM's rejection sampling stops at a breakpoint as many times
@@ -1936,16 +1917,15 @@ dap_compare() { # label input
             return 1
         fi
     fi
-    # A difference in the variables pane alone -- a `u64` the Rust adapter
-    # shows as an `i64`, for the same reason -- is a counted, printed
-    # exception (the coordinator's decision, §6.22); the answers are kept
-    # for this, up to 100 MB each.
+    # An endless recursion's trace, which names one frame as many times as the
+    # command went down it, and nothing else: counted and printed. The answers
+    # are kept for this, up to 100 MB each.
     if [ "$r_rc" = "$g_rc" ] && cmp -s "$WORK/r.err" "$WORK/g.err"; then
         timeout "$DAP_LIMIT" "$GRASM" dap <"$2" 2>/dev/null | head -c 100000000 >"$WORK/r.ans"
         timeout $((DAP_LIMIT * 4)) sandbox-exec -p "$NORUST" "$G" dap <"$2" 2>/dev/null | head -c 100000000 >"$WORK/g.ans"
         if why=$(python3 scripts/lib/dapmask.py "$WORK/r.ans" "$WORK/g.ans"); then
-            d_pane_only=$((d_pane_only + 1))
-            D_PANE+=("$1 -- $why")
+            d_depth=$((d_depth + 1))
+            D_DEPTH+=("$1 -- $why")
             rm -f "$WORK/r.ans" "$WORK/g.ans"
             return 0
         fi
@@ -1956,19 +1936,6 @@ dap_compare() { # label input
     return 1
 }
 
-# Whether adapter $1, launched on $2 with no stop, prints and ends as `grasm
-# run` does.
-ran_as_run() { # adapter program
-    python3 scripts/lib/dapscript.py fixed launch "$2" "$WORK/plain.in"
-    if [ "$1" = "$GRASM" ]; then
-        timeout $((DAP_LIMIT * 4)) "$1" dap <"$WORK/plain.in" 2>/dev/null | python3 scripts/lib/dapran.py >"$WORK/plain.dap"
-    else
-        timeout $((DAP_LIMIT * 4)) sandbox-exec -p "$NORUST" "$1" dap <"$WORK/plain.in" 2>/dev/null | python3 scripts/lib/dapran.py >"$WORK/plain.dap"
-    fi
-    timeout $((DAP_LIMIT * 4)) "$GRASM" run "$2" >"$WORK/plain.run" 2>/dev/null </dev/null
-    echo "exit $?" >>"$WORK/plain.run"
-    cmp -s "$WORK/plain.dap" "$WORK/plain.run"
-}
 tick dap
 if want dap; then
     n=0
@@ -2013,10 +1980,7 @@ if want dap; then
         python3 scripts/lib/dapscript.py fixed journal "$src" "$WORK/d.in" "$WORK/jrec/$jn.jrnl"
         dap_compare "journal $src" "$WORK/d.in" "$src" && d_fixed=$((d_fixed + 1))
     done <"$WORK/jrich"
-    echo "dap: $d_runs sessions compared   the same: $d_same, $d_fixed of them fixed   the Rust adapter running it otherwise than grasm run: $d_rust_otherwise   differing in the variables pane alone: $d_pane_only   the same under one recording: $d_replayed   reading stdin, left out: $d_reads_stdin   past ${DAP_LIMIT}s for Rust: $d_rust_long   the Rust adapter's own stack: $d_rust_abort   long, not stepped again: $d_skipped"
-    if [ ${#D_OTHERWISE[@]} -gt 0 ]; then
-        printf '  run otherwise by the Rust adapter: %s\n' $(printf '%s\n' "${D_OTHERWISE[@]}" | sort -u)
-    fi
+    echo "dap: $d_runs sessions compared   the same: $d_same, $d_fixed of them fixed   differing in the length of an endless recursion's trace: $d_depth   the same under one recording: $d_replayed   reading stdin, left out: $d_reads_stdin   past ${DAP_LIMIT}s for Rust: $d_rust_long   long, not stepped again: $d_skipped"
     if [ ${#D_REPLAYED[@]} -gt 0 ]; then
         printf '  the same under one recording: %s\n' "${D_REPLAYED[@]}"
     fi
@@ -2025,8 +1989,8 @@ if want dap; then
     else
         echo "  given the program's own run time: 0"
     fi
-    if [ ${#D_PANE[@]} -gt 0 ]; then
-        printf '  the variables pane alone: %s\n' "${D_PANE[@]}"
+    if [ ${#D_DEPTH[@]} -gt 0 ]; then
+        printf "  an endless recursion's trace: %s\n" "${D_DEPTH[@]}"
     fi
 fi
 
@@ -2260,7 +2224,7 @@ if want journal && [ "$j_iofailed" -gt 1 ]; then
     echo "journal: $j_iofailed programs whose journals differ in a failed lookup's IoFailed text -- more than the one (§6.23)"
     exit 1
 fi
-if want dap && [ $((d_same + d_rust_otherwise + d_pane_only + d_replayed + d_slow)) -ne "$d_runs" ]; then
+if want dap && [ $((d_same + d_depth + d_replayed + d_slow)) -ne "$d_runs" ]; then
     echo "dap: $d_same of $d_runs sessions compared"
     exit 1
 fi
@@ -2344,17 +2308,16 @@ if [ -n "$whole" ]; then
     # with a journal, 370 replays and prints, 330 mangled journals, 45 native
     # recordings, 7 in the IoFailed wording and 1 in socket handles; `dap`
     # 1,002 and 1,004 sessions (the count moves with how many Rust sessions
-    # pass 60 s or 10 s), 51 fixed, 25 run otherwise by the Rust adapter, 13
+    # pass 60 s or 10 s), 51 fixed, 25 run otherwise by the Rust adapter (a fault mended on 2026-12-26), 13
     # the same under one recording, 4 ended by the host's channel panic (0
     # since §6.23, which also took the IoFailed wording to the one failed
     # lookup, held to at most 1 below), none in the variables pane alone;
     # `lsp` 2,036 sessions, 17 fixed. The exceptions are held from above.
     if { want journal && { [ "$j_runs" -lt 640 ] || [ "$j_files" -lt 170 ] || [ "$j_replayed" -lt 340 ] || [ "$j_shown" -lt 340 ] ||
         [ "$j_mangled" -lt 300 ] || [ "$j_native" -lt 40 ] || [ "$j_handles" -gt 2 ]; }; } ||
-        { want dap && { [ "$d_runs" -lt 950 ] || [ "$d_fixed" -lt 45 ] || [ "$d_rust_otherwise" -gt 30 ] || [ "$d_replayed" -gt 20 ] ||
-            [ "$d_pane_only" -gt 2 ]; }; } ||
+        { want dap && { [ "$d_runs" -lt 950 ] || [ "$d_fixed" -lt 45 ] || [ "$d_depth" -gt 3 ] || [ "$d_replayed" -gt 20 ]; }; } ||
         { want lsp && { [ "$l_runs" -lt 1900 ] || [ "$l_fixed" -lt 15 ]; }; }; then
-        echo "too little compared in journal, dap or lsp, or too many exceptions: $j_runs recorded, $j_files with a journal, $j_replayed replays, $j_shown printed, $j_mangled mangled, $j_native native, $j_handles socket handles; $d_runs sessions, $d_fixed fixed, $d_rust_otherwise run otherwise by Rust, $d_replayed under one recording, $d_pane_only pane only; $l_runs lsp sessions, $l_fixed fixed"
+        echo "too little compared in journal, dap or lsp, or too many exceptions: $j_runs recorded, $j_files with a journal, $j_replayed replays, $j_shown printed, $j_mangled mangled, $j_native native, $j_handles socket handles; $d_runs sessions, $d_fixed fixed, $d_depth with a trace of another length, $d_replayed under one recording; $l_runs lsp sessions, $l_fixed fixed"
         exit 1
     fi
 fi

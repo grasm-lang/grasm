@@ -79,6 +79,8 @@ everything under 1.1.1 below as well.
 
 ### Fixed
 
+- **`grasm dap` crashed on a deep recursion**, in the middle of a session, where
+  `grasm run` reports a panic. Shown in 1.1.0.
 - **`grasm dap` computed other values than `grasm run`.** The debugger ran a
   program without what the checker had found: `xs.push(3)` on a `[f64]` kept
   an integer, a `u8` did not wrap, and an actor's method called from a task

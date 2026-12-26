@@ -609,7 +609,19 @@ impl<I: BufRead, O: Write> Write for OutputSink<I, O> {
 ///
 /// Takes the writer by value and hands it back, because the adapter shares it
 /// with the interpreter's output sink for the length of the run.
-pub fn serve<I: BufRead + 'static, O: Write + 'static>(
+///
+/// On the stack the interpreter needs, as `grasm run` gives it: on the
+/// caller's, a deep recursion ended the process in the middle of a session
+/// where `run` says "recursion too deep" ([E-RECURSION-DEPTH]).
+pub fn serve<I: BufRead + Send + 'static, O: Write + Send + 'static>(
+    input: I,
+    output: O,
+    load: impl Fn(&str) -> Result<Program, String> + Send,
+) -> Result<O, String> {
+    grasm_interp::on_deep_stack(|| serve_here(input, output, load))
+}
+
+fn serve_here<I: BufRead + 'static, O: Write + 'static>(
     mut input: I,
     mut output: O,
     load: impl Fn(&str) -> Result<Program, String>,
