@@ -1,0 +1,49 @@
+refused/write-03-a-function-a-variant-and-in-a-task.gr:31:10: error: cannot pass `same` as `inout` — it is a function
+        grow(same)
+             ^^^^
+  help: declare a `var` that holds it and pass that
+refused/write-03-a-function-a-variant-and-in-a-task.gr:32:5: error: cannot pass `same` as `inout` — it is a function
+        same.grow()
+        ^^^^
+  help: declare a `var` that holds it and pass that
+refused/write-03-a-function-a-variant-and-in-a-task.gr:33:10: error: cannot pass `consts.twice` as `inout` — it is a function
+        grow(consts.twice)
+             ^^^^^^^^^^^^
+  help: declare a `var` that holds it and pass that
+refused/write-03-a-function-a-variant-and-in-a-task.gr:34:11: error: `inout` argument must be a variable, field, or index expression
+        paint(Red)
+              ^^^
+  help: temporaries cannot be mutated in place
+refused/write-03-a-function-a-variant-and-in-a-task.gr:35:5: error: `inout` argument must be a variable, field, or index expression
+        Red.paint()
+        ^^^
+  help: temporaries cannot be mutated in place
+refused/write-03-a-function-a-variant-and-in-a-task.gr:36:11: error: `inout` argument must be a variable, field, or index expression
+        paint(Color.Red)
+              ^^^^^^^^^
+  help: temporaries cannot be mutated in place
+refused/write-03-a-function-a-variant-and-in-a-task.gr:37:11: error: `inout` argument must be a variable, field, or index expression
+        paint(Green(1))
+              ^^^^^^^^
+  help: temporaries cannot be mutated in place
+refused/write-03-a-function-a-variant-and-in-a-task.gr:38:10: error: `inout` argument must be a variable, field, or index expression
+        open(None)
+             ^^^^
+  help: temporaries cannot be mutated in place
+refused/write-03-a-function-a-variant-and-in-a-task.gr:43:16: error: a task cannot write `n`, which belongs outside it
+                up(n)
+                   ^
+  help: tasks share nothing mutable -- send the value on a channel and let the owner write it
+refused/write-03-a-function-a-variant-and-in-a-task.gr:44:13: error: a task cannot write `n`, which belongs outside it
+                n.up()
+                ^
+  help: tasks share nothing mutable -- send the value on a channel and let the owner write it
+refused/write-03-a-function-a-variant-and-in-a-task.gr:45:16: error: a task cannot write `xs`, which belongs outside it
+                up(xs[0])
+                   ^^
+  help: tasks share nothing mutable -- send the value on a channel and let the owner write it
+refused/write-03-a-function-a-variant-and-in-a-task.gr:48:13: error: a task cannot write `n`, which belongs outside it
+                n += mine[0]
+                ^
+  help: tasks share nothing mutable -- send the value on a channel and let the owner write it
+12 error(s) found

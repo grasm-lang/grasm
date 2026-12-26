@@ -4039,9 +4039,7 @@ fn check_assign_target(inout c: Ck, inout t: Tys, p: Prog, target: i64) {
                 }
                 err_help(c, prog.s(p, id), prog.e(p, id), "cannot assign to `{name}` — it is immutable", help)
             }
-        } else if c.consts.has(c.cur + "::" + name) {
-            err_help(c, prog.s(p, id), prog.e(p, id), "cannot assign to `{name}` — it is a constant", "constants have one value for the whole program; use a `var` if it needs to change")
-        } else {
+        } else if not reject_constant_write(c, p, target, "assign to", "") {
             err(c, prog.s(p, id), prog.e(p, id), "unknown variable `{name}`")
         }
         reject_capture_write(c, t, p, id, "assign to", "")
@@ -4049,6 +4047,73 @@ fn check_assign_target(inout c: Ck, inout t: Tys, p: Prog, target: i64) {
         err(c, prog.es(p, root), prog.ee(p, root), "invalid assignment target")
     }
     return
+}
+
+/// A place's root when no local has its name, and the name it stands for:
+/// this module's, `C`, or an imported one, `lib.C`; as it is written, by its
+/// key, and where it ends. An empty key for any other place.
+fn named_place(c: Ck, p: Prog, e: i64) -> (i64, str, str, i64) {
+    // The root, and the field read from it, if one is.
+    var x = e
+    var part = -1
+    while prog.kind(p, x) == ast.E_FIELD or prog.kind(p, x) == ast.E_INDEX {
+        part = if prog.kind(p, x) == ast.E_FIELD { x } else { -1 }
+        x = prog.sl(p, x, 0)
+    }
+    if prog.kind(p, x) != ast.E_IDENT {
+        return (-1, "", "", 0)
+    }
+    let id = prog.sl(p, x, 0)
+    let root = prog.name(p, id)
+    if lookup(c, root) >= 0 {
+        return (id, "", "", 0)
+    }
+    let target = prog.import_of(p, c.cur_mi, root)
+    let here = c.cur + "::" + root
+    if target == "\0" or part < 0 or c.consts.has(here) {
+        return (id, root, here, prog.e(p, id))
+    }
+    let field = prog.sl(p, part, 1)
+    (id, root + "." + prog.name(p, field), target + "::" + prog.name(p, field), prog.e(p, field))
+}
+
+/// Refuses the place `e` when it is a constant, this module's or an imported
+/// one, or a part of one: what is written there is lost ([T-LET-IMMUTABLE],
+/// [T-INOUT-MUTABLE], docs/self-hosting.md §6.83). Whether it did.
+pub fn reject_constant_write(inout c: Ck, p: Prog, e: i64, verb: str, tail: str) -> bool {
+    let (id, name, key, end) = named_place(c, p, e)
+    if key == "" or not c.consts.has(key) or c.variants.has(name) {
+        return false
+    }
+    if name.contains(".") and not (c.const_pub.get(key) ?? false) {
+        return false
+    }
+    err_help(c, prog.s(p, id), end, "cannot {verb} `{name}`{tail} — it is a constant", "constants have one value for the whole program; use a `var` if it needs to change")
+    true
+}
+
+/// Refuses an `inout` argument that no local names: a constant, a declared
+/// function, or a variant, which is a value made where it is written.
+pub fn reject_lent_name(inout c: Ck, p: Prog, a: i64) {
+    if reject_constant_write(c, p, a, "pass", " as `inout`") {
+        return
+    }
+    let (id, name, key, end) = named_place(c, p, a)
+    if key == "" {
+        return
+    }
+    var variant = prog.kind(p, a) == ast.E_IDENT and c.variants.has(name)
+    if prog.kind(p, a) == ast.E_FIELD and prog.kind(p, prog.sl(p, a, 0)) == ast.E_IDENT and not name.contains(".") {
+        variant = c.type_module.has(name) and c.variants.has(prog.name(p, prog.sl(p, a, 1)))
+    }
+    if variant {
+        err_help(c, prog.es(p, a), prog.ee(p, a), "`inout` argument must be a variable, field, or index expression", "temporaries cannot be mutated in place")
+        return
+    }
+    let fid = fn_of(c, key)
+    if fid >= 0 and end == prog.ee(p, a) and (c.fn_pub[fid] or not name.contains(".")) {
+        err_help(c, prog.s(p, id), end, "cannot pass `{name}` as `inout` — it is a function", "declare a `var` that holds it and pass that")
+    }
 }
 
 pub fn all_digits(s: str) -> bool {

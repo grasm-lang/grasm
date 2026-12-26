@@ -1,0 +1,24 @@
+// A constant of another module is refused by the name it is written with; a
+// private one, with what it says to any reader (docs/self-hosting.md §6.83).
+import parts.consts
+
+fn add(inout xs: [i64], n: i64) {
+    xs.push(n)
+}
+
+fn up(inout n: i64) {
+    n += 1
+}
+
+fn main() {
+    consts.C.push(4)
+    add(consts.C, 3)
+    consts.C.add(3)
+    consts.P.xs.push(1)
+    up(consts.P.n)
+    consts.C = []
+    consts.C[0] = 1
+    consts.P.n = 4
+    consts.OWN.push(1)
+    print(consts.kept() + consts.C.len())
+}

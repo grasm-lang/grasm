@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What the checker decides late, it decides as if it had not waited
-# (docs/self-hosting.md §6.70 to §6.82).
+# (docs/self-hosting.md §6.70 to §6.83).
 #
 # A closure whose parameter types nothing says where it is written, and a
 # match arm that is a literal, are checked after what follows them, and a map

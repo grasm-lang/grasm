@@ -1,0 +1,110 @@
+// A constant has one value for the whole program: a method that writes and a
+// callee that takes it `inout` are refused as an assignment is, wherever the
+// line stands and whatever part of the constant is written
+// (docs/self-hosting.md §6.83).
+type Box = { xs: [i64], n: i64 }
+
+let C: [i64] = [3, 1, 2]
+let G: [[i64]] = [[1], [2]]
+let M: Map[str, i64] = map()
+let B = Box{ xs: [1], n: 1 }
+let FROM = {
+    C.push(9)
+    C.len()
+}
+
+actor Keeper(k: i64) {
+    var n: i64 = k
+    fn put(inout self, inout v: [i64]) {
+        v.push(self.n)
+        C.push(self.n)
+    }
+}
+
+effect Ask {
+    fn ask(k: i64) -> i64
+}
+
+fn add(inout xs: [i64], n: i64) {
+    xs.push(n)
+}
+
+fn up(inout n: i64) {
+    n += 1
+}
+
+fn first[T](xs: [T]) -> i64 {
+    C.push(1)
+    xs.len()
+}
+
+fn methods() {
+    C.push(4)
+    let last = C.pop()
+    let _ = C.remove(0)
+    C.sort_by(|x| x)
+    M.set("a", 1)
+    G[0].push(5)
+    B.xs.push(1)
+    print("{C.pop()} {last}")
+}
+
+fn callees() {
+    add(C, 3)
+    C.add(3)
+    C |> add(1)
+    add(G[0], 1)
+    add(B.xs, 1)
+    B.xs.add(1)
+    up(B.n)
+    up(C[0])
+    let k = Keeper(1)
+    k.put(C)
+}
+
+fn assigned() {
+    C = []
+    C[0] = 4
+    B.n = 4
+    B.n += 4
+}
+
+fn places() {
+    let f = |n| {
+        C.push(n)
+        n + 1
+    }
+    print(f(1))
+    let ask = AskHandler{ ask: |k| {
+        C.push(k)
+        k
+    } }
+    with Ask handled_by ask {
+        print(Ask.ask(1))
+    }
+    parallel {
+        spawn {
+            C.push(1)
+        }
+    }
+    let r = region {
+        C.push(1)
+        C.len()
+    }
+    print(r)
+    for x in C {
+        C.push(x)
+    }
+}
+
+fn main() {
+    methods()
+    callees()
+    assigned()
+    places()
+    print(first(C) + FROM)
+}
+
+test "written" {
+    C.push(1)
+}

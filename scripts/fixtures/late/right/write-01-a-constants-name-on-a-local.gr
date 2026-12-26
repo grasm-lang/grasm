@@ -1,0 +1,45 @@
+// A local that has a constant's name is a local: a `var`, an `inout`
+// parameter, a loop's copy, a pattern's. And a constant is read, and copied,
+// as often as it is named (docs/self-hosting.md §6.83).
+let C: [i64] = [3, 1, 2]
+let N = 5
+
+type Box = { xs: [i64] }
+
+fn grow(inout C: [i64]) {
+    C.push(4)
+}
+
+fn count(inout N: i64) {
+    N += 1
+}
+
+fn main() {
+    var k = C
+    k.push(1)
+    print("{k} {C}")
+    print("{C.len()} {C.contains(1)} {C.map(|x| x + N)}")
+    if N > 0 {
+        var C = [7]
+        C.push(8)
+        grow(C)
+        C[0] = 9
+        print(C)
+    }
+    for N in 0..2 {
+        var n = N
+        count(n)
+        print(n)
+    }
+    var some = Some([1])
+    match some {
+        Some(C) -> print(C.len())
+        None -> print("none")
+    }
+    some = None
+    let f = |C| C + N
+    print(f(1))
+    var b = Box{ xs: C }
+    b.xs.push(6)
+    print("{b.xs} {C} {some.is_none()}")
+}

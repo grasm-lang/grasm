@@ -654,6 +654,7 @@ fn require_mutable(inout c: Ck, inout t: Tys, p: Prog, recv: i64, nm: i64) {
         if b >= 0 and not c.b_mut[b] and not through_ref {
             sema.err_help(c, prog.s(p, id), prog.e(p, id), "cannot mutate `{rn}` — it is immutable", "declare it with `var {rn}`")
         }
+        let _ = sema.reject_constant_write(c, p, recv, "mutate", "")
         sema.reject_capture_write(c, t, p, id, "mutate", "")
         let rt = sema.infer_expr(c, t, p, recv)
         sema.reject_handler_escape(c, t, p, recv, rt)

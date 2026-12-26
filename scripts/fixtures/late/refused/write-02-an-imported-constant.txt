@@ -1,0 +1,37 @@
+refused/write-02-an-imported-constant.gr:14:5: error: cannot mutate `consts.C` — it is a constant
+        consts.C.push(4)
+        ^^^^^^^^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-02-an-imported-constant.gr:15:9: error: cannot pass `consts.C` as `inout` — it is a constant
+        add(consts.C, 3)
+            ^^^^^^^^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-02-an-imported-constant.gr:16:5: error: cannot pass `consts.C` as `inout` — it is a constant
+        consts.C.add(3)
+        ^^^^^^^^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-02-an-imported-constant.gr:17:5: error: cannot mutate `consts.P` — it is a constant
+        consts.P.xs.push(1)
+        ^^^^^^^^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-02-an-imported-constant.gr:18:8: error: cannot pass `consts.P` as `inout` — it is a constant
+        up(consts.P.n)
+           ^^^^^^^^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-02-an-imported-constant.gr:19:5: error: cannot assign to `consts.C` — it is a constant
+        consts.C = []
+        ^^^^^^^^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-02-an-imported-constant.gr:20:5: error: cannot assign to `consts.C` — it is a constant
+        consts.C[0] = 1
+        ^^^^^^^^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-02-an-imported-constant.gr:21:5: error: cannot assign to `consts.P` — it is a constant
+        consts.P.n = 4
+        ^^^^^^^^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-02-an-imported-constant.gr:22:12: error: constant `OWN` in module `parts.consts` is private
+        consts.OWN.push(1)
+               ^^^
+  help: mark it `pub let` to allow cross-module use
+9 error(s) found

@@ -15,7 +15,8 @@ shared.
 
 **The Grasm toolchain.** **Open S1: one, a recursion through a function in a
 struct's field that ends in a crash, natively.** **Open S2: none.**
-Open S3: twenty-one -- a map literal's keys checked before its values, a linear value
+Open S3: twenty-two -- an actor's field not lent `inout` in its own
+methods, by both checkers; a map literal's keys checked before its values, a linear value
 whose name is bound again dropped without a word, and a generic function over `ref`s that
 runs `par_map` accepted as a value and refused as a call, each by both checkers; a text appended to what a closure returned, and a
 failing closure inside a range, each refused by both checkers; a closure let through for a
@@ -2357,6 +2358,24 @@ imports are refused when it is built) -- was checked on V8 alone; no other
 engine was at hand. The hop's module checks that the deeper stack finished,
 so an engine that ran it otherwise would end the run in a trap, never in a
 wrong answer. Without JSPI it is the open entry above.
+
+**A write that nothing keeps was accepted -- *S1 and S2 (S9 part five,
+2026-12-26), both commands: mended in `compiler/front` (docs/self-hosting.md
+§6.83); and in the Rust checker, see below*.** S1, run and built: a
+task that lends a name from outside it, `concurrent { go { add(x, 5) } }`, left
+`x` as it was, in the published 1.1.0 too. S2, `grasm run` only, no native build
+taking the program: a constant written by a method or lent `inout`, `C.push(4)`,
+`add(C, 3)`, and a declared function or a variant lent `inout`.
+`scripts/writetable.py` holds every kind of name to every way of writing.
+
+**An actor's field cannot be lent -- *open, S3, both checkers* (2026-12-26).**
+Inside its own method `add(self.xs, 1)` and `self.xs.add(1)`, with `add`'s first
+parameter `inout`, are refused: "cannot pass `self` as `inout` -- it is reached
+through a `ref`" ([T-INOUT-REF], [E-ACTOR]). The rule is for a `ref` that
+another name can write through during the call; an actor's method runs to its end
+before another task runs, so here nothing can. The way round is as safe: `var t
+= self.xs`, `add(t, 1)`, `self.xs = t` (200 tasks at one actor, run and built,
+lose nothing).
 
 **The playground module traps on a recursion of 174 calls -- *open, S3
 (the agent's)*.** `grasm_wasm.wasm`, the Rust interpreter built by rustc for

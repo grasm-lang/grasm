@@ -1,0 +1,121 @@
+refused/write-01-a-constant.gr:12:5: error: cannot mutate `C` — it is a constant
+        C.push(9)
+        ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:20:9: error: cannot mutate `C` — it is a constant
+            C.push(self.n)
+            ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:37:5: error: cannot mutate `C` — it is a constant
+        C.push(1)
+        ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:42:5: error: cannot mutate `C` — it is a constant
+        C.push(4)
+        ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:43:16: error: cannot mutate `C` — it is a constant
+        let last = C.pop()
+                   ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:44:13: error: cannot mutate `C` — it is a constant
+        let _ = C.remove(0)
+                ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:45:5: error: cannot mutate `C` — it is a constant
+        C.sort_by(|x| x)
+        ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:46:5: error: cannot mutate `M` — it is a constant
+        M.set("a", 1)
+        ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:47:5: error: cannot mutate `G` — it is a constant
+        G[0].push(5)
+        ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:48:5: error: cannot mutate `B` — it is a constant
+        B.xs.push(1)
+        ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:49:13: error: cannot mutate `C` — it is a constant
+        print("{C.pop()} {last}")
+                ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:53:9: error: cannot pass `C` as `inout` — it is a constant
+        add(C, 3)
+            ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:54:5: error: cannot pass `C` as `inout` — it is a constant
+        C.add(3)
+        ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:55:5: error: cannot pass `C` as `inout` — it is a constant
+        C |> add(1)
+        ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:56:9: error: cannot pass `G` as `inout` — it is a constant
+        add(G[0], 1)
+            ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:57:9: error: cannot pass `B` as `inout` — it is a constant
+        add(B.xs, 1)
+            ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:58:5: error: cannot pass `B` as `inout` — it is a constant
+        B.xs.add(1)
+        ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:59:8: error: cannot pass `B` as `inout` — it is a constant
+        up(B.n)
+           ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:60:8: error: cannot pass `C` as `inout` — it is a constant
+        up(C[0])
+           ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:62:11: error: cannot pass `C` as `inout` — it is a constant
+        k.put(C)
+              ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:66:5: error: cannot assign to `C` — it is a constant
+        C = []
+        ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:67:5: error: cannot assign to `C` — it is a constant
+        C[0] = 4
+        ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:68:5: error: cannot assign to `B` — it is a constant
+        B.n = 4
+        ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:69:5: error: cannot assign to `B` — it is a constant
+        B.n += 4
+        ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:74:9: error: cannot mutate `C` — it is a constant
+            C.push(n)
+            ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:79:9: error: cannot mutate `C` — it is a constant
+            C.push(k)
+            ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:87:13: error: cannot mutate `C` — it is a constant
+                C.push(1)
+                ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:91:9: error: cannot mutate `C` — it is a constant
+            C.push(1)
+            ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:96:9: error: cannot mutate `C` — it is a constant
+            C.push(x)
+            ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+refused/write-01-a-constant.gr:109:5: error: cannot mutate `C` — it is a constant
+        C.push(1)
+        ^
+  help: constants have one value for the whole program; use a `var` if it needs to change
+30 error(s) found

@@ -1,0 +1,52 @@
+// Nothing is kept of what is written to a declared function or a variant, or
+// by a task to a name from outside it: each is refused where it is lent
+// (docs/self-hosting.md §6.83).
+import parts.consts
+
+type Color =
+    | Red
+    | Green(n: i64)
+
+fn grow(inout f: fn(i64) -> i64) {
+    f = |x| x + 1
+}
+
+fn paint(inout c: Color) {
+    c = Green(1)
+}
+
+fn open(inout o: Option[i64]) {
+    o = Some(1)
+}
+
+fn up(inout n: i64) {
+    n += 1
+}
+
+fn same(x: i64) -> i64 {
+    x
+}
+
+fn main() {
+    grow(same)
+    same.grow()
+    grow(consts.twice)
+    paint(Red)
+    Red.paint()
+    paint(Color.Red)
+    paint(Green(1))
+    open(None)
+    var n = 1
+    var xs = [1]
+    concurrent {
+        go {
+            up(n)
+            n.up()
+            up(xs[0])
+            var mine = xs
+            up(mine[0])
+            n += mine[0]
+        }
+    }
+    print("{n} {xs} {same(1)} {consts.twice(1)}")
+}

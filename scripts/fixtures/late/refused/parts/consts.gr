@@ -1,0 +1,14 @@
+// What refused/write-02-an-imported-constant.gr imports.
+type Pair = { xs: [i64], n: i64 }
+
+pub let C: [i64] = [3, 1, 2]
+pub let P = Pair{ xs: [1], n: 1 }
+let OWN: [i64] = [1]
+
+pub fn kept() -> i64 {
+    OWN.len()
+}
+
+pub fn twice(n: i64) -> i64 {
+    n * 2
+}

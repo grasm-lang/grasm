@@ -17035,6 +17035,52 @@ Calls are as they were: `cut(b)`, `b.cut()`, `(cut)(b)`, `b |> cut`.
 and one of the calls; `late-lent-value` in `diagcontrols` plants the rule's
 absence. Of 2,318 tracked programs none is refused by it.
 
+### 6.83 A write that nothing keeps is refused, whatever the name
+
+2026-12-26. A constant changed in place was accepted: `C.push(4)`, `M.set(..)`,
+`add(C, 3)`, `C.add(3)`. A constant is evaluated where it is named, so the write
+was lost under `grasm run`, exit 0, and no native build took the program
+([T-LET-IMMUTABLE], [T-INOUT-MUTABLE]). A declared function lent to an `inout`
+parameter was the same. Each had fallen between the kinds of name the checkers
+had thought of: they refused a local that is no `var`, and passed over a name
+that is no local.
+
+So the class is written down instead. `scripts/writetable.py`, a gate, has 53
+kinds of thing a name can stand for and 48 ways to write, and makes a program of
+each pair, 2,847 with the ones that only read. The specification says which may
+write: a `var`, an `inout` parameter, an actor's state. Both checkers must agree
+with that and with each other, byte for byte, and each write that is accepted
+must be seen by `grasm run` and in the built program. The table found two more:
+
+- **A task that lends a name from outside it** -- `concurrent { go { add(x, 5) }
+  }`, `x.add(5)`, an actor's method, `x[0]` and `x.f` as well -- **lost the write
+  in both commands, run and built, exit 0** (S1; the published 1.1.0 too). A
+  direct write there was refused already. In a `parallel` block's `spawn` such a
+  write is kept ([E-NOT-PARALLEL]) and stays accepted; the table has it beside
+  the other.
+- A variant given to an `inout` parameter, `paint(Red)`, `open(None)`.
+
+Both checkers refuse them now, in one place each (`sema.reject_constant_write`,
+`reject_lent_name`, `reject_task_write`):
+
+| written or lent | what it says |
+|---|---|
+| a constant, `C`, or an imported one, `lib.C`, or a part of it | cannot mutate `C` -- it is a constant; cannot pass `C` as `inout` -- it is a constant |
+| `lib.C = x`, which said "unknown variable `lib`" | cannot assign to `lib.C` -- it is a constant |
+| a declared or imported function | cannot pass `same` as `inout` -- it is a function |
+| a variant | what a temporary says |
+| an outside name, in a task | a task cannot write `x`, which belongs outside it |
+
+A local that has a constant's or a function's name is a local, as before. With
+this no cell of the table is accepted and lost: 366 writes are seen, run and
+built. `latetest` has three programs of refused lines, every word and place, and
+one of what stays right; `write-method`, `write-lent`, `write-imported` and
+`write-task` in `diagcontrols` plant each rule's absence. Of the 2,322
+programs git tracks none is refused by it, and `check` says of each what it said.
+
+An actor's fields cannot be lent, in its own methods either (docs/known-issues.md,
+S3); [E-ACTOR] says so now, and that a method with plain `self` may write them.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names

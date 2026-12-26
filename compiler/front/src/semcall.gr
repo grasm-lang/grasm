@@ -653,6 +653,11 @@ pub fn check_fn_call_in(inout c: Ck, inout t: Tys, p: Prog, owner: str, name: st
                 if b >= 0 and not c.b_mut[b] and not root_is_ref {
                     sema.err_help(c, prog.s(p, root), prog.e(p, root), "cannot pass `{nm}` as `inout` — it is immutable", "declare it with `var {nm}`")
                 }
+                sema.reject_lent_name(c, p, a)
+                // What a task writes to an outside name is lost: it has a copy.
+                if not root_is_ref {
+                    sema.reject_task_write(c, p, root)
+                }
                 sema.reject_capture_write(c, t, p, root, "pass", " as `inout`")
                 if pp.len() > 0 {
                     for prev in inout_places {

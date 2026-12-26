@@ -32,6 +32,10 @@
 #                   written type was refused                               latetest
 #   late-lent-value a function that takes a parameter `inout` is let through
 #                   as a value (§6.82)                                     latetest
+#   write-*         a constant written by a method, a name no local has lent
+#                   `inout`, a constant written under its module's name, or
+#                   an outside name lent in a task is let through (§6.83)
+#                                                                         writetable
 #   fuzz-nocompare  the fuzzer takes every program as agreeing without
 #                   running the Grasm side                                 fuzz_diag
 #   fuzz-skips      the fuzzer skips one of its engines                    fuzz_diag
@@ -234,6 +238,43 @@ late_control late-key-twice 'LATE FAILED: refused/key-04-' sema.gr \
 ' '                let _ = tys.resolve(t, ra[0])
 '
 
+# write_control NAME KIND FILE OLD NEW...: plant, then writetable against the
+# planted build must fail on names of KIND.
+write_control() {
+    local name=$1 kind=$2 file=$3
+    shift 3
+    ran=$((ran + 1))
+    if ! plant "$name" "$file" "$@"; then
+        missed=$((missed + 1))
+        MISSED+=("$name: could not be planted: $(tail -3 "$WORK/$name.log" 2>/dev/null | tr '\n' ' ')")
+        echo "MISSED: $name could not be planted"
+    elif FRONT="$WORK/$name" scripts/writetable.py >"$WORK/$name.out" 2>&1; then
+        missed=$((missed + 1))
+        MISSED+=("$name: writetable passed")
+        echo "MISSED: $name (writetable passed)"
+    elif grep -E "WRITETABLE FAILED: $kind: accepted" "$WORK/$name.out" >/dev/null; then
+        caught=$((caught + 1))
+        echo "caught: $name -- $(grep -hE "WRITETABLE FAILED: $kind: accepted" "$WORK/$name.out" | head -1 | cut -c1-160)"
+    else
+        missed=$((missed + 1))
+        MISSED+=("$name: writetable failed, but not for its reason: $(grep -m2 'WRITETABLE FAILED' "$WORK/$name.out" | tr '\n' ' ' | cut -c1-240)")
+        echo "MISSED: $name failed for another reason"
+    fi
+}
+write_control write-method constant semmeth.gr \
+    '        let _ = sema.reject_constant_write(c, p, recv, "mutate", "")
+' ''
+write_control write-lent 'declared function' semcall.gr \
+    '                sema.reject_lent_name(c, p, a)
+' ''
+write_control write-imported 'imported constant' sema.gr \
+    'if target == "\0" or part < 0 or' 'if part >= 0 or'
+write_control write-task 'var outside a go' semcall.gr \
+    'if not root_is_ref {
+                    sema.reject_task_write' 'if false and not root_is_ref {
+                    sema.reject_task_write'
+
+
 # The fuzzer, told to take every program as agreeing without running the
 # Grasm side, and told to skip an engine: its own counts must give it away.
 fuzz_control() {
@@ -261,4 +302,4 @@ echo "controls: $ran   caught: $caught   missed: $missed"
 if [ ${#MISSED[@]} -gt 0 ]; then
     printf '  %s\n' "${MISSED[@]}"
 fi
-[ "$missed" -eq 0 ] && [ "$caught" -eq "$ran" ] && [ "$ran" -ge 28 ]
+[ "$missed" -eq 0 ] && [ "$caught" -eq "$ran" ] && [ "$ran" -ge 32 ]
