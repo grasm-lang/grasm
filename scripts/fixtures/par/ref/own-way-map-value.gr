@@ -7,7 +7,7 @@ fn main() {
         r.v = r.v + x
         x
     }
-    let m = { "f": f }
+    let m = {"f": f}
     match m.get("f") {
         Some(g) -> print((0..20000).map(|i| i % 7).par_map(g).len())
         None -> ()

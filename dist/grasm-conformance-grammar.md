@@ -304,13 +304,13 @@ fn main() {
     // checker had closed the arm by then, and took the variable around it.
     let k = "outer"
     let q = match Some(4) {
-        Some(k) -> {k: 1}
-        None -> {5: 7}
+        Some(k) -> { k: 1 }
+        None -> { 5: 7 }
     }
     print("{q} {q.keys()[0]} {k}")
     let k = 7
     let q = match Some("a longer text than fits in a word") {
-        Some(k) -> {k: 1}
+        Some(k) -> { k: 1 }
         None -> {"none": 7}
     }
     print("{q} {k}")

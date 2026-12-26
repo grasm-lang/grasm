@@ -2,7 +2,7 @@
 type N = { v: i64 }
 
 fn make(r: ref N) -> fn(i64) -> i64 {
-    |x| {
+        |x| {
         r.v = r.v + x
         x
     }

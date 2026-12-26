@@ -39,9 +39,9 @@ fn main() {
     let d = D{ xs: ["a", "bc"], m: {"q": 4}, o: Some(1.5) }
     let e = Node([Leaf(1), Node([With(dirty)])])
     let g: fn(i64) -> i64 = |x| match e { Node(a) -> match a[1] { Node(b) -> match b[0] { With(f) -> f(x)
- _ -> 0 }
- _ -> 0 }
- _ -> 0 }
+        _ -> 0 }
+        _ -> 0 }
+        _ -> 0 }
     let out = through(xs, g)
     print("{out.len()} {out.sum()} {r.v}")
     release(r)

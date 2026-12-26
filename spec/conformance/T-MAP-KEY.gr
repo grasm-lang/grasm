@@ -1,23 +1,23 @@
 //! tag: T-MAP-KEY
 //! expect: error
-//! T-MAP-KEY.gr:28:12: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+//! T-MAP-KEY.gr:28:13: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
 //! T-MAP-KEY.gr:31:18: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `[i64]`
-//! T-MAP-KEY.gr:32:18: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
-//! T-MAP-KEY.gr:33:23: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `P`
-//! T-MAP-KEY.gr:34:20: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `Colour`
-//! T-MAP-KEY.gr:35:23: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `Option[i64]`
-//! T-MAP-KEY.gr:36:18: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `(i64, (i64, f64))`
-//! T-MAP-KEY.gr:37:26: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `(i64, P)`
-//! T-MAP-KEY.gr:39:23: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `(i64, ref P)`
-//! T-MAP-KEY.gr:40:25: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `[i64]`
+//! T-MAP-KEY.gr:32:19: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+//! T-MAP-KEY.gr:33:24: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `P`
+//! T-MAP-KEY.gr:34:21: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `Colour`
+//! T-MAP-KEY.gr:35:24: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `Option[i64]`
+//! T-MAP-KEY.gr:36:19: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `(i64, (i64, f64))`
+//! T-MAP-KEY.gr:37:27: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `(i64, P)`
+//! T-MAP-KEY.gr:39:24: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `(i64, ref P)`
+//! T-MAP-KEY.gr:40:26: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `[i64]`
 //! T-MAP-KEY.gr:42:11: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
-//! T-MAP-KEY.gr:42:12: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
-//! T-MAP-KEY.gr:44:15: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `(i64, f64)`
+//! T-MAP-KEY.gr:42:13: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+//! T-MAP-KEY.gr:44:16: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `(i64, f64)`
 //! T-MAP-KEY.gr:45:5: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `(i64, f64)`
 //! T-MAP-KEY.gr:46:11: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `(i64, f64)`
 //! T-MAP-KEY.gr:47:11: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `(i64, f64)`
-//! T-MAP-KEY.gr:48:36: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
-//! T-MAP-KEY.gr:49:25: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+//! T-MAP-KEY.gr:48:37: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
+//! T-MAP-KEY.gr:49:26: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `f64`
 // Wherever a map gets a key, and whatever gives the key its type: a written
 // type, a literal's own keys, a method that takes one. Only written types and
 // `set` and `get` were asked once; the others were accepted and panicked.
@@ -25,26 +25,26 @@ type P = { x: i64, y: i64 }
 type Colour = | Red | Blue
 type Box[K] = { m: Map[K, i64] }
 
-let TOP = {2.5: 1}
+let TOP = { 2.5: 1 }
 
 fn main() {
     var written: Map[[i64], str] = map()
-    let whole = {1.5: "a", 2.5: "b"}
-    let struct_key = {P{ x: 4, y: 5 }: 1}
-    let sum_key = {Red: 1}
-    let option_key = {Some(1): 1}
-    let inner = {(1, (2, 2.5)): 1}
-    let struct_inside = {(4, P{ x: 4, y: 5 }): 1}
+    let whole = { 1.5: "a", 2.5: "b" }
+    let struct_key = { P{ x: 4, y: 5 }: 1 }
+    let sum_key = { Red: 1 }
+    let option_key = { Some(1): 1 }
+    let inner = { (1, (2, 2.5)): 1 }
+    let struct_inside = { (4, P{ x: 4, y: 5 }): 1 }
     let r = ref(P{ x: 0, y: 0 })
-    let ref_inside = {(1, r): 1}
-    let nested = {"a": {[1]: 1}}
+    let ref_inside = { (1, r): 1 }
+    let nested = {"a": { [1]: 1 }}
     let named = 1.5
-    print({named: 1}.has(named))
+    print({ named: 1 }.has(named))
     var filled = map()
-    filled = {(1, 1.5): 1}
+    filled = { (1, 1.5): 1 }
     filled.set((1, 1.5), 1)
     print(filled.has((1, 1.5)))
     print(filled.delete((1, 1.5)))
-    let boxed: Box[f64] = Box{ m: {2.5: 1} }
-    let open = Box{ m: {2.5: 1} }
+    let boxed: Box[f64] = Box{ m: { 2.5: 1 } }
+    let open = Box{ m: { 2.5: 1 } }
 }
