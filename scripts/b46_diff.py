@@ -8,7 +8,11 @@ that reads them here.
 - Engines, platforms and devEngines against npm-install-checks 7.1.2.
 - Versions picked from packuments against npm-pick-manifest 11.0.1 (run
   with TZ=UTC: a time without an offset is read as UTC here).
-- Requirements files, nested, against pip 24.3's own parser.
+- Requirements files, nested, against pip's own parser. The package reads
+  them as pip 24.3 does; the pip beside python3.13 is what is asked, and a
+  newer one answers some of these otherwise: `--no` has a third reading,
+  `--global-option` is gone, `--use-feature` has more choices, a missing
+  constraints file is called one, and `pkg -e ./src` counts as editable.
 - entry_points.txt against Python 3.13's importlib.metadata.
 
 The tables spdxcorrect and pyentrypoints carry (license and exception

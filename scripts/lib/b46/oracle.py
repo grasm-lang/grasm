@@ -40,6 +40,17 @@ def opts_json(o):
     return json.dumps(d, ensure_ascii=False)
 
 
+def requirement_of(line):
+    """What a parsed line asks to install, or None for a line of options.
+    pip's handle_line makes a requirement of a line exactly when it has
+    arguments or an `-e`, whichever way it asks: `line.is_requirement`
+    until pip 24, whose option lines have no `requirement` at all, and
+    `line.requirement is not None` since."""
+    if hasattr(line, "is_requirement"):
+        return line.requirement if line.is_requirement else None
+    return line.requirement
+
+
 def reqfile(lines):
     from pip._internal.req.req_file import RequirementsFileParser, get_line_parser
     from pip._internal.exceptions import RequirementsFileParseError, InstallationError, CommandError
@@ -55,9 +66,10 @@ def reqfile(lines):
     try:
         with contextlib.redirect_stderr(io.StringIO()):
             for line in RequirementsFileParser(None, get_line_parser(None)).parse(root, False):
-                flags = ("R" if line.is_requirement else "-") + ("E" if getattr(line, "is_editable", False) else "-") + ("C" if line.constraint else "-")
+                req = requirement_of(line)
+                flags = ("R" if req is not None else "-") + ("E" if getattr(line, "is_editable", False) else "-") + ("C" if line.constraint else "-")
                 out.append("\t".join(["LINE", json.dumps(line.filename, ensure_ascii=False), str(line.lineno), flags,
-                                      json.dumps(getattr(line, "requirement", ""), ensure_ascii=False), opts_json(line.opts)]))
+                                      json.dumps("" if req is None else req, ensure_ascii=False), opts_json(line.opts)]))
     except RequirementsFileParseError as e:
         return "ERR RequirementsFileParseError " + json.dumps(str(e), ensure_ascii=False)
     except InstallationError as e:
