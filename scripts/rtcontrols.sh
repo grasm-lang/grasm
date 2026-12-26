@@ -639,6 +639,10 @@ if control task-rendezvous; then
     expect task-rendezvous 'differs?' env RTTASKS_SEEDS=3 RTTASKS_ROUNDS=10 bash scripts/fuzz_rttasks.sh
 fi
 
+# Seen wherever the stacks lie, because the probe's main thread recurses before
+# its first task does: the floor left in place is then the main thread's. When
+# the first floor asked for is a task's own, the planted runtime is right by
+# chance (a compiled `main` that only starts tasks asks for none).
 if control task-floor; then
     plant task-floor src/fiber.gr '        let old = cell.load_i64()
         cell.store_i64(f)' '        let old = cell.load_i64()

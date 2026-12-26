@@ -151,6 +151,13 @@ fn main() / {io, async} {
     var s = (a[0].parse_int() ?? 1) * 7919 + 43
     let rounds = a[1].parse_int() ?? 10
     let flat = a.len() > 2 and a[2] == "flat"
+    // The main thread recurses before any task does, and so has a floor of its
+    // own when the first one starts. A runtime that leaves that floor in place
+    // inside a task is then seen wherever the stacks lie: a task's stack below
+    // it reports an overflow in `depth`, and one above it runs off its end in
+    // `forever` (panic 4). Without this line the first floor asked for could be
+    // a task's own, and right by chance.
+    print("main {depth(100)}")
     for r in 0..rounds {
         scenario(s, r, not flat)
     }
