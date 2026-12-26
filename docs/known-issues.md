@@ -17,7 +17,8 @@ shared.
 struct's field that ends in a crash, natively; a file's name cut at a NUL in
 it; and a failed name lookup worded as `ENOENT`, not as the system describes
 it.** **Open S2: none.**
-Open S3: twenty-one -- an actor's field not lent `inout` in its own
+Open S3: twenty-two -- a value bound over by a second `let` held to the end of the
+block by a native build; an actor's field not lent `inout` in its own
 methods, by both checkers; a map literal's keys checked before its values, a linear value
 whose name is bound again dropped without a word, and a generic function over `ref`s that
 runs `par_map` accepted as a value and refused as a call, each by both checkers; a text appended to what a closure returned, and a
@@ -228,6 +229,41 @@ shorter names. It fails if the Rust side cuts a name again, and it fails when
 `compiler/rt` is mended, until the name is one of `sysfuzz.gr`'s again, whose
 answers must be equal. **The cutover may not happen while this check still
 expects a difference.**
+
+**A value bound over by a second `let` is held to the end of its block --
+*open, S3 (2026-12-26), the Grasm toolchain's native builds; not the Rust
+command's, which 1.1.2 ships*.** The first `xs` here cannot be named after the
+second:
+
+```
+fn big(n: i64) -> [i64] {
+    var out: [i64] = []
+    for i in 0..n { out.push(i) }
+    out
+}
+
+fn go(d: i64) -> i64 {
+    if d == 0 { return 0 }
+    let xs = big(200000)
+    let xs = [xs.len()]
+    xs[0] + go(d - 1)
+}
+
+fn main() { print("{go(200)}") }
+```
+
+Every command prints 40000000. The Rust command's native build gives the first
+list back at the second `let` and needs 4.4 MB, as 1.1.0's does; `compiler/mir` holds
+every one until its call returns, and needs 309 MB. `grasm run` holds them as well,
+533 MB in the Rust command, so no engine promises the moment and no clause is
+broken: nothing leaks and no answer is wrong. But a program that fits in memory
+built by 1.1.x may not when the Grasm toolchain builds it, so it blocks the cutover,
+and not 1.1.2.
+
+The gate `leakcheck` holds the two native builds to exactly this: the Rust
+command's to 48 MB, and the Grasm command's to the right answer in more than 48 MB
+and at most 400, so that it fails if the hold grows and on the day it is mended.
+**The cutover may not happen while this check still expects a difference.**
 
 ## Found on 2026-12-26 by a second review
 

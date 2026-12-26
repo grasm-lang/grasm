@@ -254,16 +254,58 @@ fn go(d: i64) -> i64 {
 }
 fn main() { print("{go(200)}") }
 GR
-"$GRASM" build "$again.gr" --native -o "$again" >/dev/null 2>&1
-got=$(python3 scripts/lib/memcap.py 48 -- "$again" 2>&1)
-if [ "$got" = 40000000 ]; then
-    echo
-    echo "a value bound over by a second \`let\` is given back there (48 MB is enough)"
-else
-    echo
-    echo "a value bound over by a second \`let\` is held: ${got:-no answer}"
+# The Rust command's build gives it back there. compiler/mir, the Grasm
+# command's, does not yet (docs/known-issues.md, open, S3), and is held to
+# exactly that: past the 48 MB, and right within 400. So a worse hold, a
+# wrong answer and a crash are red, and so is the mend, until its line here
+# is taken out and it is asked what the other is. Which of the two built the
+# program is what the build says of itself; anything else is held to 48 MB.
+again_kind() {
+    case "$1" in
+    *" bytes, Grasm)"*) echo grasm ;;
+    *" bytes, Cranelift)"*) echo rust ;;
+    *) echo unknown ;;
+    esac
+}
+# again_right KIND ANSWER MB: whether that is what a command of KIND is held to.
+again_right() {
+    [ "$2" = 40000000 ] || return 1
+    case "$3" in "" | *[!0-9]*) return 1 ;; esac
+    case "$1" in
+    grasm) [ "$3" -gt 48 ] && [ "$3" -le 400 ] ;;
+    *) [ "$3" -le 48 ] ;;
+    esac
+}
+kind=$(again_kind "$("$GRASM" build "$again.gr" --native -o "$again" 2>&1)")
+rm -f "$again.peak"
+got=$(MEMCAP_PEAKS="$again.peak" python3 scripts/lib/memcap.py 400 -- "$again" 2>&1)
+# The kernel's own maximum resident size, rounded up; none if it was stopped.
+peak=$(awk '{ print ($1 == int($1)) ? $1 : int($1) + 1; exit }' "$again.peak" 2>/dev/null)
+echo
+if ! again_right "$kind" "$got" "$peak"; then
+    if [ "$kind" = grasm ] && again_right rust "$got" "$peak"; then
+        echo "a value bound over by a second \`let\` is given back by this Grasm command, $peak MB: take the known difference out of scripts/leakcheck.sh and close the S3 in docs/known-issues.md"
+    else
+        echo "a value bound over by a second \`let\` is held (command: $kind): ${got:-no answer}, ${peak:-no} MB"
+    fi
     exit 1
 fi
+if [ "$kind" = grasm ]; then
+    echo "known difference, open S3: a value bound over is held to the end of the block by compiler/mir ($peak MB)"
+else
+    echo "a value bound over by a second \`let\` is given back there (48 MB is enough; $peak MB, command: $kind)"
+fi
+# The control: each command's figure in the other's place, and a command that
+# says neither name with the Grasm one's.
+again_caught=0
+again_right grasm 40000000 5 || again_caught=$((again_caught + 1))
+again_right rust 40000000 310 || again_caught=$((again_caught + 1))
+again_right "$(again_kind "built it, by something else")" 40000000 310 || again_caught=$((again_caught + 1))
+if [ "$again_caught" -ne 3 ]; then
+    echo "one command's figure passes in the other's place ($again_caught of 3 controls caught)"
+    exit 1
+fi
+echo "controls: 3   caught: $again_caught"
 
 # A program that did not compile is a program this gate did not run. §11's
 # list is one entry long and nothing in the corpus is on it, so a skip is a
