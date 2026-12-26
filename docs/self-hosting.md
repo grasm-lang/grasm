@@ -17239,11 +17239,13 @@ packages' ceilings; 90 of them are checked twice, most of them of `compiler/rt`,
 rule of section 6.96.
 
 **The table.** `scripts/rowtable.py`, a gate, has 28 ways for a function to come to
-perform an effect and 16 uses of a function value, handed over by name, from another
+perform an effect and 17 uses of a function value, handed over by name, from another
 module, as a closure that calls it and as a closure with the call in it, with a
-function that prints and with one that does not: 3,584 programs. Where the use
+function that prints and with one that does not: 3,808 programs. Where the use
 performs nothing the loud one is refused, in the same words by both commands, and all else is
-accepted and prints the same run and built, ten times. Its planted fault is
+accepted and prints the same run and built, ten times. One use, `items().map(give())`, is
+refused by the Rust command's native build, as 1.1.0's does, and is held to that refusal in
+its words; the Grasm command must build it. Its planted fault is
 `table-once` in `scripts/diagcontrols.sh`: the comparison of the rows left out.
 
 **The word with a capture.** Since section 6.78 a build by Cranelift gives

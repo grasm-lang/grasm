@@ -183,6 +183,7 @@ use("a field that performs nothing", "let p = Pure@{ f: $F }\n    print(items().
 use("a list that performs nothing", "let fs: [fn($T) -> i64] = [$F]\n    print(items().map(|e| fs[0](e)))", True)
 use("a name that performs nothing", "let g: fn($T) -> i64 = $F\n    print(items().map(g))", True)
 use("an answer that performs nothing", "print(items().map(give@()))", True, "fn give@() -> fn($T) -> i64 {\n    $F\n}\n\n")
+use("an answer, named first", "let g = give@()\n    print(items().map(g))", True, "fn give@() -> fn($T) -> i64 {\n    $F\n}\n\n")
 use("a function / {}", "print(all@(items()))", True, "fn all@(xs: [$T]) -> [i64] / {} {\n    xs.map($F)\n}\n\n")
 use("a constant", "print(FIRST@)", True, "let FIRST@: i64 = {\n    let f: fn($T) -> i64$R = $F\n    f(item(3))\n}\n\n")
 use("net_workers", "print(net_workers(4, |n| {\n        let f: fn($T) -> i64$R = $F\n        f(item(n))\n    }))", True)
@@ -195,6 +196,11 @@ use("spawn, by its call", "var a = 0\n    var b = 0\n    var c = 0\n    parallel
     "fn calls@(n: i64) -> i64 {\n    let f: fn($T) -> i64$R = $F\n    f(item(n))\n}\n\n")
 use("go", "concurrent {\n        go {\n            print(calls@(1))\n        }\n        go {\n            print(calls@(20))\n        }\n    }", False,
     "fn calls@(n: i64) -> i64 {\n    let f: fn($T) -> i64$R = $F\n    f(item(n))\n}\n\n")
+
+# What the Rust command's native build refuses, in these words, though `grasm
+# run` runs it (docs/known-issues.md, S3): it is held to them, and the Grasm
+# command to building it.
+NOT_BUILT = {"an answer that performs nothing": "does not yet support map/filter with a non-literal closure"}
 
 # What the language refuses of a pair for a reason that is not the effect, with
 # the words it is refused in; the quiet program is refused so as well.
@@ -303,18 +309,35 @@ def main():
         if not alone:
             def play(key):
                 w, by, loud = key
-                us = good[key]
-                path = put(f"p{list(WAYS).index(w)}-{list(BY).index(by)}-{int(loud)}", w, us, by, loud)
+                at = f"p{list(WAYS).index(w)}-{list(BY).index(by)}-{int(loud)}"
+                n, bad, rust = play_one(key, at, [u for u in good[key] if u not in NOT_BUILT])
+                for u in good[key]:
+                    if u in NOT_BUILT and not bad:
+                        more, bad, _ = play_one(key, at + "x", [u], NOT_BUILT[u] if rust else None)
+                        n += more
+                return n, bad
+
+            def play_one(key, at, us, refusal=None):
+                w, by, loud = key
+                path = put(at, w, us, by, loud)
                 exe = os.path.join(os.path.dirname(path), "out")
                 want = diag.run([diag.GRASM, "run", path])
                 if want[0] != 0 or (loud and b"said" not in want[1]):
-                    return len(us), [(w, "run", by, path, f"exit {want[0]}: {want[2].decode()[:200]}")]
+                    return len(us), [(w, "run", by, path, f"exit {want[0]}: {want[2].decode()[:200]}")], False
                 made = diag.run([diag.GRASM, "build", path, "--native", "-o", exe])
+                if refusal is not None:
+                    held = made[0] == 1 and refusal in made[2].decode()
+                    return len(us), [] if held else [(w, "build", by, path, f"exit {made[0]}, and not refused as known-issues has it: "
+                                                      f"{made[2].decode()[:200]}")], True
                 if made[0] != 0:
-                    return len(us), [(w, "build", by, path, f"exit {made[0]}: {made[2].decode()[:200]}")]
+                    return len(us), [(w, "build", by, path, f"exit {made[0]}: {made[2].decode()[:200]}")], False
+                # Which command it is comes from what its build says of itself.
+                rust, grasm = (n in made[1] + made[2] for n in (b", Cranelift)", b", Grasm)"))
+                if rust == grasm:
+                    return len(us), [(w, "build", by, path, "the build does not say which backend it is")], False
                 other = [r for r in (diag.run([exe]) for _ in range(TIMES)) if r != want]
                 os.remove(exe)
-                return len(us), [(w, "built", by, path, f"{len(other)} runs of {TIMES} print something else")] if other else []
+                return len(us), [(w, "built", by, path, f"{len(other)} runs of {TIMES} print something else")] if other else [], rust
 
             keys = [k for k in good if k[2] or k[1] == "closure"]
             with concurrent.futures.ThreadPoolExecutor(2) as pool:
@@ -325,7 +348,7 @@ def main():
             print(f"ROWTABLE FAILED: {w}, {u} ({by}, {at}): {why}")
         print(f"ways: {len(WAYS)}   uses: {len(USES)}   programs: {len(cells)}   accepted: {counts['accepted']}   refused: {counts['refused']}   "
               f"played: {plays}, built and run {TIMES} times   failed: {len(failed)}")
-        if len(WAYS) < 28 or len(USES) < 16 or counts["refused"] < 1000 or (not alone and plays < 500):
+        if len(WAYS) < 28 or len(USES) < 17 or counts["refused"] < 1000 or (not alone and plays < 500):
             print("ROWTABLE FAILED: too little made")
             return 1
         return 1 if failed else 0

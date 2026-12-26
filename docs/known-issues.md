@@ -68,10 +68,11 @@ bound to its library where ld binds it by weak lookup; and on macOS a child
 some other code starts between a runtime's `pipe` and its `fcntl`
 inheriting that pipe, S1 were a program to reach it.
 
-**The Rust command only.** **Open S1: none.** **Open S2: none.** Open S3: twelve -- a constant's function refused where it is called by the constant's name;
+**The Rust command only.** **Open S1: none.** **Open S2: none.** Open S3: thirteen -- a constant's function refused where it is called by the constant's name;
 a field of a constant that is a struct, refused; `+=` on a text in a struct, refused; a function named `get` or `set` refused
 where it is given a text built just before;
 `par_map` refused with a function read from a field or a list;
+`map` and the like refused with a call that gives the function;
 a generic function used at a type only inside a closure, which does not link;
 four uses of a closure or a handler's name it refuses; a function named `fill` refused where it is
 called as a method of a place; allocations left behind when a method's argument,
@@ -336,7 +337,7 @@ its type was made to say, and where a type says too little they check the progra
 again with the right one, until none grows (docs/self-hosting.md §6.95). Of 2,297
 programs of the repository 90 are checked twice, and none is refused that was
 accepted. The gate `rowtable` holds 28 ways for a function to perform something to
-16 uses of a function value.
+17 uses of a function value.
 
 The types that said too little refused some sound programs as well: `[field, loud]` was "this
 expects a function that performs nothing", over-strict, S3. It is accepted now.
@@ -1539,6 +1540,14 @@ S3, the Rust command's native builds only*.** `xs.par_map(h.f)` and
 par_map with a closure bound to a name", in the published 1.1.0 and now.
 `grasm run` and the Grasm toolchain's build take both. `let f = h.f` before
 the call, and `xs.par_map(f)`, builds.
+
+**`map` and the like with a call that gives the function are refused -- *open, S3, the
+Rust command's native builds only; closed at the cutover*.** `xs.map(give())`, with `fn
+give() -> fn(i64) -> i64`, stops the build with "native backend does not yet support map/filter with a
+non-literal closure", in the published 1.1.0 and now; so do `filter`, `fold`,
+`par_map` and `par_filter`, each in its own words. `grasm run` and the Grasm toolchain's build
+take all five. `let g = give()` before the call, and `xs.map(g)`, builds. The gate
+`rowtable` holds the Rust command to this refusal for `map`, and the Grasm one to building it.
 
 **A generic function used at a type only inside a closure does not link --
 *open, S3, the Rust command's native builds only*.**
