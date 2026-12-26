@@ -81,15 +81,10 @@ has to change belongs in the caller, threaded through `inout` or returned.
 Note the contrast with **[E-SPAWN-SHARED]**: a `spawn` body *does* see and
 mutate the enclosing scope. Two block-shaped constructs, two rules.
 
-A capture is a value, and for a value that lives on the heap that means
-holding a reference to it. The compiled backend stored the bare pointer, so
-the binding still looked uniquely owned and a later `xs.push(v)` mutated the
-very list the handler had captured — `[E-COW]` copies on mutation of a
-*shared* value, and this made a shared value look unshared. Of forty
-handler-capture shapes, thirty-two disagreed between the engines: a mutating
-method returned the new value, a reassignment freed what the handler still
-pointed at and the next call read a raw word as the wrong type, and returning
-the captured value crashed with nothing on stderr.
+A capture is a value, and for a value that lives on the heap that means holding
+a reference to it. The captured value is then shared, and `[E-COW]` copies on
+mutation of a shared value, so a later `xs.push(v)` leaves the handler the list
+it captured.
 
 **[E-COALESCE-DIVERGE]** The right-hand side of `??` may leave instead of
 producing a value — `m.get(k) ?? fail(e)` is the shortest way to turn absence
@@ -317,11 +312,8 @@ enclosing handler for that effect.
 `with` block, including calls made from inside it.
 
 A handler's operations are closures, so they capture where the handler is
-*written*, not where it is installed. The compiled backend filled the
-environment at the `with`, so a binding changed between the two was read at
-its new value: `var n = 1`, build the handler, `n = 100`, install it — the
-interpreter answered `1` and the compiled binary answered `100`, with matching
-exit codes and nothing on stderr to say the two disagreed.
+*written*, not where it is installed: `var n = 1`, build the handler,
+`n = 100`, install it — the handler answers `1`.
 
 **[E-HANDLER-OWN-ROW]** A handler's *own* effects are counted where the handler
 is **installed**, not where its operations are called. So a `B` handler whose

@@ -251,16 +251,12 @@ struct or closure may hold a linear value.
 with `E`. It is an ordinary value, not an exception.
 
 **[T-FALLIBLE-UNHANDLED]** A fallible value may not be used as if it were `T`.
-It must be consumed by `try`, by a `match` covering `Ok` and `Err`, or by
-`??`. Discarding it counts as using it: a call written as a bare statement
-throws its failure away, and nothing says so — and so does one written as the
-last line of a loop body, of a branch of an `if` used as a statement, or of a
-`spawn`, `parallel`, `test` or `bench` body, where the block's own value goes
-nowhere either. A test whose entire body was a failing call reported `ok`,
-which is worse than having no test. `write_file` to a path that
-cannot be written printed "wrote the report", exited 0, wrote nothing to
-stderr and left no file — and every user function that can fail behaved the
-same way when its result was ignored.
+It must be consumed by `try`, by a `match` covering `Ok` and `Err`, or by `??`.
+Discarding it counts as using it: a call written as a bare statement throws its
+failure away, and nothing says so — and so does one written as the last line of
+a loop body, of a branch of an `if` used as a statement, or of a `spawn`,
+`parallel`, `test` or `bench` body, where the block's own value goes nowhere
+either.
 
 A container built out of failures and then discarded discards them too:
 `[risky(x)]` and `xs.map(risky)` written as bare statements throw away every
@@ -272,10 +268,8 @@ readable — while somebody reads them.
 
 `main` is not an exception to that half. Its open error slot ([E-MAIN-ERR])
 carries *one* failure, so a directly fallible tail there is propagated rather
-than discarded — but a container of them is not, and the whole rule was
-skipped for `main` on the strength of the slot. `fn main() { xs.map(risky) }`
-threw away every failure it held: silent, exit 0. Adding any line after it
-caught the identical expression, so the silence depended only on position.
+than discarded — but a container of them is not, so
+`fn main() { xs.map(risky) }` is refused.
 
 **[T-FALLIBLE-COALESCE]** `e ?? d` where `e : T ! E` yields the value or `d`,
 the same shape `??` has over an `Option` ([E-COALESCE-LAZY] applies equally:
@@ -456,12 +450,11 @@ block. Any user effect still outstanding at `main` or in a test is an error.
 ordinary call syntax and may be stored in a list together when their parameter
 and result types agree.
 
-**[T-FN-VALUE-INOUT]** A function with an `inout` parameter has no value: naming
-it where it is not called is an error, for its own name, `lib.f` and a generic
-function alike. A function type has no `inout` to say, so whoever calls the
-value lends no place, and [E-INOUT-WRITEBACK]'s write would have nowhere to
-land. `f(b)`, `b.f()` and `b |> f` are calls. A closure may lend it a `var` of
-its own.
+**[T-FN-VALUE-INOUT]** A function with an `inout` parameter has no value:
+naming it where it is not called is an error, for its own name, `lib.f` and a
+generic function alike. A function type has no `inout` to say, so
+[E-INOUT-WRITEBACK]'s write would have nowhere to land. `f(b)`, `b.f()` and
+`b |> f` are calls. A closure may lend it a `var` of its own.
 
 **[T-FN-TYPE]** `fn(A, B) -> R` is the type of a function value, and may be
 written wherever a type may be — most usefully as a parameter, which is what
@@ -593,27 +586,19 @@ none of them silently dropped. `filter`, `par_filter`, `any`, `all`, `find`
 and `sort_by` each need a specific answer — a `bool`, an ordered key — and
 `Ok(true)` is not `true`, so those reject it.
 
-This is the rule that stops [T-FALLIBLE-UNHANDLED] from being sidestepped.
-Without it `xs.filter(risky)` typechecked, and then filtered on `Ok(true)` —
-which is not `true` — so the answer was the empty list, with nothing reported
-and exit code 0. The same door made `any` always `false`, `find` always
-`None`, and `sort_by` leave the list untouched.
+This is the rule that stops [T-FALLIBLE-UNHANDLED] from being sidestepped:
+`xs.filter(risky)` would otherwise filter on `Ok(true)`, which is not `true`,
+and answer the empty list with nothing reported.
 
 **[T-FALLIBLE-UNIT]** `() ! E` is a fallible type like any other. A function
 that produces nothing can still fail; `try f()` on one yields `()`, and
-`f() ?? ()` is how a caller says the failure is deliberately ignored. The
-empty ok half changes nothing about where the failure has to be handled
-([T-FALLIBLE-UNHANDLED]) — it is the ordinary shape of a setup call, and the
-one a compiled backend is most likely to get wrong, because the value it
-merges the two halves through does not exist.
+`f() ?? ()` is how a caller says the failure is deliberately ignored. The empty
+ok half changes nothing about where the failure has to be handled
+([T-FALLIBLE-UNHANDLED]).
 
-An effect operation declared `-> () ! E` is the same shape one hop further
-out, and the position with no arm for it at all: a handler whose body gives
-the bare `()` half in one branch and `fail(e)` in the other produced no value,
-and the lifted body returned a null pointer typed as a fallible. The build
-succeeded and the program died with SIGSEGV and nothing on stderr — the one
-outcome §11 promises cannot happen, since a backend that cannot compile
-something names it at build time.
+An effect operation declared `-> () ! E` is the same shape one hop further out:
+a handler's body may give the bare `()` half in one branch and `fail(e)` in the
+other.
 
 **[T-DIVERGE]** `return`, `break` and `continue` produce no value, so they do
 not have to agree with one: an `if` branch or a match arm that ends in one is
@@ -644,9 +629,8 @@ deterministic. This is a compile error, not a race.
 
 *And a block hands its tail through.* `let f = { loud }` is the same function
 value `let f = loud` is, and `unsafe { sqrt }` is the same C function a bare
-mention names ([T-EXTERN-VALUE]) — but a block recorded no source at all, not
-even an unaccounted one, so the proof saw an empty row and `print` really did
-run on the workers. One pair of braces from the spelling that was refused.
+mention names ([T-EXTERN-VALUE]), so each is refused wherever the bare name
+would be.
 
 *And it may not write through a `ref` it captured.* An empty row is not the
 whole of purity: mutation is not an effect, so nothing in the row system saw
@@ -667,15 +651,11 @@ the shape that makes a per-element accumulator writable.
 A type **parameter** in that position says nothing yet, so it is recorded and
 settled at the call sites — the same treatment [T-MAP-KEY-GENERIC] gives a map
 key, and needed for the same reason: `fn go[T](xs: [T], f: fn(T) -> i64) {
-xs.par_map(f) }` hid `[ref Acc]` from the check entirely, which is a door
-straight back to the race. It propagates through a generic that forwards to a
-generic.
+xs.par_map(f) }` does not show `[ref Acc]`. It propagates through a generic
+that forwards to a generic.
 
-*And a name carries what the closure behind it reaches.* `let f = |x| { acc.n =
-1; x }` and then `xs.par_map(f)` was the last shape to reach past this rule, on
-the argument that the native backend refused that spelling for an unrelated
-reason and both other engines map sequentially. That is the same argument the
-paragraph above made, right until it stopped being true — so the closure is
+*And a name carries what the closure behind it reaches.* After
+`let f = |x| { acc.n = 1; x }`, `xs.par_map(f)` is refused: the closure is
 recorded where it is written and the name is refused where it is used. Settled
 at the end of the analysis, because a closure whose parameter types nothing
 fixes has its body checked after the `let` that binds it, and sometimes after
@@ -866,12 +846,9 @@ answer.
 
 *Anywhere* means through more than one, too. A graph edge is a reference held
 by a node that is itself reached through one, so `a.out[0].name = "B!"` — and
-every write that closes a cycle — crosses two. The write descended into one
-slab entry and panicked with the same message the moment it met the next, so a
-node holding a reference to a node was still write-once, which is every graph
-the tier exists for. A path is now followed reference by reference, each one
-checked for staleness as it is crossed, up to a bound no hand-written path
-reaches.
+every write that closes a cycle — crosses two. A path is followed reference by
+reference, each one checked for staleness as it is crossed, up to a bound no
+hand-written path reaches.
 
 **[T-REF-CAPTURE]** A captured `ref` may be written through inside a closure.
 [T-CAPTURE-WRITE] refuses writing to a captured binding because a closure
