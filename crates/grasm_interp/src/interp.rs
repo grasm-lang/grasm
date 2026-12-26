@@ -7,7 +7,7 @@ use std::rc::Rc;
 use crate::journal;
 use grasm_syntax::ast::*;
 
-use crate::value::{ClosureBody, Value};
+use crate::value::{held, ClosureBody, Value};
 
 /// Evaluated arguments, paired with the place each `inout` one names.
 ///
@@ -38,7 +38,7 @@ pub(crate) fn some(v: Value) -> Value {
     Value::Variant {
         type_name: Rc::new("Option".to_string()),
         variant: Rc::new("Some".to_string()),
-        fields: Rc::new(vec![v]),
+        fields: held(vec![v]),
     }
 }
 
@@ -47,7 +47,7 @@ pub(crate) fn none() -> Value {
     Value::Variant {
         type_name: Rc::new("Option".to_string()),
         variant: Rc::new("None".to_string()),
-        fields: Rc::new(vec![]),
+        fields: held(vec![]),
     }
 }
 
@@ -2780,7 +2780,7 @@ impl<'a, W: Write> Interp<'a, W> {
                 // `f` before `g` like every other expression ([E-ORDER-LTR]).
                 let mut vs: Vec<(String, Value)> = match base {
                     Some(b) => match self.eval_expr(b)? {
-                        Value::Struct { fields, .. } => (*fields).clone(),
+                        Value::Struct { fields, .. } => fields.to_vec(),
                         other => {
                             return Err(Flow::Panic(format!(
                                 "`..` in a struct literal needs a struct, got `{other}`"
@@ -2804,7 +2804,7 @@ impl<'a, W: Write> Interp<'a, W> {
                 }
                 Ok(Value::Struct {
                     name: Rc::new(name.segments[0].name.clone()),
-                    fields: Rc::new(vs),
+                    fields: held(vs),
                 })
             }
             Expr::Call { callee, args, span } => match self.mem_ops.get(&(span.start, span.end)) {
@@ -2974,7 +2974,7 @@ impl<'a, W: Write> Interp<'a, W> {
                 Ok(Value::Closure {
                     params: Rc::new(params.clone()),
                     body: Rc::new(cb),
-                    env: Rc::new(env),
+                    env: held(env),
                     module: Rc::new(self.current_module.clone()),
                     fallible: self.fallible_closures.contains(&span.start),
                 })
@@ -3018,7 +3018,7 @@ impl<'a, W: Write> Interp<'a, W> {
                 return Ok(Value::Variant {
                     type_name: Rc::new(tname),
                     variant: Rc::new(id.name.clone()),
-                    fields: Rc::new(vec![]),
+                    fields: held(vec![]),
                 });
             }
         }
@@ -4145,7 +4145,7 @@ build links it, `grasm run` can only reach what is already loaded"
                     return Ok(Value::Variant {
                         type_name: Rc::new(tname),
                         variant: Rc::new(id.name.clone()),
-                        fields: Rc::new(vs),
+                        fields: held(vs),
                     });
                 }
                 // Named function (current module's namespace).
@@ -4187,7 +4187,7 @@ build links it, `grasm run` can only reach what is already loaded"
                         return Ok(Value::Variant {
                             type_name: Rc::new(tid.name.clone()),
                             variant: Rc::new(name.name.clone()),
-                            fields: Rc::new(vec![]),
+                            fields: held(vec![]),
                         });
                     }
                 }
@@ -4284,7 +4284,7 @@ build links it, `grasm run` can only reach what is already loaded"
                         return Ok(Value::Variant {
                             type_name: Rc::new(tname),
                             variant: Rc::new(name.name.clone()),
-                            fields: Rc::new(vs),
+                            fields: held(vs),
                         });
                     }
                     return Err(Flow::Panic(format!(
@@ -4343,7 +4343,7 @@ build links it, `grasm run` can only reach what is already loaded"
                 return Ok(Value::Variant {
                     type_name: Rc::new(tid.name.clone()),
                     variant: Rc::new(name.name.clone()),
-                    fields: Rc::new(vs),
+                    fields: held(vs),
                 });
             }
         }
@@ -5884,7 +5884,7 @@ fn io_error(variant: &str, payload: impl Into<String>) -> Value {
     Value::Variant {
         type_name: Rc::new("IoError".into()),
         variant: Rc::new(variant.into()),
-        fields: Rc::new(vec![Value::str(text)]),
+        fields: held(vec![Value::str(text)]),
     }
 }
 

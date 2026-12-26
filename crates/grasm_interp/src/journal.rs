@@ -8,7 +8,7 @@
 //! One conversion each way, so a hook is two lines and cannot encode a value
 //! in a different shape from the one it returns.
 
-use crate::value::{GStr, Value};
+use crate::value::{held, GStr, Value};
 use grasm_journal::{self as replay, Wire};
 use std::rc::Rc;
 
@@ -52,7 +52,7 @@ pub fn to_wire(v: &Value) -> Wire {
 }
 
 pub fn from_wire(w: &Wire) -> Value {
-    let many = |items: &Vec<Wire>| Rc::new(items.iter().map(from_wire).collect::<Vec<_>>());
+    let many = |items: &Vec<Wire>| items.iter().map(from_wire).collect::<Vec<_>>();
     match w {
         Wire::Unit => Value::Unit,
         Wire::Int(n) => Value::Int(*n),
@@ -60,8 +60,8 @@ pub fn from_wire(w: &Wire) -> Value {
         Wire::Bool(b) => Value::Bool(*b),
         Wire::Str(s) => Value::Str(Rc::new(GStr::new(s.clone()))),
         Wire::Bytes(b) => Value::Bytes(Rc::new(b.clone())),
-        Wire::List(items) => Value::List(many(items)),
-        Wire::Tuple(items) => Value::Tuple(many(items)),
+        Wire::List(items) => Value::List(Rc::new(many(items))),
+        Wire::Tuple(items) => Value::Tuple(Rc::new(many(items))),
         Wire::Variant { ty, name, fields } if ty == "!" && name == "Ok" => {
             Value::Ok(Rc::new(fields.first().map_or(Value::Unit, from_wire)))
         }
@@ -71,7 +71,7 @@ pub fn from_wire(w: &Wire) -> Value {
         Wire::Variant { ty, name, fields } => Value::Variant {
             type_name: Rc::new(ty.clone()),
             variant: Rc::new(name.clone()),
-            fields: many(fields),
+            fields: held(many(fields)),
         },
     }
 }

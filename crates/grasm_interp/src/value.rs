@@ -78,6 +78,93 @@ pub fn float_text(v: f64) -> String {
 /// stack, and few values are as deep as this.
 const WALK_DEPTH: usize = 256;
 
+/// What a struct, a variant or a closure holds: a `Vec` that is freed
+/// without a call for every level of what is in it.
+///
+/// Every value that can nest without a bound goes through one of the three,
+/// since a type holds itself only by its name, and a closure what it
+/// captured. A list three million deep in structs was freed three million
+/// calls deep, and at the bottom of a deep recursion that ended the process.
+#[derive(Debug, Clone)]
+pub struct Held<T: Holds>(Vec<T>);
+
+/// What a [`Held`] can hold: a value, or a value with its name.
+pub trait Holds: Sized {
+    fn into_value(self) -> Value;
+}
+
+impl Holds for Value {
+    fn into_value(self) -> Value {
+        self
+    }
+}
+
+impl Holds for (String, Value) {
+    fn into_value(self) -> Value {
+        self.1
+    }
+}
+
+/// `items`, held as a struct, a variant or a closure holds them.
+pub fn held<T: Holds>(items: Vec<T>) -> Rc<Held<T>> {
+    Rc::new(Held(items))
+}
+
+impl<T: Holds> std::ops::Deref for Held<T> {
+    type Target = Vec<T>;
+    fn deref(&self) -> &Vec<T> {
+        &self.0
+    }
+}
+
+impl<T: Holds> std::ops::DerefMut for Held<T> {
+    fn deref_mut(&mut self) -> &mut Vec<T> {
+        &mut self.0
+    }
+}
+
+thread_local! {
+    /// How many `Held`s this thread is in the middle of freeing.
+    static FREEING: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Values from below `WALK_DEPTH`, freed when the outermost is done.
+    static TO_FREE: std::cell::RefCell<Vec<Value>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+impl<T: Holds> Drop for Held<T> {
+    fn drop(&mut self) {
+        if self.0.is_empty() {
+            return;
+        }
+        // A thread that is ending may have given up its own storage; what is
+        // left then is freed the plain way.
+        let Ok(depth) = FREEING.try_with(std::cell::Cell::get) else {
+            return;
+        };
+        let items = std::mem::take(&mut self.0);
+        if depth == WALK_DEPTH {
+            let _ = TO_FREE.try_with(|q| {
+                q.borrow_mut()
+                    .extend(items.into_iter().map(Holds::into_value));
+            });
+            return;
+        }
+        FREEING.set(depth + 1);
+        drop(items);
+        // Taken one at a time and freed with the list let go: freeing one can
+        // put more on it.
+        while depth == 0 {
+            let Some(v) = TO_FREE
+                .try_with(|q| q.borrow_mut().pop())
+                .unwrap_or_default()
+            else {
+                break;
+            };
+            drop(v);
+        }
+        FREEING.set(depth);
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Value {
     Int(i64),
@@ -114,12 +201,12 @@ pub enum Value {
     /// Ordered fields, as declared.
     Struct {
         name: Rc<String>,
-        fields: Rc<Vec<(String, Value)>>,
+        fields: Rc<Held<(String, Value)>>,
     },
     Variant {
         type_name: Rc<String>,
         variant: Rc<String>,
-        fields: Rc<Vec<Value>>,
+        fields: Rc<Held<Value>>,
     },
     /// Success branch of a fallible call.
     Ok(Rc<Value>),
@@ -128,7 +215,7 @@ pub enum Value {
     Closure {
         params: Rc<Vec<Ident>>,
         body: Rc<ClosureBody>,
-        env: Rc<Vec<(String, Value)>>,
+        env: Rc<Held<(String, Value)>>,
         /// The module the closure was *written* in.
         ///
         /// A closure's body names things where it appears, not where it is
@@ -346,7 +433,7 @@ impl Value {
         Value::Variant {
             type_name: Rc::new("Option".into()),
             variant: Rc::new("None".into()),
-            fields: Rc::new(vec![]),
+            fields: held(vec![]),
         }
     }
 
@@ -354,7 +441,7 @@ impl Value {
         Value::Variant {
             type_name: Rc::new("Option".into()),
             variant: Rc::new("Some".into()),
-            fields: Rc::new(vec![v]),
+            fields: held(vec![v]),
         }
     }
 
@@ -635,4 +722,121 @@ fn open_text<'a>(v: &'a Value, f: &mut fmt::Formatter<'_>) -> Result<Option<Part
         }
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `n` values, each holding the one before it, as structs, variants,
+    /// lists, results and closures do by turns.
+    fn nested(n: usize) -> Value {
+        let mut v = Value::Unit;
+        for i in 0..n {
+            v = match i % 5 {
+                0 => Value::Struct {
+                    name: Rc::new("S".into()),
+                    fields: held(vec![("k".into(), v)]),
+                },
+                1 => Value::Variant {
+                    type_name: Rc::new("V".into()),
+                    variant: Rc::new("V".into()),
+                    fields: held(vec![Value::Int(1), v]),
+                },
+                2 => Value::List(Rc::new(vec![v])),
+                3 => Value::Ok(Rc::new(v)),
+                _ => Value::Tuple(Rc::new(vec![v, Value::Int(2)])),
+            };
+        }
+        v
+    }
+
+    /// Compared, written and freed on a stack a thousandth as deep as the
+    /// value: each walk went a call down for every level, and the process
+    /// ended with "has overflowed its stack" ([E-RECURSION-DEPTH]).
+    #[test]
+    fn a_deep_value_needs_no_deep_stack() {
+        let body = || {
+            let n = 200_000;
+            let (a, b) = (nested(n), nested(n));
+            assert!(a.eq_value(&b));
+            assert!(!a.eq_value(&nested(n - 5)));
+            let text = a.to_string();
+            assert_eq!(text, b.to_string());
+            assert_eq!(text.matches("S{k: ").count(), n / 5);
+            assert_eq!(text.matches(", 2)").count(), n / 5);
+            // The last owner frees it, whichever goes first.
+            let kept = a.clone();
+            drop(a);
+            assert!(kept.eq_value(&b));
+        };
+        std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(body)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    /// A closure holds what it captured, a closure among it.
+    #[test]
+    fn closures_that_hold_closures_are_freed_too() {
+        let body = || {
+            let body = Rc::new(ClosureBody::Expr(grasm_syntax::ast::Expr::Bool(
+                true,
+                grasm_syntax::span::Span::new(0, 1),
+            )));
+            let mut f = Value::Unit;
+            for _ in 0..200_000 {
+                f = Value::Closure {
+                    params: Rc::new(Vec::new()),
+                    body: body.clone(),
+                    env: held(vec![("g".into(), f)]),
+                    module: Rc::new("main".into()),
+                    fallible: false,
+                };
+            }
+            assert!(f.eq_value(&f.clone()));
+        };
+        std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(body)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn every_kind_of_value_is_written_as_before() {
+        let v = |s: &str, fields| Value::Variant {
+            type_name: Rc::new("T".into()),
+            variant: Rc::new(s.into()),
+            fields: held(fields),
+        };
+        let mut m = std::collections::BTreeMap::new();
+        m.insert(MapKey::Int(1), v("Nil", vec![]));
+        m.insert(MapKey::Int(2), Value::str("two"));
+        let all = Value::List(Rc::new(vec![
+            Value::Map(Rc::new(m)),
+            Value::Tuple(Rc::new(vec![Value::Unit, Value::Float(2.0)])),
+            v("Two", vec![Value::Int(-1), Value::List(Rc::new(vec![]))]),
+            Value::Struct {
+                name: Rc::new("P".into()),
+                fields: held(vec![
+                    ("x".into(), Value::Bool(true)),
+                    ("y".into(), Value::Err(Rc::new(Value::U64(u64::MAX)))),
+                ]),
+            },
+            Value::Struct {
+                name: Rc::new("E".into()),
+                fields: held(vec![]),
+            },
+            Value::Bytes(Rc::new(vec![0, 255])),
+            Value::Range(1, 3, true),
+        ]));
+        assert_eq!(
+            all.to_string(),
+            "[{1: Nil, 2: two}, ((), 2.0), Two(-1, []), P{x: true, y: Err(18446744073709551615)}, E{}, 0x00ff, 1..=3]"
+        );
+    }
 }

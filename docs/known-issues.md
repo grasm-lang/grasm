@@ -2445,7 +2445,9 @@ says a program never meets; the Grasm command walks values with
 a stack of its own and answers (§6.23). So did a value's text, at the same
 depth, and at 1,000,000 where the value is a struct with a list of itself in
 it. Both keep what is still to be done on a list now, `==` past 256 levels.
-Freeing such a value had it too, and is the next commit's. A native build
+Freeing such a value had it too, where a deep recursion had left it little
+stack: 4,500,000 deep, 1.4 GB, freed below 36,000 calls. What a struct, a
+variant or a closure holds is freed off a list past 256 levels now. A native build
 answers `==` at any depth and stops with the clause's panic where the text of
 a value nests past its stack.
 
