@@ -279,8 +279,10 @@ again_right() {
 kind=$(again_kind "$("$GRASM" build "$again.gr" --native -o "$again" 2>&1)")
 rm -f "$again.peak"
 got=$(MEMCAP_PEAKS="$again.peak" python3 scripts/lib/memcap.py 400 -- "$again" 2>&1)
-# The kernel's own maximum resident size, rounded up; none if it was stopped.
-peak=$(awk '{ print ($1 == int($1)) ? $1 : int($1) + 1; exit }' "$again.peak" 2>/dev/null)
+# The larger of the kernel's maximum resident size, which leaves out what was
+# compressed, and the footprint memcap sampled, which can miss a short run;
+# rounded up, and none if the program was stopped at the 400.
+peak=$(awk '{ m = $1 > $5 ? $1 : $5; print (m == int(m)) ? m : int(m) + 1; exit }' "$again.peak" 2>/dev/null)
 echo
 if ! again_right "$kind" "$got" "$peak"; then
     if [ "$kind" = grasm ] && again_right rust "$got" "$peak"; then
