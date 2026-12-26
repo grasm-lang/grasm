@@ -1,0 +1,9 @@
+[package]
+name = "lib"
+version = "0.1.0"
+entry = "src/main.gr"
+# Each effect is a method's of another package's type.
+capabilities = []
+
+[dependencies.dep]
+path = "../dep"

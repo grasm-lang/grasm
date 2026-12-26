@@ -1,0 +1,7 @@
+// As effect-06, in a file of `lib` that this program does not reach: a package is
+// held to its limit whole.
+import lib
+
+fn main() {
+    print(lib.one())
+}

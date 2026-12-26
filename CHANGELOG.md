@@ -38,10 +38,14 @@ everything under 1.1.1 below as well.
   [T-EFFECT-DISCHARGE]). A call of an actor's method, or of an `impl`'s method on
   a value of a concrete type, was charged nothing, so a program could reach an effect
   nobody handles and stop with "unhandled effect". Such a program is refused now,
-  and so is a function that declares `/ {}` and prints by a method, an actor's
-  method that waits by another of its own, and a package that performs more so
-  than its manifest permits. Shown in 1.1.0. Handle the effect around the call,
-  or declare it.
+  and so is a function that declares `/ {}` and prints by a method, and an actor's
+  method that waits by another of its own. Shown in 1.1.0. Handle the effect
+  around the call, or declare it.
+- **A package's `capabilities` hold for what it does by another package's
+  methods** ([T-CAPABILITY]). A package with `capabilities = []` that called a
+  method of a type or an actor of a package that permits `io` could read a file
+  so: 1.1.0 accepted it, and `grasm deps` said that it performs nothing. It is
+  refused now. Add the capability to that package's manifest if it should have it.
 - **A function that performs something by a call through a field, a value or a
   parameter is refused where one that performs nothing is asked for**
   ([T-PAR-MAP-PURE], [T-FN-TYPE-ROW]): `boxes.par_map(field)`, where `field` calls `b.f(1)`

@@ -1,0 +1,3 @@
+error: package `lib` performs `io`, `net` but its manifest only permits nothing
+  help: either add the capability to that package's manifest, or stop it from performing the effect
+  performed: `io` at refused/effect-06-a-method-of-a-package/dep/src/main.gr:5:9, `net` at refused/effect-06-a-method-of-a-package/dep/src/main.gr:22:19

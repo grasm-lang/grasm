@@ -295,10 +295,19 @@ built; [T-EFFECT-DISCHARGE] refuses it. In 1.1.0 and 1.1.1 too, the first by its
 published binary, the second by its source. A call of an actor's method was
 charged nothing, and nor was one of an `impl`'s method on a value of a concrete
 type, `Coin{ v: 1 }.save()`, whose interface declares a row; a call through a type
-parameter was right. So a function that declares `/ {}` could print, an actor's
-method could perform `async` through another method of its own, and a package
-that may do nothing could do it so. The caller is charged the method's own row
-now, less what a `with` around the call handles.
+parameter was right. So a function that declares `/ {}` could print, and an actor's
+method could perform `async` through another method of its own. The caller is
+charged the method's own row now, less what a `with` around the call handles.
+
+The same fault let a package past its limit, which README.md promises holds: `lib`
+with `capabilities = []` took a value from another package, one that permits `io`,
+and called a method of the value's type, or of the actor it was, that reads a
+file. The published 1.1.0 checks, runs and builds such a program, and its
+`grasm deps` prints `lib performs [] permits []`. A method of the package's own
+types was counted there, and so was a call through a struct's field. `lib` is
+refused now, whether or not the program reaches the file that makes the call,
+and `grasm deps` prints `performs [io]`. `latetest` keeps both (effect-06 and
+effect-07).
 
 **A function that prints runs on several threads -- *closed 2026-12-26 for 1.1.2,
 was S1, both commands*.**

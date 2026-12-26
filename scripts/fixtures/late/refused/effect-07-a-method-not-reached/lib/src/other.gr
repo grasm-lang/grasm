@@ -1,0 +1,9 @@
+import dep
+
+pub fn asked() -> i64 {
+    dep.teller().told()
+}
+
+pub fn listened() -> i64 {
+    dep.coin().heard()
+}

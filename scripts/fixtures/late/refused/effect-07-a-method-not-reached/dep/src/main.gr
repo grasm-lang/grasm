@@ -1,0 +1,28 @@
+actor Teller(n: i64) {
+    var held: i64 = n
+
+    fn told(self) -> i64 {
+        print("told")
+        self.held
+    }
+}
+
+pub fn teller() -> Teller {
+    Teller(1)
+}
+
+interface Heard {
+    fn heard(self) -> i64 / {net}
+}
+
+type Coin = { n: i64 }
+
+impl Heard for Coin {
+    fn heard(self) -> i64 / {net} {
+        self.n + (tcp_listen(0) ?? 0)
+    }
+}
+
+pub fn coin() -> Coin {
+    Coin{ n: 1 }
+}

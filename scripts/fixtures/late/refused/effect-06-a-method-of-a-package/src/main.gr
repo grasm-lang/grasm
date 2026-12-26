@@ -1,0 +1,8 @@
+// `lib` permits nothing, and what it performs it performs only by the method of
+// an actor and the method of an `impl` of `dep`'s: each counts for `lib` as a
+// call of a function of `dep` does.
+import lib
+
+fn main() {
+    print(lib.asked() + lib.listened())
+}
