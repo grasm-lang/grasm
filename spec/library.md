@@ -466,7 +466,7 @@ count in [`core.md`](core.md) does not move.
 
 `tcp_connect` resolves names; failing to resolve and failing to connect are the
 same `IoFailed`, since both mean "there is nothing to talk to", and the message
-carries the difference. A handle is an integer and a payload is text, so the
+carries the difference. A handle is an integer whose value means nothing, and a payload is text, so the
 network needed no pointer type and no byte buffer in the language.
 
 `tcp_read` performs **one** read rather than looping to end-of-stream, because

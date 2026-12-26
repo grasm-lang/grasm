@@ -10413,6 +10413,8 @@ pub unsafe extern "C" fn grasm_net_close(handle: *mut RtVal) {
             taken
         };
         drop(gone);
+        // The next socket may get this handle, and has not been waited on.
+        ACCEPT_READY.with(|a| a.borrow_mut().retain(|&r| r != h));
     }
 }
 

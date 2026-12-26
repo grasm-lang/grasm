@@ -1685,9 +1685,9 @@ if want journal; then
             echo "  a failed lookup's IoFailed text: $src -- $why"
             ;;
         # Socket handles numbered otherwise after a `net_close`, and only
-        # them, as one renumbering: the Rust interpreter never gives a
-        # handle out twice (docs/known-issues.md, S3; the coordinator's
-        # decision, §6.22). Counted and printed.
+        # them, as one renumbering. The Rust interpreter never gave a handle
+        # out twice until 2026-12-26 (docs/known-issues.md); now none may be
+        # numbered otherwise, and the count, held to 0 below, says so.
         3)
             j_handles=$((j_handles + 1))
             J_HANDLES+=("$src -- $why")
@@ -2314,7 +2314,7 @@ if [ -n "$whole" ]; then
     # lookup, held to at most 1 below), none in the variables pane alone;
     # `lsp` 2,036 sessions, 17 fixed. The exceptions are held from above.
     if { want journal && { [ "$j_runs" -lt 640 ] || [ "$j_files" -lt 170 ] || [ "$j_replayed" -lt 340 ] || [ "$j_shown" -lt 340 ] ||
-        [ "$j_mangled" -lt 300 ] || [ "$j_native" -lt 40 ] || [ "$j_handles" -gt 2 ]; }; } ||
+        [ "$j_mangled" -lt 300 ] || [ "$j_native" -lt 40 ] || [ "$j_handles" -gt 0 ]; }; } ||
         { want dap && { [ "$d_runs" -lt 950 ] || [ "$d_fixed" -lt 45 ] || [ "$d_depth" -gt 3 ] || [ "$d_replayed" -gt 20 ]; }; } ||
         { want lsp && { [ "$l_runs" -lt 1900 ] || [ "$l_fixed" -lt 15 ]; }; }; then
         echo "too little compared in journal, dap or lsp, or too many exceptions: $j_runs recorded, $j_files with a journal, $j_replayed replays, $j_shown printed, $j_mangled mangled, $j_native native, $j_handles socket handles; $d_runs sessions, $d_fixed fixed, $d_depth with a trace of another length, $d_replayed under one recording; $l_runs lsp sessions, $l_fixed fixed"

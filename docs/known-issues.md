@@ -65,7 +65,7 @@ bound to its library where ld binds it by weak lookup; and on macOS a child
 some other code starts between a runtime's `pipe` and its `fcntl`
 inheriting that pipe, S1 were a program to reach it.
 
-**The Rust command only.** **Open S1: none.** **Open S2: none.** Open S3: fourteen -- a constant's function refused where it is called by the constant's name;
+**The Rust command only.** **Open S1: none.** **Open S2: none.** Open S3: thirteen -- a constant's function refused where it is called by the constant's name;
 a field of a constant that is a struct, refused; `+=` on a text in a struct, refused; a function named `get` or `set` refused
 where it is given a text built just before;
 `par_map` refused with a function read from a field or a list;
@@ -75,9 +75,7 @@ called as a method of a place; allocations left behind when a method's argument,
 the index of a temporary, a later argument of a call into another module, or
 a `fold`, `all` or `find` closure leaves the function, and a map key's builder left behind by `continue`, output right in
 each; two in the Rust-built playground module, a
-recursion of 174 calls trapping and an `eprint`'s text lost; `grasm
-run` numbering sockets otherwise than a native build after a `net_close`;
-`grasm run` wording a failed name lookup as `getaddrinfo` does where the
+recursion of 174 calls trapping and an `eprint`'s text lost; `grasm run` wording a failed name lookup as `getaddrinfo` does where the
 native build says `ENOENT`;
 and a statement `if` whose branches' values differ, refused by the
 Cranelift build. Open S4: two -- the Rust-built playground module reading
@@ -2637,10 +2635,11 @@ whose first file is its first module, every diagnostic past that module is
 dropped the same way.
 
 **`grasm run` never gives a closed socket's handle out again, where a
-native build does -- *open, S3*.** The Rust interpreter keeps its sockets in
-a list it only pushes to (`self.sockets.push`,
+native build does -- *closed 2026-12-26 for 1.1.2, was S1 (marked S3 until
+then), the Rust command only*.** The Rust interpreter kept its sockets in
+a list it only pushed to (`self.sockets.push`,
 `crates/grasm_interp/src/interp.rs` lines 1330 to 1429), so after a
-`net_close` the next socket gets a new handle; the Rust runtime and the
+`net_close` the next socket got a new handle; the Rust runtime and the
 Grasm one take the lowest free handle (`crates/grasm_rt/src/lib.rs`, a
 `BinaryHeap` of free ones; `compiler/rt/src/net.gr`). The interpreter's own
 comment says the two "keep the same table shape so a handle means the same
@@ -2655,7 +2654,7 @@ fn main() / {net, io} {
 }
 ```
 
-prints `first 0, second 1` under the Rust `grasm run` and `first 0, second
+printed `first 0, second 1` under the Rust `grasm run` and `first 0, second
 0` built with `--native`, and under the Grasm command's `grasm run`, whose
 interpreter has its sockets from the runtime it runs on. Rated S3 by the
 coordinator (2026-11-17; the owner may move it): a value a program can see
@@ -2668,6 +2667,15 @@ run's first `net_close`, as one renumbering (`scripts/lib/jnorm.py`; the
 coordinator's decision, docs/self-hosting.md §6.22), and `clicontrols`'
 `net-handle` holds that a handle differing before any `net_close` is still
 caught.
+
+Closed on 2026-12-26: by docs/release-scope.md a value that differs between
+`run` and a native build is S1. The interpreter takes the lowest free handle
+too, and `clidiff` lets no journal through for it. With it, in the
+interpreter and in the Rust runtime: a listener that a `net_wait` had found
+ready and that was closed before its `tcp_accept` left that word behind, and
+the next listener to get its handle was not waited on: `tcp_accept` on it
+answered "no connection is waiting". Nothing says what a handle's number is,
+and [L-LIB-NET] now says that it means nothing.
 
 **`😀` in a request reads as two U+FFFD -- *open, S4*.** Both
 servers' JSON reader (`json.rs`, one copy in each crate) decodes `\u`

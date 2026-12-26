@@ -14,9 +14,10 @@ dropped, so the TIR interpreter's text is "No such file or directory"
 (docs/known-issues.md; docs/self-hosting.md §6.23, §6.34); 3 when what differs is only socket
 handles numbered otherwise after a `net_close`; 1 otherwise, saying where.
 
-The Rust interpreter never gives a closed socket's handle out again, where
-the Rust runtime and the Grasm one take the lowest free (docs/known-issues.md,
-S3; the coordinator's decision, docs/self-hosting.md §6.22). So after the
+The Rust interpreter never gave a closed socket's handle out again before
+1.1.2, where the Rust runtime and the Grasm one take the lowest free
+(docs/known-issues.md; docs/self-hosting.md §6.22); `clidiff` now holds the
+sessions that differ so to none, and this still tells them apart. After the
 run's first `net_close`, a handle a `tcp_listen`, `tcp_listen_on`,
 `tcp_connect`, `tcp_accept` or `udp_bind` answers may differ, and the
 handles a `net_wait` answers with -- but only as one renumbering: each

@@ -79,6 +79,10 @@ everything under 1.1.1 below as well.
 
 ### Fixed
 
+- **`grasm run` numbered sockets otherwise than a native build** after a
+  `net_close`: the next one gets the lowest free handle in both now. And a
+  `tcp_accept` could fail with "no connection is waiting" on a listener whose
+  handle had been another's. A handle's number means nothing ([L-LIB-NET]).
 - **`grasm run` crashed comparing, printing or freeing a very deep value**, a
   list of 3,000,000 structs each holding the next. Shown in 1.1.0.
 - **`grasm dap` crashed on a deep recursion**, in the middle of a session, where

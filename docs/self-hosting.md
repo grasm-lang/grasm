@@ -6589,8 +6589,8 @@ stack's overflow, and `clidiff` lets no session through for either since.)
 Nor copied, found by the journal section: the Rust interpreter never
 gives a closed socket's handle out again, where the Rust runtime and the
 Grasm one take the lowest free (docs/known-issues.md, S3 by the coordinator,
-2026-11-17), so `grasm run` and `--native` number sockets otherwise after a
-`net_close`; the Grasm command's `run` numbers them as `--native` does.
+2026-11-17; mended on 2026-12-26 for 1.1.2), so `grasm run` and `--native`
+numbered sockets otherwise after a `net_close`; the Grasm command's `run` numbers them as `--native` does.
 
 **Steps two to five, as built** (2026-11-15 to 19; the main checkout's
 compiler; other programs' swap held the disk between 2.6 and 10 GB, the

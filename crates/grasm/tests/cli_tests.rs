@@ -3503,3 +3503,125 @@ fn a_nested_concurrent_block_leaves_the_outer_blocks_wakes() {
     assert!(got.status.success(), "{:?}", got.status);
     assert_eq!(String::from_utf8_lossy(&got.stdout).trim(), want, "native");
 }
+
+/// What `src` prints under `grasm run` and built, each in a directory of its
+/// own.
+fn run_and_built(name: &str, src: &str) -> [String; 2] {
+    let w = Work::new(name);
+    let file = w.0.join("main.gr");
+    std::fs::write(&file, src).unwrap();
+    both_ways(&w, &file)
+}
+
+/// The same of a program already written.
+fn both_ways(w: &Work, file: &Path) -> [String; 2] {
+    let bin = w.0.join("app");
+    let (code, text) = run(&[
+        "build",
+        file.to_str().unwrap(),
+        "--native",
+        "-o",
+        bin.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "{text}");
+    let said = |dir: &str, mut c: Command| {
+        let dir = w.0.join(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = c.current_dir(&dir).output().expect("runs");
+        assert!(
+            out.status.success(),
+            "{dir:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let mut interpreted = Command::new(GRASM);
+    interpreted.arg("run").arg(file);
+    [said("run", interpreted), said("built", Command::new(&bin))]
+}
+
+/// A socket takes the lowest handle free, in every engine.
+#[test]
+fn a_closed_sockets_handle_is_given_out_again() {
+    let src = r#"fn main() / {io, net} {
+    let a = tcp_listen(0) ?? -1
+    let u = udp_bind(0) ?? -1
+    let c = tcp_connect("127.0.0.1", net_port(a) ?? -1) ?? -1
+    print("{a} {u} {c}, ready {net_wait([a], 1000) ?? []}")
+    net_close(a)
+    let b = tcp_listen(0) ?? -1
+    let d = tcp_listen(0) ?? -1
+    print("{b} {d}")
+}
+"#;
+    let [interpreted, built] = run_and_built("handles", src);
+    assert_eq!(interpreted, built);
+    assert_eq!(built, "0 1 2, ready [0]\n0 3\n");
+}
+
+/// That a closed listener had a connection waiting says nothing of the one
+/// that has its handle now: `tcp_accept` on that waits for one.
+#[test]
+fn a_new_listener_is_not_taken_for_the_ready_one_it_follows() {
+    let src = r#"fn main() / {io, net} {
+    let a = tcp_listen(0) ?? -1
+    let c = tcp_connect("127.0.0.1", net_port(a) ?? -1) ?? -1
+    let ready = net_wait([a], 1000) ?? []
+    net_close(a)
+    let b = tcp_listen(0) ?? -1
+    write_file("port", "{net_port(b) ?? -1}\n") ?? ()
+    match tcp_accept(b) {
+        Ok(_) -> print("{ready.len()} accepted")
+        Err(e) -> print("{e}")
+    }
+}
+"#;
+    let w = Work::new("stale");
+    let file = w.0.join("main.gr");
+    std::fs::write(&file, src).unwrap();
+    let out = w.0.join("app");
+    let (code, msg) = run(&[
+        "build",
+        file.to_str().unwrap(),
+        "--native",
+        "-o",
+        out.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "{msg}");
+    for built in [false, true] {
+        let mut c = if built {
+            Command::new(&out)
+        } else {
+            let mut c = Command::new(GRASM);
+            c.arg("run").arg(&file);
+            c
+        };
+        let child = c
+            .current_dir(&w.0)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("starts");
+        let port = w.0.join("port");
+        let mut to = None;
+        for _ in 0..600 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            to = std::fs::read_to_string(&port)
+                .ok()
+                .filter(|p| p.ends_with('\n'))
+                .and_then(|p| p.trim().parse::<u16>().ok());
+            if to.is_some() {
+                break;
+            }
+        }
+        // Long enough for one that does not wait to have said so.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let dialled = to.map(|p| std::net::TcpStream::connect(("127.0.0.1", p)));
+        let got = child.wait_with_output().expect("ends");
+        assert_eq!(
+            String::from_utf8_lossy(&got.stdout),
+            "1 accepted\n",
+            "built: {built}, {dialled:?}"
+        );
+        std::fs::remove_file(&port).unwrap();
+    }
+}

@@ -1385,6 +1385,23 @@ impl<'a, W: Write> Interp<'a, W> {
         }
     }
 
+    /// Puts a socket in the table and answers its handle: the lowest free one,
+    /// as both runtimes give, so that a program that prints a handle or
+    /// records one prints the same under every engine.
+    fn socket_put(&mut self, socket: NetSocket) -> Value {
+        let at = match self.sockets.iter().position(Option::is_none) {
+            Some(at) => {
+                self.sockets[at] = Some(socket);
+                at
+            }
+            None => {
+                self.sockets.push(Some(socket));
+                self.sockets.len() - 1
+            }
+        };
+        Value::Ok(Rc::new(Value::Int(at as i64)))
+    }
+
     /// One of the five `net` builtins, against this engine's socket table.
     ///
     /// Handles are indices, so what crosses into Grasm is an `i64` and a
@@ -1430,10 +1447,7 @@ impl<'a, W: Write> Interp<'a, W> {
                 return fail(format!("port {port} is out of range"));
             }
             return match std::net::TcpListener::bind(("127.0.0.1", port as u16)) {
-                Ok(l) => {
-                    self.sockets.push(Some(NetSocket::Listener(l)));
-                    Value::Ok(Rc::new(Value::Int((self.sockets.len() - 1) as i64)))
-                }
+                Ok(l) => self.socket_put(NetSocket::Listener(l)),
                 Err(e) => fail(e.to_string()),
             };
         }
@@ -1453,10 +1467,7 @@ impl<'a, W: Write> Interp<'a, W> {
                 return fail(format!("port {port} is out of range"));
             }
             return match std::net::TcpListener::bind((host.as_str(), port as u16)) {
-                Ok(l) => {
-                    self.sockets.push(Some(NetSocket::Listener(l)));
-                    Value::Ok(Rc::new(Value::Int((self.sockets.len() - 1) as i64)))
-                }
+                Ok(l) => self.socket_put(NetSocket::Listener(l)),
                 Err(e) => fail(e.to_string()),
             };
         }
@@ -1476,8 +1487,7 @@ impl<'a, W: Write> Interp<'a, W> {
                 Ok(stream) => {
                     // Nagle off, as for an accepted stream below.
                     let _ = stream.set_nodelay(true);
-                    self.sockets.push(Some(NetSocket::Stream(stream)));
-                    Value::Ok(Rc::new(Value::Int((self.sockets.len() - 1) as i64)))
+                    self.socket_put(NetSocket::Stream(stream))
                 }
                 Err(e) => fail(e.to_string()),
             };
@@ -1491,10 +1501,7 @@ impl<'a, W: Write> Interp<'a, W> {
                 return fail(format!("port {port} is out of range"));
             }
             return match std::net::UdpSocket::bind(("0.0.0.0", port as u16)) {
-                Ok(d) => {
-                    self.sockets.push(Some(NetSocket::Datagram(d)));
-                    Value::Ok(Rc::new(Value::Int((self.sockets.len() - 1) as i64)))
-                }
+                Ok(d) => self.socket_put(NetSocket::Datagram(d)),
                 Err(e) => fail(e.to_string()),
             };
         }
@@ -1506,6 +1513,8 @@ impl<'a, W: Write> Interp<'a, W> {
             if let Some(slot) = self.sockets.get_mut(h as usize) {
                 *slot = None;
             }
+            // The next socket may get this handle, and has not been waited on.
+            self.accept_ready.retain(|&r| r != h);
             return Value::Unit;
         }
         // After a `net_wait` said this listener was ready, a single attempt
@@ -1529,8 +1538,7 @@ impl<'a, W: Write> Interp<'a, W> {
                     // for the same reason. A failure to turn it off leaves a
                     // working, slower socket, which is no reason to fail.
                     let _ = stream.set_nodelay(true);
-                    self.sockets.push(Some(NetSocket::Stream(stream)));
-                    Value::Ok(Rc::new(Value::Int((self.sockets.len() - 1) as i64)))
+                    self.socket_put(NetSocket::Stream(stream))
                 }
                 Err(e) => fail(e.to_string()),
             },
