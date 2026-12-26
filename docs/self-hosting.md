@@ -17214,7 +17214,11 @@ Written 2026-12-26.
 function types made from a set of rows, `effects::solve` finds what each function and
 closure performs with what the checker recorded, and where one performs more than the set
 has, the set grows and the program is checked again, all it had said thrown away. So
-the messages are the last round's, once each. Every round but the last adds an effect to
+the messages are the last round's, once each. A round can refuse what the last does
+not: in `[by_field, told]`, where the first performs `io` by a field and the second prints,
+the list's type was the first one's, without `io`, and `told` did not fit. 1.1.0 refused it,
+and so an assignment `f = told` after `var f = by_field`; both are accepted now, and are in
+[T-FN-VALUE]'s program. Every round but the last adds an effect to
 a function or closure, so there are at most as many rounds as functions and
 closures times effects; nothing is given up at that number, since it cannot be passed. The
 deepest chain among the table's programs takes three. A `parallel` block's tasks are judged by

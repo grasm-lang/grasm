@@ -338,6 +338,9 @@ programs of the repository 90 are checked twice, and none is refused that was
 accepted. The gate `rowtable` holds 28 ways for a function to perform something to
 16 uses of a function value.
 
+The types that said too little refused some sound programs as well: `[field, loud]` was "this
+expects a function that performs nothing", over-strict, S3. It is accepted now.
+
 A doc example that calls a method, a field or a value is counted in its
 package's ceiling by what the example's own program performs; it was read without
 types, and counted for nothing.

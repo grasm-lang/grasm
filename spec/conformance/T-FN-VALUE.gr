@@ -7,6 +7,10 @@
 //! returned from a function, and one built from another: 7 2
 //! captured by value, so a later write is not seen: 1
 //! -3 -1
+//! kept 1
+//! told 2
+//! kept 3
+//! told 4
 fn double(n: i64) -> i64 {
     n * 2
 }
@@ -23,6 +27,25 @@ fn adder(k: i64) -> fn(i64) -> i64 {
 
 fn compose(f: fn(i64) -> i64) -> fn(i64) -> i64 {
         |x| f(f(x))
+}
+
+type Teller = { say: fn(i64) -> i64 / {io}, n: i64 }
+
+fn kept(n: i64) -> i64 {
+    print("kept {n}")
+    n
+}
+
+// What this performs comes by the field's type. A list whose first element it
+// is holds functions that print, so `told` fits after it: the type
+// of the list was made without the field, and refused them (§6.97).
+fn by_field(t: Teller) -> i64 {
+    t.say(t.n)
+}
+
+fn told(t: Teller) -> i64 {
+    print("told {t.n}")
+    t.n
 }
 
 fn main() {
@@ -69,4 +92,11 @@ fn main() {
     // Negative literals are written directly — no need for `0 - n`.
     let below = -3
     print("{below} {[1, 2].get(9) ?? -1}")
+
+    let fs = [by_field, told]
+    let _ = [fs[0](Teller{ say: kept, n: 1 }), fs[1](Teller{ say: kept, n: 2 })]
+    var g = by_field
+    let _ = g(Teller{ say: kept, n: 3 })
+    g = told
+    let _ = g(Teller{ say: kept, n: 4 })
 }
