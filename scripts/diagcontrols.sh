@@ -45,6 +45,8 @@
 #                   `inout`, a constant written under its module's name, or
 #                   an outside name lent in a task is let through (§6.83)
 #                                                                         writetable
+#   table-once      effect-once's fault, against every way to perform an
+#                   effect and every use of a function value (§6.97)       rowtable
 #   fuzz-nocompare  the fuzzer takes every program as agreeing without
 #                   running the Grasm side                                 fuzz_diag
 #   fuzz-skips      the fuzzer skips one of its engines                    fuzz_diag
@@ -299,6 +301,25 @@ write_control write-task 'var outside a go' semcall.gr \
                     sema.reject_task_write' 'if false and not root_is_ref {
                     sema.reject_task_write'
 
+# The frontend `effect-once` planted, against the table of ways and uses: a
+# function that prints must be seen accepted where nothing may be performed.
+ran=$((ran + 1))
+if [ ! -x "$WORK/effect-once" ]; then
+    missed=$((missed + 1))
+    MISSED+=("table-once: effect-once was not built")
+    echo "MISSED: table-once has no planted build"
+elif FRONT="$WORK/effect-once" python3 scripts/rowtable.py >"$WORK/table-once.out" 2>&1; then
+    missed=$((missed + 1))
+    MISSED+=("table-once: rowtable passed")
+    echo "MISSED: table-once (rowtable passed)"
+elif grep -E 'ROWTABLE FAILED: .*, par_map .*accepted' "$WORK/table-once.out" >/dev/null; then
+    caught=$((caught + 1))
+    echo "caught: table-once -- $(grep -hE 'ROWTABLE FAILED: .*, par_map .*accepted' "$WORK/table-once.out" | head -1 | cut -c1-160)"
+else
+    missed=$((missed + 1))
+    MISSED+=("table-once: rowtable failed, but not for its reason: $(grep -m2 'ROWTABLE FAILED' "$WORK/table-once.out" | tr '\n' ' ' | cut -c1-240)")
+    echo "MISSED: table-once failed for another reason"
+fi
 
 # The fuzzer, told to take every program as agreeing without running the
 # Grasm side, and told to skip an engine: its own counts must give it away.
@@ -327,4 +348,4 @@ echo "controls: $ran   caught: $caught   missed: $missed"
 if [ ${#MISSED[@]} -gt 0 ]; then
     printf '  %s\n' "${MISSED[@]}"
 fi
-[ "$missed" -eq 0 ] && [ "$caught" -eq "$ran" ] && [ "$ran" -ge 39 ]
+[ "$missed" -eq 0 ] && [ "$caught" -eq "$ran" ] && [ "$ran" -ge 40 ]
