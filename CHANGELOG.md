@@ -34,6 +34,16 @@ everything under 1.1.1 below as well.
   `delete`, in a generic function called with such a type or used as a value for
   it, and where the type is known only later. 1.1.0 accepted these, and the
   program stopped with "invalid map key" when it got there.
+- **A module-level `let` changed in place is refused**, as [T-LET-IMMUTABLE] and
+  [T-INOUT-MUTABLE] have it: `C.push(4)`, `C[0].push(1)`, `lib.C.push(1)`, and
+  `add(C, 3)` with an `inout` parameter; and so is a function's name, or a
+  variant, given to one. `grasm check` accepted them, shown in 1.1.0, and
+  `grasm run` then stopped with a panic.
+- **A `go` task may not lend a variable from outside it `inout`**
+  ([E-CONCURRENT]): `add(x, 5)`, `x.add(5)` or `keeper.put(x)` in it is "a task
+  cannot write `x`, which belongs outside it", as `x += 5` was. The write was
+  lost, under `grasm run` and in a native build, shown in 1.1.0. Send the value
+  on a channel, or keep it in an actor.
 - **A function with an `inout` parameter is refused as a value**
   ([T-FN-VALUE-INOUT]): `let g = cut`, `H{ f: cut }`, `xs.map(cut)`. A function
   type has no `inout`, so `grasm run` lost what `cut` wrote, shown in 1.1.0, and

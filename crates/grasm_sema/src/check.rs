@@ -5764,16 +5764,7 @@ write back to — copy it into a local first, as in `var {} = {}`",
                     );
                 }
                 Some(_) => {}
-                None if self
-                    .consts
-                    .contains_key(&format!("{}::{}", self.current_module, id.name)) =>
-                {
-                    self.error_help(
-                        id.span,
-                        format!("cannot assign to `{}` — it is a constant", id.name),
-                        "constants have one value for the whole program; use a `var` if it needs to change",
-                    );
-                }
+                None if self.reject_constant_write(target, "assign to", "") => {}
                 None => {
                     self.error(id.span, format!("unknown variable `{}`", id.name));
                 }
@@ -8079,7 +8070,17 @@ parts have names worth writing",
                                     );
                                 }
                                 Some(_) => {}
-                                None => {} // unknown-name error already reported
+                                None => {
+                                    if !self.reject_constant_write(a, "pass", " as `inout`") {
+                                        self.reject_lent_name(a);
+                                    }
+                                }
+                            }
+                            // A task has its own copy of what is outside it,
+                            // so a write through a call is lost there as a
+                            // direct one would be. Through a `ref` it is not.
+                            if !root_is_ref {
+                                self.reject_task_write(id);
                             }
                             // Passing a captured variable as `inout` writes to
                             // the closure's copy, which nobody can read. It is
@@ -10192,6 +10193,107 @@ the state through an `inout` parameter",
         }
     }
 
+    /// Refuses a write to a constant, this module's or `lib.C`, or to a part
+    /// of one, and says whether it did. An assignment was asked this; a method
+    /// that changes its receiver and an `inout` argument looked their name up
+    /// among the variables, found none and said nothing, so `C.push(4)` was
+    /// accepted and stopped the program, or changed a copy.
+    fn reject_constant_write(&mut self, place: &Expr, verb: &str, tail: &str) -> bool {
+        let Some((shown, span)) = self.constant_place(place) else {
+            return false;
+        };
+        self.error_help(
+            span,
+            format!("cannot {verb} `{shown}`{tail} — it is a constant"),
+            "constants have one value for the whole program; use a `var` if it needs to change",
+        );
+        true
+    }
+
+    /// Refuses an `inout` argument that is a name and no variable: a function,
+    /// here or `lib.f`, or a variant. A name nothing declares has its error.
+    fn reject_lent_name(&mut self, a: &Expr) {
+        // A variant of a function's name is what the name means there.
+        let variant = match a {
+            Expr::Ident(id) => self.variants.contains_key(&id.name),
+            Expr::Field { recv, name, .. } => {
+                matches!(&**recv, Expr::Ident(t) if self.defs.by_name.contains_key(&t.name))
+                    && self.variants.contains_key(&name.name)
+            }
+            _ => false,
+        };
+        let named = match a {
+            _ if variant => None,
+            Expr::Ident(id) => self.lookup_fn(&id.name).map(|_| (id.name.clone(), id.span)),
+            Expr::Field { recv, name, span } => match &**recv {
+                Expr::Ident(m) => self
+                    .module_imports
+                    .get(&self.current_module)
+                    .and_then(|from| from.get(&m.name))
+                    .and_then(|from| self.fns.get(&format!("{from}::{}", name.name)))
+                    .filter(|f| f.is_pub)
+                    .map(|_| (format!("{}.{}", m.name, name.name), *span)),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some((shown, span)) = named {
+            self.error_help(
+                span,
+                format!("cannot pass `{shown}` as `inout` — it is a function"),
+                "declare a `var` that holds it and pass that",
+            );
+            return;
+        }
+        let known = variant || {
+            let t = self.infer_expr(a);
+            !matches!(self.uni.resolve(&t), Type::Error)
+        };
+        if known {
+            self.error_help(
+                a.span(),
+                "`inout` argument must be a variable, field, or index expression",
+                "temporaries cannot be mutated in place",
+            );
+        }
+    }
+
+    /// The constant a place is or is part of, as the program names it. A
+    /// variable or a variant of its name, or a variable of the module's,
+    /// stands before it.
+    fn constant_place(&self, place: &Expr) -> Option<(String, Span)> {
+        let mut cur = place;
+        let mut field = None;
+        let root = loop {
+            match cur {
+                Expr::Field { recv, name, span } => {
+                    field = Some((name, *span));
+                    cur = recv;
+                }
+                Expr::Index { recv, .. } => {
+                    field = None;
+                    cur = recv;
+                }
+                Expr::Ident(id) => break id,
+                _ => return None,
+            }
+        };
+        if self.lookup(&root.name).is_some() || self.variants.contains_key(&root.name) {
+            return None;
+        }
+        let own = format!("{}::{}", self.current_module, root.name);
+        if self.consts.contains_key(&own) {
+            return Some((root.name.clone(), root.span));
+        }
+        let (name, span) = field?;
+        let from = self.module_imports.get(&self.current_module)?;
+        let (_, is_pub) = self
+            .consts
+            .get(&format!("{}::{}", from.get(&root.name)?, name.name))?;
+        // A private one has its own error where it is read.
+        is_pub.then(|| (format!("{}.{}", root.name, name.name), span))
+    }
+
     fn require_mutable(&mut self, recv: &Expr, name: &Ident) {
         let mut root = recv;
         while let Expr::Field { recv, .. } | Expr::Index { recv, .. } = root {
@@ -10226,6 +10328,8 @@ bind the component to a `var`, or use a struct when the parts have names worth w
                         format!("declare it with `var {}`", id.name),
                     );
                 }
+            } else {
+                self.reject_constant_write(recv, "mutate", "");
             }
             self.reject_capture_write(id, "mutate", "");
             // Pushing into an outer container is the same departure as

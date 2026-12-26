@@ -359,7 +359,8 @@ type.
 
 ## 7. Mutability
 
-**[T-LET-IMMUTABLE]** `let` bindings cannot be reassigned or mutated.
+**[T-LET-IMMUTABLE]** `let` bindings cannot be reassigned or mutated, a
+module-level one ([E-CONST]) and what it holds included.
 
 **[T-VAR-MUTABLE]** `var` bindings can be reassigned, and mutating methods
 such as `push` require one.

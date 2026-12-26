@@ -129,7 +129,7 @@ both checkers: a map literal's key of a type that is no key. What an `inout` arg
 its variable is in the specification now ([E-INOUT-WRITEBACK]).
 
 **Closed on 2026-12-26 for 1.1.2, in the Rust command**, found by a second
-review and all in the published 1.1.0: ten S1, below. Natively: a struct
+review and all in the published 1.1.0: eleven S1, below. Natively: a struct
 taken over another sharing its texts and lists with it; two tasks lending one
 variable `inout`; a bound kept over a variable an actor's method writes; a
 recursion through a function kept in a value ending in a crash; and a struct
@@ -137,9 +137,12 @@ in a constant's list taken for one the runtime can compare. Under `grasm run`:
 what an actor's method writes to an `inout` argument lost, and what a function
 writes to its `inout` parameter lost where it is called as a value, now
 refused by both checkers. In both: a constant read with its reader's
-variables, the receiver of `x.f(a)` read before the call it is lent to and its index run
-twice, and an index below zero. And one S3, a closure in a loop or in a generic function that no
-native build took.
+variables, the receiver of `x.f(a)` read before the call it is lent to and its
+index run twice, and an index below zero. And in both checkers, a write that
+nothing keeps accepted: a variable from outside a task lent `inout` in it, S1,
+and S2 a constant changed in place, and a function or a variant lent `inout`.
+And one S3, a closure in a loop or in a generic function that no native build
+took.
 
 **Closed on 2026-12-19** (docs/self-hosting.md §6.38), in the Rust
 command's native builds, for 1.1.2: an interpolation
@@ -546,6 +549,58 @@ such a function wherever it is named and not called ([T-FN-VALUE-INOUT]): in a
 `let`, a field, a list, an argument such as `xs.map(cut)`, a branch, a result, a
 constant, a handler, and by `lib.cut`. 1.1.1 and 1.0.0 were not run for it. No
 program of this repository and none of its packages did it.
+
+**A task that lends a variable from outside it `inout` loses the write --
+*closed 2026-12-26 for 1.1.2, was S1, both checkers*.**
+
+```
+fn add(inout n: i64, k: i64) {
+    n += k
+}
+
+fn main() {
+    var x = 1
+    concurrent {
+        go { add(x, 5) }
+    }
+    print(x)
+}
+```
+
+printed 1 under `grasm run` and built, in the published 1.1.0 too. A task has
+its surroundings by value and may not write a binding outside it
+([E-CONCURRENT]); `x += 5` and `xs.push(5)` there were refused, and a call that
+writes was not: `add(x, 5)`, `x.add(5)`, an actor's method with an `inout`
+parameter, and the same with `x[0]` or `x.f`. They are refused in the same
+words. A `var` of the task's own may be lent, and so may one from outside a
+`parallel` block. `scripts/writetable.py` holds 53 kinds of name to 48 ways of
+writing, by the refusal and by what the program then prints; it found this.
+
+**A constant changed in place, and a function lent `inout`, are accepted --
+*closed 2026-12-26 for 1.1.2, was S2, both checkers*.**
+
+```
+let C = [1]
+
+fn main() {
+    C.push(4)
+    print(C)
+}
+```
+
+passed `grasm check`, in the published 1.1.0 too. `grasm run` then stopped
+with "no method `push` on `[1]`", while the Grasm command's `run` printed
+`[1]`, the write lost; a native build refused it under both. So with every
+method that changes its receiver, with an element or a field of a constant,
+with `lib.C`, and with `add(C, 3)` where `add` takes its parameter `inout`;
+only `C[0] = 4` was refused. [T-LET-IMMUTABLE] and [T-INOUT-MUTABLE] rule all
+of them out, and both checkers refuse them in the words the assignment has:
+"cannot mutate `C` -- it is a constant". The same way in, a name looked up
+among the variables and not found, let `grow(same)` through, a declared
+function given to an `inout` parameter, and a variant given to one: a panic
+under the Rust command's `run`, a lost write under the other's. They are
+refused too. 1.1.1 and 1.0.0 were not run for it. No program of this
+repository and none of its packages did it.
 
 ## Found on 2026-12-24 and 2026-12-25 in what a native build keeps by a name
 
