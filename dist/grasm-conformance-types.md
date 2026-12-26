@@ -2085,13 +2085,49 @@ fn main() {
 ```grasm
 //! tag: T-INOUT-MUTABLE
 //! expect: error
-//! it is immutable
+//! cannot pass `n` as `inout` — it is immutable
+//! cannot pass `LIMIT` as `inout` — it is a constant
+//! cannot pass `SIZES` as `inout` — it is a constant
+//! cannot pass `ROWS` as `inout` — it is a constant
+//! cannot pass `next` as `inout` — it is a function
+//! a task cannot write `total`, which belongs outside it
+let LIMIT = 3
+let SIZES = [3, 1, 2]
+let ROWS = [[1], [2]]
+
 fn bump(inout n: i64) {
     n += 1
 }
+
+fn add(inout xs: [i64], x: i64) {
+    xs.push(x)
+}
+
+fn next(x: i64) -> i64 {
+    x + 1
+}
+
+fn swap(inout f: fn(i64) -> i64) {
+    f = |x| x - 1
+}
+
 fn main() {
     let n = 1
     bump(n)
+    // A module-level `let` is no place to write to either, nor is a part of
+    // one, and `x.f(a)` lends `x` as `f(x, a)` does.
+    bump(LIMIT)
+    SIZES.add(4)
+    add(ROWS[1], 4)
+    // A function's name is a value and no variable.
+    swap(next)
+    // What is outside a task is not the task's to write ([E-CONCURRENT]).
+    var total = 0
+    concurrent {
+        go {
+            bump(total)
+        }
+    }
 }
 ```
 
@@ -2609,10 +2645,31 @@ fn main() {
 ```grasm
 //! tag: T-LET-IMMUTABLE
 //! expect: error
-//! it is immutable
+//! cannot assign to `x` — it is immutable
+//! cannot mutate `xs` — it is immutable
+//! cannot assign to `SIZES` — it is a constant
+//! cannot mutate `SIZES` — it is a constant
+//! cannot mutate `ROWS` — it is a constant
+//! cannot mutate `AGES` — it is a constant
+//! cannot mutate `START` — it is a constant
+type Place = { seen: [i64], at: i64 }
+
+let SIZES = [3, 1, 2]
+let ROWS = [[1], [2]]
+let AGES = {"ada": 36}
+let START = Place{ seen: [], at: 0 }
+
 fn main() {
     let x = 1
     x = 2
+    let xs = [1]
+    xs.push(2)
+    // A module-level `let` is one too: itself, an element and a field of it.
+    SIZES[0] = 4
+    SIZES.push(4)
+    ROWS[0].push(2)
+    AGES.set("ada", 37)
+    START.seen.push(1)
 }
 ```
 

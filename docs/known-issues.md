@@ -2361,7 +2361,7 @@ wrong answer. Without JSPI it is the open entry above.
 
 **A write that nothing keeps was accepted -- *S1 and S2 (S9 part five,
 2026-12-26), both commands: mended in `compiler/front` (docs/self-hosting.md
-§6.83); and in the Rust checker, see below*.** S1, run and built: a
+§6.83); the Rust checker has entries of its own*.** S1, run and built: a
 task that lends a name from outside it, `concurrent { go { add(x, 5) } }`, left
 `x` as it was, in the published 1.1.0 too. S2, `grasm run` only, no native build
 taking the program: a constant written by a method or lent `inout`, `C.push(4)`,

@@ -790,7 +790,8 @@ type.
 
 ## 7. Mutability
 
-**[T-LET-IMMUTABLE]** `let` bindings cannot be reassigned or mutated.
+**[T-LET-IMMUTABLE]** `let` bindings cannot be reassigned or mutated, a
+module-level one ([E-CONST]) and what it holds included.
 
 **[T-VAR-MUTABLE]** `var` bindings can be reassigned, and mutating methods
 such as `push` require one.
@@ -1971,7 +1972,10 @@ panics.
 
 **[E-ACTOR]** `actor A(ps) { var f: T = e … fn m(inout self, …) { … } }`
 declares state tasks may share. `A(args)` makes one; every copy of the handle
-reaches the same state, which only its methods reach, as `self.f`. A task may
+reaches the same state, which only its methods reach, as `self.f`. The state is
+behind the handle, so a method may write it whether it takes `self` or `inout
+self`; for the same reason a field is not lent `inout` ([T-INOUT-REF]) -- copy
+it to a `var`, lend that, and put it back. A task may
 use a handle from outside, and a channel may carry one; neither may share any
 other `ref`. A method may not perform `async`, so it runs to its end before
 another task runs: an actor is exclusive without a lock. A parallel operation
