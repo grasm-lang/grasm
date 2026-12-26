@@ -68,7 +68,10 @@ everything under 1.1.1 below as well.
   `s.xs.push(x)`, takes about a quarter and an eighth more cycles in a loop of
   nothing else, and one on a plain variable up to a tenth: the place is looked
   for before the arguments run and again after them, a reference on the way
-  followed each time. Passing a list `inout` takes a seventh of what it did. In a native build
+  followed each time. Passing a list `inout` takes a seventh of what it did. Also
+  under `grasm run`, a loop that only compares structs, lists and options takes
+  about 3 per cent longer and one that only writes their text about 5, the price
+  of comparing and printing a value of any depth. In a native build
   `wordfreq` of the benchmarks runs 4.4 per cent more instructions; the likely
   cause is the fix for an interpolation appended onto the string it reads,
   below.
