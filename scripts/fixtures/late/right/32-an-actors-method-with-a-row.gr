@@ -1,0 +1,82 @@
+effect Ask {
+    fn ask() -> i64
+}
+
+actor N(n: i64) {
+    var held: i64 = n
+    var step: fn(i64) -> i64 / {io} = |x| { x + 1 }
+
+    fn one(self) -> i64 / {io} {
+        print("a lone } here")
+        self.held
+    }
+
+    fn several(inout self, m: i64) -> i64 / {io, Ask} {
+        self.held += Ask.ask() * m
+        print("held {self.held} { [self.held, m] }")
+        self.held
+    }
+
+    fn none(self) -> i64 / {} {
+        self.held
+    }
+
+    fn given(self, f: fn(i64) -> i64 / {io}, g: fn(i64) -> i64 / {}) -> i64 / {io} {
+        f(self.held) + g(self.held)
+    }
+
+    fn back(self) -> fn(i64) -> i64 / {io} {
+        let n = self.held
+            |x| {
+            print("back {x}")
+            x + n
+        }
+    }
+
+    fn both(self) -> fn(i64) -> i64 / {io} / {} {
+        let n = self.held
+            |x| x + n
+    }
+
+    fn stepped(inout self) -> i64 / {io} {
+        if self.held > 0 {
+            self.held = (self.step)(self.held)
+        }
+        self.held
+    }
+
+    fn over_lines(
+        self,
+        f: fn(i64) -> i64 / {
+            io,
+        },
+    ) -> i64 / {
+        io,
+    } {
+        f(self.held)
+    }
+
+    fn after(self) -> i64 {
+        self.held
+    }
+}
+
+fn say(n: i64) -> i64 {
+    print("say {n}")
+    n
+}
+
+fn main() {
+    let t = N(1)
+    print(t.one())
+    with Ask handled_by AskHandler{ ask: || 10 } {
+        print(t.several(2))
+    }
+    print(t.none())
+    print(t.given(say, |x| x * 2))
+    let b = t.back()
+    print(b(1))
+    print(t.stepped())
+    print(t.over_lines(say))
+    print(t.after())
+}

@@ -17188,6 +17188,24 @@ runs each, at load 6 to 9, provisional. When this was written the comparison of 
 before and after over the 2,083 tracked programs outside `compiler/`, and querytest whole, were
 running; their results are in section 6.96. The other gates are NOT RUN.
 
+### 6.96 An actor's method may declare a row
+
+Written 2026-12-26. S3, over-strict, both commands, and 1.1.0 by its source. `fn told(self) -> i64 / {io}`
+in an actor could not read the actor's own fields: "`N` has no field `held`". Before a method is
+parsed, `self.f` is rewritten in its tokens to reach the state, up to the `}` that closes the first
+`{`, and that was the row's. A parameter or a result whose type has a row did the same. Since
+section 6.95 a row is what a caller asks for, so people will write one.
+
+Before the body, a `{` stands only for a row, directly after its `/`: contracts, the one other
+thing that could have one, are refused on such a method. So a `{` after a `/` before
+the body is passed over to its `}`, and all else is as it was. No word or place changes for an actor
+that is broken; five of those were compared.
+
+`right/32` has a row with one name, with several, with none and over lines, a row in a parameter's type
+and in a result's, both at once, `inout self`, a lone `}` in a string, an interpolation with braces, a
+field that holds a closure, and a method after them all. It prints the same interpreted and built.
+latetest passes; the planted fault `actor-row` is caught. The gates are NOT RUN.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names

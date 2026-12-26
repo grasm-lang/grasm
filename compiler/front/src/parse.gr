@@ -1167,14 +1167,20 @@ fn first_param_is_self(p: Parser, ev: [i64], fm: i64) -> bool {
 /// Puts `§state` `.` after `self .` before each state field read, from the
 /// current token to the end of the method about to be parsed.
 fn actor_state_reads(inout p: Parser, inout ev: [i64], fields: [str]) {
-    // The method's body ends at the `}` that closes its first `{`.
+    // The method's body ends at the `}` that closes its first `{` that is no
+    // row's.
     var depth = 0
     var seen_body = false
     var end = p.lx.kind.len()
     var j = p.i
     while j < p.lx.kind.len() {
         let k = p.lx.kind[j]
-        if k == lex.T_LBRACE {
+        if k == lex.T_LBRACE and not seen_body and p.lx.kind[j - 1] == lex.T_SLASH {
+            // A row, the method's or one in a type of its signature.
+            while j < p.lx.kind.len() and p.lx.kind[j] != lex.T_RBRACE {
+                j += 1
+            }
+        } else if k == lex.T_LBRACE {
             depth += 1
             seen_body = true
         } else if k == lex.T_RBRACE {

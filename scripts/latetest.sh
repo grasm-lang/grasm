@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What the checker decides late, it decides as if it had not waited
-# (docs/self-hosting.md §6.70 to §6.95).
+# (docs/self-hosting.md §6.70 to §6.96).
 #
 # A closure whose parameter types nothing says where it is written, and a
 # match arm that is a literal, are checked after what follows them, and a map
@@ -202,7 +202,7 @@ if [ -z "${FRONT:-}" ]; then
 fi
 # A corpus that shrank has checked less than it says.
 echo "tasks: $tasks as said"
-if [ $((checked + ran + refused)) -lt 95 ] || [ "$tasks" -lt 13 ]; then
+if [ $((checked + ran + refused)) -lt 96 ] || [ "$tasks" -lt 13 ]; then
     bad "too few programs"
 fi
 if [ "$failed" -ne 0 ]; then

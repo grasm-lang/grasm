@@ -39,6 +39,8 @@
 #                   whose functions perform more than their types say is not
 #                   checked again, or its closures are not asked; an example
 #                   that calls a method is read without types (§6.95)      latetest
+#   actor-row       the row an actor's method declares is taken for its body
+#                   (§6.96)                                                latetest
 #   write-*         a constant written by a method, a name no local has lent
 #                   `inout`, a constant written under its module's name, or
 #                   an outside name lent in a task is let through (§6.83)
@@ -258,6 +260,9 @@ late_control effect-closures 'LATE FAILED: refused/effect-04-.*this closure perf
 late_control effect-example 'LATE FAILED: refused/effect-05-' ceiling.gr \
     'if needs_types(lx, f, typed) {' 'if false {'
 
+late_control actor-row 'LATE FAILED: right/32-' parse.gr \
+    'k == lex.T_LBRACE and not seen_body and p.lx.kind[j - 1] == lex.T_SLASH' 'k == lex.T_LBRACE and false'
+
 # write_control NAME KIND FILE OLD NEW...: plant, then writetable against the
 # planted build must fail on names of KIND.
 write_control() {
@@ -322,4 +327,4 @@ echo "controls: $ran   caught: $caught   missed: $missed"
 if [ ${#MISSED[@]} -gt 0 ]; then
     printf '  %s\n' "${MISSED[@]}"
 fi
-[ "$missed" -eq 0 ] && [ "$caught" -eq "$ran" ] && [ "$ran" -ge 38 ]
+[ "$missed" -eq 0 ] && [ "$caught" -eq "$ran" ] && [ "$ran" -ge 39 ]
