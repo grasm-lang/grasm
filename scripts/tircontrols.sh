@@ -18,6 +18,8 @@
 #   toml-entries     packages/toml swaps two keys' values between the
 #                    entries of an array of tables                       tomldiff
 #   fuzz-skips       the fuzzer skips one of its engines                 fuzz_tir
+#   killed-pair      both frontends stopped by the system in the middle of
+#                    a file, which is not both refusing it               tirdiff
 set -uo pipefail
 cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}
@@ -195,9 +197,27 @@ else
     echo "MISSED: fuzz-skips failed for another reason"
 fi
 
+# Both sides killed: one second of processor time each, on a program that
+# takes either frontend far longer. The command under test is its own frontend
+# here (`grasm tir`), so nothing is planted in either.
+ran=$((ran + 1))
+echo compiler/grasm/src/main.gr >"$WORK/files.killed"
+if (ulimit -t 1 && FRONT="$GRASM" FILES="$WORK/files.killed" GRASM_NO_BUILD=1 scripts/tirdiff.sh) >"$WORK/killed.out" 2>&1; then
+    missed=$((missed + 1))
+    MISSED+=("killed-pair: scripts/tirdiff.sh passed")
+    echo "MISSED: killed-pair"
+elif grep -qE 'ended without refusing it: grasm tir answered 1[0-9][0-9], front tir 1[0-9][0-9]' "$WORK/killed.out"; then
+    caught=$((caught + 1))
+    echo "caught: killed-pair -- $(grep -h 'ended without refusing it' "$WORK/killed.out" | head -1)"
+else
+    missed=$((missed + 1))
+    MISSED+=("killed-pair: failed, but not for its reason: $(tail -2 "$WORK/killed.out" | tr '\n' ' ' | cut -c1-200)")
+    echo "MISSED: killed-pair failed for another reason"
+fi
+
 echo
 echo "controls: $ran   caught: $caught   missed: $missed"
 if [ ${#MISSED[@]} -gt 0 ]; then
     printf '  %s\n' "${MISSED[@]}"
 fi
-[ "$missed" -eq 0 ] && [ "$caught" -eq "$ran" ] && [ "$ran" -ge 8 ]
+[ "$missed" -eq 0 ] && [ "$caught" -eq "$ran" ] && [ "$ran" -ge 9 ]

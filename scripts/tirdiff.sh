@@ -9,8 +9,10 @@
 #   * both accept it, and the two TIR texts are the same bytes -- every
 #     file and import line (the loader), every type, every decision; or
 #   * both refuse it (a parse error, a type error, an effect error, a module
-#     that does not load). Which diagnostic is part three's question; that
-#     one side accepts what the other refuses is this gate's.
+#     that does not load), which is exit 1. Which diagnostic is part three's
+#     question; that one side accepts what the other refuses is this gate's.
+#     Any other exit -- a panic, a signal, a limit -- is no refusal, and fails
+#     even when both sides end so.
 #
 # Every tenth program the Grasm side accepts is emitted twice and must be the
 # same bytes both times. The counts must add up to the files listed, and too
@@ -88,8 +90,11 @@ while IFS= read -r f; do
         if grep -q 'hole(s)$' "$WORK/ref.err"; then
             holes=$((holes + 1))
             FAILED+=("$f — grasm tir leaves holes")
-        else
+        elif [ "$rc" = 1 ] && [ "$gc" = 1 ]; then
             refused=$((refused + 1))
+        else
+            differ=$((differ + 1))
+            FAILED+=("$f — ended without refusing it: grasm tir answered $rc, front tir $gc")
         fi
     elif [ "$rc" = 0 ]; then
         differ=$((differ + 1))

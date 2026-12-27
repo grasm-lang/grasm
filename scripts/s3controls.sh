@@ -114,7 +114,13 @@
 # A fault that sends a program into a loop shows as a run stopped at the
 # gates' limit (`S3_RUN_SECONDS` in `scripts/lib/s3.sh`, 20 s against well
 # under a second for any subset program), and counts as caught.
+##
+# And one fault that is in no source: a program that sleeps past the gates'
+# limit, in both builds. Two runs stopped there print the same nothing and
+# answer the same 124, and `ra_check` and `fuzz_s3` took that for agreement:
 #
+#   late         -> ra_check, fuzz_s3 (the program and the side that was late)
+
 # The unmutated gates are run by `scripts/allgates.sh` on their own; this
 # gate only shows that each of them can fail.
 set -uo pipefail
@@ -434,6 +440,43 @@ script_control engine-unused scripts/fuzz_operators.py \
     "                s3.check(path, exe, label, interp=(rc, out))" "                pass" \
     scripts/fuzz_operators.py "the Grasm backend compared nothing"
 
+# late_control GATE SYMPTOM [ARG...]: GATE, with the unmutated backend and a
+# limit of one second, on a program that takes five, must name it as late.
+mkdir -p "$WORK/late"
+cat >"$WORK/late/late.gr" <<'EOF'
+fn main() {
+    sleep_millis(5000)
+    print("done")
+}
+EOF
+late_control() {
+    local gate=$1 symptom=$2 log code
+    shift 2
+    log="$WORK/late-$(basename "$gate").log"
+    controls=$((controls + 1))
+    if [ ! -x "$WORK/s3-good" ] &&
+        ! "$GRASM" build compiler/s3/src/main.gr --native -o "$WORK/s3-good" >"$WORK/build-good.log" 2>&1; then
+        MISSED+=("late: the unmutated backend does not build: $(head -2 "$WORK/build-good.log" | tr '\n' ' ')")
+        return
+    fi
+    case "$gate" in
+        *.py) S3="$WORK/s3-good" S3_RUN_LIMIT=1 python3 "$gate" "$@" >"$log" 2>&1 ;;
+        *) S3="$WORK/s3-good" S3_RUN_LIMIT=1 DIRS="$WORK/late" "$gate" "$@" >"$log" 2>&1 ;;
+    esac
+    code=$?
+    if [ "$code" != 0 ] && grep -cF -- "$symptom" "$log" >/dev/null; then
+        caught=$((caught + 1))
+        echo "caught: late by $(basename "$gate") (exit $code; \"$symptom\")"
+    elif [ "$code" != 0 ]; then
+        MISSED+=("late: $(basename "$gate") failed (exit $code) but not with \"$symptom\"; see its last lines below")
+        tail -5 "$log" | sed 's/^/    /'
+    else
+        MISSED+=("late: $(basename "$gate") took two time-outs for agreement")
+    fi
+}
+late_control scripts/ra_check.sh "late.gr — the Cranelift build timed out after 1s"
+late_control scripts/fuzz_s3.py "the Cranelift build timed out after 1s" --program "$WORK/late/late.gr"
+
 echo
 echo "controls: $controls   caught: $caught   missed: ${#MISSED[@]}"
 if [ ${#MISSED[@]} -gt 0 ]; then
@@ -442,10 +485,10 @@ if [ ${#MISSED[@]} -gt 0 ]; then
     printf '  %s\n' "${MISSED[@]}"
     exit 1
 fi
-# Forty-two gate runs over thirty-seven faults, and every one must have
+# Forty-four gate runs over thirty-eight faults, and every one must have
 # failed.
-if [ "$controls" -ne 42 ] || [ "$caught" -ne 42 ]; then
-    echo "expected 42 controls caught, ran $controls and caught $caught"
+if [ "$controls" -ne 44 ] || [ "$caught" -ne 44 ]; then
+    echo "expected 44 controls caught, ran $controls and caught $caught"
     exit 1
 fi
 exit 0

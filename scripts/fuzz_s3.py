@@ -44,13 +44,16 @@ refusal is a failure, not a skip), link, and print and exit exactly as the
 Cranelift build does -- and again with the allocator held to three registers,
 so the same program runs mostly out of spill slots. One that returns from
 `main` is run once more with `GRASM_LEAK_CHECK=1`, and must have nothing
-live at exit.
+live at exit. A run that passes the limit (20 s, 40 s under Rosetta,
+`S3_RUN_LIMIT=` another) or is ended by a signal fails, on either side: two
+of them would look the same.
 
 `S3_TARGET=x86_64` fuzzes the x86-64 backend instead (`lib/s3engine.py`):
 each program is compiled with `--target x86_64`, linked for x86-64, and held
 to the Cranelift build for x86_64-apple-darwin, both run under Rosetta.
 
     scripts/fuzz_s3.py [--programs N] [--seed S] [--keep]
+    scripts/fuzz_s3.py --program FILE    that program alone, not the gate
 """
 
 import argparse
@@ -81,7 +84,7 @@ X64 = ENGINE.target() == "x86_64"
 RUNTIME = ENGINE.runtime(ROOT)
 # What a binary for the target runs under, and how long it may take there.
 RUNNER = ENGINE.runner()
-LIMIT = 40 if X64 else 20
+LIMIT = int(os.environ.get("S3_RUN_LIMIT") or (40 if X64 else 20))
 _lib("fresh").fresh_or_stop(GRASM)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import s3_subset  # noqa: E402
@@ -1222,6 +1225,16 @@ def run(cmd, timeout=None, env=None):
         return 124, b"", b"timeout"
 
 
+def cut(r):
+    """How a run `r` ended other than by itself, or None: past the limit, or
+    by a signal, which `subprocess` answers as a negative number."""
+    if r == (124, b"", b"timeout"):
+        return f"timed out after {LIMIT}s"
+    if r[0] < 0:
+        return f"was ended by signal {-r[0]}"
+    return None
+
+
 def run_tool(cmd):
     """A build step, which runs on the host whatever the target."""
     try:
@@ -1270,6 +1283,7 @@ def main():
     ap.add_argument("--programs", type=int, default=60)
     ap.add_argument("--seed", type=int, default=20261021)
     ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--program", help="check this program alone (scripts/s3controls.sh); not the gate")
     args = ap.parse_args()
     work = tempfile.mkdtemp(prefix="fuzz_s3_")
     # `S3=<binary>` fuzzes that driver instead of one built here, with
@@ -1295,9 +1309,14 @@ def main():
     panicked = 0
     leak_checked = 0
     failures = []
+    only = None
+    if args.program is not None:
+        args.programs = 1
+        with open(args.program) as f:
+            only = f.read()
     for idx in range(args.programs):
         g = Gen(random.Random(rng.random()))
-        src_text = g.program()
+        src_text = g.program() if args.program is None else only
         src = os.path.join(work, "p.gr")
         with open(src, "w") as f:
             f.write(src_text)
@@ -1329,6 +1348,9 @@ def main():
             failures.append((idx, "the Cranelift build fails: " + why[:300], src_text))
             continue
         want = run([ref])
+        if cut(want):
+            failures.append((idx, f"the Cranelift build {cut(want)}, so there is nothing to compare with", src_text))
+            continue
         if want[0] == 101:
             panicked += 1
         ok = True
@@ -1347,6 +1369,10 @@ def main():
                 ok = False
                 break
             got = run([exe])
+            if cut(got):
+                failures.append((idx, f"regs {regs}: the Grasm build {cut(got)}", src_text))
+                ok = False
+                break
             if got != want:
                 failures.append((idx, f"regs {regs}: Cranelift exit {want[0]}, s3 exit {got[0]}\n"
                                       f"  Cranelift: {want[1][-300:]!r} {want[2][-200:]!r}\n"
@@ -1378,6 +1404,8 @@ def main():
     print(f"target: {'x86_64 (under Rosetta)' if X64 else 'arm64'}   programs: {args.programs}   compared: {made}   identical: {agree}   stressed: {stressed}   "
           f"leak-checked: {leak_checked}   panicked: {panicked}   failed: {len(failures)}   "
           f"not checked: {not_checked}")
+    if args.program is not None:
+        print("NOT THE GATE: one program was checked, the one --program names")
     if failures:
         return 1
     # Most programs end by returning from `main`, and every one of those was

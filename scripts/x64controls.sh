@@ -91,6 +91,11 @@
 #                pages, where strip uses 16 KiB -> linkdiff_x64 (byte for
 #                byte against ld and strip)
 #
+# And one fault that is in no source:
+#
+#   late         a program that sleeps past the gate's limit, in both builds;
+#                two time-outs were taken for agreement -> ra_check_x64
+#
 # The gates that compile the corpus stop at the first failure
 # (`S3_STOP_AT_FIRST=1`). `S3_RT_X64=` is handed to them as given.
 set -uo pipefail
@@ -299,6 +304,29 @@ control x-ld-strip $L/image.gr \
     "    let le_page = if l.strip { layout.PAGE } else { layout.page(l) }" "    let le_page = layout.page(l)" -- \
     scripts/linkdiff_x64.sh "first difference"
 
+# A program that takes five seconds, under a limit of one, with the unmutated
+# backend: `ra_check_x64` must name it and the side that was late.
+controls=$((controls + 1))
+mkdir -p "$WORK/late"
+cat >"$WORK/late/late.gr" <<'EOF'
+fn main() {
+    sleep_millis(5000)
+    print("done")
+}
+EOF
+late="late.gr — the Cranelift x86-64 build timed out after 1s"
+if ! "$GRASM" build compiler/s3/src/main.gr --native -o "$WORK/s3-good" >"$WORK/build-good.log" 2>&1; then
+    MISSED+=("late: the unmutated backend does not build: $(head -2 "$WORK/build-good.log" | tr '\n' ' ')")
+elif S3="$WORK/s3-good" S3_RUN_LIMIT=1 DIRS="$WORK/late" scripts/ra_check_x64.sh >"$WORK/late.log" 2>&1; then
+    MISSED+=("late: ra_check_x64 took two time-outs for agreement")
+elif grep -cF -- "$late" "$WORK/late.log" >/dev/null; then
+    caught=$((caught + 1))
+    echo "caught: late by ra_check_x64 (\"$late\")"
+else
+    MISSED+=("late: ra_check_x64 failed but not with \"$late\"; see its last lines below")
+    tail -5 "$WORK/late.log" | sed 's/^/    /'
+fi
+
 echo
 echo "controls: $controls   caught: $caught   missed: ${#MISSED[@]}"
 if [ ${#MISSED[@]} -gt 0 ]; then
@@ -307,10 +335,10 @@ if [ ${#MISSED[@]} -gt 0 ]; then
     printf '  %s\n' "${MISSED[@]}"
     exit 1
 fi
-# Thirty faults in thirty-two gate runs, and every one must have been
+# Thirty-one faults in thirty-three gate runs, and every one must have been
 # caught.
-if [ "$controls" -ne 32 ] || [ "$caught" -ne 32 ]; then
-    echo "expected 32 controls caught, ran $controls and caught $caught"
+if [ "$controls" -ne 33 ] || [ "$caught" -ne 33 ]; then
+    echo "expected 33 controls caught, ran $controls and caught $caught"
     exit 1
 fi
 exit 0

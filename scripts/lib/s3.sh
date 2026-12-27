@@ -110,6 +110,45 @@ else
     S3_RUN=""
 fi
 
+# s3_exec OUT ERR FILE [WORD...]: runs FILE, after the words given (`arch
+# -x86_64`), under the limit, with its output in OUT and ERR, and answers its
+# code. The gates write each program over the last one's file
+# (`scripts/lib/native.sh`), and now and then macOS holds the old program's
+# signature against the new one and kills it before it starts, every time it
+# is run from that file. So one that ends by SIGKILL is run once more from a
+# new file, as `scripts/lib/inplace.py` does for the fuzzers; one that really
+# is killed is killed again. `s3_reruns` counts them.
+s3_reruns=0
+s3_exec() {
+    local out=$1 err=$2 file=$3 code
+    shift 3
+    $S3_RUN "$@" "$file" >"$out" 2>"$err" </dev/null
+    code=$?
+    if [ "$code" = 137 ]; then
+        s3_reruns=$((s3_reruns + 1))
+        cp "$file" "$file.fresh" && mv "$file.fresh" "$file"
+        $S3_RUN "$@" "$file" >"$out" 2>"$err" </dev/null
+        code=$?
+    fi
+    return "$code"
+}
+
+# s3_cut CODE: whether a run that answered CODE did not end by itself, and
+# how: past the limit above (`timeout` answers 124), or by a signal (128 and
+# the signal's number). Two such runs print the same nothing and answer the
+# same code, which is not agreement, so a gate that compares runs asks this of
+# each side before it compares them. No program of the corpus ends by a signal
+# or answers one of these codes itself; one that does must be named here.
+s3_cut() {
+    if [ "$1" = 124 ]; then
+        echo "timed out after ${S3_RUN_SECONDS}s"
+    elif [ "$1" -gt 128 ] && [ "$1" -lt 160 ]; then
+        echo "was ended by signal $(($1 - 128))"
+    else
+        return 1
+    fi
+}
+
 # How many programs the rule has in; a floor below which the subset is too
 # small for agreement on it to mean much. 37 programs were in when the gates
 # were written (2026-10-21), 289 once part two added heap values and

@@ -29,6 +29,9 @@
 #     number. Every function that holds a double in a register (the driver's
 #     `with doubles` count) must have the class error planted and caught.
 #
+# A run that passes the limit or is ended by a signal fails, on either side
+# (`s3_cut`, `scripts/lib/s3.sh`): two of them would look the same.
+#
 # `S3_STOP_AT_FIRST=1` (the mutation controls', `scripts/s3controls.sh`)
 # stops at the first program that fails: a planted fault needs one program to
 # show it, not the whole corpus.
@@ -112,8 +115,13 @@ for k in "${!S3_SRC[@]}"; do
         FAILED+=("$src — the Cranelift build fails: $(head -1 "$WORK/cl.log")")
         continue
     fi
-    $S3_RUN "$WORK/p.cl" >"$WORK/cl.out" 2>"$WORK/cl.err" </dev/null
+    s3_exec "$WORK/cl.out" "$WORK/cl.err" "$WORK/p.cl"
     cl_code=$?
+    if cut=$(s3_cut "$cl_code"); then
+        fail=$((fail + 1))
+        FAILED+=("$src — the Cranelift build $cut, so there is nothing to compare with")
+        continue
+    fi
     for cfg in 0 2 5 linear:-1 linear:2; do
         runs=$((runs + 1))
         rm -f "$WORK/p.o"
@@ -149,8 +157,13 @@ for k in "${!S3_SRC[@]}"; do
             FAILED+=("$src — with $what the object does not link")
             continue
         fi
-        $S3_RUN "$WORK/p.s3" >"$WORK/s3run.out" 2>"$WORK/s3run.err" </dev/null
+        s3_exec "$WORK/s3run.out" "$WORK/s3run.err" "$WORK/p.s3"
         s3_code=$?
+        if cut=$(s3_cut "$s3_code"); then
+            fail=$((fail + 1))
+            FAILED+=("$src — with $what: the Grasm build $cut")
+            continue
+        fi
         if cmp -s "$WORK/cl.out" "$WORK/s3run.out" && [ "$cl_code" = "$s3_code" ] && cmp -s "$WORK/cl.err" "$WORK/s3run.err"; then
             pass=$((pass + 1))
         else
@@ -183,7 +196,7 @@ for k in "${!S3_SRC[@]}"; do
     fi
 done
 
-echo "programs: $programs   stressed runs: $runs   identical: $pass   failed: $fail"
+echo "programs: $programs   stressed runs: $runs   identical: $pass   failed: $fail   killed by the system and run again from a new file: $s3_reruns"
 echo "functions checked: $functions   programs that spilled with no registers: $spilled"
 echo "programs with doubles: $fp_programs   functions with doubles: $with_fp"
 echo "control, doubles only: planted: $fp_planted   caught: $fp_caught"

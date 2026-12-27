@@ -10,7 +10,8 @@
 #     cross a call into the five callee-saved registers or the stack (System
 #     V preserves no xmm register). The checker must pass every function and
 #     each binary must print and exit as the Cranelift x86-64 build does,
-#     both run under Rosetta;
+#     both run under Rosetta; a run that passes the limit or is ended by a
+#     signal fails, on either side (`s3_cut`, `scripts/lib/s3.sh`);
 #   * control -- `--ra-corrupt`, `=fp` and `=class` plant their errors in
 #     every function they can, and the checker must catch each.
 #
@@ -108,8 +109,13 @@ for k in "${!S3_SRC[@]}"; do
         FAILED+=("$src — the Cranelift x86-64 build fails: $(head -1 "$WORK/cl.log")")
         continue
     fi
-    $S3_RUN arch -x86_64 "$WORK/p.cl" >"$WORK/cl.out" 2>"$WORK/cl.err" </dev/null
+    s3_exec "$WORK/cl.out" "$WORK/cl.err" "$WORK/p.cl" arch -x86_64
     cl_code=$?
+    if cut=$(s3_cut "$cl_code"); then
+        fail=$((fail + 1))
+        FAILED+=("$src — the Cranelift x86-64 build $cut, so there is nothing to compare with")
+        continue
+    fi
     for cfg in 0 2 5 linear:-1 linear:2; do
         runs=$((runs + 1))
         rm -f "$WORK/p.o"
@@ -145,8 +151,13 @@ for k in "${!S3_SRC[@]}"; do
             FAILED+=("$src — with $what the object does not link")
             continue
         fi
-        $S3_RUN arch -x86_64 "$WORK/p.s3" >"$WORK/s3run.out" 2>"$WORK/s3run.err" </dev/null
+        s3_exec "$WORK/s3run.out" "$WORK/s3run.err" "$WORK/p.s3" arch -x86_64
         s3_code=$?
+        if cut=$(s3_cut "$s3_code"); then
+            fail=$((fail + 1))
+            FAILED+=("$src — with $what: the Grasm x86-64 build $cut")
+            continue
+        fi
         if cmp -s "$WORK/cl.out" "$WORK/s3run.out" && [ "$cl_code" = "$s3_code" ] && cmp -s "$WORK/cl.err" "$WORK/s3run.err"; then
             pass=$((pass + 1))
         else
@@ -182,7 +193,7 @@ for k in "${!S3_SRC[@]}"; do
     fi
 done
 
-echo "programs: $programs   stressed runs: $runs   identical: $pass   failed: $fail"
+echo "programs: $programs   stressed runs: $runs   identical: $pass   failed: $fail   killed by the system and run again from a new file: $s3_reruns"
 echo "functions checked: $functions   programs that spilled with no registers: $spilled"
 echo "programs with doubles: $fp_programs   functions with doubles: $with_fp"
 echo "control, doubles only: planted: $fp_planted   caught: $fp_caught"
