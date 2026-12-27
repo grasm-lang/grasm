@@ -5295,27 +5295,23 @@ fn first_error(src: &str) -> String {
 #[test]
 fn a_type_that_would_hold_itself_through_a_ref_is_refused() {
     assert_eq!(
-        first_error(
-            r##"fn main() {
+        first_error(r##"fn main() {
     var r = ref(None)
     r.value = Some(r)
     print("{r.value.is_some()}")
 }
-"##
-        ),
+"##),
         "2:17: error: `Option[_]` leaves a type parameter undetermined"
     );
     assert_eq!(
-        first_error(
-            r##"type B[T] = { v: T }
+        first_error(r##"type B[T] = { v: T }
 
 fn main() {
     var xs = []
     xs.push(ref(B{ v: xs }))
     print("x")
 }
-"##
-        ),
+"##),
         "4:14: error: this empty literal's element type is not determined by anything"
     );
 }
@@ -5325,8 +5321,7 @@ fn main() {
 /// closure being settled, whose own names had been taken for the first's.
 #[test]
 fn a_closure_settled_inside_another_sees_the_names_of_its_own_line() {
-    check_ok(
-        r##"type S = { c: str }
+    check_ok(r##"type S = { c: str }
 fn main() {
     let x = S{ c: "abc" }
     let a = |k| "{x.c}{k.len()}"
@@ -5335,11 +5330,9 @@ fn main() {
     print("{a(b(1)).len()}")
     print(b(2))
 }
-"##,
-    );
+"##);
     assert_eq!(
-        first_error(
-            r##"type S = { c: str }
+        first_error(r##"type S = { c: str }
 fn main() {
     let x = 7
     let a = |k| "{x}{k.len()}"
@@ -5348,8 +5341,1121 @@ fn main() {
     print("{a(b(1)).len()}")
     print(b(2))
 }
-"##
-        ),
+"##),
         "6:19: error: cannot apply `*` to `S`"
     );
+}
+
+/// What is used before its type is known, `xs[0]` of a `var xs = []` in a
+/// loop that pushes below, is checked as if the type stood at the `[]`: the
+/// method and its arguments, a field, what the result is used as, and what is
+/// asked of a type only once (its order, a `ref` in a parallel operation, a
+/// failure thrown away). A wrong use was accepted: `let n: i64 = e.to_upper()`
+/// stopped `grasm run` and printed an address in the built program.
+#[test]
+fn a_type_known_later_is_checked_as_if_it_were_written() {
+    for (src, want) in [
+        (
+            r##"type S = { c: str }
+fn main() {
+    let f = |k| S{ c: "x{k}" }
+    let n: i64 = f(2).c
+    print("{n * 2}")
+}
+"##,
+            r##"4:18: error: type mismatch: expected `i64`, found `str`"##,
+        ),
+        (
+            r##"fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            let n: i64 = e.to_upper()
+            print("{n * 2}")
+        }
+        xs.push("abc")
+    }
+}
+"##,
+            r##"6:26: error: type mismatch: expected `i64`, found `str`"##,
+        ),
+        (
+            r##"fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            print("{e.starts_with(3)}")
+        }
+        xs.push("abc")
+    }
+}
+"##,
+            r##"6:35: error: type mismatch: expected `str`, found `i64`"##,
+        ),
+        (
+            r##"type S = { c: str }
+
+fn use(n: i64) {
+    print("{n}")
+}
+
+fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            use(e.len2())
+        }
+        xs.push(S{ c: "abc" })
+    }
+}
+"##,
+            r##"12:19: error: no method `len2` on `S`"##,
+        ),
+        (
+            r##"type S = { c: str }
+
+fn main() {
+    var xs = []
+    let e = xs.pop() ?? S{ c: "q" }
+    let f = |i| xs[i]
+    let n: i64 = f(0).c
+    xs.push(e)
+    print("{n}")
+}
+"##,
+            r##"7:18: error: type mismatch: expected `i64`, found `str`"##,
+        ),
+        (
+            r##"interface Area {
+    fn area(self) -> i64
+}
+
+type Sq = { side: i64 }
+
+impl Area for Sq {
+    fn area(self) -> i64 {
+        self.side * self.side
+    }
+}
+
+fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            let a: str = e.area()
+            print(a)
+        }
+        xs.push(Sq{ side: 2 })
+    }
+}
+"##,
+            r##"18:26: error: type mismatch: expected `str`, found `i64`"##,
+        ),
+        (
+            r##"fn f(k: i64) -> i64 ! str {
+    if k > 5 {
+        fail("no")
+    }
+    7
+}
+
+fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            xs[0]
+            print("a")
+        }
+        xs.push(f(i))
+    }
+}
+"##,
+            r##"12:13: error: this expression can fail (`i64 ! str`) and its failure is discarded"##,
+        ),
+        (
+            r##"type S = { c: str }
+
+fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let m = { xs[0]: 1 }
+            print("{m.len()}")
+        }
+        xs.push(S{ c: "a" })
+    }
+}
+"##,
+            r##"7:23: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `S`"##,
+        ),
+        (
+            r##"type S = { c: str }
+
+fn main() {
+    var xs = []
+    let m = xs.max()
+    xs.push(S{ c: "a" })
+    print("{xs.len()}")
+}
+"##,
+            r##"5:13: error: cannot take min/max of `S` values"##,
+        ),
+        (
+            r##"type S = { c: str }
+
+fn main() {
+    var xs = []
+    xs.sort()
+    xs.push(S{ c: "a" })
+    print("{xs.len()}")
+}
+"##,
+            r##"5:5: error: `S` has no order, so `sort` cannot arrange it"##,
+        ),
+        (
+            r##"type P = { n: i64 }
+fn main() {
+    var xs = []
+    xs.sort()
+    print("{xs.max() == None}")
+    xs.push(P{ n: 1 })
+    xs.push(P{ n: 0 })
+}
+"##,
+            r##"4:5: error: `P` has no order, so `sort` cannot arrange it"##,
+        ),
+        (
+            r##"fn main() {
+    var rs = []
+    for i in 0..2 {
+        if i == 1 {
+            let r = rs[0]
+            let ys = [1, 2].par_map(|k| k + r.value)
+            print("{ys}")
+        }
+        rs.push(ref(5))
+    }
+}
+"##,
+            r##"6:45: error: cannot use `r` inside a parallel operation — it reaches a `ref` from outside, which every element would share"##,
+        ),
+        (
+            r##"fn main() {
+    var rs = []
+    for i in 0..2 {
+        if i == 1 {
+            let n = region { rs[0].value }
+            print("{n}")
+        }
+        rs.push(ref(5))
+    }
+}
+"##,
+            r##"5:30: error: a `ref` cannot be used inside a region"##,
+        ),
+        (
+            r##"fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let r = region { xs[0] }
+            print("{r}")
+        }
+        xs.push("abc")
+    }
+}
+"##,
+            r##"5:28: error: a region cannot produce a `str`"##,
+        ),
+        (
+            r##"fn main() {
+    let ch = chan_new(2)
+    var rs = []
+    for i in 0..2 {
+        if i == 1 {
+            chan_send(ch, rs[0])
+        }
+        rs.push(ref(5))
+    }
+}
+"##,
+            r##"6:27: error: a channel cannot carry a `ref`: the task receiving it would share the cell with the one sending it"##,
+        ),
+        (
+            r##"fn main() {
+    var rs = []
+    for i in 0..2 {
+        if i == 1 {
+            let r = rs[0]
+            concurrent {
+                go {
+                    print("{r}")
+                }
+            }
+        }
+        rs.push(ref(5))
+    }
+}
+"##,
+            r##"8:29: error: a task cannot use `r` -- it reaches a `ref` from outside, which tasks would share"##,
+        ),
+        (
+            r##"type N = { v: i64 }
+
+fn bump(r: ref N) {
+    r.v = r.v + 1
+}
+
+fn main() {
+    let r0 = ref(N{ v: 0 })
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let out = (0..200000).to_list().par_map(|k| {
+                let r = xs[0]
+                bump(r)
+                k
+            })
+            print("{out.len()} {r0.v}")
+        }
+        xs.push(r0)
+    }
+}
+"##,
+            r##"13:25: error: cannot use `xs` inside a parallel operation — it reaches a `ref` from outside, which every element would share"##,
+        ),
+        (
+            r##"fn main() {
+    var last = None
+    for w in ["ab", "cde"] {
+        match last {
+            Some(v) -> print("{v.abs()}")
+            None -> print("first")
+        }
+        last = Some(w)
+    }
+}
+"##,
+            r##"5:34: error: no method `abs` on `str`"##,
+        ),
+        (
+            r##"fn main() {
+    var m = map()
+    for w in ["a", "a"] {
+        match m.get(w) {
+            Some(v) -> print("{v.to_upper()}")
+            None -> print("{w} new")
+        }
+        m.set(w, 2.5)
+    }
+}
+"##,
+            r##"5:34: error: no method `to_upper` on `f64`"##,
+        ),
+        (
+            r##"fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            var ys = []
+            ys.push(e.len())
+            let z = ys[0]
+            print("{z.len()}")
+        }
+        xs.push("abc")
+    }
+}
+"##,
+            r##"9:23: error: no method `len` on `i64`"##,
+        ),
+        (
+            r##"fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            print("{e.len()}")
+        }
+        xs.push(7)
+    }
+}
+"##,
+            r##"6:23: error: no method `len` on `i64`"##,
+        ),
+        (
+            r##"type S = { c: str }
+
+fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            let g = e
+            print("{g.d}")
+        }
+        xs.push(S{ c: "abc" })
+    }
+}
+"##,
+            r##"9:23: error: `_` has no field `d`"##,
+        ),
+        (
+            r##"fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            let s: i64 = e.abs()
+            print("{s}")
+        }
+        xs.push(-1.5)
+    }
+}
+"##,
+            r##"6:26: error: type mismatch: expected `i64`, found `f64`"##,
+        ),
+        (
+            r##"fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            match i { 1 -> e.len()  _ -> print("a") }
+            print("z")
+        }
+        xs.push("abc")
+    }
+}
+"##,
+            r##"6:42: error: type mismatch: expected `i64`, found `()`"##,
+        ),
+        (
+            r##"type Bad = { n: i64 }
+fn risky(x: i64) -> i64 ! Bad {
+    if x < 0 {
+        return fail(Bad{ n: x })
+    }
+    return x
+}
+fn main() {
+    let f = |x| [risky(x)]
+    f(-1)
+    print("on")
+}
+"##,
+            r##"10:5: error: this expression holds failures (`[i64 ! Bad]`) and they are discarded"##,
+        ),
+        (
+            r##"linear type H = { n: i64 }
+fn open(n: i64) -> H {
+    return H{ n: n }
+}
+fn close(own h: H) {
+    print("closed {h.n}")
+}
+fn main() {
+    let f = |x| open(x)
+    let h = f(1)
+    let a = h
+    close(a)
+    close(h)
+}
+"##,
+            r##"11:13: error: linear value `h` is given away before its type is known"##,
+        ),
+        (
+            r##"linear type H = { n: i64 }
+type P = { k: i64 }
+interface Op { fn op(self: Self) -> H }
+impl Op for P {
+    fn op(self: P) -> H {
+        return H{ n: self.k }
+    }
+}
+fn close(own h: H) {
+    print("closed {h.n}")
+}
+fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let h = xs[0].op()
+            let a = h
+            close(a)
+            close(h)
+        }
+        xs.push(P{ k: 4 })
+    }
+}
+"##,
+            r##"19:19: error: use of moved value `h`"##,
+        ),
+        (
+            r##"type Part =
+    | Star
+    | Text(s: str)
+
+fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let w = match xs[0] {
+                Text -> true
+                _ -> false
+            }
+            print("{w}")
+        }
+        xs.push(Star)
+    }
+}
+"##,
+            r##"10:17: error: variant `Text` has 1 field(s) — bind them: `Text(..)`"##,
+        ),
+        (
+            r##"fn risky(n: i64) -> i64 ! str {
+    if n > 0 {
+        return Err("bad")
+    }
+    n
+}
+
+fn main() {
+    let f = |k| risky(k)
+    let x = f(1)
+    print("dropped")
+}
+"##,
+            r##"10:13: error: this expression can fail — its error must be handled"##,
+        ),
+        (
+            r##"fn risky(n: i64) -> i64 ! str {
+    if n > 0 {
+        return Err("bad")
+    }
+    n
+}
+
+fn main() {
+    let f = |k| risky(k)
+    let x = f(1)
+    match x {
+        Ok(v) -> print("{v}")
+        Err(e) -> print(e)
+    }
+}
+"##,
+            r##"10:13: error: this expression can fail — its error must be handled"##,
+        ),
+        (
+            r##"fn risky(n: i64) -> i64 ! str {
+    if n > 0 {
+        return Err("bad")
+    }
+    n
+}
+
+fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            print("{xs[0]}")
+        }
+        xs.push(risky(1))
+    }
+}
+"##,
+            r##"12:21: error: cannot interpolate a fallible expression"##,
+        ),
+        (
+            r##"fn risky(n: i64) -> i64 ! str {
+    if n > 0 {
+        return Err("bad")
+    }
+    n
+}
+
+fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            print(xs[0])
+        }
+        xs.push(risky(1))
+    }
+}
+"##,
+            r##"12:19: error: cannot print a fallible value"##,
+        ),
+    ] {
+        assert_eq!(first_error(src), want, "for:\n{src}");
+    }
+}
+
+/// And what is right stays right, however late its type is known.
+#[test]
+fn a_right_use_of_a_type_known_later_is_accepted() {
+    for src in [
+        r##"fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            if i > 0 { e.len() } else { print("a") }
+            print("after {e}")
+        }
+        xs.push("abc")
+    }
+}
+"##,
+        r##"type S = { c: str }
+
+fn main() {
+    let f = |k| S{ c: "x{k}" }
+    let r = f(2)
+    let c = r.c
+    print("{c} {c.len() * 2} {r.c.len()} {f(3).c}")
+}
+"##,
+        r##"fn main() {
+    var fs = []
+    for w in ["ab", "cde"] {
+        if fs.len() > 0 {
+            let e = fs[0]
+            let f = |k| k + e.len()
+            print("{f(10)}")
+        }
+        fs.push(w)
+    }
+}
+"##,
+        r##"fn len[T](x: T) -> i64 {
+    100
+}
+
+fn twice(x: f64) -> f64 {
+    x * 2
+}
+
+fn main() {
+    var xs = []
+    var ys = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            let y = ys[0]
+            print("{e.len()} {y.twice()}")
+        }
+        xs.push("abc")
+        ys.push(1.5)
+    }
+}
+"##,
+        r##"fn first[T](xs: [T]) -> Option[T] {
+    if xs.len() > 0 {
+        return Some(xs[0])
+    }
+    None
+}
+
+fn main() {
+    var xs = []
+    for i in 0..2 {
+        match first(xs) {
+            Some(v) -> print("{v.abs() * 2}")
+            None -> print("none")
+        }
+        xs.push(-0.5)
+    }
+}
+"##,
+        r##"interface Area {
+    fn area(self) -> i64
+}
+
+type Sq = { side: i64 }
+
+impl Area for Sq {
+    fn area(self) -> i64 {
+        self.side * self.side
+    }
+}
+
+fn main() {
+    var xs = []
+    for i in 2..4 {
+        if xs.len() > 0 {
+            let s = xs[0]
+            print("{s.area() * 3}")
+        }
+        xs.push(Sq{ side: i })
+    }
+}
+"##,
+        r##"fn half(x: f64) -> f64 {
+    x / 2.0
+}
+
+fn main() {
+    print("{half(3.0)}")
+}
+
+test "late" {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            assert(e.abs() * 2.0 == 3.0)
+        }
+        xs.push(-1.5)
+    }
+}
+"##,
+        r##"fn main() {
+    var m = map()
+    for w in ["a", "b", "a"] {
+        match m.get(w) {
+            Some(v) -> print("{w} {v.floor() + 1}")
+            None -> print("{w} new")
+        }
+        m.set(w, 2.5)
+    }
+}
+"##,
+        r##"fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            print("{-e.abs()}")
+        }
+        xs.push(-1.5)
+    }
+}
+"##,
+        r##"fn main() {
+    var n = 0
+    var xs = []
+    for i in 0..2 {
+        if n > 5 {
+            let e = xs[0]
+            print("{e.len() + n}")
+        }
+        if n > 9 {
+            xs.push("a")
+        }
+        n += 1
+    }
+    print("{n} {xs.len()}")
+}
+"##,
+        r##"fn main() {
+    var last = None
+    for w in ["ab", "cde"] {
+        match last {
+            Some(v) -> print("{v.to_upper()} {v.len() * 2}")
+            None -> print("first")
+        }
+        last = Some(w)
+    }
+}
+"##,
+        r##"fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            print("{e.abs() > 1}")
+        }
+        xs.push(-1.5)
+    }
+}
+"##,
+        r##"fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            let (a, b) = e
+            print("{a.len() + b.abs()}")
+        }
+        xs.push(("abc", -4))
+    }
+}
+"##,
+        r##"fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            let a = e.abs()
+            print("{a + a}")
+        }
+        xs.push(-1.5)
+    }
+}
+"##,
+        r##"fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            print("{e.abs() * 2}")
+        }
+        xs.push(-1.5)
+    }
+}
+"##,
+        r##"fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            var ys = []
+            ys.push(e.len())
+            let z = ys[0]
+            print("{z.abs() + 1}")
+        }
+        xs.push("abc")
+    }
+}
+"##,
+        r##"fn main() {
+    var xs = []
+    for w in [-3, 4] {
+        if xs.len() > 0 {
+            let e = xs[0]
+            print("{e.abs() * 2} {e.abs() > 1}")
+        }
+        xs.push(w)
+    }
+}
+"##,
+        r##"fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            print("{e.abs()}")
+            print("{e.abs() + xs[0].abs()}")
+        }
+        xs.push(-2)
+    }
+}
+"##,
+        r##"fn len(x: str) -> i64 {
+    99
+}
+
+fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            print("{e.len()} {xs[0].len()}")
+        }
+        xs.push("abc")
+    }
+}
+"##,
+        r##"fn main() {
+    var fs = []
+    for i in 0..2 {
+        if i == 1 {
+            let g = fs[0]
+            print("{[1, 2].map(g)}")
+        }
+        fs.push(|k| k * 3)
+    }
+}
+"##,
+        r##"type S = { c: [i64] }
+
+fn main() {
+    let f = |k| S{ c: [k] }
+    let r = f(2)
+    for x in r.c {
+        print("{x}")
+    }
+    let c = r.c
+    print("{c[0] + 1} {c.map(|x| x + 1)}")
+}
+"##,
+        r##"fn main() {
+    let ch = chan_new(2)
+    concurrent {
+        go {
+            match chan_recv(ch) {
+                Some(v) -> print("{v.len() * 2}")
+                None -> print("closed")
+            }
+        }
+        go {
+            chan_send(ch, "abc")
+        }
+    }
+}
+"##,
+        r##"type Part =
+    | Star
+    | Text(s: str)
+
+fn main() {
+    var res = []
+    for i in 0..2 {
+        if res.len() > 0 {
+            let star = match res[0] {
+                Star -> true
+                _ -> false
+            }
+            print("{star}")
+        }
+        res.push(Text("a"))
+    }
+}
+"##,
+        r##"fn main() {
+    var last = None
+    for w in ["ab", "cde"] {
+        let first = match last {
+            None -> true
+            _ -> false
+        }
+        print("{first} {w}")
+        last = Some(w)
+    }
+}
+"##,
+        r##"fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let n = match xs[0] {
+                0 -> 100
+                other -> other.abs() * 2
+            }
+            print("{n}")
+        }
+        xs.push(-7)
+    }
+}
+"##,
+        r##"type Part =
+    | Star
+    | Text(s: str)
+
+type Other =
+    | Moon
+    | Sun
+
+fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            match xs[0] {
+                Moon -> print("a name for anything")
+            }
+        }
+        xs.push(Text("abc"))
+    }
+}
+"##,
+        r##"type Part =
+    | Star
+    | Text(s: str)
+
+fn main() {
+    var xs = []
+    for i in 0..3 {
+        if i > 0 {
+            let w = match (xs[i - 1], i) {
+                (Star, _) -> "star"
+                (other, n) -> "other {n}"
+            }
+            print(w)
+        }
+        xs.push(if i == 0 { Star } else { Text("a") })
+    }
+}
+"##,
+        r##"type Part =
+    | Star
+    | Text(s: str)
+
+fn main() {
+    var m = map()
+    for i in 0..3 {
+        let w = match m.get(i - 1) {
+            Some(Star) -> "star"
+            Some(_) -> "other"
+            None -> "none"
+        }
+        print(w)
+        m.set(i, if i == 0 { Star } else { Text("a") })
+    }
+}
+"##,
+        r##"fn risky(n: i64) -> i64 ! str {
+    if n > 0 {
+        return Err("bad")
+    }
+    n
+}
+
+fn main() {
+    let f = |k| risky(k)
+    let x: i64 ! str = f(1)
+    print("held")
+}
+"##,
+        r##"fn len(x: str) -> i64 {
+    99
+}
+
+fn main() {
+    var xs = []
+    for w in ["abc", "de"] {
+        if xs.len() > 0 {
+            let e = xs[0]
+            print("{e.len()}")
+        }
+        xs.push(w)
+    }
+    let k: str = "abc"
+    print("{k.len()}")
+}
+"##,
+        r##"fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            print("{e.abs() * 2}")
+        }
+        xs.push(-1.5)
+    }
+}
+"##,
+        r##"fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            let a = [e.len(), 3]
+            print("{a}")
+        }
+        xs.push("abc")
+    }
+}
+"##,
+        r##"fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            print("{e.trim() == e.trim()} {e.trim() < e.trim()}")
+        }
+        xs.push("a")
+    }
+}
+"##,
+        r##"type Bad = { n: i64 }
+fn risky(x: i64) -> i64 ! Bad {
+    if x < 0 {
+        return fail(Bad{ n: x })
+    }
+    return x
+}
+
+fn main() {
+    var xs = []
+    xs.push(1)
+    let f = |x| risky(x)
+    var m = map()
+    m.set("a", f(1))
+    let k = [f(1), f(-1)]
+    print("{k.len()} {k}")
+}
+"##,
+        r##"fn main() {
+    let f = |x| x + x
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            print("{e.map(f)}")
+        }
+        xs.push([1.5, 2.5])
+    }
+}
+"##,
+        r##"type P = { n: i64 }
+interface Eat { fn eat(self: Self, s: str) -> i64 }
+impl Eat for P {
+    fn eat(self: P, s: str) -> i64 {
+        return s.len() + self.n
+    }
+}
+fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let s = "ab{xs.len()}"
+            let e = xs[0]
+            print("{e.eat(s)}")
+        }
+        xs.push(P{ n: 1 })
+    }
+}
+"##,
+    ] {
+        check_ok(src);
+    }
+}
+
+/// Each walk of a body learns what the one before has settled, and there is
+/// an end to them, said in words: a chain of lists, each filled from the next.
+#[test]
+fn a_body_is_checked_a_hundred_times_at_most() {
+    let chain = |n: usize| {
+        let lists: String = (0..n).map(|i| format!("    var a{i} = []\n")).collect();
+        let pushes: String = (0..n - 1)
+            .rev()
+            .map(|i| format!("        if a{i}.len() > 0 {{\n            a{}.push(a{i}[0].trim())\n        }}\n", i + 1))
+            .collect();
+        format!(
+            "fn main() {{\n{lists}    for i in 0..{n} {{\n{pushes}        a0.push(\"x\")\n    }}\n    print(\"{{a{}.len()}}\")\n}}\n",
+            n - 1
+        )
+    };
+    check_ok(&chain(99));
+    assert_eq!(
+        first_error(&chain(105)),
+        "1:4: error: the types in `main` are not settled after 100 rounds"
+    );
+}
+
+/// `METHODS` names every method the checker has for a built-in type: a call
+/// by one of those names on a type not known yet waits for it.
+#[test]
+fn every_built_in_method_is_in_the_list_of_their_names() {
+    let src = include_str!("../src/check.rs");
+    let from = src.find("    fn builtin_method(").expect("the function");
+    let body = &src[from..from + src[from..].find("\n    }\n").expect("its end")];
+    let mut seen = 0;
+    for arm in body.lines().filter(|l| l.contains("=>")) {
+        let names = arm.split("=>").next().unwrap_or("").split(" if ").next().unwrap_or("");
+        for name in names.split('"').skip(1).step_by(2) {
+            assert!(
+                grasm_sema::builtins::METHODS.contains(&name),
+                "`{name}` is missing in builtins::METHODS"
+            );
+            seen += 1;
+        }
+    }
+    assert!(seen > 100, "only {seen} names found");
 }

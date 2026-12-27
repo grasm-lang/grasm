@@ -375,10 +375,41 @@ impl Unifier {
         }
     }
 
+    /// Whether some part of `ty` is not known.
+    pub fn is_open(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Var(v) => match &self.subst[*v as usize] {
+                Some(next) => self.is_open(next),
+                None => true,
+            },
+            Type::Tuple(items) | Type::Named { args: items, .. } | Type::Union(items) => {
+                items.iter().any(|i| self.is_open(i))
+            }
+            Type::List(inner) | Type::Ref(inner) => self.is_open(inner),
+            Type::Map(a, b) | Type::Fallible(a, b) => self.is_open(a) || self.is_open(b),
+            Type::Fn { params, ret, .. } => {
+                params.iter().any(|p| self.is_open(p)) || self.is_open(ret)
+            }
+            Type::I64
+            | Type::Int(_)
+            | Type::F64
+            | Type::Bool
+            | Type::Str
+            | Type::Bytes
+            | Type::StrBuf
+            | Type::ByteBuf
+            | Type::Addr
+            | Type::Unit
+            | Type::Range
+            | Type::Generic(_)
+            | Type::Error => false,
+        }
+    }
+
     /// Whether `v` stands somewhere in `ty`. Every type is written out: with
     /// `ref` left to a `_ => false`, `r.value = Some(r)` made a type inside
     /// itself, and the checker went round in it until its stack was gone.
-    fn occurs(&self, v: VarId, ty: &Type) -> bool {
+    pub(crate) fn occurs(&self, v: VarId, ty: &Type) -> bool {
         match self.shallow_resolve(ty) {
             Type::Var(w) => w == v,
             Type::Tuple(items) | Type::Union(items) | Type::Named { args: items, .. } => {
@@ -476,6 +507,63 @@ impl Unifier {
 impl Default for Unifier {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl Type {
+    /// This type with each open part, an inference variable or the error
+    /// type, made what `f` says; an error type is `None` to it.
+    pub fn with_open(&self, f: &mut dyn FnMut(Option<VarId>) -> Type) -> Type {
+        match self {
+            Type::Var(v) => f(Some(*v)),
+            Type::Error => f(None),
+            Type::Tuple(items) => Type::Tuple(items.iter().map(|t| t.with_open(f)).collect()),
+            Type::List(inner) => Type::List(Box::new(inner.with_open(f))),
+            Type::Map(k, v) => Type::Map(Box::new(k.with_open(f)), Box::new(v.with_open(f))),
+            Type::Named { id, args } => Type::Named {
+                id: *id,
+                args: args.iter().map(|t| t.with_open(f)).collect(),
+            },
+            Type::Ref(inner) => Type::Ref(Box::new(inner.with_open(f))),
+            Type::Fn { params, ret, row } => Type::Fn {
+                params: params.iter().map(|t| t.with_open(f)).collect(),
+                ret: Box::new(ret.with_open(f)),
+                row: row.clone(),
+            },
+            Type::Fallible(ok, err) => {
+                Type::Fallible(Box::new(ok.with_open(f)), Box::new(err.with_open(f)))
+            }
+            Type::Union(ms) => Type::Union(ms.iter().map(|t| t.with_open(f)).collect()),
+            other => other.clone(),
+        }
+    }
+
+    /// Whether it names a type parameter.
+    pub fn has_generic(&self) -> bool {
+        match self {
+            Type::Generic(_) => true,
+            Type::Tuple(items) | Type::Named { args: items, .. } | Type::Union(items) => {
+                items.iter().any(Type::has_generic)
+            }
+            Type::List(inner) | Type::Ref(inner) => inner.has_generic(),
+            Type::Map(a, b) | Type::Fallible(a, b) => a.has_generic() || b.has_generic(),
+            Type::Fn { params, ret, .. } => {
+                params.iter().any(Type::has_generic) || ret.has_generic()
+            }
+            Type::I64
+            | Type::Int(_)
+            | Type::F64
+            | Type::Bool
+            | Type::Str
+            | Type::Bytes
+            | Type::StrBuf
+            | Type::ByteBuf
+            | Type::Addr
+            | Type::Unit
+            | Type::Range
+            | Type::Var(_)
+            | Type::Error => false,
+        }
     }
 }
 

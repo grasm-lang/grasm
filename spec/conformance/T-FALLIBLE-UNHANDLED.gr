@@ -28,6 +28,11 @@ fn main() {
     // exited 0.
     let f = |x| risky_of(x)
     f(1)
+    // Nor may it be bound, shown or printed: the type is known a line later
+    // than it was asked for, and the failure was lost with no word.
+    let late = f(1)
+    print("{f(1)}")
+    print(f(1))
     if true {
         risky()
     }

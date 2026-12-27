@@ -17,7 +17,10 @@ shared.
 struct's field that ends in a crash, natively; a file's name cut at a NUL in
 it; and a failed name lookup worded as `ENOENT`, not as the system describes
 it.** **Open S2: none.**
-Open S3: twenty-two -- a value bound over by a second `let` held to the end of the
+Open S3: twenty-six -- in both checkers, a function that reaches a `ref` by a
+longer way let through to `par_map`, where it runs in one thread, a `match` on a
+constant of a type known later, a function kept outside the `with` that handles
+its effect, and five right uses of a type known later refused; a value bound over by a second `let` held to the end of the
 block by a native build; an actor's field not lent `inout` in its own
 methods, by both checkers; a map literal's keys checked before its values, a linear value
 whose name is bound again dropped without a word, and a generic function over `ref`s that
@@ -141,9 +144,12 @@ and S2 a constant changed in place, and a function or a variant lent `inout`.
 And one S3, a closure in a loop or in a generic function that no native build
 took.
 
-**Closed on 2026-12-27 for 1.1.2**, in the Rust command: a stack overflow of `grasm
-check`, S1, in 1.1.0 too; and a closure checked with another's
-names, S2, which only 1.1.2's own tree had.
+**Closed on 2026-12-27 for 1.1.2**, in both checkers: a value used before its type
+is known not checked, S1 and in every published version, and with it a failure
+lost where its type is known later, S2; and in the Rust command a stack overflow
+of `grasm check`, S1, in 1.1.0 too. Two more that only 1.1.2's own tree had: a
+variant's name in a `match` taken for a new one, S1, natively, and a closure
+checked with another's names, S2.
 
 **Closed on 2026-12-19** (docs/self-hosting.md §6.38), in the Rust
 command's native builds, for 1.1.2: an interpolation
@@ -194,6 +200,64 @@ function it calls, are listed as uncovered.
 
 ## Found on 2026-12-27 by asking what is checked of a type not known yet
 
+**A value used before its type is known is not checked -- *closed 2026-12-27 for
+1.1.2, was S1, both commands*.**
+
+```
+fn main() {
+    var xs = []
+    for i in 0..2 {
+        if xs.len() > 0 {
+            let e = xs[0]
+            let n: i64 = e.to_upper()
+            print("{n * 2}")
+        }
+        xs.push("abc")
+    }
+}
+```
+
+was accepted; `grasm run` stopped with "invalid operands `ABC` and `2`" and a
+native build printed a number that is nowhere in the program. In 1.0.0 and 1.1.0
+by their published binaries, and in 1.1.1 by its source. A type known only from a
+later line is open until then ([T-INFER-LOCAL]), and a method call on an open type
+was answered with a new open type and never looked at again: not the method, nor
+its arguments, nor what the result was used as. A field read of what a closure
+gives, `let n: i64 = f(2).c`, was looked at later and its mismatch thrown away.
+The same through a `None`, a `map()`, a generic function's result and a channel.
+
+A body in which that happened is checked again now, with what the literal has
+turned out to hold given to it, until nothing is learnt; so it is accepted or
+refused as the program with the type written there, in the same words. It is
+checked a hundred times at most, and refused past that by name. None of the
+repository's programs needed a second time. A call on a type that only a
+constant's later use settles is refused: "cannot tell what `f` is called on
+here".
+
+What was asked of a type only where it stood, and passed when it was open, is
+asked again at the body's end: whether `sort`, `max` and `<` can order it
+([T-COMPARE], S2), what a region gives and uses ([T-REGION-ESCAPE], S2), whether a
+parallel operation, a task or a channel gets at a `ref` ([T-REF-CAPTURE],
+[E-CONCURRENT]; in 1.1.0 S1, natively: such a function ran on several threads),
+and what a linear value is still owed ([T-LINEAR]).
+
+**A failure whose type is known later is lost -- *closed 2026-12-27 for 1.1.2, was
+S2, both commands*.** `let f = |k| risky(k)`, then `let x = f(1)`: accepted, and
+the failure gone without a word, where `let x = risky(1)` is refused
+([G-TYPE-FALLIBLE], [T-FALLIBLE-UNHANDLED]). `print`, `eprint` and a text's
+`{f(1)}` took it too. In 1.0.0 and 1.1.0 by their published binaries. All are
+refused now in the words the plain call has.
+
+**A variant's bare name in a `match` is taken for a new name -- *closed 2026-12-27
+for 1.1.2, was S1, in native builds of the Rust command and in the Grasm
+toolchain; in no published version*.** `match xs[0] { Star -> true  _ -> false }`,
+where `xs` is a list whose type a later `push(Star)` says, was `true` for every
+value: a name that is no variant of the value's type binds it ([G-PAT-BIND]), and
+the type was not known. 1.1.0 asked again when it built. Since f3cf9346, which
+gives every variable a name of its own before the backend reads the program, that
+answer is the checker's, given too early. It waits for the type now, as a method
+does. Nothing else that commit takes from the checker depends on a type.
+
 **A closure settled inside another sees that one's names -- *closed 2026-12-27 for
 1.1.2, was S2, the Rust command; in no published version*.** `print(a(b(1)))`, with
 `a` and `b` closures that wait for their first call: `a`'s body is checked while
@@ -207,6 +271,36 @@ the Rust command*.** `var r = ref(None)`, then `r.value = Some(r)`; and `var xs 
 given to an open one it is searched for that one, which would make it hold itself,
 and `ref` was not searched. In 1.1.0 by its published binary. The types are
 written out there now, each of them, so that a new one cannot be left out.
+
+**A function that reaches a `ref` by a longer way passes `par_map` -- *open, S3,
+both commands*.** [T-REF-CAPTURE] refuses `xs.par_map(|k| bump(r, k))` for an `r`
+from outside, and not the same function
+
+- through a parameter, `fn go(f: fn(i64) -> i64)` with `par_map(f)` in it, or in a
+  closure around it, `par_map(|k| f(k))`;
+- under a second name, `let g = f`, or picked by an `if`;
+- from a struct's field or a list, which a native build refuses to compile;
+- called by a closure inside the closure.
+
+Every one runs right, in one thread, since [T-REF-CAPTURE]'s native half asks what
+the function holds (below, 2026-12-25). 1.1.0 ran them on several.
+
+**A `match` on a constant whose type a later function settles is not checked --
+*open, S3, both commands*.** `let NONE = None`, a function that matches it and calls
+a method on what `Some(v)` holds, and below it one that returns it as an
+`Option[i64]`. The method may be one an `i64` has not. Such a constant holds no
+value of that type, so the arm never runs.
+
+**A function that performs a handled effect can be kept outside its `with` --
+*open, S3, both commands*.** `fs.push(asks)` inside `with Ask handled_by ..` is
+refused where `fs` is a `[fn(i64) -> i64 / {Ask}]`, and accepted where it is a
+`var fs = []` of the line above. A call of `fs[0]` outside the block is refused as
+an unhandled effect all the same ([T-EFFECT-DISCHARGE]).
+
+**Some uses of a type known later are refused though they are right -- *open, S3,
+both commands*.** `xs[0][1]`, `for c in xs[0]`, `xs[0] ?? 0`, `xs[0](1)` and a pattern
+with fields, `Some(v)`, above the line that says what `xs` holds: "cannot index
+into `_`" and the like. Write the type at the literal.
 
 ## Found on 2026-12-26 by holding this page to the release's bar
 

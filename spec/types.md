@@ -144,8 +144,9 @@ list, tuple or map literal, `Some`, `Ok`, `Err`, an `if`'s branches, a
 **[T-EMPTY-LIT]** An empty collection literal takes its element type from the
 surrounding annotation, struct field, parameter, or return type — or, failing
 all of those, from a later use: `var xs = []` followed by `xs.push(1)` is a
-`[i64]`, because inference reads the whole body before deciding. A literal
-whose type nothing determines is rejected.
+`[i64]`, because inference reads the whole body before deciding. What stands
+between the two is checked with the type found. A literal whose type nothing
+determines is rejected.
 
 `map()` is an empty literal like `[]` and `{}`, and was not treated as one:
 `let m = map()` used only through `values()` left the *key* type decided by

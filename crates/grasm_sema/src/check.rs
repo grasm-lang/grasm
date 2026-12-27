@@ -594,10 +594,10 @@ fn check_modules_in(
     };
     // Every body has been walked, so a generic's own use of its type
     // parameters as map keys is known ([T-MAP-KEY-GENERIC]).
+    c.ask_again(0);
     c.flush_key_checks();
     c.flush_par_checks();
     c.flush_par_name_checks();
-    c.flush_discards();
     // Resolved now: unification is finished, so a literal's element type has
     // whatever answer the whole body gave it.
     let mut unresolved: Vec<(u32, u32)> = Vec::new();
@@ -1051,15 +1051,22 @@ struct Checker {
     /// The key types refused in a written `Map[K, V]`: those of every
     /// declaration, and of the module's bodies checked so far.
     refused_keys: Vec<Type>,
-    /// Discarded statements whose type was still an inference variable when
-    /// the statement was checked, resolved once the whole program is typed.
-    pending_discards: Vec<(Span, Type)>,
+    /// What was asked about a type before all of it was known.
+    questions: Vec<Question>,
+    /// Expressions whose type was open where they were checked, for the rows
+    /// they turn out to carry (`record_value_row`).
+    late_rows: Vec<((u32, u32), Type)>,
+    /// The body being checked, and what is known of its open types.
+    body: Body,
     /// module → (alias → full target module name)
     module_imports: HashMap<String, HashMap<String, String>>,
     scopes: Vec<HashMap<String, Binding>>,
     /// Scope depth at which each enclosing closure body begins. A binding
     /// found below the innermost of these is captured, not local.
     closure_floors: Vec<usize>,
+    /// The closure literal each of those belongs to, by start offset; a `go`
+    /// block has none.
+    closure_ids: Vec<Option<u32>>,
     /// Whether the closure literal currently being checked reaches a `ref`
     /// declared outside it. A closure written *at* a parallel operation is
     /// checked there; one bound to a name first is not, and that is the shape
@@ -1167,6 +1174,120 @@ struct DeferredField {
     /// The type the surrounding expression was handed; unified with the
     /// field's real type once the receiver is known.
     out: Type,
+    /// The whole expression, for a type that does not fit.
+    span: Span,
+    /// Whether the receiver is an open type with a place (`Checker::look`):
+    /// then the body is checked again with it, and that decides.
+    placed: bool,
+}
+
+/// Where an open type is made: the expression it is made by, and which of its
+/// open types it is. An open part of a learnt type is numbered below it.
+type Place = (u32, u32, u64);
+
+/// The open types of the body being checked.
+///
+/// `var xs = []` says nothing about what it holds, and a later `xs.push(..)`
+/// does. A method called on `xs[0]` in between, in a loop, was looked at while
+/// its receiver was open: neither the method, nor its arguments, nor what the
+/// result was used as was checked, and `let n: i64 = xs[0].to_upper()` went
+/// through and printed an address. So a body in which that happened is checked
+/// again with what has been learnt since given to the literal, as if it were
+/// written there (`settle_body`).
+#[derive(Default)]
+struct Body {
+    /// The types learnt so far, their open parts numbered.
+    given: HashMap<Place, Type>,
+    /// Every open type of this walk that has a place.
+    open: Vec<(Place, Type)>,
+    /// The places a method or a field was looked for at while they were open.
+    looked: Vec<(Place, Type)>,
+    /// What such a call or read was answered with.
+    answers: Vec<Type>,
+    /// Calls that nothing has checked, by the method's name, and patterns that
+    /// may be a variant's name.
+    unseen: Vec<(Type, Ident, Unseen)>,
+    /// Whether this walk is only to learn types: an unknown call answers the
+    /// error type, so that nothing is taken from it.
+    learning: bool,
+    /// Whether nothing more can be learnt.
+    last: bool,
+    /// Whether an answer may have settled something that was not its own.
+    guessed: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Unseen {
+    Call,
+    Variant,
+}
+
+/// How often a body is checked for the sake of its open types.
+const MOST_WALKS: usize = 100;
+
+/// How far everything that only grows had grown before a body was checked.
+struct Mark {
+    diags: usize,
+    questions: usize,
+    late_rows: usize,
+    map_get_pending: usize,
+    closure_params: usize,
+    generic_ctors: usize,
+    empty_lits: usize,
+    pending_par_checks: usize,
+    pending_key_checks: usize,
+    pending_map_keys: usize,
+    pending_par_name_checks: usize,
+    refused_keys: usize,
+    bound_obligations: usize,
+}
+
+/// Something asked about a type that was not known in full, to be asked again
+/// when it is. Asked once, where it stands, an open type passed every one.
+#[derive(Clone)]
+struct Question {
+    ask: Ask,
+    ty: Type,
+    span: Span,
+    /// The generic function it stands in.
+    owner: Option<String>,
+}
+
+#[derive(Clone, PartialEq)]
+enum Ask {
+    /// Has it an order: `min`/`max`, `sort`, the key of `sort_by`, `<`.
+    MinMax,
+    Sort,
+    SortKey,
+    Compare,
+    /// What a region produces; a `ref` and a foreign function used in one, and
+    /// a function handed to a call in one.
+    RegionYield,
+    RegionRef,
+    RegionFn,
+    RegionArg,
+    /// A `ref` from outside: in a parallel operation's function, in its
+    /// elements, in a task, on a channel, in a closure.
+    ParRef(String),
+    ParElem(Ident),
+    TaskRef(String),
+    Send,
+    ClosureRef(u32),
+    /// Where only a value that cannot fail is taken ([T-FALLIBLE-UNHANDLED]):
+    /// a `let` without its type, an interpolation, `print` and `eprint`.
+    Kept,
+    Interpolated,
+    Printed(String),
+    /// A value thrown away: may it fail itself, or only hold failures.
+    Discard(bool),
+    /// A linear value: held by a container, given away, captured, still owed
+    /// at the end of its scope, assigned over, consumed on one path only.
+    Holds,
+    Given(String),
+    Captured(String),
+    Owed(String, String),
+    Dropped(String),
+    Joined(String),
 }
 
 struct DeferredClosure {
@@ -1386,10 +1507,13 @@ impl Checker {
             pending_key_checks: Vec::new(),
             pending_map_keys: Vec::new(),
             refused_keys: Vec::new(),
-            pending_discards: Vec::new(),
+            questions: Vec::new(),
+            late_rows: Vec::new(),
+            body: Body::default(),
             module_imports: HashMap::new(),
             scopes: Vec::new(),
             closure_floors: Vec::new(),
+            closure_ids: Vec::new(),
             closure_touches_outside_ref: false,
             ref_touching_closures: std::collections::HashSet::new(),
             pending_par_name_checks: Vec::new(),
@@ -1966,13 +2090,18 @@ land in a copy the caller never sees — return the new value from the operation
                 continue;
             }
             let ty = match &c.ty {
-                Some(te) => {
-                    let want = self.resolve_type(te, &[]);
-                    self.check_expr(&c.init, &want);
-                    want
-                }
-                None => self.infer_expr(&c.init),
+                Some(te) => self.resolve_type(te, &[]),
+                None => self.uni.fresh(),
             };
+            let written = c.ty.is_some();
+            let mut ty = ty;
+            self.settle_body(c.name.span, &c.name.name, c.init.span(), &mut |k| {
+                if written {
+                    k.check_expr(&c.init, &ty);
+                } else {
+                    ty = k.infer_expr(&c.init);
+                }
+            });
             // A constant is *re-evaluated* at every mention ([E-CONST]), so a
             // reference in one is a fresh slot each time: two mentions on one
             // line printed two different references, `release` gave up a slot
@@ -2588,7 +2717,11 @@ nothing says who owns it, how long it lives, or how long it is"
         let Some(b) = self.lookup(&id.name) else {
             return;
         };
-        if b.moved || !self.is_linear(&b.ty) {
+        if b.moved {
+            return;
+        }
+        if !self.is_linear(&b.ty) {
+            self.ask_linear(Ask::Given(id.name.clone()), &b.ty, id.span);
             return;
         }
         if !b.owned && b.kind == BindKind::Param {
@@ -2608,8 +2741,16 @@ nothing says who owns it, how long it lives, or how long it is"
     /// Every linear value still owed in scopes `from..`, each reported once.
     fn report_unconsumed(&mut self, from: usize, when: &str) {
         let mut owed: Vec<(String, Span, Type)> = Vec::new();
+        let mut open: Vec<(String, Span, Type)> = Vec::new();
         for sc in self.scopes.iter().skip(from) {
             for (name, b) in sc {
+                if self.linear_types.is_empty() || !b.owned || b.moved {
+                    continue;
+                }
+                if self.uni.is_open(&b.ty) {
+                    open.push((name.clone(), b.at, b.ty.clone()));
+                    continue;
+                }
                 // An `own` parameter of a linear type declared in this very
                 // module is how that module ends one -- `close`, `commit` --
                 // so it owes nothing. Everywhere else it is owed like a local.
@@ -2622,16 +2763,13 @@ nothing says who owns it, how long it lives, or how long it is"
                 }
             }
         }
+        open.sort_by_key(|(_, at, _)| at.start);
+        for (name, at, ty) in open {
+            self.ask(Ask::Owed(name, when.to_string()), &ty, at);
+        }
         owed.sort_by_key(|(_, at, _)| at.start);
         for (name, at, ty) in owed {
-            let shown = self.show(&ty);
-            self.error_help(
-                at,
-                format!("linear value `{name}` is never consumed{when}"),
-                format!(
-                    "a `{shown}` must be handed on exactly once -- pass it to the function that finishes it, return it, or move it into another binding ([T-LINEAR])"
-                ),
-            );
+            self.refuse(&Ask::Owed(name.clone(), when.to_string()), &ty, at);
             self.set_moved_here(&name, true);
         }
     }
@@ -2667,12 +2805,17 @@ nothing says who owns it, how long it lives, or how long it is"
         };
         for (si, scope) in first.iter().enumerate() {
             for (name, _) in scope {
-                let linear = self
+                let Some(ty) = self
                     .scopes
                     .get(si)
                     .and_then(|sc| sc.get(name))
-                    .is_some_and(|b| b.owned && self.is_linear(&b.ty));
-                if !linear {
+                    .filter(|b| b.owned)
+                    .map(|b| b.ty.clone())
+                else {
+                    continue;
+                };
+                let linear = self.is_linear(&ty);
+                if !linear && (self.linear_types.is_empty() || !self.uni.is_open(&ty)) {
                     continue;
                 }
                 let votes: Vec<bool> = branches
@@ -2688,15 +2831,11 @@ nothing says who owns it, how long it lives, or how long it is"
                     continue;
                 };
                 if votes.iter().any(|v| *v != first_vote) {
-                    self.error_help(
-                        at,
-                        format!(
-                            "linear value `{name}` is consumed on one path here and not on another"
-                        ),
-                        "every way through must consume it, or none may ([T-LINEAR])",
-                    );
+                    self.ask_linear(Ask::Joined(name.clone()), &ty, at);
                 }
-                self.set_moved(si, name, first_vote);
+                if linear {
+                    self.set_moved(si, name, first_vote);
+                }
             }
         }
     }
@@ -3153,62 +3292,639 @@ different name, or call it as a method if you meant to extend a type (UFCS)",
     fn check_module(&mut self, module: &Module) {
         for decl in &module.decls {
             match decl {
-                Decl::Fn(f) => self.check_fn(f),
+                Decl::Fn(f) => {
+                    let all = Span {
+                        start: f.span.start,
+                        end: f.span.end.max(f.body.span.end),
+                    };
+                    self.settle_body(f.name.span, &f.name.name, all, &mut |c| c.check_fn(f));
+                }
                 Decl::Test(t) => {
-                    self.fn_ret = Type::Unit;
-                    self.fn_err = Some(self.uni.fresh()); // tests may propagate any error
-                    self.err_open = true;
-                    let mut scope = HashMap::new();
-                    // A parameter list makes this a property test: the runner
-                    // supplies the values, so each type must be generatable.
-                    for p in &t.params {
-                        let ty = self.resolve_type(&p.ty, &[]);
-                        if p.mode != ParamMode::Let {
-                            self.error(
-                                p.span,
-                                "a property test parameter is supplied by the runner, so it \
-                                 cannot be `inout` or `own`",
-                            );
-                        }
-                        if !self.generatable(&ty) {
-                            let shown = self.show(&ty);
-                            self.error_help(
-                                p.span,
-                                format!("cannot generate values of type `{shown}`"),
-                                "property tests generate `i64`, `f64`, `bool`, `str`, lists of \
-                                 those, and `Option` of those",
-                            );
-                        }
-                        self.tir_bind(&p.name, &ty);
-                        scope.insert(
-                            p.name.name.clone(),
-                            Binding {
-                                ty,
-                                mutable: false,
-                                kind: BindKind::Generated,
-                                moved: false,
-                                owned: false,
-                                at: p.span,
-                                decl_loop_depth: 0,
-                                closure: None,
-                            },
-                        );
-                    }
-                    self.scopes.push(scope);
-                    self.check_block_discarded(&t.body);
-                    self.scopes.pop();
+                    self.settle_body(t.span, &t.name, t.span, &mut |c| c.check_test(t));
                 }
                 Decl::Bench(b) => {
-                    self.fn_ret = Type::Unit;
-                    self.fn_err = Some(self.uni.fresh());
-                    self.err_open = true;
-                    self.scopes.push(HashMap::new());
-                    self.check_block_discarded(&b.body);
-                    self.scopes.pop();
+                    self.settle_body(b.span, &b.name, b.span, &mut |c| c.check_bench(b));
                 }
                 _ => {}
             }
         }
+    }
+
+    fn check_test(&mut self, t: &TestDecl) {
+        self.fn_ret = Type::Unit;
+        self.fn_err = Some(self.uni.fresh()); // tests may propagate any error
+        self.err_open = true;
+        let mut scope = HashMap::new();
+        // A parameter list makes this a property test: the runner
+        // supplies the values, so each type must be generatable.
+        for p in &t.params {
+            let ty = self.resolve_type(&p.ty, &[]);
+            if p.mode != ParamMode::Let {
+                self.error(
+                    p.span,
+                    "a property test parameter is supplied by the runner, so it \
+                     cannot be `inout` or `own`",
+                );
+            }
+            if !self.generatable(&ty) {
+                let shown = self.show(&ty);
+                self.error_help(
+                    p.span,
+                    format!("cannot generate values of type `{shown}`"),
+                    "property tests generate `i64`, `f64`, `bool`, `str`, lists of \
+                     those, and `Option` of those",
+                );
+            }
+            self.tir_bind(&p.name, &ty);
+            scope.insert(
+                p.name.name.clone(),
+                Binding {
+                    ty,
+                    mutable: false,
+                    kind: BindKind::Generated,
+                    moved: false,
+                    owned: false,
+                    at: p.span,
+                    decl_loop_depth: 0,
+                    closure: None,
+                },
+            );
+        }
+        self.scopes.push(scope);
+        self.check_block_discarded(&t.body);
+        self.scopes.pop();
+    }
+
+    fn check_bench(&mut self, b: &BenchDecl) {
+        self.fn_ret = Type::Unit;
+        self.fn_err = Some(self.uni.fresh());
+        self.err_open = true;
+        self.scopes.push(HashMap::new());
+        self.check_block_discarded(&b.body);
+        self.scopes.pop();
+    }
+
+    /// Checks one body, and again as long as a method or a field was looked
+    /// for at an open type of it that has since been learnt.
+    ///
+    /// The first walk is all there is for a body with no such call, and for
+    /// one it refuses. Otherwise what the walk wrote down is forgotten, and
+    /// the next one starts with the type at the literal it belongs to, so
+    /// what is said in the end is what would be said of the body with that
+    /// type written there.
+    fn settle_body(&mut self, at: Span, name: &str, within: Span, walk: &mut dyn FnMut(&mut Self)) {
+        // A constant's bounded calls are settled after the next body, whatever
+        // becomes of this one's walks.
+        let bounded = std::mem::take(&mut self.bound_obligations);
+        let mark = self.mark();
+        self.body = Body::default();
+        walk(self);
+        let clean = self.diags.len() == mark.diags;
+        if clean && (!self.body.looked.is_empty() || self.unseen_known()) {
+            self.settle_again(at, name, within, walk, &mark);
+        } else {
+            self.ask_again(mark.questions);
+        }
+        self.report_unseen();
+        self.write_late_rows(mark.late_rows);
+        self.body = Body::default();
+        let own = std::mem::replace(&mut self.bound_obligations, bounded);
+        if own.is_empty() {
+            self.flush_bound_obligations();
+        } else {
+            self.bound_obligations.extend(own);
+        }
+    }
+
+    fn settle_again(
+        &mut self,
+        at: Span,
+        name: &str,
+        within: Span,
+        walk: &mut dyn FnMut(&mut Self),
+        mark: &Mark,
+    ) {
+        // An answer that went into something else has settled it, perhaps
+        // wrongly: `xs[0].abs() * 2` made an `i64` of it. Only when none did
+        // can the types of this walk be believed.
+        let own = !self.body.guessed
+            && self.body.answers.iter().all(|a| {
+                let Type::Var(v) = a else { return false };
+                matches!(self.uni.shallow_resolve(a), Type::Var(w) if w == *v)
+            });
+        self.body.last = own && !self.learn();
+        let owner = format!("{}::{name}", self.current_module);
+        let mut once_more = true;
+        for _ in 1..MOST_WALKS {
+            self.forget(mark, within);
+            // Its own type parameters that are keys, or a parallel operation's
+            // elements.
+            self.key_generics.remove(&owner);
+            self.par_generics.remove(&owner);
+            self.body.learning = !self.body.last;
+            self.body.open.clear();
+            self.body.looked.clear();
+            self.body.answers.clear();
+            self.body.unseen.clear();
+            walk(self);
+            if self.body.last || self.body.looked.is_empty() {
+                // A constant's open type may have been settled by this body.
+                if self.unseen_known() && std::mem::take(&mut once_more) {
+                    continue;
+                }
+                self.ask_again(mark.questions);
+                return;
+            }
+            self.body.last = !self.learn();
+        }
+        self.forget(mark, within);
+        self.body.unseen.clear();
+        self.error_help(
+            at,
+            format!("the types in `{name}` are not settled after {MOST_WALKS} rounds"),
+            "write the type of an empty list, an empty map or a `None`, as in `var xs: [str] = []`",
+        );
+    }
+
+    /// Takes over what the places looked at have turned out to be. Whether
+    /// there was anything new.
+    fn learn(&mut self) -> bool {
+        let mut new = false;
+        for (place, t) in std::mem::take(&mut self.body.looked) {
+            if matches!(self.uni.shallow_resolve(&t), Type::Var(_)) {
+                continue;
+            }
+            let mut seen: Vec<Option<crate::types::VarId>> = Vec::new();
+            let t = self.uni.resolve(&t).with_open(&mut |v| {
+                // The error type is what a learning walk answers with: known
+                // to nobody, so open too, each its own.
+                let n = match v.and_then(|_| seen.iter().position(|w| *w == v)) {
+                    Some(n) => n,
+                    None => {
+                        seen.push(v);
+                        seen.len() - 1
+                    }
+                };
+                Type::Var(n as crate::types::VarId)
+            });
+            self.body.given.insert(place, t);
+            new = true;
+        }
+        new
+    }
+
+    /// A new open type made at `span`, or what has been learnt of it.
+    fn open_at(&mut self, span: Span, which: u64) -> Type {
+        self.open_place((span.start, span.end, which))
+    }
+
+    /// The type arguments of a generic function named at `span`.
+    fn type_args(&mut self, n: usize, span: Span) -> Vec<Type> {
+        (0..n).map(|i| self.open_at(span, 8 + i as u64)).collect()
+    }
+
+    fn open_place(&mut self, place: Place) -> Type {
+        let Some(t) = self.body.given.get(&place).cloned() else {
+            let t = self.uni.fresh();
+            self.body.open.push((place, t.clone()));
+            return t;
+        };
+        let mut parts: Vec<Type> = Vec::new();
+        t.with_open(&mut |v| {
+            let n = v.unwrap_or(0) as usize;
+            while parts.len() <= n {
+                let below = place
+                    .2
+                    .checked_mul(256)
+                    .and_then(|w| w.checked_add(parts.len() as u64 + 1));
+                let part = match below {
+                    Some(which) => self.open_place((place.0, place.1, which)),
+                    None => self.uni.fresh(),
+                };
+                parts.push(part);
+            }
+            parts[n].clone()
+        })
+    }
+
+    /// Notes that something was looked for at `t`, which is open. Whether it
+    /// may become known by checking the body again.
+    fn look(&mut self, t: &Type) -> bool {
+        let Type::Var(v) = self.uni.shallow_resolve(t) else {
+            return false;
+        };
+        // It, or a part of it that a pattern has taken: `let (a, b) = xs[0]`.
+        let is = |c: &Self, o: &Type| c.uni.occurs(v, o);
+        let here: Vec<(Place, Type)> = self
+            .body
+            .open
+            .iter()
+            .filter(|(_, o)| is(self, o))
+            .cloned()
+            .collect();
+        // Or it is what such a call or read was answered with.
+        let placed = !here.is_empty() || self.body.answers.iter().any(|a| is(self, a));
+        self.body.looked.extend(here);
+        placed
+    }
+
+    /// Whether a call that nothing has checked is on something known by now.
+    fn unseen_known(&self) -> bool {
+        let known = |t: &Type| !matches!(self.uni.shallow_resolve(t), Type::Var(_) | Type::Error);
+        self.body.unseen.iter().any(|(t, ..)| known(t))
+    }
+
+    /// Reports each such call.
+    fn report_unseen(&mut self) {
+        for (t, name, what) in std::mem::take(&mut self.body.unseen) {
+            if matches!(self.uni.shallow_resolve(&t), Type::Var(_) | Type::Error) {
+                continue;
+            }
+            let said = match what {
+                Unseen::Call => format!("cannot tell what `{}` is called on here", name.name),
+                Unseen::Variant => format!("cannot tell whether `{}` is a variant here", name.name),
+            };
+            self.error_help(
+                name.span,
+                said,
+                "its type is known only later — say it where the value is made, as in \
+`var xs: [str] = []`",
+            );
+        }
+    }
+
+    fn write_late_rows(&mut self, from: usize) {
+        for (at, t) in self.late_rows.split_off(from) {
+            if self.value_rows.contains_key(&at) {
+                continue;
+            }
+            if let Type::Fn { row: Some(r), .. } = self.uni.resolve(&t) {
+                self.value_rows.insert(at, r);
+            }
+        }
+    }
+
+    fn mark(&self) -> Mark {
+        Mark {
+            diags: self.diags.len(),
+            questions: self.questions.len(),
+            late_rows: self.late_rows.len(),
+            map_get_pending: self.map_get_pending.len(),
+            closure_params: self.closure_params.len(),
+            generic_ctors: self.generic_ctors.len(),
+            empty_lits: self.empty_lits.len(),
+            pending_par_checks: self.pending_par_checks.len(),
+            pending_key_checks: self.pending_key_checks.len(),
+            pending_map_keys: self.pending_map_keys.len(),
+            pending_par_name_checks: self.pending_par_name_checks.len(),
+            refused_keys: self.refused_keys.len(),
+            bound_obligations: self.bound_obligations.len(),
+        }
+    }
+
+    /// Takes back everything the check of the body at `within` has written
+    /// down since `mark`.
+    fn forget(&mut self, mark: &Mark, within: Span) {
+        self.diags.truncate(mark.diags);
+        self.questions.truncate(mark.questions);
+        self.late_rows.truncate(mark.late_rows);
+        self.map_get_pending.truncate(mark.map_get_pending);
+        self.closure_params.truncate(mark.closure_params);
+        self.generic_ctors.truncate(mark.generic_ctors);
+        self.empty_lits.truncate(mark.empty_lits);
+        self.pending_par_checks.truncate(mark.pending_par_checks);
+        self.pending_key_checks.truncate(mark.pending_key_checks);
+        self.pending_map_keys.truncate(mark.pending_map_keys);
+        self.pending_par_name_checks
+            .truncate(mark.pending_par_name_checks);
+        self.refused_keys.truncate(mark.refused_keys);
+        self.bound_obligations.truncate(mark.bound_obligations);
+        let out = |at: u32| at < within.start || at >= within.end;
+        self.parallel_ok.retain(|k| out(*k));
+        self.ok_wrapped.retain(|k| out(k.0));
+        self.closure_types.retain(|k, _| out(*k));
+        self.mem_ops.retain(|k, _| out(k.0));
+        self.c_facts.ops.retain(|k, _| out(k.0));
+        self.float_literals.retain(|k| out(*k));
+        self.narrow_assigns.retain(|k, _| out(k.0));
+        self.value_rows.retain(|k, _| out(k.0));
+        self.callee_rows.retain(|k, _| out(k.0));
+        self.impl_callees.retain(|k, _| out(k.0));
+        self.field_calls.retain(|k| out(k.0));
+        self.lent_calls.retain(|k| out(k.0));
+        self.iface_calls.retain(|k| out(k.0));
+        self.expr_types.retain(|k, _| out(k.0));
+        self.resolved_types.retain(|k, _| out(k.0));
+        self.float_sums.retain(|k| out(*k));
+        self.ref_touching_closures.retain(|k| out(*k));
+        if self.record_tir {
+            self.tir.types.retain(|k, _| out(k.0));
+            self.tir.binds.retain(|k, _| out(k.0));
+            self.tir.checked.retain(|k, _| out(k.0));
+            self.tir.wraps.retain(|k, _| out(k.0));
+            self.tir.names.retain(|k, _| out(k.0));
+            self.tir.calls.retain(|k, _| out(k.0));
+            self.tir.methods.retain(|k, _| out(k.0));
+        }
+    }
+
+    /// Asks about `t` what `ask` says. Whether it was refused. If it was not
+    /// and part of it is open, the question is kept.
+    fn ask(&mut self, ask: Ask, t: &Type, span: Span) -> bool {
+        if self.refuse(&ask, t, span) {
+            return true;
+        }
+        if self.uni.is_open(t) {
+            self.questions.push(Question {
+                ask,
+                ty: t.clone(),
+                span,
+                owner: self.key_generic_owner.clone(),
+            });
+        }
+        false
+    }
+
+    /// The same of what only a linear value is asked; most programs have none.
+    fn ask_linear(&mut self, ask: Ask, t: &Type, span: Span) -> bool {
+        !self.linear_types.is_empty() && self.ask(ask, t, span)
+    }
+
+    fn can_fail(&self, t: &Type) -> bool {
+        matches!(self.uni.shallow_resolve(t), Type::Fallible(..))
+    }
+
+    /// Reports `t` if it is what `ask` refuses.
+    fn refuse(&mut self, ask: &Ask, t: &Type, span: Span) -> bool {
+        match ask {
+            Ask::MinMax if !self.is_ordered(t) => {
+                let shown = self.show(t);
+                self.error(span, format!("cannot take min/max of `{shown}` values"));
+            }
+            // Sorting elements with no order was a silent no-op: the list came
+            // back unchanged and nothing said why. Comparing two of those same
+            // values with `<` is a compile error, so this is now the same
+            // error rather than the quiet one.
+            Ask::Sort if !self.is_ordered(t) => {
+                let shown = self.show(t);
+                self.error_help(
+                    span,
+                    format!("`{shown}` has no order, so `sort` cannot arrange it"),
+                    "only `i64`, `f64` and `str` are ordered; use `sort_by` with a key you extract from each element",
+                );
+            }
+            Ask::SortKey if !self.is_ordered(t) => {
+                let shown = self.show(t);
+                self.error_help(
+                    span,
+                    format!("`{shown}` has no order, so `sort_by` cannot use it as a key"),
+                    "return an `i64`, `f64` or `str` from the key function",
+                );
+            }
+            Ask::Compare if !self.is_ordered(t) => {
+                let shown = self.show(t);
+                self.error(
+                    span,
+                    format!("cannot compare `{shown}` values with `<`/`>`"),
+                );
+            }
+            Ask::RegionYield
+                if !matches!(
+                    self.uni.resolve(t),
+                    Type::Unit
+                        | Type::I64
+                        | Type::Int(_)
+                        | Type::F64
+                        | Type::Bool
+                        | Type::Var(_)
+                        | Type::Error
+                ) =>
+            {
+                let shown = self.show(t);
+                self.error_help(
+                    span,
+                    format!("a region cannot produce a `{shown}`"),
+                    "everything allocated inside a region dies at the closing brace, so \
+only a number or a `bool` can come out — compute what you need and yield that",
+                );
+            }
+            Ask::RegionRef if self.carries_ref(t) => {
+                self.error_help(
+                    span,
+                    "a `ref` cannot be used inside a region",
+                    "a reference reaches storage outside the region, so what the region \
+allocates could outlive it — move the work out of the region, or yield a number",
+                );
+            }
+            Ask::RegionFn if self.carries_fn(t) => {
+                self.error_help(
+                    span,
+                    "a function value cannot be used inside a region",
+                    "a function written outside the region carries its captures, so what the region allocates could be kept — write the closure inside the region, or move the call out",
+                );
+            }
+            Ask::RegionArg if self.carries_fn(t) => {
+                self.error_help(
+                    span,
+                    "cannot pass a function into a call inside a region",
+                    "a function value written outside the region carries its captures, so what the region allocates could be kept — write the closure inside the region, or move the call out",
+                );
+            }
+            Ask::ParRef(name) if self.carries_ref(t) => {
+                self.error_help(
+                    span,
+                    format!(
+                        "cannot use `{name}` inside a parallel operation — it reaches a `ref` \
+from outside, which every element would share"
+                    ),
+                    "elements are processed on several cores, so two of them reaching the same \
+slot would race — use `map` or `filter` for work over shared state, or build the reference \
+inside the function, one per element",
+                );
+            }
+            Ask::ParElem(name) => {
+                // A type *parameter* here says nothing yet; the call sites are where
+                // it becomes a type, and that is where it is checked
+                // ([T-MAP-KEY-GENERIC] settles map keys the same way). Without this a
+                // generic wrapper was a door straight back to the race: `go(rs, hit)`
+                // for `fn go[T](xs: [T], f: fn(T) -> i64) { xs.par_map(f) }`.
+                if let Type::Generic(i) = self.uni.resolve(t) {
+                    if let Some(owner) = self.key_generic_owner.clone() {
+                        self.par_generics
+                            .entry(owner)
+                            .or_default()
+                            .insert(i as usize);
+                    }
+                    return false;
+                }
+                if !self.carries_ref(t) {
+                    return false;
+                }
+                let shown = self.show(t);
+                self.error_help(
+                    span,
+                    format!(
+                        "`{}` cannot process `{shown}` — it reaches a `ref`, which every \
+element would share",
+                        name.name
+                    ),
+                    "elements are processed on several cores, so two of them reaching the same slot \
+would race — which is what this operation exists to make impossible. Use `map` or `filter` \
+for work over shared state, or build the references inside the function, one per element",
+                );
+            }
+            Ask::TaskRef(name) if self.task_shares_ref(t) => {
+                self.error_help(
+                    span,
+                    format!(
+                        "a task cannot use `{name}` -- it reaches a `ref` from outside, which \
+tasks would share"
+                    ),
+                    "tasks share nothing mutable -- send the value on a channel instead",
+                );
+            }
+            Ask::Send if self.task_shares_ref(t) => {
+                self.error_help(
+                    span,
+                    "a channel cannot carry a `ref`: the task receiving it would share the cell with the one sending it",
+                    "send the value itself, or wrap the shared state in an `actor` ([E-ACTOR])",
+                );
+            }
+            Ask::ClosureRef(at) => {
+                if self.carries_ref(t) {
+                    self.ref_touching_closures.insert(*at);
+                }
+                return false;
+            }
+            Ask::Kept if self.can_fail(t) => {
+                let shown = self.show(t);
+                self.error_help(
+                    span,
+                    "this expression can fail — its error must be handled",
+                    format!("use `try` to propagate it, `match` to handle both cases, or annotate the binding `: {shown}` to hold it as a value"),
+                );
+            }
+            Ask::Interpolated if self.can_fail(t) => {
+                self.error_help(
+                    span,
+                    "cannot interpolate a fallible expression",
+                    "handle the error first with `try` or `match`",
+                );
+            }
+            Ask::Printed(name) if self.can_fail(t) => {
+                self.error_help(
+                    span,
+                    format!("cannot {name} a fallible value"),
+                    "handle the error first with `try` or `match`",
+                );
+            }
+            Ask::Discard(whole) => {
+                if self.can_fail(t) {
+                    if !whole {
+                        return false;
+                    }
+                    let shown = self.show(t);
+                    self.error_help(
+                        span,
+                        format!(
+                            "this expression can fail (`{shown}`) and its failure is discarded"
+                        ),
+                        "use `try` to propagate it, `match` to handle both cases, or `??` \
+with a fallback to say what should happen instead",
+                    );
+                } else if self.holds_fallible(t) {
+                    let shown = self.show(t);
+                    self.error_help(
+                        span,
+                        format!(
+                            "this expression holds failures (`{shown}`) and they are discarded"
+                        ),
+                        "bind it and handle the failures it holds — a value nothing reads \
+is a failure nothing reports",
+                    );
+                } else {
+                    return false;
+                }
+            }
+            Ask::Holds if self.holds_linear(t) => {
+                let shown = self.show(t);
+                self.error_help(
+                    span,
+                    format!("`{shown}` would hold a linear value"),
+                    "a list, map, tuple, `ref`, `Option` or other generic cannot promise to consume what it holds exactly once -- keep the linear value in its own binding ([T-LINEAR-CONTAIN])",
+                );
+            }
+            Ask::Given(name) if self.is_linear(t) => {
+                let shown = self.show(t);
+                self.error_help(
+                    span,
+                    format!("linear value `{name}` is given away before its type is known"),
+                    format!("say its type where it is bound, as in `let {name}: {shown} = ...` ([T-LINEAR])"),
+                );
+            }
+            Ask::Captured(name) if self.is_linear(t) => {
+                self.error_help(
+                    span,
+                    format!("a closure cannot capture the linear value `{name}`"),
+                    "a closure may run any number of times, so it cannot promise to consume it once ([T-LINEAR-CONTAIN]); pass it as an argument instead",
+                );
+            }
+            Ask::Owed(name, when) if self.is_linear(t) => {
+                let shown = self.show(t);
+                self.error_help(
+                    span,
+                    format!("linear value `{name}` is never consumed{when}"),
+                    format!(
+                        "a `{shown}` must be handed on exactly once -- pass it to the function that finishes it, return it, or move it into another binding ([T-LINEAR])"
+                    ),
+                );
+            }
+            Ask::Dropped(name) if self.is_linear(t) => {
+                self.error_help(
+                    span,
+                    format!("assigning to `{name}` drops a linear value that was never consumed"),
+                    "consume the value it holds first -- pass it to the function that finishes it",
+                );
+            }
+            Ask::Joined(name) if self.is_linear(t) => {
+                self.error_help(
+                    span,
+                    format!(
+                        "linear value `{name}` is consumed on one path here and not on another"
+                    ),
+                    "every way through must consume it, or none may ([T-LINEAR])",
+                );
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Asks the questions kept since `from` once more. One whose type is still
+    /// open is kept for the end of the program.
+    fn ask_again(&mut self, from: usize) {
+        let asked = self.questions.split_off(from);
+        if asked.is_empty() {
+            return;
+        }
+        let owner = self.key_generic_owner.clone();
+        for q in asked {
+            self.key_generic_owner = q.owner.clone();
+            let mark = self.diags.len();
+            if self.refuse(&q.ask, &q.ty, q.span) {
+                // An expression may have been walked twice, and be asked about
+                // twice, or have been refused where it stands the second time.
+                let new = self.diags.split_off(mark);
+                for d in new {
+                    if !self.diags.contains(&d) {
+                        self.diags.push(d);
+                    }
+                }
+            } else if self.uni.is_open(&q.ty) {
+                self.questions.push(q);
+            }
+        }
+        self.key_generic_owner = owner;
     }
 
     /// Whether any branch of a tail `if`/`match` is a call to a function that
@@ -3454,43 +4170,21 @@ different name, or call it as a method if you meant to extend a type (UFCS)",
                 let leaves = matches!(e, Expr::Call { callee, .. }
                     if matches!(&**callee, Expr::Ident(id)
                         if matches!(id.name.as_str(), "exit" | "panic" | "fail")));
-                let resolved = self.uni.shallow_resolve(&body_ty);
                 // `main` has an open error slot, so a directly fallible tail
                 // there is propagated rather than discarded ([E-MAIN-ERR]).
                 // A *container* of failures is not: the slot carries one
                 // failure, not a list of them, so `fn main() { xs.map(risky) }`
                 // threw away every one of them — silent, exit 0. The whole
                 // check was skipped for `main`, and only this half should be.
-                let may_propagate = self.fn_err.is_some();
-                if !leaves && !may_propagate && matches!(resolved, Type::Fallible(..)) {
-                    let shown = self.show(&body_ty);
-                    self.error_help(
-                        e.span(),
-                        format!(
-                            "this expression can fail (`{shown}`) and its failure is discarded"
-                        ),
-                        "use `try` to propagate it, `match` to handle both cases, or `??` with a fallback to say what should happen instead",
-                    );
-                } else if !leaves
-                    && !matches!(resolved, Type::Fallible(..))
-                    && self.holds_fallible(&resolved)
-                {
-                    // The tail of a `()`-returning function throws its value
-                    // away like any other discarded statement, and the
-                    // container rule was checked only for statements: adding
-                    // one line after `paths.map(|p| write_file(p, body))`
-                    // caught it, and leaving it as the last line did not —
-                    // "wrote the report", exit 0, nothing on stderr, no file
-                    // ([T-FALLIBLE-UNHANDLED]).
-                    let shown = self.show(&body_ty);
-                    self.error_help(
-                        e.span(),
-                        format!(
-                            "this expression holds failures (`{shown}`) and they are discarded"
-                        ),
-                        "bind it and handle the failures it holds — a value nothing reads \
-is a failure nothing reports",
-                    );
+                //
+                // The tail of a `()`-returning function throws its value away
+                // like any other discarded statement, and the container rule
+                // was checked only for statements: adding one line after
+                // `paths.map(|p| write_file(p, body))` caught it, and leaving
+                // it as the last line did not ([T-FALLIBLE-UNHANDLED]).
+                if !leaves {
+                    let may_propagate = self.fn_err.is_some();
+                    self.ask(Ask::Discard(!may_propagate), &body_ty, e.span());
                 }
             }
         }
@@ -3656,47 +4350,21 @@ is a failure nothing reports",
                     // unwritable path printed "wrote the report", exit 0,
                     // nothing on stderr and no file — and every user function
                     // that can fail did the same ([T-FALLIBLE-UNHANDLED]).
-                    // Not resolved yet, and it may become fallible: a call
-                    // to a closure has the closure's body's type, and closure
-                    // bodies are checked after the block that binds them.
-                    // `let f = |x| risky(x)` then `f(-1)` on its own line
-                    // printed the next line and exited 0 — the silence this
-                    // rule exists to stop.
-                    if disc
-                        && matches!(stmt, Stmt::Expr(_))
-                        && matches!(self.uni.shallow_resolve(&ty), Type::Var(_))
-                    {
-                        self.pending_discards.push((stmt_span(stmt), ty.clone()));
-                    }
+                    //
+                    // One pair of brackets was enough to get the old silence
+                    // back: `[risky(-1)]` and `[1, 2].map(risky)` as bare
+                    // statements threw away every failure they held and said
+                    // nothing. `map` keeping the failures
+                    // ([T-FALLIBLE-VALUE]) only matters while somebody reads
+                    // them.
+                    //
+                    // Its type may be known only later: a call to a closure
+                    // has the closure's body's type, and closure bodies are
+                    // checked after the block that binds them. `let f = |x|
+                    // risky(x)` then `f(-1)` on its own line printed the next
+                    // line and exited 0.
                     if disc && matches!(stmt, Stmt::Expr(_)) {
-                        let resolved = self.uni.shallow_resolve(&ty);
-                        if matches!(resolved, Type::Fallible(..)) {
-                            let shown = self.show(&ty);
-                            self.error_help(
-                                stmt_span(stmt),
-                                format!(
-                                    "this expression can fail (`{shown}`) and its failure is discarded"
-                                ),
-                                "use `try` to propagate it, `match` to handle both cases, or `??` \
-with a fallback to say what should happen instead",
-                            );
-                        } else if self.holds_fallible(&resolved) {
-                            // One pair of brackets was enough to get the old
-                            // silence back: `[risky(-1)]` and `[1, 2].map(risky)`
-                            // as bare statements threw away every failure they
-                            // held and said nothing ([T-FALLIBLE-UNHANDLED]).
-                            // `map` keeping the failures ([T-FALLIBLE-VALUE])
-                            // only matters while somebody reads them.
-                            let shown = self.show(&ty);
-                            self.error_help(
-                                stmt_span(stmt),
-                                format!(
-                                    "this expression holds failures (`{shown}`) and they are discarded"
-                                ),
-                                "bind it and handle the failures it holds — a value nothing reads \
-is a failure nothing reports",
-                            );
-                        }
+                        self.ask(Ask::Discard(true), &ty, stmt_span(stmt));
                     }
                 }
             }
@@ -3737,7 +4405,15 @@ is a failure nothing reports",
         };
         for d in pending {
             let got = self.field_type_of(&d.recv, &d.name, d.name.span);
-            self.uni.unify(&d.out, &got);
+            // The expression around it has made something of the type it was
+            // handed, and this says whether that was right.
+            // `let n: i64 = f(2).c` passed for a `c: str`.
+            if d.placed && !self.body.last {
+                self.uni.unify(&d.out, &got);
+            } else {
+                self.check_row_fits(&got, &d.out, d.span);
+                self.unify_or_report(d.span, &got, &d.out);
+            }
         }
     }
 
@@ -3758,6 +4434,7 @@ is a failure nothing reports",
         let saved_discarding = std::mem::replace(&mut self.discarding, false);
         self.scopes.push(HashMap::new());
         self.closure_floors.push(self.scopes.len() - 1);
+        self.closure_ids.push(Some(d.at));
         // A `go` must be lexically inside its block, not inside something
         // that could run after the block has ended.
         let saved_conc = std::mem::replace(&mut self.concurrent_depth, 0);
@@ -3792,6 +4469,7 @@ is a failure nothing reports",
         self.settle_deferred_fields();
         self.concurrent_depth = saved_conc;
         self.closure_floors.pop();
+        self.closure_ids.pop();
         self.scopes.pop();
         self.scopes_as_now(d.depth, now);
         self.unsafe_depth = saved_unsafe;
@@ -3878,15 +4556,7 @@ is a failure nothing reports",
                     want
                 } else {
                     let t = self.infer_expr(init);
-                    let resolved = self.uni.shallow_resolve(&t);
-                    if let Type::Fallible(..) = resolved {
-                        let shown = self.show(&resolved);
-                        self.error_help(
-                            init.span(),
-                            "this expression can fail — its error must be handled",
-                            format!("use `try` to propagate it, `match` to handle both cases, or annotate the binding `: {shown}` to hold it as a value"),
-                        );
-                    }
+                    self.ask(Ask::Kept, &t, init.span());
                     t
                 };
                 self.closure_touches_outside_ref = saw_ref;
@@ -3909,15 +4579,8 @@ is a failure nothing reports",
                 if *op == AssignOp::Assign {
                     if let Expr::Ident(id) = target {
                         let name = id.name.clone();
-                        let owed = self
-                            .lookup(&name)
-                            .is_some_and(|b| b.owned && !b.moved && self.is_linear(&b.ty));
-                        if owed {
-                            self.error_help(
-                                id.span,
-                                format!("assigning to `{name}` drops a linear value that was never consumed"),
-                                "consume the value it holds first -- pass it to the function that finishes it",
-                            );
+                        if let Some(b) = self.lookup(&name).filter(|b| b.owned && !b.moved) {
+                            self.ask_linear(Ask::Dropped(name.clone()), &b.ty, id.span);
                         }
                         self.set_moved_here(&name, false);
                     }
@@ -4096,12 +4759,14 @@ closing brace — yield a number from the region and return that",
                 self.loop_depth = 0;
                 self.go_floor = Some(self.scopes.len());
                 self.closure_floors.push(self.scopes.len());
+                self.closure_ids.push(None);
                 // A `go` must be lexically inside its block, not inside something
                 // that could run after the block has ended.
                 let saved_conc = std::mem::replace(&mut self.concurrent_depth, 0);
                 self.check_block_discarded(body);
                 self.concurrent_depth = saved_conc;
                 self.closure_floors.pop();
+                self.closure_ids.pop();
                 self.go_floor = saved_go;
                 self.loop_depth = saved_loop;
                 Type::Unit
@@ -5442,6 +6107,7 @@ declaration into the region, or compute a number and yield that",
     /// not be expressed at all for a `[ref N]` parameter ([T-REF-WRITE]).
     fn path_crosses_ref(&mut self, target: &Expr) -> bool {
         let mark = self.diags.len();
+        let asked = self.questions.len();
         let mut cur = target;
         let mut found = false;
         while let Expr::Field { recv, .. } | Expr::Index { recv, .. } = cur {
@@ -5454,6 +6120,7 @@ declaration into the region, or compute a number and yield that",
         }
         // Re-typing a prefix must not report the same problem twice.
         self.diags.truncate(mark);
+        self.questions.truncate(asked);
         found
     }
 
@@ -6258,13 +6925,8 @@ write back to — copy it into a local first, as in `var {} = {}`",
         // visit on purpose: a span visited twice was visited the second time
         // with more known, so the later answer is the settled one.
         self.resolved_types.insert(key, t.clone());
-        if !self.linear_types.is_empty() && self.holds_linear(&t) {
-            let shown = self.show(&t);
-            self.error_help(
-                e.span(),
-                format!("`{shown}` would hold a linear value"),
-                "a list, map, tuple, `ref`, `Option` or other generic cannot promise to consume what it holds exactly once -- keep the linear value in its own binding ([T-LINEAR-CONTAIN])",
-            );
+        if !self.linear_types.is_empty() {
+            self.ask(Ask::Holds, &t, e.span());
         }
         self.record_value_row(e, &t);
         // A `ref` from outside, mentioned inside a parallel operation's
@@ -6283,8 +6945,12 @@ write back to — copy it into a local first, as in `var {} = {}`",
                     .rposition(|sc| sc.contains_key(&id.name))
                     .is_some_and(|at| at < *floor)
             });
-            if outside && self.carries_ref(&t) {
-                self.closure_touches_outside_ref = true;
+            if outside {
+                if self.carries_ref(&t) {
+                    self.closure_touches_outside_ref = true;
+                } else if let Some(Some(at)) = self.closure_ids.last() {
+                    self.ask(Ask::ClosureRef(*at), &t, id.span);
+                }
             }
         }
         // A task reaching a `ref` from outside it: two tasks holding the same
@@ -6292,33 +6958,17 @@ write back to — copy it into a local first, as in `var {} = {}`",
         // exchange for being free of races.
         if let (Some(floor), Expr::Ident(id)) = (self.go_floor, e) {
             let declared_at = self.scopes.iter().rposition(|sc| sc.contains_key(&id.name));
-            if declared_at.is_some_and(|at| at < floor) && self.task_shares_ref(&t) {
-                self.error_help(
-                    id.span,
-                    format!(
-                        "a task cannot use `{}` -- it reaches a `ref` from outside, which \
-tasks would share",
-                        id.name
-                    ),
-                    "tasks share nothing mutable -- send the value on a channel instead",
-                );
+            if declared_at.is_some_and(|at| at < floor)
+                && self.ask(Ask::TaskRef(id.name.clone()), &t, id.span)
+            {
                 return Type::Error;
             }
         }
         if let (Some(floor), Expr::Ident(id)) = (self.parallel_fn_floor, e) {
             let declared_at = self.scopes.iter().rposition(|sc| sc.contains_key(&id.name));
-            if declared_at.is_some_and(|at| at < floor) && self.carries_ref(&t) {
-                self.error_help(
-                    id.span,
-                    format!(
-                        "cannot use `{}` inside a parallel operation — it reaches a `ref` \
-from outside, which every element would share",
-                        id.name
-                    ),
-                    "elements are processed on several cores, so two of them reaching the same \
-slot would race — use `map` or `filter` for work over shared state, or build the reference \
-inside the function, one per element",
-                );
+            if declared_at.is_some_and(|at| at < floor)
+                && self.ask(Ask::ParRef(id.name.clone()), &t, id.span)
+            {
                 return Type::Error;
             }
         }
@@ -6328,21 +6978,10 @@ inside the function, one per element",
         // the region is how what the region allocated gets out — whether it
         // arrives by name, in a struct field, a list, a tuple, a map or an
         // `Option` ([T-REGION-FOREIGN]).
-        if self.region_depth > 0 && self.arrived_from_outside_region(e) && self.carries_fn(&t) {
-            self.error_help(
-                e.span(),
-                "a function value cannot be used inside a region",
-                "a function written outside the region carries its captures, so what the region allocates could be kept — write the closure inside the region, or move the call out",
-            );
-            return Type::Error;
-        }
-        if self.region_depth > 0 && self.carries_ref(&t) {
-            self.error_help(
-                e.span(),
-                "a `ref` cannot be used inside a region",
-                "a reference reaches storage outside the region, so what the region \
-allocates could outlive it — move the work out of the region, or yield a number",
-            );
+        if self.region_depth > 0
+            && ((self.arrived_from_outside_region(e) && self.ask(Ask::RegionFn, &t, e.span()))
+                || self.ask(Ask::RegionRef, &t, e.span()))
+        {
             return Type::Error;
         }
         t
@@ -6368,8 +7007,14 @@ allocates could outlive it — move the work out of the region, or yield a numbe
         // walk cost O(n^2) on top of an already superlinear check. Only a
         // function type is wanted here, and its head is visible without
         // copying anything below it.
-        if !matches!(self.uni.shallow_resolve(t), Type::Fn { .. }) {
-            return;
+        match self.uni.shallow_resolve(t) {
+            Type::Fn { .. } => {}
+            Type::Var(_) => {
+                let span = e.span();
+                self.late_rows.push(((span.start, span.end), t.clone()));
+                return;
+            }
+            _ => return,
         }
         if let Type::Fn { row: Some(r), .. } = self.uni.resolve(t) {
             let span = e.span();
@@ -6404,21 +7049,14 @@ allocates could outlive it — move the work out of the region, or yield a numbe
                     if let StrPiece::Expr(inner) = p {
                         // Any type can be interpolated; just check it's valid.
                         let t = self.infer_expr(inner);
-                        let resolved = self.uni.shallow_resolve(&t);
-                        if let Type::Fallible(..) = resolved {
-                            self.error_help(
-                                inner.span(),
-                                "cannot interpolate a fallible expression",
-                                "handle the error first with `try` or `match`",
-                            );
-                        }
+                        self.ask(Ask::Interpolated, &t, inner.span());
                     }
                 }
                 Type::Str
             }
             Expr::Ident(id) => self.infer_ident(id),
             Expr::List(items, span) => {
-                let elem = self.uni.fresh();
+                let elem = self.open_at(*span, 1);
                 for item in items.iter().filter(|i| !Self::is_int_literal(i)) {
                     self.check_expr(item, &elem);
                 }
@@ -6432,8 +7070,8 @@ allocates could outlive it — move the work out of the region, or yield a numbe
                 Type::List(Box::new(elem))
             }
             Expr::Map(entries, span) => {
-                let k = self.uni.fresh();
-                let v = self.uni.fresh();
+                let k = self.open_at(*span, 2);
+                let v = self.open_at(*span, 3);
                 for (ke, _) in entries {
                     self.check_expr(ke, &k);
                 }
@@ -6685,28 +7323,7 @@ allocates could outlive it — move the work out of the region, or yield a numbe
                             Some(Stmt::Expr(t)) => t.span(),
                             _ => e_span,
                         };
-                        let resolved = self.uni.shallow_resolve(&then_ty);
-                        if matches!(resolved, Type::Fallible(..)) {
-                            let shown = self.show(&then_ty);
-                            self.error_help(
-                                where_,
-                                format!(
-                                    "this expression can fail (`{shown}`) and its failure is discarded"
-                                ),
-                                "use `try` to propagate it, `match` to handle both cases, or `??` \
-with a fallback to say what should happen instead",
-                            );
-                        } else if self.holds_fallible(&resolved) {
-                            let shown = self.show(&then_ty);
-                            self.error_help(
-                                where_,
-                                format!(
-                                    "this expression holds failures (`{shown}`) and they are discarded"
-                                ),
-                                "bind it and handle the failures it holds — a value nothing reads \
-is a failure nothing reports",
-                            );
-                        }
+                        self.ask(Ask::Discard(true), &then_ty, where_);
                         Type::Unit
                     }
                 }
@@ -6741,25 +7358,7 @@ is a failure nothing reports",
                 let t = self.check_block(b);
                 self.region_floors.pop();
                 self.region_depth -= 1;
-                let r = self.uni.resolve(&t);
-                if !matches!(
-                    r,
-                    Type::Unit
-                        | Type::I64
-                        | Type::Int(_)
-                        | Type::F64
-                        | Type::Bool
-                        | Type::Var(_)
-                        | Type::Error
-                ) {
-                    let shown = self.show(&t);
-                    self.error_help(
-                        b.span,
-                        format!("a region cannot produce a `{shown}`"),
-                        "everything allocated inside a region dies at the closing brace, so \
-only a number or a `bool` can come out — compute what you need and yield that",
-                    );
-                }
+                self.ask(Ask::RegionYield, &t, b.span);
                 t
             }
             Expr::Try { expr, span } => self.infer_try(expr, *span),
@@ -6777,12 +7376,8 @@ only a number or a `bool` can come out — compute what you need and yield that"
                     .rposition(|sc| sc.contains_key(&id.name))
                     .is_some_and(|at| at < *floor)
             });
-            if captured && self.is_linear(&b.ty) {
-                return self.error_help(
-                    id.span,
-                    format!("a closure cannot capture the linear value `{}`", id.name),
-                    "a closure may run any number of times, so it cannot promise to consume it once ([T-LINEAR-CONTAIN]); pass it as an argument instead",
-                );
+            if captured && self.ask_linear(Ask::Captured(id.name.clone()), &b.ty, id.span) {
+                return Type::Error;
             }
             if b.moved {
                 return self.error_help(
@@ -6848,7 +7443,7 @@ only a number or a `bool` can come out — compute what you need and yield that"
             // being called directly, and could then be stored anywhere.
             let own_row = self.row_of_fn(&id.name);
             if info.generics > 0 {
-                let fresh: Vec<Type> = (0..info.generics).map(|_| self.uni.fresh()).collect();
+                let fresh = self.type_args(info.generics, id.span);
                 let q = format!("{}::{}", self.current_module, id.name);
                 self.ask_of_keys(&q, &fresh, id.span);
                 self.tir_name(id.span, crate::tirfacts::NameRes::Fn(q, fresh.clone()));
@@ -6911,7 +7506,9 @@ only a number or a `bool` can come out — compute what you need and yield that"
         };
         let variant = variants[vi].clone();
         let vname = variant.name.clone();
-        let fresh: Vec<Type> = (0..generics).map(|_| self.uni.fresh()).collect();
+        let fresh: Vec<Type> = (0..generics)
+            .map(|i| self.open_at(span, 64 + i as u64))
+            .collect();
         if arg_exprs.len() != variant.fields.len() {
             return self.error(
                 span,
@@ -6961,7 +7558,9 @@ only a number or a `bool` can come out — compute what you need and yield that"
                 "sum type values are built with variant constructors",
             );
         };
-        let fresh: Vec<Type> = (0..generics).map(|_| self.uni.fresh()).collect();
+        let fresh: Vec<Type> = (0..generics)
+            .map(|i| self.open_at(span, 64 + i as u64))
+            .collect();
         let mut seen: Vec<&str> = Vec::new();
         for (fname, fexpr) in fields {
             match def_fields.iter().find(|(n, _)| n == &fname.name) {
@@ -7059,13 +7658,7 @@ only a number or a `bool` can come out — compute what you need and yield that"
                                 .error(span, format!("{} takes exactly 1 argument", id.name));
                         }
                         let t = self.infer_expr(&args[0]);
-                        if let Type::Fallible(..) = self.uni.shallow_resolve(&t) {
-                            self.error_help(
-                                args[0].span(),
-                                format!("cannot {} a fallible value", id.name),
-                                "handle the error first with `try` or `match`",
-                            );
-                        }
+                        self.ask(Ask::Printed(id.name.clone()), &t, args[0].span());
                         return Type::Unit;
                     }
                     "assert" => {
@@ -7540,7 +8133,7 @@ only a number or a `bool` can come out — compute what you need and yield that"
                         if let Some(n) = args.first() {
                             self.check_expr(n, &Type::I64);
                         }
-                        let t = self.uni.fresh();
+                        let t = self.open_at(span, 5);
                         return Type::Named {
                             id: self.defs.chan_id,
                             args: vec![t],
@@ -7583,14 +8176,7 @@ only a number or a `bool` can come out — compute what you need and yield that"
                                 // both hold: shared mutable state, which is
                                 // what tasks give up ([E-CONCURRENT]). An
                                 // actor is the sanctioned way to share one.
-                                let sent = self.uni.resolve(&t);
-                                if self.task_shares_ref(&sent) {
-                                    self.error_help(
-                                        args[1].span(),
-                                        "a channel cannot carry a `ref`: the task receiving it would share the cell with the one sending it",
-                                        "send the value itself, or wrap the shared state in an `actor` ([E-ACTOR])",
-                                    );
-                                }
+                                self.ask(Ask::Send, &t, args[1].span());
                                 Type::Unit
                             }
                             "chan_recv" => Type::Named {
@@ -7613,8 +8199,8 @@ only a number or a `bool` can come out — compute what you need and yield that"
                                 "map() takes no arguments — add entries with .set(k, v)",
                             );
                         }
-                        let k = self.uni.fresh();
-                        let v = self.uni.fresh();
+                        let k = self.open_at(span, 2);
+                        let v = self.open_at(span, 3);
                         // An empty literal like any other ([T-EMPTY-LIT]):
                         // `let m = map()` used only through `values()` left
                         // the *key* type decided by nothing, which `grasm run`
@@ -7738,7 +8324,7 @@ only a number or a `bool` can come out — compute what you need and yield that"
                                 .error(span, format!("`{}` takes exactly 1 argument", id.name));
                         }
                         let inner = self.infer_expr(&args[0]);
-                        let other = self.uni.fresh();
+                        let other = self.open_at(span, 4);
                         return if id.name == "Ok" {
                             Type::Fallible(Box::new(inner), Box::new(other))
                         } else {
@@ -7917,13 +8503,7 @@ fail outside it",
                 continue;
             }
             let t = self.infer_expr(a);
-            if self.carries_fn(&t) {
-                self.error_help(
-                    a.span(),
-                    "cannot pass a function into a call inside a region",
-                    "a function value written outside the region carries its captures, so what the region allocates could be kept — write the closure inside the region, or move the call out",
-                );
-            }
+            self.ask(Ask::RegionArg, &t, a.span());
         }
     }
 
@@ -7948,7 +8528,7 @@ fail outside it",
         span: Span,
     ) -> Type {
         self.check_region_call_in(owner, name, args, span);
-        let fresh: Vec<Type> = (0..info.generics).map(|_| self.uni.fresh()).collect();
+        let fresh = self.type_args(info.generics, span);
         self.tir_call(
             span,
             crate::tirfacts::CallRes::Fn(format!("{owner}::{name}"), fresh.clone()),
@@ -8213,6 +8793,9 @@ parts have names worth writing",
         let mut recv_ty0: Option<Type> = None;
         if !matches!(recv, Expr::Ident(id) if self.lookup(&id.name).is_none()) {
             let rt0 = self.infer_expr(recv);
+            // A call of a closure has just fixed the closure's parameters, and
+            // its body says what is read from here, as in a method call.
+            self.force_deferred(&rt0);
             recv_ty0 = Some(rt0.clone());
             if let Type::Named { id, .. } = self.uni.resolve(&rt0) {
                 if self.handler_ids.contains(&id)
@@ -8285,8 +8868,7 @@ parts have names worth writing",
                             // as `Generic(i)` meant `xs |> lib.uniq` and
                             // `xs.map(lib.uniq)` reported `expected [T0]`,
                             // while `lib.uniq(xs)` on the next line was fine.
-                            let fresh: Vec<Type> =
-                                (0..info.generics).map(|_| self.uni.fresh()).collect();
+                            let fresh = self.type_args(info.generics, span);
                             self.ask_of_keys(&qual, &fresh, span);
                             // The function's *own* row travels with it here
                             // exactly as it does for a bare name, and it did
@@ -8349,7 +8931,14 @@ parts have names worth writing",
         if matches!(self.uni.shallow_resolve(&recv_ty), Type::Var(_))
             && !self.deferred_fields.is_empty()
         {
+            let placed = self.look(&recv_ty);
+            if placed && self.body.learning {
+                return Type::Error;
+            }
             let out = self.uni.fresh();
+            if placed {
+                self.body.answers.push(out.clone());
+            }
             self.deferred_fields
                 .last_mut()
                 .expect("checked non-empty")
@@ -8357,6 +8946,8 @@ parts have names worth writing",
                     recv: recv_ty,
                     name: name.clone(),
                     out: out.clone(),
+                    span,
+                    placed,
                 });
             return out;
         }
@@ -8451,6 +9042,61 @@ parts have names worth writing",
                 self.error(name.span, format!("`{shown}` has no field `{}`", name.name))
             }
         }
+    }
+
+    /// A method called on a receiver whose type is not known, where that
+    /// answers the call. `None` when it goes on as any other.
+    ///
+    /// Nothing can be checked here: not the method, not its arguments, not the
+    /// result. If the type is learnt later the body is checked again with it
+    /// (`settle_body`). If it never is, the reason is reported where it
+    /// belongs — at the literal that has no element type ([T-EMPTY-LIT]): "no
+    /// method `to_str` on `_`" points at the method and names a type nobody
+    /// can write.
+    fn open_receiver(&mut self, recv_ty: &Type, name: &Ident, args: &[Expr]) -> Option<Type> {
+        if !matches!(self.uni.shallow_resolve(recv_ty), Type::Var(_)) {
+            return None;
+        }
+        // A free function of the name says what the receiver is, unless it
+        // takes any type; then a built-in or an `impl` method of the name, if
+        // there is one, goes first for the types that have it.
+        let first = self
+            .lookup_fn(&name.name)
+            .and_then(|info| info.params.first().cloned());
+        if let Some(t) = &first {
+            if !t.has_generic() {
+                self.uni.unify(recv_ty, t);
+                return None;
+            }
+            let method = crate::builtins::METHODS.contains(&name.name.as_str())
+                || self.impls.keys().any(|(_, m)| *m == name.name);
+            if !method {
+                return None;
+            }
+        }
+        let placed = self.look(recv_ty);
+        if placed && self.body.learning {
+            return Some(Type::Error);
+        }
+        if first.is_some() {
+            self.body.guessed = true;
+            return None;
+        }
+        if !placed || self.body.last {
+            self.body
+                .unseen
+                .push((recv_ty.clone(), name.clone(), Unseen::Call));
+            for a in args {
+                if !matches!(a, Expr::Closure { .. }) {
+                    self.infer_expr(a);
+                }
+            }
+        }
+        let out = self.uni.fresh();
+        if placed {
+            self.body.answers.push(out.clone());
+        }
+        Some(out)
     }
 
     fn infer_method_call(&mut self, recv: &Expr, name: &Ident, args: &[Expr], span: Span) -> Type {
@@ -8628,6 +9274,9 @@ Perform the effect after the closing brace, or yield a number and do the work ou
         // `let g = |y| f(y).len()` was refused with "no method `len` on `_`",
         // naming the inference variable it was about to resolve.
         self.force_deferred(&recv_ty);
+        if let Some(t) = self.open_receiver(&recv_ty, name, args) {
+            return t;
+        }
         let recv_res = self.uni.resolve(&recv_ty);
         // A method an `impl` provides is found before a builtin of the same
         // name ([T-INTERFACE]).
@@ -8710,13 +9359,6 @@ Perform the effect after the closing brace, or yield a number and do the work ou
         // signature nobody can type.
         if matches!(self.uni.resolve(&recv_ty), Type::Error) {
             return Type::Error;
-        }
-        // Nothing determined the receiver's type, and the reason is reported
-        // where it belongs — at the literal that has no element type
-        // ([T-EMPTY-LIT]). "no method `to_str` on `_`" points at the method
-        // and names a type nobody can write.
-        if matches!(self.uni.resolve(&recv_ty), Type::Var(_)) {
-            return self.uni.fresh();
         }
         let shown = self.show(&recv_ty);
         // A *built-in* free function is not a method of every type, and
@@ -9034,10 +9676,7 @@ Perform the effect after the closing brace, or yield a number and do the work ou
                         // `xs.enumerate().min()` — the obvious "index of the
                         // smallest" — was an error on a list `sort` will
                         // happily order, against [L-LIB-TUPLE].
-                        if !self.is_ordered(&elem) {
-                            let shown = self.show(&elem);
-                            self.error(span, format!("cannot take min/max of `{shown}` values"));
-                        }
+                        self.ask(Ask::MinMax, &elem, span);
                         self.defs.option_some(elem)
                     }
                     "is_empty" => {
@@ -9110,15 +9749,7 @@ Perform the effect after the closing brace, or yield a number and do the work ou
                         // Comparing two of those same values with `<` is a
                         // compile error, so this is now the same error rather
                         // than the quiet one.
-                        let e = self.uni.shallow_resolve(&elem);
-                        if !self.is_ordered(&e) {
-                            let shown = self.show(&elem);
-                            self.error_help(
-                                span,
-                                format!("`{shown}` has no order, so `sort` cannot arrange it"),
-                                "only `i64`, `f64` and `str` are ordered; use `sort_by` with a key you extract from each element",
-                            );
-                        }
+                        self.ask(Ask::Sort, &elem, span);
                         Type::Unit
                     }
                     // Sorting by an extracted key. The keys are what must be
@@ -9158,15 +9789,7 @@ Perform the effect after the closing brace, or yield a number and do the work ou
                             // No default here: the key function may be a
                             // closure whose body has not been checked yet, so
                             // an unresolved key is "not known", not "an int".
-                            let k = self.uni.shallow_resolve(&key);
-                            if !self.is_ordered(&k) {
-                                let shown = self.show(&key);
-                                self.error_help(
-                                    span,
-                                    format!("`{shown}` has no order, so `sort_by` cannot use it as a key"),
-                                    "return an `i64`, `f64` or `str` from the key function",
-                                );
-                            }
+                            self.ask(Ask::SortKey, &key, span);
                         }
                         Type::Unit
                     }
@@ -9846,21 +10469,6 @@ Perform the effect after the closing brace, or yield a number and do the work ou
         false
     }
 
-    /// Reports discarded failures whose type only became known later.
-    fn flush_discards(&mut self) {
-        let pending = std::mem::take(&mut self.pending_discards);
-        for (span, ty) in pending {
-            if matches!(self.uni.shallow_resolve(&ty), Type::Fallible(..)) {
-                let shown = self.show(&ty);
-                self.error_help(
-                    span,
-                    format!("this expression can fail (`{shown}`) and its failure is discarded"),
-                    "use `try` to propagate it, `match` to handle both cases, or `??` with a fallback to say what should happen instead",
-                );
-            }
-        }
-    }
-
     /// Refuses a parallel operation handed the *name* of a closure that
     /// reaches a `ref` from outside itself.
     ///
@@ -10133,35 +10741,7 @@ lost — call it directly, or in a closure that lends it a `var` of its own",
     /// reference, or that holds one anywhere inside, is refused; a reference
     /// created inside the function is one per element and is left alone.
     fn reject_parallel_ref_elem(&mut self, elem: &Type, name: &Ident, span: Span) {
-        // A type *parameter* here says nothing yet; the call sites are where
-        // it becomes a type, and that is where it is checked
-        // ([T-MAP-KEY-GENERIC] settles map keys the same way). Without this a
-        // generic wrapper was a door straight back to the race: `go(rs, hit)`
-        // for `fn go[T](xs: [T], f: fn(T) -> i64) { xs.par_map(f) }`.
-        if let Type::Generic(i) = self.uni.resolve(elem) {
-            if let Some(owner) = self.key_generic_owner.clone() {
-                self.par_generics
-                    .entry(owner)
-                    .or_default()
-                    .insert(i as usize);
-            }
-            return;
-        }
-        if !self.carries_ref(elem) {
-            return;
-        }
-        let shown = self.show(elem);
-        self.error_help(
-            span,
-            format!(
-                "`{}` cannot process `{shown}` — it reaches a `ref`, which every \
-element would share",
-                name.name
-            ),
-            "elements are processed on several cores, so two of them reaching the same slot \
-would race — which is what this operation exists to make impossible. Use `map` or `filter` \
-for work over shared state, or build the references inside the function, one per element",
-        );
+        self.ask(Ask::ParElem(name.clone()), elem, span);
     }
 
     /// Mutating methods need a mutable receiver root.
@@ -10602,12 +11182,8 @@ bind the component to a `var`, or use a struct when the parts have names worth w
                 let r = self.uni.shallow_resolve(&t);
                 if let Type::Var(_) = r {
                     self.uni.unify(&t, &Type::I64);
-                } else if !self.is_ordered(&r) {
-                    let shown = self.show(&t);
-                    self.error(
-                        span,
-                        format!("cannot compare `{shown}` values with `<`/`>`"),
-                    );
+                } else {
+                    self.ask(Ask::Compare, &t, span);
                 }
                 Type::Bool
             }
@@ -10883,9 +11459,11 @@ bind the component to a `var`, or use a struct when the parts have names worth w
                             // ([T-INT-TO-FLOAT-CARRIED] names both "a list,
                             // tuple or map literal" and "a `match`'s arms").
                             let mark = self.diags.len();
+                            let asked = self.questions.len();
                             self.check_expr(&arm.body, &result);
                             if self.diags.len() > mark {
                                 self.diags.truncate(mark);
+                                self.questions.truncate(asked);
                                 self.unify_or_report(arm.body.span(), &arm_ty, &result);
                             }
                         }
@@ -11108,6 +11686,15 @@ bind the component to a `var`, or use a struct when the parts have names worth w
         self.missing_for(payload, &subs).is_empty()
     }
 
+    /// Whether some type has a variant called `name`.
+    fn names_a_variant(&self, name: &str) -> bool {
+        let has = |d: &crate::types::TypeDef| match &d.kind {
+            TypeDefKind::Sum { variants } => variants.iter().any(|v| v.name == name),
+            TypeDefKind::Struct { .. } => false,
+        };
+        name == "Ok" || name == "Err" || self.defs.defs.iter().any(has)
+    }
+
     /// Checks a pattern against the expected type, binding names.
     /// Returns the covered constructor tag, or None if irrefutable.
     fn check_pattern(&mut self, pat: &Pattern, expected: &Type) -> Option<String> {
@@ -11215,6 +11802,20 @@ bind the component to a `var`, or use a struct when the parts have names worth w
                             let _ = args;
                             return Some(id.name.clone());
                         }
+                    }
+                }
+                // On a type not known yet the name of a variant is no new name
+                // until that type is known to have none of it: taken for one,
+                // `match xs[0] { Star -> true  _ -> false }` was always true.
+                if matches!(self.uni.shallow_resolve(expected), Type::Var(_))
+                    && self.names_a_variant(&id.name)
+                {
+                    if !self.look(expected) {
+                        let t = expected.clone();
+                        self.body.unseen.push((t, id.clone(), Unseen::Variant));
+                    } else if self.body.learning {
+                        self.bind(id, Type::Error, false);
+                        return None;
                     }
                 }
                 self.bind(id, expected.clone(), false);
@@ -11439,6 +12040,7 @@ bind the component to a `var`, or use a struct when the parts have names worth w
         }
         self.scopes.push(HashMap::new());
         self.closure_floors.push(self.scopes.len() - 1);
+        self.closure_ids.push(Some(span.start));
         // A `go` must be lexically inside its block, not inside something
         // that could run after the block has ended.
         let saved_conc = std::mem::replace(&mut self.concurrent_depth, 0);
@@ -11509,6 +12111,7 @@ bind the component to a `var`, or use a struct when the parts have names worth w
             {
                 Some(want) => {
                     let mark = self.diags.len();
+                    let asked = self.questions.len();
                     self.check_expr(body, &want);
                     if self.diags.len() > mark {
                         // Not a fit: report it the way the caller would, from
@@ -11524,11 +12127,12 @@ bind the component to a `var`, or use a struct when the parts have names worth w
                         // passed `grasm check`, panicked under `grasm run`, and
                         // was refused by `--native` as a backend limitation
                         // (F44).
-                        let checked = self.diags[mark..].to_vec();
-                        self.diags.truncate(mark);
+                        let checked = self.diags.split_off(mark);
+                        let first = self.questions.split_off(asked);
                         let inferred = self.infer_expr(body);
                         if self.diags.len() == mark {
                             self.diags.extend(checked);
+                            self.questions.extend(first);
                         }
                         inferred
                     } else {
@@ -11547,6 +12151,7 @@ bind the component to a `var`, or use a struct when the parts have names worth w
         self.deferred_closures.pop();
         self.concurrent_depth = saved_conc;
         self.closure_floors.pop();
+        self.closure_ids.pop();
         self.scopes.pop();
         if self.closure_touches_outside_ref {
             self.ref_touching_closures.insert(span.start);

@@ -34,6 +34,27 @@ everything under 1.1.1 below as well.
   `delete`, in a generic function called with such a type or used as a value for
   it, and where the type is known only later. 1.1.0 accepted these, and the
   program stopped with "invalid map key" when it got there.
+- **What is used before its type is known is checked with that type**
+  ([T-INFER-LOCAL]). The type of `var xs = []` comes from a later `xs.push(..)`,
+  and a method called on `xs[0]` above it, its arguments, a field and what the
+  result is used as were not checked at all: `let n: i64 = xs[0].to_upper()`
+  was accepted, `grasm run` stopped with a panic, and a native build printed a
+  number that is nowhere in the program. The same held of what `f(2)` gives for
+  `let f = |k| ..`, of a `None` and of `map()`. Each is checked now as if the
+  type were written at the literal, and refused in the same words. So is what is
+  asked of a type once: that `sort` and `max` can order it, that a parallel
+  operation reaches no `ref`, that a region gives a number, that a linear value
+  is consumed once. In every published version. A program refused for one of
+  these was wrong; where the message says that a type is known only later,
+  write it at the literal, as in `var xs: [str] = []`.
+- **A failure is not lost where its type is known only later**
+  ([T-FALLIBLE-UNHANDLED], [G-TYPE-FALLIBLE]). After `let f = |k| risky(k)`, the
+  line `let x = f(1)` was accepted although `risky` can fail, and nothing said
+  so when it did; `print(f(1))` and `"{f(1)}"` were accepted too. **A program
+  that compiled may stop compiling over this**: write `let x = try f(1)`,
+  `let x = f(1) ?? 0`, or `match f(1) { .. }`, or, to keep the failure as a
+  value and look at it later, `let x: i64 ! str = f(1)`. That is what
+  `let x = risky(1)` always asked for. In every published version.
 - **What a method performs, its caller performs** ([T-EFFECT-ROW],
   [T-EFFECT-DISCHARGE]). A call of an actor's method, or of an `impl`'s method on
   a value of a concrete type, was charged nothing, so a program could reach an effect

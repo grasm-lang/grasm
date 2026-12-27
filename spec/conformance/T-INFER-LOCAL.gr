@@ -1,6 +1,11 @@
 //! tag: T-INFER-LOCAL
 //! expect: output
 //! 3 2.5 hi true
+//! 3 6
+//! [3, 5]
+//! 12
+type Point = { n: i64 }
+
 fn main() {
     // No annotations: each type comes from the initializer.
     let i = 3
@@ -8,4 +13,26 @@ fn main() {
     let s = "hi"
     let b = i > 1
     print("{i} {f} {s} {b}")
+
+    // And where that says only a part of it, from what follows. What is asked
+    // of `words[0]` before the first `push` is read is asked of a text all the
+    // same: its methods, their arguments and what they give. A checker that
+    // asked nothing let `let n: i64 = words[0].to_upper()` through.
+    var words = []
+    for w in ["abc", "de"] {
+        if words.len() > 0 {
+            let n: i64 = words[0].len()
+            print("{n} {words[0].len() * 2}")
+        }
+        words.push(w)
+    }
+    var lists = []
+    for l in [[2, 4], [1]] {
+        if lists.len() > 0 {
+            print("{lists[0].map(|x| x + 1)}")
+        }
+        lists.push(l)
+    }
+    let twice = |p| p.n * 2
+    print("{twice(Point{ n: 6 })}")
 }
