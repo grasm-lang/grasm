@@ -1,0 +1,5 @@
+refused/open-bound-in-a-test.gr:14:12: error: `i64` does not implement `Show`
+        assert(say(3) == "3")
+               ^^^^^^
+  help: write `impl Show for i64 { ... }`
+1 error(s) found

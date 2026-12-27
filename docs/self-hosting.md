@@ -17297,6 +17297,10 @@ Two forms before this one refused programs that run. The first put the call off 
 its result. The second learnt from the first walk, which had taken `e.abs() * 2` for an integer, and kept what that walk had made of a
 constant `None`.
 
+A type parameter's bound was asked when the next function had been checked, so `say(3)`, of `fn say[T: Show](x: T)`, in the last test
+of a file was asked by nobody (S3, 1.1.0 too). It is asked at the end of a test's and a benchmark's body now, by both checkers. A
+twelfth fault in `diagcontrols`, `bound-in-test`, takes that away.
+
 **Left, S3:** a call on what a constant of an open type would hold, where a later function says the type; the forms are in
 docs/known-issues.md. **Refused still, as before:** a field read of an element whose type is known only later in the function
 ("`_` has no field `c`"), and such an element indexed, called, looped over or taken apart by a pattern.

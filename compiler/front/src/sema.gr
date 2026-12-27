@@ -3640,6 +3640,7 @@ fn walk_test(inout c: Ck, inout t: Tys, p: Prog, d: i64) {
     }
     check_block_discarded(c, t, p, prog.sl(p, d, 1))
     pop_scope(c)
+    flush_bound_obligations(c, t)
 }
 
 fn walk_bench(inout c: Ck, inout t: Tys, p: Prog, d: i64) {
@@ -3649,6 +3650,7 @@ fn walk_bench(inout c: Ck, inout t: Tys, p: Prog, d: i64) {
     push_scope(c)
     check_block_discarded(c, t, p, prog.sl(p, d, 0))
     pop_scope(c)
+    flush_bound_obligations(c, t)
 }
 
 fn check_fn(inout c: Ck, inout t: Tys, p: Prog, d: i64) {

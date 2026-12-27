@@ -32,6 +32,8 @@
 #                   written type was refused                               latetest
 #   late-lent-value a function that takes a parameter `inout` is let through
 #                   as a value (§6.82)                                     latetest
+#   bound-in-test   a type parameter's bound is not asked at the end of a test
+#                   (§6.105)                                               latetest
 #   nest-*          the offsets of an interpolation inside another are left
 #                   where they stood in the outer one's text, or a level
 #                   deeper is (§6.89)                                      latetest
@@ -319,6 +321,15 @@ late_control late-key-twice 'LATE FAILED: refused/key-04-' sema.gr \
     '                c.refused_keys.push(tys.resolve(t, ra[0]))
 ' '                let _ = tys.resolve(t, ra[0])
 '
+late_control bound-in-test 'LATE FAILED: refused/open-bound-in-a-test' sema.gr \
+    '    pop_scope(c)
+    flush_bound_obligations(c, t)
+}
+
+fn walk_bench(' '    pop_scope(c)
+}
+
+fn walk_bench('
 late_control nest-unmoved 'LATE FAILED: refused/nest-02-' parse.gr \
     'sub.part_off[q] = sub.part_off[q] + offset' 'sub.part_off[q] = sub.part_off[q]'
 late_control nest-inner 'LATE FAILED: refused/nest-02-' parse.gr \
@@ -419,4 +430,4 @@ echo "controls: $ran   caught: $caught   missed: $missed"
 if [ ${#MISSED[@]} -gt 0 ]; then
     printf '  %s\n' "${MISSED[@]}"
 fi
-[ "$missed" -eq 0 ] && [ "$caught" -eq "$ran" ] && [ "$ran" -ge 51 ]
+[ "$missed" -eq 0 ] && [ "$caught" -eq "$ran" ] && [ "$ran" -ge 52 ]

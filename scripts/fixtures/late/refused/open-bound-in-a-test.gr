@@ -1,0 +1,15 @@
+interface Show {
+    fn show(self) -> str
+}
+
+fn say[T: Show](x: T) -> str {
+    x.show()
+}
+
+fn main() {
+    print("a")
+}
+
+test "bound" {
+    assert(say(3) == "3")
+}
