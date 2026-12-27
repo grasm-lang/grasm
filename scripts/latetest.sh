@@ -204,7 +204,7 @@ if [ -z "${FRONT:-}" ]; then
 fi
 # A corpus that shrank has checked less than it says.
 echo "tasks: $tasks as said"
-if [ $((checked + ran + refused)) -lt 199 ] || [ "$tasks" -lt 13 ]; then
+if [ $((checked + ran + refused)) -lt 200 ] || [ "$tasks" -lt 13 ]; then
     bad "too few programs"
 fi
 if [ "$failed" -ne 0 ]; then

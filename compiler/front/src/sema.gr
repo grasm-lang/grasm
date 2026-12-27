@@ -974,7 +974,9 @@ fn refused(inout c: Ck, inout t: Tys, kind: i64, ty: i64, s: i64, e: i64, name: 
         return true
     }
     if kind == ASK_REGION {
-        let k = t.k[tys.resolve(t, ty)]
+        // By itself: `resolve` may make the type, and a `t.k` read before it has no place for that.
+        let r = tys.resolve(t, ty)
+        let k = t.k[r]
         if k == tys.K_UNIT or k == tys.K_I64 or k == tys.K_INT or k == tys.K_F64 or k == tys.K_BOOL or k == tys.K_VAR or k == tys.K_ERROR {
             return false
         }

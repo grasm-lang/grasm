@@ -1,0 +1,10 @@
+type P = { a: i64 }
+fn main() {
+    let r = region {
+        let f = |k| Some([k])
+        var xs = []
+        xs.push(f(P{ a: 1 }))
+        [xs]
+    }
+    print("x")
+}

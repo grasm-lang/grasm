@@ -1,0 +1,5 @@
+refused/open-region-list.gr:3:20: error: a region cannot produce a `[[Option[[P]]]]`
+        let r = region {
+                       ^
+  help: everything allocated inside a region dies at the closing brace, so only a number or a `bool` can come out — compute what you need and yield that
+1 error(s) found

@@ -51,7 +51,9 @@
 #                   name; a body is walked once, or without end; the first
 #                   walk's guesses are learnt, or nothing is from the last one;
 #                   what a walk settled of a constant stays, or a constant's
-#                   name is no place                       erasetest, latetest
+#                   name is no place; what a region yields is looked up in the
+#                   list as it was before its type was made
+#                                                          erasetest, latetest
 #   write-*         a constant written by a method, a name no local has lent
 #                   `inout`, a constant written under its module's name, or
 #                   an outside name lent in a task is let through (§6.83)
@@ -335,6 +337,11 @@ fn walk_bench(' '    pop_scope(c)
 }
 
 fn walk_bench('
+late_control open-region 'LATE FAILED: refused/open-region-list.gr, exit 101' sema.gr \
+    '        let r = tys.resolve(t, ty)
+        let k = t.k[r]
+        if k == tys.K_UNIT or' '        let k = t.k[tys.resolve(t, ty)]
+        if k == tys.K_UNIT or'
 late_control nest-unmoved 'LATE FAILED: refused/nest-02-' parse.gr \
     'sub.part_off[q] = sub.part_off[q] + offset' 'sub.part_off[q] = sub.part_off[q]'
 late_control nest-inner 'LATE FAILED: refused/nest-02-' parse.gr \
@@ -435,4 +442,4 @@ echo "controls: $ran   caught: $caught   missed: $missed"
 if [ ${#MISSED[@]} -gt 0 ]; then
     printf '  %s\n' "${MISSED[@]}"
 fi
-[ "$missed" -eq 0 ] && [ "$caught" -eq "$ran" ] && [ "$ran" -ge 52 ]
+[ "$missed" -eq 0 ] && [ "$caught" -eq "$ran" ] && [ "$ran" -ge 53 ]
