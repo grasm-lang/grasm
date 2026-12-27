@@ -3,18 +3,18 @@
 # `scripts/rustfinal.sh` builds, by host, and its SHA-256. A gate reading a
 # file of `RUST_FINAL` refuses it unless its SHA-256 is the one here.
 #
-# commit 2aa113c6; the Rust tree of the patch release 1.1.2 (six S1s of the
-# Rust command, docs/self-hosting.md §6.42, and the version, which rustc puts
-# in every crate's symbols): crates/ 3ba12896, Cargo.toml ac160838,
-# Cargo.lock a91703ea (git tree hashes); rustc 1.99.1 (58cf8f9c3
-# 2026-10-13). A host with no line here has no recorded reference yet.
-# Every file changed: all ten under both toolchains.
+# commit a090b8f6; the Rust tree of the patch release 1.1.2: crates/ 2f6a6376,
+# Cargo.toml ac160838, Cargo.lock a91703ea (git tree hashes); rustc 1.99.1
+# (58cf8f9c3 2026-10-13). A host with no line here has no recorded reference
+# yet. Against 2aa113c6's, the ten files of this Mac all changed.
 #
-# Both toolchains' lines are CI's, printed by run 51729961003's two kit jobs,
-# which refused the old ones as they should; no cargo ran on this Mac. The
-# eight files that are not linked came out the same on macos-latest and on
-# macos-15 with Xcode 16.2 (ld1115), whose kit of 9df95f73 had matched this
-# Mac's (run 51209401813).
+# OWED: `grasm` and `grasm-link` for sdk26.5-ld1267, CI's macos-latest. They are
+# linked there, so only a run there can give them; its kit job refuses the kit
+# until they are here, and prints them. The ten lines below were built on this
+# repository's Mac, 2026-12-27, by scripts/rustfinal.sh. The eight files that
+# are not linked came out the same on this Mac, on macos-latest and on macos-15
+# with Xcode 16.2 (ld1115) for the kits before this one (runs 51209401813 and
+# 51729961003).
 # `grasm-link` is compiler/link built by the Rust command, so its bytes
 # follow compiler/link too, built with the minimum macOS named as the SDK's
 # version (scripts/rustfinal.sh).
@@ -27,19 +27,17 @@
 # were not (docs/self-hosting.md §6.36): sdk26.5-ld1267 is CI's
 # macos-latest (macOS 26.7.2), sdk15.2-ld1115.7.3 this repository's Mac.
 #
-# commit: 2aa113c6
+# commit: a090b8f6
 # rustc: 1.99.1 (58cf8f9c3 2026-10-13)
 #
 # host                  sha256                                                            file
-aarch64-apple-darwin  fde8d7de4bcbe100ff205c0d7df1ce32777092fd6e8a7db83cf000f62292a914  aarch64-unknown-linux-gnu/libgrasm_rt_abi.a
-aarch64-apple-darwin  82dec6ec5e2eb5f9721191aa054ed4c569d480cc9a5570dd3df3b3b7cea990af  aarch64-unknown-linux-gnu/libgrasm_rt_abi.poison.a
-aarch64-apple-darwin@sdk15.2-ld1115.7.3  da0189885d8d32fd3e873c559387ff15ad754465857128eefa5f7956edb08ef8  grasm
-aarch64-apple-darwin@sdk15.2-ld1115.7.3  c8b2e85f8e215f9eed2b255ef2a06aaf17e6fb91d4666701693ad9687e888966  grasm-link
-aarch64-apple-darwin  c8420b007e1b2bce08d7fa18ea8d521e04f768db06f12cd2a0b2ccfc2ab33356  grasm_wasm.wasm
-aarch64-apple-darwin  f90b602ef64d07b49a96e3c5fd2ab77a40cbba46395999cd4d2d9e83084974f3  libgrasm_rt_abi.a
-aarch64-apple-darwin  9efcf03f5c03aa52bcacfe52e6e5487a832a82857647932a735915b9d88556b9  libgrasm_rt_abi.poison.a
-aarch64-apple-darwin  8f8a00afc46f17b694d40781e4b3807a4fa59e4a92a91a4c92d9ad3902ab0fbd  x86_64-apple-darwin/libgrasm_rt_abi.a
-aarch64-apple-darwin  d09776a4b71a921288e82bc997b5aa282eb618fb2c8f9281e7f371749dd67413  x86_64-unknown-linux-gnu/libgrasm_rt_abi.a
-aarch64-apple-darwin  fc82c20fa2cd896066b695867e64bd3f4757da7b354e0e7999f62e869ae81972  x86_64-unknown-linux-gnu/libgrasm_rt_abi.poison.a
-aarch64-apple-darwin@sdk26.5-ld1267  4cc08e8fa32f9812b359d9b580b8c1c4f9b98f05ea9624f9b2e3bd4d5a20f1c9  grasm
-aarch64-apple-darwin@sdk26.5-ld1267  bf8f6edc0908b50844f2be0e609d38e6b6ee5185aa5f6596e2d0951fe29de984  grasm-link
+aarch64-apple-darwin  a048a6023f13460256779e905824c2ba249252cbe6d75e360ceea9fb4a05e3f7  aarch64-unknown-linux-gnu/libgrasm_rt_abi.a
+aarch64-apple-darwin  1dcd35aeb69363b0607df92ec7dd2ee94a21fe3c1173cee74b09ebeab51eed82  aarch64-unknown-linux-gnu/libgrasm_rt_abi.poison.a
+aarch64-apple-darwin@sdk15.2-ld1115.7.3  8aa272b9c32a0a64f62ffa96c72fa96e43398b4d7ff2f523d4f5026407049da5  grasm
+aarch64-apple-darwin@sdk15.2-ld1115.7.3  972ea8b2dd4b5bec5b1813c55a9e7df90fb09b117295a061a026eb57facd76dd  grasm-link
+aarch64-apple-darwin  86c25e76ceeb9e09bc92dafeb0c41e11ef925ade5ea52028235c4521f13a885c  grasm_wasm.wasm
+aarch64-apple-darwin  6756ee4b04a85f2d7679dfbad2c7fe84f0f0ff6c76f7126955c88b2941b7237c  libgrasm_rt_abi.a
+aarch64-apple-darwin  04123da80d747f0f05987c43dc1867c6797307aebfe4b1433f69eef87505ea46  libgrasm_rt_abi.poison.a
+aarch64-apple-darwin  0b116234522b79d8e2d700f22120d0d3c22003dcda8235b78696a54457f0ffc7  x86_64-apple-darwin/libgrasm_rt_abi.a
+aarch64-apple-darwin  cd0eeefa6b3d845d4e749a2cd9460a7deca0097d161e5ca60e5ecc6f3c18dfd5  x86_64-unknown-linux-gnu/libgrasm_rt_abi.a
+aarch64-apple-darwin  14656a77c354d6f6efe87650464aaa4b299ebb38a3414fdc810e9b5bf5e50d4b  x86_64-unknown-linux-gnu/libgrasm_rt_abi.poison.a
