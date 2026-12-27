@@ -71,7 +71,8 @@ bound to its library where ld binds it by weak lookup; and on macOS a child
 some other code starts between a runtime's `pipe` and its `fcntl`
 inheriting that pipe, S1 were a program to reach it.
 
-**The Rust command only.** **Open S1: none.** **Open S2: none.** Open S3: thirteen -- a constant's function refused where it is called by the constant's name;
+**The Rust command only.** **Open S1: none.** **Open S2: none.** Open S3: fourteen -- a constant's function refused where it is called by the constant's name;
+a method on what a later-settled `None` holds, refused natively;
 a field of a constant that is a struct, refused; `+=` on a text in a struct, refused; a function named `get` or `set` refused
 where it is given a text built just before;
 `par_map` refused with a function read from a field or a list;
