@@ -1,0 +1,4 @@
+refused/open-result.gr:6:26: error: type mismatch: expected `str`, found `i64`
+                let k: str = e.len()
+                             ^^^^^^^
+1 error(s) found

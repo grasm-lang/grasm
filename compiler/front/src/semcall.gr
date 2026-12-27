@@ -93,9 +93,7 @@ fn builtin_call(inout c: Ck, inout t: Tys, p: Prog, name: str, id: i64, args: [i
             return sema.err(c, s, e, "{name} takes exactly 1 argument")
         }
         let ty = sema.infer_expr(c, t, p, args[0])
-        if t.k[tys.shallow(t, ty)] == tys.K_FALLIBLE {
-            sema.err_help(c, prog.es(p, args[0]), prog.ee(p, args[0]), "cannot {name} a fallible value", "handle the error first with `try` or `match`")
-        }
+        let _ = sema.ask(c, t, sema.ASK_SHOWN, ty, prog.es(p, args[0]), prog.ee(p, args[0]), name)
         return tys.UNIT
     }
     if name == "assert" {
@@ -351,7 +349,7 @@ fn builtin_call(inout c: Ck, inout t: Tys, p: Prog, name: str, id: i64, args: [i
         if args.len() == 1 {
             sema.check_expr(c, t, p, args[0], tys.I64)
         }
-        let v = tys.fresh(t)
+        let v = sema.open_at(c, t, s, e, 5)
         return tys.named(t, tys.CHAN, [v])
     }
     if name == "chan_select" {
@@ -374,10 +372,7 @@ fn builtin_call(inout c: Ck, inout t: Tys, p: Prog, name: str, id: i64, args: [i
         sema.check_expr(c, t, p, args[0], ch)
         if name == "chan_send" {
             sema.check_expr(c, t, p, args[1], v)
-            let sent = tys.resolve(t, v)
-            if sema.task_shares_ref(c, t, sent) {
-                sema.err_help(c, prog.es(p, args[1]), prog.ee(p, args[1]), "a channel cannot carry a `ref`: the task receiving it would share the cell with the one sending it", "send the value itself, or wrap the shared state in an `actor` ([E-ACTOR])")
-            }
+            let _ = sema.ask(c, t, sema.ASK_SENT, v, prog.es(p, args[1]), prog.ee(p, args[1]), "")
             return tys.UNIT
         }
         if name == "chan_recv" {
@@ -401,6 +396,8 @@ fn builtin_call(inout c: Ck, inout t: Tys, p: Prog, name: str, id: i64, args: [i
         c.el_s.push(s)
         c.el_len.push(e - s)
         c.el_t.push(mt)
+        sema.place(c, t, s, e, 2, k)
+        sema.place(c, t, s, e, 3, v)
         return mt
     }
     if (name == "pi" or name == "e") and sema.lookup_fn(c, name) < 0 {
@@ -466,7 +463,7 @@ fn builtin_call(inout c: Ck, inout t: Tys, p: Prog, name: str, id: i64, args: [i
             return sema.err(c, s, e, "`{name}` takes exactly 1 argument")
         }
         let inner = sema.infer_expr(c, t, p, args[0])
-        let other = tys.fresh(t)
+        let other = sema.open_at(c, t, s, e, 4)
         if name == "Ok" {
             return tys.fallible(t, inner, other)
         }
@@ -510,9 +507,7 @@ fn check_region_call_in(inout c: Ck, inout t: Tys, p: Prog, owner: str, name: st
             continue
         }
         let ty = sema.infer_expr(c, t, p, a)
-        if sema.carries_fn(c, t, ty) {
-            sema.err_help(c, prog.es(p, a), prog.ee(p, a), "cannot pass a function into a call inside a region", "a function value written outside the region carries its captures, so what the region allocates could be kept — write the closure inside the region, or move the call out")
-        }
+        let _ = sema.ask(c, t, sema.ASK_REGION_ARG, ty, prog.es(p, a), prog.ee(p, a), "")
     }
 }
 
@@ -559,7 +554,7 @@ pub fn check_fn_call_in(inout c: Ck, inout t: Tys, p: Prog, owner: str, name: st
     check_region_call_in(c, t, p, owner, name, args, s, e)
     var fresh: [i64] = []
     for _ in 0..c.fn_ngen[fid] {
-        fresh.push(tys.fresh(t))
+        fresh.push(sema.open_at(c, t, s, e, 8 + fresh.len()))
     }
     sema.tir_call(c, prog.key(s, e), sema.CR_FN, owner + "::" + name, fresh)
     let bounds = c.fn_bounds[fid]
@@ -720,15 +715,10 @@ pub fn require_map_keys_within(inout c: Ck, inout t: Tys, x: i64, s: i64, e: i64
 /// Holds the key type `k` to [T-MAP-KEY]; now, and once more at the end if a
 /// part of it is not known yet.
 pub fn require_map_key(inout c: Ck, inout t: Tys, k: i64, s: i64, e: i64) {
-    if ask_map_key(c, t, k, s, e) and tys.undetermined(t, k) {
-        c.mk_t.push(k)
-        c.mk_s.push(s)
-        c.mk_e.push(e)
-        c.mk_owner.push(c.key_owner)
-    }
+    let _ = sema.ask(c, t, sema.ASK_KEY, k, s, e, "")
 }
 
-fn ask_map_key(inout c: Ck, inout t: Tys, k: i64, s: i64, e: i64) -> bool {
+pub fn ask_map_key(inout c: Ck, inout t: Tys, k: i64, s: i64, e: i64) -> bool {
     if map_key_ok(c, t, k) {
         return true
     }
@@ -788,17 +778,24 @@ pub fn check_parallel_fn(inout c: Ck, inout t: Tys, p: Prog, arg: i64, want: i64
 }
 
 pub fn reject_parallel_ref_elem(inout c: Ck, inout t: Tys, elem: i64, name: str, s: i64, e: i64) {
+    let _ = sema.ask(c, t, sema.ASK_ELEMENT, elem, s, e, name)
+}
+
+/// `reject_parallel_ref_elem`, of a type as far as it is known. Whether it
+/// was refused.
+pub fn ask_parallel_elem(inout c: Ck, inout t: Tys, elem: i64, name: str, s: i64, e: i64) -> bool {
     let r = tys.resolve(t, elem)
     if t.k[r] == tys.K_GENERIC {
         if c.key_owner != "\0" {
             sema.set_add_pub(c.par_generics, c.key_owner, t.a[r])
         }
-        return
+        return false
     }
     if not sema.carries_ref(c, t, elem) {
-        return
+        return false
     }
     sema.err_help(c, s, e, "`{name}` cannot process `{tys.show(t, elem)}` — it reaches a `ref`, which every element would share", "elements are processed on several cores, so two of them reaching the same slot would race — which is what this operation exists to make impossible. Use `map` or `filter` for work over shared state, or build the references inside the function, one per element")
+    true
 }
 
 // ---------------------------------------------------------------------

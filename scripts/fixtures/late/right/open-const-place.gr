@@ -1,0 +1,17 @@
+let NONE = None
+
+fn main() {
+    var xs = []
+    var best = NONE
+    for i in 0..3 {
+        if i > 0 {
+            let e = xs[0]
+            match best {
+                Some(b) -> print("{b.abs() + 1.0}")
+                None -> print("none")
+            }
+            best = Some(e.abs() * 2)
+        }
+        xs.push(-1.5)
+    }
+}

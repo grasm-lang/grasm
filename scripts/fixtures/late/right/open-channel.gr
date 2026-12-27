@@ -1,0 +1,14 @@
+fn main() {
+    let ch = chan_new(2)
+    concurrent {
+        go {
+            match chan_recv(ch) {
+                Some(v) -> print("{v.len() * 2}")
+                None -> print("closed")
+            }
+        }
+        go {
+            chan_send(ch, "abc")
+        }
+    }
+}

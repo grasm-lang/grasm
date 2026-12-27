@@ -1,0 +1,5 @@
+refused/open-r-par-ref.gr:13:25: error: cannot use `xs` inside a parallel operation — it reaches a `ref` from outside, which every element would share
+                    let r = xs[0]
+                            ^^
+  help: elements are processed on several cores, so two of them reaching the same slot would race — use `map` or `filter` for work over shared state, or build the reference inside the function, one per element
+1 error(s) found

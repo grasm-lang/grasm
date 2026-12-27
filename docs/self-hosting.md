@@ -17260,6 +17260,63 @@ shape: with the old runtime it crashes, with the new it prints what the Rust run
 prints, and so do the three. `rtcontrols` plants the fault as `env-ref`. rtcontrols, rtswap whole,
 xrtswap and s3rc: NOT RUN on it when this was written.
 
+### 6.105 A type known only later is looked at again once it is known (S1 and S2, 2026-12-27)
+
+`var xs = []` says nothing about the elements, and what reads one before anything was put in had no type to be held to. The
+checkers let four things through there, both of them, 1.1.0's too:
+
+- a call on such a value, `xs[0].len()`, was given any type and its arguments were not read. `let n: str = e.len()` was accepted,
+  and what was built printed an address, or crashed;
+- a field that waits for its record, `f(2).c` of a closure `f`, was compared with what it had been used as, and the answer
+  thrown away;
+- a rule asked of a type -- has it an order, may a region yield it, does it hold a `ref`, can it fail -- was asked once, of
+  nothing. `let x = f(1)` lost a failure without a word, against [T-FALLIBLE-UNHANDLED];
+- a match arm that is a bare name, `Star -> ...`, was a new name for anything and not the variant. What was built took that
+  arm always. 1.1.0 did not: it is a fault of 1.1.2's work, never released.
+
+No program of the repository reads a value that early, 2,345 of them, so no gate could see it.
+
+**Built**, in `compiler/front` (`check_body`, `look_up`, `ask`), and by the same rules in `crates/`:
+
+1. *A body is walked again.* What makes an open type has a place: `[]`, `{}` and `map()`, a generic constructor (`None` is one), a generic
+   call or function, `Ok`'s and `Err`'s other half, `chan_new`, and the name of a constant whose type is open. A call, a field or an
+   arm's name looked up on an open type notes the places it is part of. If the first walk of a function, a test, a benchmark or a
+   constant finds nothing wrong and noted a place, everything it wrote down is forgotten, what it settled of a constant with it, and the
+   body is walked again. In that walk such a look answers the error type, so that `e.abs() * 2` does not make an integer of a float.
+   What it finds out of the places is given to them in the next, until a walk finds nothing more; the last one looks up as the first
+   does. That is the program with the types written, and what it says is what is said. If a look in it is still at a type known only
+   afterwards, because arithmetic alone says it (`xs.push(xs[0].abs() + 1)`), that is learnt too and the walks go on.
+2. *An error of the first walk stands*, with its words: a program refused before is refused as before.
+3. *A hundred walks* after the first at most; then the program is refused and told to write a type.
+4. *A question is asked again.* The rules that call nothing are noted while a part of the type is open, and asked once more at the end of
+   the walk that stands, and of the whole program: order, what a region yields and is given, a `ref` in a closure, a task or a
+   parallel operation, a channel's value, a map's key, the linear rules, a value that can fail where it is bound, printed,
+   put into a text or dropped. One list (`Ck.asks`) has taken the place of three.
+
+Two forms before this one refused programs that run. The first put the call off to the end of its block, when the arithmetic had settled
+its result. The second learnt from the first walk, which had taken `e.abs() * 2` for an integer, and kept what that walk had made of a
+constant `None`.
+
+**Left, S3:** a call on what a constant of an open type would hold, where a later function says the type; the forms are in
+docs/known-issues.md. **Refused still, as before:** a field read of an element whose type is known only later in the function
+("`_` has no field `c`"), and such an element indexed, called, looped over or taken apart by a pattern.
+
+**Held by** a new gate, `erasetest`: every `let` and `var` with a written type loses it, one at a time, in the conformance programs, the
+fixtures and the programs of the Rust test suites, and the checker must come to the same TIR, or refuse, or find another type and
+accept the program with that one written too. How many were compared is printed, and there is a least number: programs refused as
+written compare nothing, and are listed. `scripts/fixtures/erase` has programs that look early. `latetest` has them without their
+types, run and built; and `diagcontrols` plants eleven faults. Three of those were missed when first run: two asked for another
+program than the one that shows the fault, and one, that a field's type is not compared, changed nothing any more, as the closure is
+read first; that one now takes both away.
+
+**Measured:** the frontend before and after gives equal `check` and `tir` for the 2,345 programs of the corpus, this
+section's left out, but one, `right/24` of `latetest`, which had the fault; and equal `check` for the 894 programs of the Rust test suites. So no
+program there is newly refused, by the late failures either. `check` of the ruler takes 2.200 G instructions and took 2.184; of
+`compiler/grasm` 24.09 and 23.87 (three runs each, load 60 to 140, provisional; the cycles do not differ beyond their spread).
+Of the examples, the tools and the packages 5,803 types were taken away and none let through (`SWEEP=1`, 4 min 45 s for one checker at
+load 100, so the suite leaves it out); 161 of them, in `tools/tirinterp`, were not compared at first, for want of `compiler` in the
+copy, and are the same with it.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names

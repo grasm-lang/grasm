@@ -1,0 +1,4 @@
+refused/open-late-min.gr:5:13: error: cannot take min/max of `S` values
+        let m = xs.max()
+                ^^^^^^^^
+1 error(s) found

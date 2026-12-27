@@ -1,0 +1,10 @@
+fn main() {
+    var rs = []
+    for i in 0..2 {
+        if i == 1 {
+            let n = region { rs[0].value }
+            print("{n}")
+        }
+        rs.push(ref(5))
+    }
+}

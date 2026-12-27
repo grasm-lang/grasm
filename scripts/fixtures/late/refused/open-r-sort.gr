@@ -1,0 +1,8 @@
+type P = { n: i64 }
+fn main() {
+    var xs = []
+    xs.sort()
+    print("{xs.max() == None}")
+    xs.push(P{ n: 1 })
+    xs.push(P{ n: 0 })
+}

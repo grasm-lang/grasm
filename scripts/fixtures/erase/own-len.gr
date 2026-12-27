@@ -1,0 +1,14 @@
+fn len(x: str) -> i64 {
+    99
+}
+
+fn main() {
+    var xs: [str] = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            print("{e.len()} {xs[0].len()}")
+        }
+        xs.push("abc")
+    }
+}

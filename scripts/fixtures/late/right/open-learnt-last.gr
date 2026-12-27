@@ -1,0 +1,9 @@
+fn main() {
+    var xs = []
+    for i in 0..3 {
+        if xs.len() > 0 {
+            xs.push(xs[0].abs() + 1)
+        }
+    }
+    print("{xs.len()}")
+}

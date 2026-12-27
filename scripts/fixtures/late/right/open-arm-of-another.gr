@@ -1,0 +1,19 @@
+type Part =
+    | Star
+    | Text(s: str)
+
+type Other =
+    | Moon
+    | Sun
+
+fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            match xs[0] {
+                Moon -> print("a name for anything")
+            }
+        }
+        xs.push(Text("abc"))
+    }
+}

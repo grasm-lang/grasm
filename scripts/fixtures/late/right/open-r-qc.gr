@@ -1,0 +1,11 @@
+fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            let s: f64 = e.abs()
+            print("{s}")
+        }
+        xs.push(-1.5)
+    }
+}

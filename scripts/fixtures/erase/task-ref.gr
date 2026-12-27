@@ -1,0 +1,14 @@
+fn main() {
+    var rs: [ref i64] = []
+    for i in 0..2 {
+        if i == 1 {
+            let r = rs[0]
+            concurrent {
+                go {
+                    print("{r}")
+                }
+            }
+        }
+        rs.push(ref(5))
+    }
+}

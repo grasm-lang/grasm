@@ -1,0 +1,5 @@
+refused/open-late-key.gr:7:23: error: map keys must be an integer type, `str`, `bool` or a tuple of those, not `S`
+                let m = { xs[0]: 1 }
+                          ^^^^^
+  help: use a key of those types, or a tuple of them for a key with several parts
+1 error(s) found

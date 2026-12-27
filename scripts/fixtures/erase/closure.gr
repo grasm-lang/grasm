@@ -1,0 +1,11 @@
+fn main() {
+    var fs: [str] = []
+    for w in ["ab", "cde"] {
+        if fs.len() > 0 {
+            let e = fs[0]
+            let f: fn(i64) -> i64 = |k| k + e.len()
+            print("{f(10)}")
+        }
+        fs.push(w)
+    }
+}

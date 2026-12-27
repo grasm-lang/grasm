@@ -1,0 +1,16 @@
+type Part =
+    | Star
+    | Text(s: str)
+
+fn main() {
+    var m = map()
+    for i in 0..3 {
+        let w = match m.get(i - 1) {
+            Some(Star) -> "star"
+            Some(_) -> "other"
+            None -> "none"
+        }
+        print(w)
+        m.set(i, if i == 0 { Star } else { Text("a") })
+    }
+}

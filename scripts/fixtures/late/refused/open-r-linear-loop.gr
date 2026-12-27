@@ -1,0 +1,23 @@
+linear type H = { n: i64 }
+type P = { k: i64 }
+interface Op { fn op(self: Self) -> H }
+impl Op for P {
+    fn op(self: P) -> H {
+        return H{ n: self.k }
+    }
+}
+fn close(own h: H) {
+    print("closed {h.n}")
+}
+fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let h = xs[0].op()
+            let a = h
+            close(a)
+            close(h)
+        }
+        xs.push(P{ k: 4 })
+    }
+}

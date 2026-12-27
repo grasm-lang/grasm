@@ -81,11 +81,11 @@ pub fn infer_match_with(inout c: Ck, inout t: Tys, p: Prog, scrut: i64, arms: [i
                     tys.unify(t, result, merged)
                 } else {
                     let mark = sema.errs(c)
-                    let keys = c.mk_t.len()
+                    let asked = c.asks.len()
                     sema.check_expr(c, t, p, body, result)
                     if sema.errs(c) > mark {
                         sema.truncate_errs(c, mark)
-                        sema.truncate_keys(c, keys)
+                        sema.truncate_asks(c, asked)
                         sema.unify_or_report(c, t, prog.es(p, body), prog.ee(p, body), arm_ty, result)
                     }
                 }
@@ -370,6 +370,14 @@ fn check_pattern(inout c: Ck, inout t: Tys, p: Prog, pat: i64, expected: i64) ->
                 return name
             }
         }
+        // Of a type nothing is known about, a name that some type has for a
+        // variant may be that and not a new one.
+        if t.k[r] == tys.K_VAR and (name == "Ok" or name == "Err" or c.variants.has(name)) {
+            if sema.look_up(c, t, expected, prog.s(p, id), prog.e(p, id), "cannot tell whether `{name}` is a variant here") {
+                sema.bind(c, p, id, tys.ERROR, false)
+                return "\0"
+            }
+        }
         sema.bind(c, p, id, expected, false)
         return "\0"
     }
@@ -513,6 +521,8 @@ pub fn infer_closure(inout c: Ck, inout t: Tys, p: Prog, e: i64, expected: i64) 
     }
     sema.push_scope(c)
     c.closure_floors.push(sema.depth(c) - 1)
+    let outer_closure = c.closure_at
+    c.closure_at = start
     let saved_conc = c.concurrent_depth
     c.concurrent_depth = 0
     let saved_touch = c.closure_touches_outside_ref
@@ -563,7 +573,7 @@ pub fn infer_closure(inout c: Ck, inout t: Tys, p: Prog, e: i64, expected: i64) 
         }
         if w >= 0 {
             let mark = sema.errs(c)
-            let keys = c.mk_t.len()
+            let asked = c.asks.len()
             sema.check_expr(c, t, p, body, w)
             if sema.errs(c) > mark {
                 var cs: [i64] = []
@@ -577,7 +587,7 @@ pub fn infer_closure(inout c: Ck, inout t: Tys, p: Prog, e: i64, expected: i64) 
                     ch.push(c.d_help[j])
                 }
                 sema.truncate_errs(c, mark)
-                sema.truncate_keys(c, keys)
+                sema.truncate_asks(c, asked)
                 let inferred = sema.infer_expr(c, t, p, body)
                 if sema.errs(c) == mark {
                     for j in 0..cs.len() {
@@ -599,6 +609,7 @@ pub fn infer_closure(inout c: Ck, inout t: Tys, p: Prog, e: i64, expected: i64) 
     c.dc_depth -= 1
     c.concurrent_depth = saved_conc
     c.closure_floors.pop()
+    c.closure_at = outer_closure
     sema.pop_scope(c)
     if c.closure_touches_outside_ref {
         c.ref_touching.set(start, true)

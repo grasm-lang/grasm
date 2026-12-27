@@ -1,0 +1,6 @@
+type S = { c: str }
+fn main() {
+    let f = |k| S{ c: "x{k}" }
+    let n: i64 = f(2).c
+    print("{n * 2}")
+}

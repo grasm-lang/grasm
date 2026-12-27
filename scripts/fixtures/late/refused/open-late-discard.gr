@@ -1,0 +1,17 @@
+fn f(k: i64) -> i64 ! str {
+    if k > 5 {
+        fail("no")
+    }
+    7
+}
+
+fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            xs[0]
+            print("a")
+        }
+        xs.push(f(i))
+    }
+}

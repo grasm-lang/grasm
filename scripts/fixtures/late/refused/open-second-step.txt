@@ -1,0 +1,5 @@
+refused/open-second-step.gr:9:23: error: no method `len` on `i64`
+                print("{z.len()}")
+                          ^^^
+  help: a free function `fn len(i64, ...)` would also work here (UFCS)
+1 error(s) found

@@ -21,6 +21,14 @@ pub fn is_free_fn(name: str) -> bool {
     }
 }
 
+/// Every name a built-in method goes by, of any type.
+pub fn is_method(name: str) -> bool {
+    match name {
+        "abs" | "acos" | "all" | "any" | "as_f64" | "as_i64" | "asin" | "at" | "atan" | "atan2" | "bit_and" | "bit_not" | "bit_or" | "bit_xor" | "byte_len" | "cbrt" | "ceil" | "chars" | "checked_add" | "checked_mul" | "checked_sub" | "cmp" | "code_at" | "codes" | "concat" | "contains" | "copy_from" | "cos" | "cosh" | "count_ones" | "delete" | "ends_with" | "entries" | "enumerate" | "exp" | "expect" | "fill" | "filter" | "find" | "first" | "floor" | "fold" | "from_bits" | "get" | "has" | "hypot" | "index_of" | "is_empty" | "is_finite" | "is_nan" | "is_none" | "is_some" | "join" | "keys" | "last" | "leading_zeros" | "len" | "lines" | "ln" | "log" | "log10" | "log2" | "map" | "max" | "min" | "pad_end" | "pad_start" | "par_filter" | "par_map" | "parse_float" | "parse_int" | "parse_int_base" | "parse_u64" | "parse_u64_base" | "pop" | "push" | "push_byte" | "push_bytes" | "push_str" | "remove" | "repeat" | "replace" | "rev" | "rotate_left" | "rotate_right" | "round" | "saturating_add" | "saturating_mul" | "saturating_sub" | "set" | "shl" | "shr" | "sin" | "sinh" | "slice" | "sort" | "sort_by" | "split" | "sqrt" | "starts_with" | "substr" | "sum" | "swap_bytes" | "tan" | "tanh" | "to_base" | "to_bits" | "to_bytes" | "to_char" | "to_degrees" | "to_fixed" | "to_list" | "to_lower" | "to_radians" | "to_str" | "to_upper" | "trailing_zeros" | "trim" | "trim_end" | "trim_start" | "try_i64" | "unwrap_or" | "ushr" | "values" | "words" | "zip" -> true
+        _ -> false
+    }
+}
+
 /// The capabilities the runtime discharges (`effects::is_capability`).
 pub fn is_capability(e: str) -> bool {
     match e {

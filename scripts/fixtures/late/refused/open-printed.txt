@@ -1,0 +1,5 @@
+refused/open-printed.gr:12:19: error: cannot print a fallible value
+                print(xs[0])
+                      ^^^^^
+  help: handle the error first with `try` or `match`
+1 error(s) found

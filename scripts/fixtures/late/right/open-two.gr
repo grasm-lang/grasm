@@ -1,0 +1,10 @@
+fn main() {
+    var xs = []
+    for w in [-3, 4] {
+        if xs.len() > 0 {
+            let e = xs[0]
+            print("{e.abs() * 2} {e.abs() > 1}")
+        }
+        xs.push(w)
+    }
+}

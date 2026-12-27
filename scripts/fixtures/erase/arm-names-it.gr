@@ -1,0 +1,13 @@
+fn main() {
+    var xs: [i64] = []
+    for i in 0..2 {
+        if i == 1 {
+            let n = match xs[0] {
+                0 -> 100
+                other -> other.abs() * 2
+            }
+            print("{n}")
+        }
+        xs.push(-7)
+    }
+}

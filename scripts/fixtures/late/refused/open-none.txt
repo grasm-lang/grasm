@@ -1,0 +1,5 @@
+refused/open-none.gr:5:34: error: no method `abs` on `str`
+                Some(v) -> print("{v.abs()}")
+                                     ^^^
+  help: a free function `fn abs(str, ...)` would also work here (UFCS)
+1 error(s) found

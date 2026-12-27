@@ -1,0 +1,18 @@
+type P = { n: i64 }
+interface Eat { fn eat(self: Self, s: str) -> i64 }
+impl Eat for P {
+    fn eat(self: P, s: str) -> i64 {
+        return s.len() + self.n
+    }
+}
+fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let s = "ab{xs.len()}"
+            let e = xs[0]
+            print("{e.eat(s)}")
+        }
+        xs.push(P{ n: 1 })
+    }
+}

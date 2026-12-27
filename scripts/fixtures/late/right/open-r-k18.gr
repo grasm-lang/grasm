@@ -1,0 +1,17 @@
+type Bad = { n: i64 }
+fn risky(x: i64) -> i64 ! Bad {
+    if x < 0 {
+        return fail(Bad{ n: x })
+    }
+    return x
+}
+
+fn main() {
+    var xs = []
+    xs.push(1)
+    let f = |x| risky(x)
+    var m = map()
+    m.set("a", f(1))
+    let k = [f(1), f(-1)]
+    print("{k.len()} {k}")
+}

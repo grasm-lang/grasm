@@ -1,0 +1,20 @@
+fn main() {
+    var xs = []
+    var total = None
+    var seen = map()
+    for w in ["abc", "de"] {
+        if xs.len() > 0 {
+            let e = xs[0]
+            total = Some(e.len() * 2)
+            seen.set(e.to_upper(), e.len() + 1)
+            for k in seen.keys() {
+                print("{k.len()} {seen.get(k) ?? 0}")
+            }
+        }
+        match total {
+            Some(n) -> print("{n.abs()}")
+            None -> print("-")
+        }
+        xs.push(w)
+    }
+}

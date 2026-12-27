@@ -1,0 +1,12 @@
+refused/open-region-ref.gr:5:30: error: a `ref` cannot be used inside a region
+                let n = region { rs[0].value }
+                                 ^^
+  help: a reference reaches storage outside the region, so what the region allocates could outlive it — move the work out of the region, or yield a number
+refused/open-region-ref.gr:5:30: error: a `ref` cannot be used inside a region
+                let n = region { rs[0].value }
+                                 ^^^^^
+  help: a reference reaches storage outside the region, so what the region allocates could outlive it — move the work out of the region, or yield a number
+refused/open-region-ref.gr:5:36: error: `_` has no field `value`
+                let n = region { rs[0].value }
+                                       ^^^^^
+3 error(s) found

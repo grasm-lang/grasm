@@ -1,0 +1,5 @@
+refused/open-late-discard.gr:12:13: error: this expression can fail (`i64 ! str`) and its failure is discarded
+                xs[0]
+                ^^^^^
+  help: use `try` to propagate it, `match` to handle both cases, or `??` with a fallback to say what should happen instead
+1 error(s) found

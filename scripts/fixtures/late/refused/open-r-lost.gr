@@ -1,0 +1,12 @@
+type Bad = { n: i64 }
+fn risky(x: i64) -> i64 ! Bad {
+    if x < 0 {
+        return fail(Bad{ n: x })
+    }
+    return x
+}
+fn main() {
+    let f = |x| [risky(x)]
+    f(-1)
+    print("on")
+}

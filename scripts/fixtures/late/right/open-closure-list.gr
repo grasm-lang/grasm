@@ -1,0 +1,11 @@
+type S = { c: [i64] }
+
+fn main() {
+    let f = |k| S{ c: [k] }
+    let r = f(2)
+    for x in r.c {
+        print("{x}")
+    }
+    let c = r.c
+    print("{c[0] + 1} {c.map(|x| x + 1)}")
+}

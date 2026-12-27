@@ -294,6 +294,7 @@ run_gate frontsmoke    scripts/frontsmoke.sh
 run_gate tircontrols   scripts/tircontrols.sh
 run_gate diagdiff      scripts/diagdiff.sh
 run_gate latetest      scripts/latetest.sh
+run_gate erasetest     scripts/erasetest.sh
 run_gate writetable    python3 scripts/writetable.py
 run_gate rowtable      python3 scripts/rowtable.py
 run_gate partest       scripts/partest.sh

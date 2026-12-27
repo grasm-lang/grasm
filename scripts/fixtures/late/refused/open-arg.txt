@@ -1,0 +1,4 @@
+refused/open-arg.gr:6:35: error: type mismatch: expected `str`, found `i64`
+                print("{e.starts_with(3)}")
+                                      ^
+1 error(s) found

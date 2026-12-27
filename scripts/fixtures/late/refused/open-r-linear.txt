@@ -1,0 +1,5 @@
+refused/open-r-linear.gr:11:13: error: linear value `h` is given away before its type is known
+        let a = h
+                ^
+  help: say its type where it is bound, as in `let h: H = ...` ([T-LINEAR])
+1 error(s) found

@@ -1,0 +1,23 @@
+interface Area {
+    fn area(self) -> i64
+}
+
+type Sq = { side: i64 }
+
+impl Area for Sq {
+    fn area(self) -> i64 {
+        self.side * self.side
+    }
+}
+
+fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            let a: str = e.area()
+            print(a)
+        }
+        xs.push(Sq{ side: 2 })
+    }
+}

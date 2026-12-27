@@ -1,0 +1,14 @@
+linear type H = { n: i64 }
+fn open(n: i64) -> H {
+    return H{ n: n }
+}
+fn close(own h: H) {
+    print("closed {h.n}")
+}
+fn main() {
+    let f = |x| open(x)
+    let h = f(1)
+    let a = h
+    close(a)
+    close(h)
+}

@@ -1,0 +1,5 @@
+refused/open-r-bound.gr:1:4: error: the types in `main` are not settled after 100 rounds
+    fn main() {
+       ^^^^
+  help: write the type of an empty list, an empty map or a `None`, as in `var xs: [str] = []`
+1 error(s) found

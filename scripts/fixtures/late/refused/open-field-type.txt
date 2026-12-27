@@ -1,0 +1,5 @@
+refused/open-field-type.gr:12:19: error: no method `len2` on `S`
+                use(e.len2())
+                      ^^^^
+  help: a free function `fn len2(S, ...)` would also work here (UFCS)
+1 error(s) found

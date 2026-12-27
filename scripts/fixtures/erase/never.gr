@@ -1,0 +1,15 @@
+fn main() {
+    var n = 0
+    var xs: [str] = []
+    for i in 0..2 {
+        if n > 5 {
+            let e = xs[0]
+            print("{e.len() + n}")
+        }
+        if n > 9 {
+            xs.push("a")
+        }
+        n += 1
+    }
+    print("{n} {xs.len()}")
+}

@@ -19,10 +19,10 @@
 #                    the runtime by its C names. Each must stop and name the
 #                    whole key, and neither may once a fault is planted in it.
 #
-# The answers are stored, so no reference command is asked. Two programs are
-# known not to get through one command each, by name and by what it says
-# (`KNOWN`); they are counted apart, and one that gets through after all must
-# print its answer like the others.
+# The answers are stored, so no reference command is asked. One program is
+# known not to get through one command, by name and by what it says (`KNOWN`);
+# it is counted apart, and if it gets through after all it must print its
+# answer like the others.
 #
 # `FRONT=` names a prebuilt frontend and holds it alone to what the checker
 # says of each program, which is all a planted fault needs
@@ -41,8 +41,7 @@ trap 'rm -rf "$WORK"' EXIT
 cd scripts/fixtures/late || exit 1
 
 # NAME<tab>HOW<tab>what the command says of it. `both` is run and built.
-KNOWN='right/24-a-field-that-waits	both	hole how `.len` dispatched
-right/16-in-a-generic-function	built	the generated code did not verify'
+KNOWN='right/16-in-a-generic-function	built	the generated code did not verify'
 
 failed=0
 checked=0
@@ -202,7 +201,7 @@ if [ -z "${FRONT:-}" ]; then
 fi
 # A corpus that shrank has checked less than it says.
 echo "tasks: $tasks as said"
-if [ $((checked + ran + refused)) -lt 98 ] || [ "$tasks" -lt 13 ]; then
+if [ $((checked + ran + refused)) -lt 198 ] || [ "$tasks" -lt 13 ]; then
     bad "too few programs"
 fi
 if [ "$failed" -ne 0 ]; then

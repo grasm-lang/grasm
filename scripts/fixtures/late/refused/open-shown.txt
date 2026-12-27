@@ -1,0 +1,5 @@
+refused/open-shown.gr:12:21: error: cannot interpolate a fallible expression
+                print("{xs[0]}")
+                        ^^^^^
+  help: handle the error first with `try` or `match`
+1 error(s) found

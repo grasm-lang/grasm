@@ -1,0 +1,5 @@
+refused/open-r-arith.gr:6:26: error: type mismatch: expected `i64`, found `f64`
+                let s: i64 = e.abs()
+                             ^^^^^^^
+  help: the two number types do not mix on their own — convert with `.as_f64()`, or use a literal, which does adopt the other side
+1 error(s) found

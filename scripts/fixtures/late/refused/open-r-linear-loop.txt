@@ -1,0 +1,5 @@
+refused/open-r-linear-loop.gr:19:19: error: use of moved value `h`
+                close(h)
+                      ^
+  help: ownership was transferred with `own` — the value is gone here
+1 error(s) found

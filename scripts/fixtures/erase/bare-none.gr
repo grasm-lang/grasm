@@ -1,0 +1,11 @@
+fn main() {
+    var last: Option[str] = None
+    for w in ["ab", "cde"] {
+        let first = match last {
+            None -> true
+            _ -> false
+        }
+        print("{first} {w}")
+        last = Some(w)
+    }
+}

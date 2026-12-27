@@ -1,0 +1,7 @@
+refused/open-r-moment.gr:6:19: error: cannot apply `*` to `S`
+        let b = |k| "{x * 2}{k}"
+                      ^^^^^
+refused/open-r-moment.gr:6:23: error: type mismatch: expected `S`, found `i64`
+        let b = |k| "{x * 2}{k}"
+                          ^
+2 error(s) found

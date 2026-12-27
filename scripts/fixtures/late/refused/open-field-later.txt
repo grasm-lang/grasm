@@ -1,0 +1,4 @@
+refused/open-field-later.gr:7:18: error: type mismatch: expected `i64`, found `str`
+        let n: i64 = f(0).c
+                     ^^^^^^
+1 error(s) found

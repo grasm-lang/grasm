@@ -51,6 +51,7 @@ pub fn infer_field(inout c: Ck, inout t: Tys, p: Prog, e: i64) -> i64 {
                 Some(ty) -> {
                     if c.const_pub.get(qual) ?? false {
                         sema.tir_name(c, key, sema.NR_CONST, qual, [])
+                        sema.constant_at(c, t, s, en, ty)
                         return ty
                     }
                     return sema.err_help(c, prog.s(p, nm), prog.e(p, nm), "constant `{name}` in module `{target}` is private", "mark it `pub let` to allow cross-module use")
@@ -67,7 +68,7 @@ pub fn infer_field(inout c: Ck, inout t: Tys, p: Prog, e: i64) -> i64 {
                     }
                     var fresh: [i64] = []
                     for _ in 0..c.fn_ngen[fid] {
-                        fresh.push(tys.fresh(t))
+                        fresh.push(sema.open_at(c, t, s, en, 8 + fresh.len()))
                     }
                     sema.tir_name(c, key, sema.NR_FN, qual, fresh)
                     semcall.hold_generics(c, qual, fresh, s, en, true)
@@ -88,9 +89,13 @@ pub fn infer_field(inout c: Ck, inout t: Tys, p: Prog, e: i64) -> i64 {
     if recv_ty < 0 {
         recv_ty = sema.infer_expr(c, t, p, recv)
     }
+    let _ = sema.force_deferred(c, t, p, recv_ty)
     if t.k[tys.shallow(t, recv_ty)] == tys.K_VAR and c.df_depth > 0 {
+        if sema.look(c, t, recv_ty) and c.walk == sema.WALK_LEARN {
+            return tys.ERROR
+        }
         let out = tys.fresh(t)
-        sema.defer_field(c, recv_ty, nm, out)
+        sema.defer_field(c, recv_ty, nm, s, en, out)
         return out
     }
     field_type_of(c, t, p, recv_ty, nm, s, en)
@@ -238,6 +243,11 @@ pub fn infer_method_call(inout c: Ck, inout t: Tys, p: Prog, e: i64) -> i64 {
     }
     let recv_ty = sema.infer_expr(c, t, p, recv)
     sema.force_deferred(c, t, p, recv_ty)
+    if t.k[tys.shallow(t, recv_ty)] == tys.K_VAR and looks_up(c, t, name, recv_ty) {
+        if sema.look_up(c, t, recv_ty, prog.s(p, nm), prog.e(p, nm), "cannot tell what `{name}` is called on here") {
+            return tys.ERROR
+        }
+    }
     let recv_res = tys.resolve(t, recv_ty)
     let im = interface_method(c, t, p, recv_res, recv, nm, args, s, en)
     if im != -2 {
@@ -281,6 +291,15 @@ pub fn infer_method_call(inout c: Ck, inout t: Tys, p: Prog, e: i64) -> i64 {
         return tys.ERROR
     }
     if t.k[rr] == tys.K_VAR {
+        // Nothing ever says what this is called on, so no value reaches it. A
+        // closure handed to it has parameters nobody can know.
+        if c.walk == sema.WALK_LAST {
+            for a in args {
+                if prog.kind(p, a) != ast.E_CLOSURE {
+                    let _ = sema.infer_expr(c, t, p, a)
+                }
+            }
+        }
         return tys.fresh(t)
     }
     let shown = tys.show(t, recv_ty)
@@ -385,6 +404,7 @@ fn infer_field_of_call(inout c: Ck, inout t: Tys, p: Prog, recv: i64, nm: i64, s
                 Some(ty) -> {
                     if c.const_pub.get(qual) ?? false {
                         sema.tir_name(c, key, sema.NR_CONST, qual, [])
+                        sema.constant_at(c, t, s, en, ty)
                         return ty
                     }
                     return sema.err_help(c, prog.s(p, nm), prog.e(p, nm), "constant `{name}` in module `{target}` is private", "mark it `pub let` to allow cross-module use")
@@ -401,7 +421,7 @@ fn infer_field_of_call(inout c: Ck, inout t: Tys, p: Prog, recv: i64, nm: i64, s
                     }
                     var fresh: [i64] = []
                     for _ in 0..c.fn_ngen[fid] {
-                        fresh.push(tys.fresh(t))
+                        fresh.push(sema.open_at(c, t, s, en, 8 + fresh.len()))
                     }
                     sema.tir_name(c, key, sema.NR_FN, qual, fresh)
                     semcall.hold_generics(c, qual, fresh, s, en, true)
@@ -422,9 +442,13 @@ fn infer_field_of_call(inout c: Ck, inout t: Tys, p: Prog, recv: i64, nm: i64, s
     if recv_ty < 0 {
         recv_ty = sema.infer_expr(c, t, p, recv)
     }
+    let _ = sema.force_deferred(c, t, p, recv_ty)
     if t.k[tys.shallow(t, recv_ty)] == tys.K_VAR and c.df_depth > 0 {
+        if sema.look(c, t, recv_ty) and c.walk == sema.WALK_LEARN {
+            return tys.ERROR
+        }
         let out = tys.fresh(t)
-        sema.defer_field(c, recv_ty, nm, out)
+        sema.defer_field(c, recv_ty, nm, s, en, out)
         return out
     }
     field_type_of(c, t, p, recv_ty, nm, s, en)
@@ -469,6 +493,47 @@ fn compatible(t: Tys, a: i64, b: i64) -> bool {
         return true
     }
     a == b
+}
+
+/// Whether a call of `name` on a receiver nothing is known about has to be
+/// looked up on its type. A free function of that name says what it takes: a
+/// type that has no type parameter is the receiver's from here, and the call
+/// is looked up on it in the ordinary order, a built-in method of the type
+/// going before the function. One that takes any type is meant, unless some
+/// type has a method of the name.
+fn looks_up(c: Ck, inout t: Tys, name: str, recv_ty: i64) -> bool {
+    let fid = sema.lookup_fn(c, name)
+    if fid < 0 or c.fn_params[fid].len() == 0 {
+        return true
+    }
+    let takes = tys.resolve(t, c.fn_params[fid][0])
+    if not names_generic(t, takes) {
+        let _ = tys.unify(t, recv_ty, takes)
+        return false
+    }
+    builtin_rows.is_method(name) or c.method_names.has(name)
+}
+
+/// Whether a type parameter is part of `x`.
+fn names_generic(t: Tys, x: i64) -> bool {
+    let k = t.k[x]
+    if k == tys.K_GENERIC {
+        return true
+    }
+    if k == tys.K_LIST or k == tys.K_REF or k == tys.K_FN or k == tys.K_MAP or k == tys.K_FALLIBLE {
+        if names_generic(t, t.a[x]) {
+            return true
+        }
+        if (k == tys.K_MAP or k == tys.K_FALLIBLE) and names_generic(t, t.b[x]) {
+            return true
+        }
+    }
+    for y in tys.items(t, x) {
+        if names_generic(t, y) {
+            return true
+        }
+    }
+    false
 }
 
 fn ufcs_accepts(c: Ck, inout t: Tys, fid: i64, recv: i64) -> bool {
@@ -764,9 +829,7 @@ fn builtin_method(inout c: Ck, inout t: Tys, p: Prog, recv_ty: i64, recv: i64, n
         }
         if name == "min" or name == "max" {
             ar(c, args, 0, name, s, e)
-            if not sema.is_ordered(t, elem) {
-                sema.err(c, s, e, "cannot take min/max of `{tys.show(t, elem)}` values")
-            }
+            let _ = sema.ask(c, t, sema.ASK_ORDER, elem, s, e, name)
             return tys.option_of(t, elem)
         }
         if name == "is_empty" {
@@ -813,10 +876,7 @@ fn builtin_method(inout c: Ck, inout t: Tys, p: Prog, recv_ty: i64, recv: i64, n
         if name == "sort" {
             require_mutable(c, t, p, recv, nm)
             ar(c, args, 0, name, s, e)
-            let el = tys.shallow(t, elem)
-            if not sema.is_ordered(t, el) {
-                sema.err_help(c, s, e, "`{tys.show(t, elem)}` has no order, so `sort` cannot arrange it", "only `i64`, `f64` and `str` are ordered; use `sort_by` with a key you extract from each element")
-            }
+            let _ = sema.ask(c, t, sema.ASK_ORDER, elem, s, e, name)
             return tys.UNIT
         }
         if name == "remove" {
@@ -846,10 +906,7 @@ fn builtin_method(inout c: Ck, inout t: Tys, p: Prog, recv_ty: i64, recv: i64, n
             if ar(c, args, 1, name, s, e) {
                 let f = fnt1(t, elem, key)
                 sema.check_expr(c, t, p, args[0], f)
-                let kk = tys.shallow(t, key)
-                if not sema.is_ordered(t, kk) {
-                    sema.err_help(c, s, e, "`{tys.show(t, key)}` has no order, so `sort_by` cannot use it as a key", "return an `i64`, `f64` or `str` from the key function")
-                }
+                let _ = sema.ask(c, t, sema.ASK_ORDER, key, s, e, name)
             }
             return tys.UNIT
         }

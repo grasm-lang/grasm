@@ -1,0 +1,5 @@
+refused/open-r-lost.gr:10:5: error: this expression holds failures (`[i64 ! Bad]`) and they are discarded
+        f(-1)
+        ^^^^^
+  help: bind it and handle the failures it holds — a value nothing reads is a failure nothing reports
+1 error(s) found

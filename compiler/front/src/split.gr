@@ -30,10 +30,6 @@ type Facts = {
     gc_e: [i64],
     /// The type as it is shown where it is still undetermined, or "".
     gc_open: [str],
-    disc_s: [i64],
-    disc_e: [i64],
-    /// "" when the discarded value turned out not to be fallible.
-    disc_shown: [str],
     pk_name: [str],
     pk_owner: [str],
     pk_named: [bool],
@@ -64,7 +60,7 @@ type Facts = {
 }
 
 pub fn no_facts() -> Facts {
-    Facts{ d_s: [], d_e: [], d_msg: [], d_help: [], el_s: [], el_len: [], el_open: [], gc_s: [], gc_e: [], gc_open: [], disc_s: [], disc_e: [], disc_shown: [], pk_name: [], pk_owner: [], pk_named: [], pk_s: [], pk_e: [], pk_gen: [], pk_gidx: [], pk_key_m: [], pk_key_h: [], pk_par_m: [], pk_par_h: [], pn_at: [], pn_name: [], pn_s: [], pn_e: [], rt: [], kg_owner: [], kg_idx: [], pg_owner: [], pg_idx: [], vr_k: [], vr_v: [], cr_k: [], cr_v: [] }
+    Facts{ d_s: [], d_e: [], d_msg: [], d_help: [], el_s: [], el_len: [], el_open: [], gc_s: [], gc_e: [], gc_open: [], pk_name: [], pk_owner: [], pk_named: [], pk_s: [], pk_e: [], pk_gen: [], pk_gidx: [], pk_key_m: [], pk_key_h: [], pk_par_m: [], pk_par_h: [], pn_at: [], pn_name: [], pn_s: [], pn_e: [], rt: [], kg_owner: [], kg_idx: [], pg_owner: [], pg_idx: [], vr_k: [], vr_v: [], cr_k: [], cr_v: [] }
 }
 
 /// Module `mi`'s bodies checked from the collected state `c0`/`t0`.
@@ -80,7 +76,7 @@ pub fn check_module_alone(c0: Ck, t0: Tys, p: Prog, mi: i64) -> Facts {
 pub fn facts_since(before: Ck, after: Ck, inout t: Tys) -> Facts {
     var f = no_facts()
     var c = after
-    sema.settle_map_keys(c, t, before.mk_t.len())
+    sema.settle_asks(c, t, before.asks.len(), true)
     for i in before.d_s.len()..c.d_s.len() {
         f.d_s.push(c.d_s[i])
         f.d_e.push(c.d_e[i])
@@ -96,16 +92,6 @@ pub fn facts_since(before: Ck, after: Ck, inout t: Tys) -> Facts {
         f.gc_s.push(c.gc_s[i])
         f.gc_e.push(c.gc_e[i])
         f.gc_open.push(if tys.undetermined(t, c.gc_t[i]) { tys.show(t, c.gc_t[i]) } else { "" })
-    }
-    for i in before.pending_disc_s.len()..c.pending_disc_s.len() {
-        f.disc_s.push(c.pending_disc_s[i])
-        f.disc_e.push(c.pending_disc_e[i])
-        let r = tys.shallow(t, c.pending_disc_t[i])
-        if t.k[r] == tys.K_FALLIBLE {
-            f.disc_shown.push(tys.show(t, r))
-        } else {
-            f.disc_shown.push("")
-        }
     }
     for i in before.pk_name.len()..c.pk_name.len() {
         pk_fact(f, c, t, i)
@@ -241,14 +227,6 @@ pub fn finish_facts(c0: Ck, coll: Facts, mods: [Facts], eff: EffList) -> Ck {
             if touching.has(f.pn_at[i]) {
                 let (m, h) = sema.pn_words(f.pn_name[i])
                 sema.err_help(c, f.pn_s[i], f.pn_e[i], m, h)
-            }
-        }
-    }
-    for f in all {
-        for i in 0..f.disc_s.len() {
-            if f.disc_shown[i] != "" {
-                let (m, h) = sema.disc_words(f.disc_shown[i])
-                sema.err_help(c, f.disc_s[i], f.disc_e[i], m, h)
             }
         }
     }

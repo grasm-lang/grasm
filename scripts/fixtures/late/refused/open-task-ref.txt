@@ -1,0 +1,5 @@
+refused/open-task-ref.gr:8:29: error: a task cannot use `r` -- it reaches a `ref` from outside, which tasks would share
+                        print("{r}")
+                                ^
+  help: tasks share nothing mutable -- send the value on a channel instead
+1 error(s) found

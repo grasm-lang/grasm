@@ -1,0 +1,8 @@
+refused/open-late-ref.gr:6:45: error: cannot use `r` inside a parallel operation — it reaches a `ref` from outside, which every element would share
+                let ys = [1, 2].par_map(|k| k + r.value)
+                                                ^
+  help: elements are processed on several cores, so two of them reaching the same slot would race — use `map` or `filter` for work over shared state, or build the reference inside the function, one per element
+refused/open-late-ref.gr:6:47: error: `_` has no field `value`
+                let ys = [1, 2].par_map(|k| k + r.value)
+                                                  ^^^^^
+2 error(s) found

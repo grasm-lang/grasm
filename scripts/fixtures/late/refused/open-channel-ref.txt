@@ -1,0 +1,5 @@
+refused/open-channel-ref.gr:6:27: error: a channel cannot carry a `ref`: the task receiving it would share the cell with the one sending it
+                chan_send(ch, rs[0])
+                              ^^^^^
+  help: send the value itself, or wrap the shared state in an `actor` ([E-ACTOR])
+1 error(s) found

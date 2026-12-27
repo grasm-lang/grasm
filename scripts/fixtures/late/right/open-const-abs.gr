@@ -1,0 +1,13 @@
+let EMPTY = []
+
+fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            let l = [e.abs() * 2] + EMPTY
+            print("{l}")
+        }
+        xs.push(-1.5)
+    }
+}

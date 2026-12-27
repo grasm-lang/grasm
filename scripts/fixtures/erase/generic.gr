@@ -1,0 +1,17 @@
+fn first[T](xs: [T]) -> Option[T] {
+    if xs.len() > 0 {
+        return Some(xs[0])
+    }
+    None
+}
+
+fn main() {
+    var xs: [f64] = []
+    for i in 0..2 {
+        match first(xs) {
+            Some(v) -> print("{v.abs() * 2}")
+            None -> print("none")
+        }
+        xs.push(-0.5)
+    }
+}

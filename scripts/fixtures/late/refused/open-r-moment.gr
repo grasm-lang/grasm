@@ -1,0 +1,9 @@
+type S = { c: str }
+fn main() {
+    let x = 7
+    let a = |k| "{x}{k.len()}"
+    let x = S{ c: "abc" }
+    let b = |k| "{x * 2}{k}"
+    print("{a(b(1)).len()}")
+    print(b(2))
+}

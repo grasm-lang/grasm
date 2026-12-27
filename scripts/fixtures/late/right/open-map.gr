@@ -1,0 +1,10 @@
+fn main() {
+    var m = map()
+    for w in ["a", "b", "a"] {
+        match m.get(w) {
+            Some(v) -> print("{w} {v.floor() + 1}")
+            None -> print("{w} new")
+        }
+        m.set(w, 2.5)
+    }
+}

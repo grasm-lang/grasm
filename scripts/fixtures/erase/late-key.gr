@@ -1,0 +1,12 @@
+type S = { c: str }
+
+fn main() {
+    var xs: [S] = []
+    for i in 0..2 {
+        if i == 1 {
+            let m = { xs[0]: 1 }
+            print("{m.len()}")
+        }
+        xs.push(S{ c: "a" })
+    }
+}

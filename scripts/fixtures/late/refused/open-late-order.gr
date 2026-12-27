@@ -1,0 +1,8 @@
+type S = { c: str }
+
+fn main() {
+    var xs = []
+    xs.sort()
+    xs.push(S{ c: "a" })
+    print("{xs.len()}")
+}

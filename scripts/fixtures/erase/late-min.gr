@@ -1,0 +1,8 @@
+type S = { c: str }
+
+fn main() {
+    var xs: [S] = []
+    let m = xs.max()
+    xs.push(S{ c: "a" })
+    print("{xs.len()}")
+}

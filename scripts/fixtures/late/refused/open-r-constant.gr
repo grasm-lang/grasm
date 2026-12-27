@@ -1,0 +1,20 @@
+let NONE = None
+
+fn f() -> i64 {
+    match NONE {
+        Some(v) -> {
+            let n: i64 = v.to_upper()
+            return n
+        }
+        None -> {}
+    }
+    let y: Option[str] = NONE
+    if y.is_some() {
+        return 2
+    }
+    return 1
+}
+
+fn main() {
+    print("{f()}")
+}

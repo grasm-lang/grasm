@@ -1,0 +1,5 @@
+refused/open-late-order.gr:5:5: error: `S` has no order, so `sort` cannot arrange it
+        xs.sort()
+        ^^^^^^^^^
+  help: only `i64`, `f64` and `str` are ordered; use `sort_by` with a key you extract from each element
+1 error(s) found

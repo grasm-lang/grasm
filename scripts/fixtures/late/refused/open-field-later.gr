@@ -1,0 +1,10 @@
+type S = { c: str }
+
+fn main() {
+    var xs = []
+    let e = xs.pop() ?? S{ c: "q" }
+    let f = |i| xs[i]
+    let n: i64 = f(0).c
+    xs.push(e)
+    print("{n}")
+}

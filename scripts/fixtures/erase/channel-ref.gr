@@ -1,0 +1,10 @@
+fn main() {
+    let ch: Chan[ref i64] = chan_new(2)
+    var rs: [ref i64] = []
+    for i in 0..2 {
+        if i == 1 {
+            chan_send(ch, rs[0])
+        }
+        rs.push(ref(5))
+    }
+}

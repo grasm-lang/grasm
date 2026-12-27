@@ -1,0 +1,15 @@
+fn main() {
+    var xs = []
+    var out = []
+    for i in 0..3 {
+        if i > 0 {
+            let e = xs[0]
+            if out.len() > 0 {
+                let z = out[0]
+                print("{z.abs()}")
+            }
+            out.push(e.abs() * 2)
+        }
+        xs.push(-1.5)
+    }
+}

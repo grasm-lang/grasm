@@ -1,0 +1,17 @@
+type Part =
+    | Star
+    | Text(s: str)
+
+fn main() {
+    var res: [Part] = []
+    for i in 0..2 {
+        if res.len() > 0 {
+            let star = match res[0] {
+                Star -> true
+                _ -> false
+            }
+            print("{star}")
+        }
+        res.push(Text("a"))
+    }
+}

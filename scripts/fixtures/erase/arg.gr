@@ -1,0 +1,10 @@
+fn main() {
+    var xs: [str] = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            print("{e.starts_with(3)}")
+        }
+        xs.push("abc")
+    }
+}

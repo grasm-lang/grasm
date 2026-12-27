@@ -201,8 +201,36 @@ type Ck = {
     df_recv: [i64],
     df_name: [i64],
     df_out: [i64],
+    /// Where a field read that waits is, for its report.
+    df_s: [i64],
+    df_e: [i64],
     dc_depth: i64,
     df_depth: i64,
+    // Where the closure literal whose body is being checked starts, or -1.
+    closure_at: i64,
+    // Questions a rule asks of a type that was not known where they were
+    // asked: asked again where the body and where the program ends.
+    asks: [Ask],
+    // A body is walked again with what a walk of it learnt of the types an
+    // empty list and the like leave open (docs/self-hosting.md §6.105):
+    // how this walk is made (`WALK_*`), the how-manieth it is, those types'
+    // places in this body (which expression, which of its types, the type),
+    // the ones a call or a field was looked up on, what earlier walks learnt
+    // of each.
+    walk: i64,
+    walks: i64,
+    pl_at: [i64],
+    pl_slot: [i64],
+    pl_ty: [i64],
+    looked: Map[i64, bool],
+    given: Map[i64, [Learnt]],
+    // Method calls on a receiver still open there.
+    unsure: [Unsure],
+    // The name of every method an `impl` declares.
+    // The types of the constants whose type is still open once their own value
+    // has been read.
+    open_consts: [i64],
+    method_names: Map[str, bool],
     // Bound obligations: (var, interfaces, span, caller bounds, caller names).
     bo_var: [i64],
     bo_ifaces: [[str]],
@@ -218,9 +246,6 @@ type Ck = {
     el_s: [i64],
     el_len: [i64],
     el_t: [i64],
-    pending_disc_s: [i64],
-    pending_disc_e: [i64],
-    pending_disc_t: [i64],
     value_rows: Map[i64, i64],
     callee_rows: Map[i64, i64],
     // Generic parameters that reach a map key or a parallel operation inside
@@ -238,12 +263,6 @@ type Ck = {
     // Key types refused where a map's type is written: a literal of that type
     // is not told again.
     refused_keys: [i64],
-    // Key types that still held a variable where they were asked, and the
-    // generic function each stands in: asked again at the end.
-    mk_t: [i64],
-    mk_s: [i64],
-    mk_e: [i64],
-    mk_owner: [str],
     // Closures that reach a `ref` from outside, and parallel operations
     // handed one by name.
     ref_touching: Map[i64, bool],
@@ -260,7 +279,7 @@ type Ck = {
 }
 
 pub fn new_ck() -> Ck {
-    var c = Ck{ f_types: map(), f_checked: map(), f_binds: map(), f_wraps: map(), n_kind: map(), n_q: map(), n_targs: map(), c_kind: map(), c_q: map(), c_targs: map(), m_kind: map(), m_a: map(), m_b: map(), ok_wrapped: map(), float_lits: map(), closure_types: map(), parallel_ok: map(), mem_kind: map(), mem_s: map(), cop_kind: map(), cop_s: map(), cells: map(), pcells: map(), c_sigs: map(), exports: [], aliases: map(), alias_names: map(), type_module: map(), fn_index: map(), fn_q: [], fn_pub: [], fn_ngen: [], fn_bounds: [], fn_params: [], fn_modes: [], fn_lent: [], fn_ret: [], fn_err: [], fn_rows: map(), extern_names: map(), closure_rows: map(), consts: map(), const_pub: map(), interfaces: map(), impls_q: map(), impls_iface: map(), impl_of: map(), linear_types: map(), actor_types: map(), handler_ids: map(), eff_index: map(), eff_handler: [], eff_op0: [], eff_opn: [], op_name: [], op_params: [], op_ret: [], variants: map(), export_names: map(), runtime_mods: map(), cur: "main", cur_mi: 0, expr_types: map(), b_name: [], b_ty: [], b_mut: [], b_kind: [], b_moved: [], b_owned: [], b_at_s: [], b_at_e: [], b_loop: [], b_scope: [], b_dead: [], b_closure: [], hide_from: [], hide_to: [], sc_start: [], closure_floors: [], with_eff: [], with_floor: [], region_floors: [], unsafe_depth: 0, region_depth: 0, discarding: false, tail_fn: "\0", tail_fn_name: "\0", fn_ret_ty: tys.UNIT, fn_err_ty: -1, err_open: false, parallel_depth: 0, concurrent_depth: 0, go_floor: -1, parallel_floor: -1, tc_floor: -1, tc_base: -1, parallel_fn_floor: -1, loop_depth: 0, fn_scope_base: 0, current_generics: [], current_bounds: [], hof_closures: map(), closure_touches_outside_ref: false, dc_level: [], dc_params: [], dc_body: [], dc_ptys: [], dc_ret: [], dc_at: [], dc_mark: [], dc_moved: [], dc_hide_from: [], dc_hide_to: [], dc_unsafe: [], df_level: [], df_recv: [], df_name: [], df_out: [], dc_depth: 0, df_depth: 0, bo_var: [], bo_ifaces: [], bo_s: [], bo_e: [], bo_bounds: [], bo_names: [], gc_s: [], gc_e: [], gc_t: [], el_s: [], el_len: [], el_t: [], pending_disc_s: [], pending_disc_e: [], pending_disc_t: [], value_rows: map(), callee_rows: map(), key_owner: "\0", key_generics: map(), par_generics: map(), pk_name: [], pk_fresh: [], pk_s: [], pk_e: [], pk_owner: [], pk_named: [], refused_keys: [], mk_t: [], mk_s: [], mk_e: [], mk_owner: [], ref_touching: map(), pn_at: [], pn_name: [], pn_s: [], pn_e: [], d_s: [], d_e: [], d_msg: [], d_help: [] }
+    var c = Ck{ f_types: map(), f_checked: map(), f_binds: map(), f_wraps: map(), n_kind: map(), n_q: map(), n_targs: map(), c_kind: map(), c_q: map(), c_targs: map(), m_kind: map(), m_a: map(), m_b: map(), ok_wrapped: map(), float_lits: map(), closure_types: map(), parallel_ok: map(), mem_kind: map(), mem_s: map(), cop_kind: map(), cop_s: map(), cells: map(), pcells: map(), c_sigs: map(), exports: [], aliases: map(), alias_names: map(), type_module: map(), fn_index: map(), fn_q: [], fn_pub: [], fn_ngen: [], fn_bounds: [], fn_params: [], fn_modes: [], fn_lent: [], fn_ret: [], fn_err: [], fn_rows: map(), extern_names: map(), closure_rows: map(), consts: map(), const_pub: map(), interfaces: map(), impls_q: map(), impls_iface: map(), impl_of: map(), linear_types: map(), actor_types: map(), handler_ids: map(), eff_index: map(), eff_handler: [], eff_op0: [], eff_opn: [], op_name: [], op_params: [], op_ret: [], variants: map(), export_names: map(), runtime_mods: map(), cur: "main", cur_mi: 0, expr_types: map(), b_name: [], b_ty: [], b_mut: [], b_kind: [], b_moved: [], b_owned: [], b_at_s: [], b_at_e: [], b_loop: [], b_scope: [], b_dead: [], b_closure: [], hide_from: [], hide_to: [], sc_start: [], closure_floors: [], with_eff: [], with_floor: [], region_floors: [], unsafe_depth: 0, region_depth: 0, discarding: false, tail_fn: "\0", tail_fn_name: "\0", fn_ret_ty: tys.UNIT, fn_err_ty: -1, err_open: false, parallel_depth: 0, concurrent_depth: 0, go_floor: -1, parallel_floor: -1, tc_floor: -1, tc_base: -1, parallel_fn_floor: -1, loop_depth: 0, fn_scope_base: 0, current_generics: [], current_bounds: [], hof_closures: map(), closure_touches_outside_ref: false, dc_level: [], dc_params: [], dc_body: [], dc_ptys: [], dc_ret: [], dc_at: [], dc_mark: [], dc_moved: [], dc_hide_from: [], dc_hide_to: [], dc_unsafe: [], df_level: [], df_recv: [], df_name: [], df_out: [], dc_depth: 0, df_depth: 0, bo_var: [], bo_ifaces: [], bo_s: [], bo_e: [], bo_bounds: [], bo_names: [], gc_s: [], gc_e: [], gc_t: [], el_s: [], el_len: [], el_t: [], value_rows: map(), callee_rows: map(), key_owner: "\0", key_generics: map(), par_generics: map(), pk_name: [], pk_fresh: [], pk_s: [], pk_e: [], pk_owner: [], pk_named: [], refused_keys: [], ref_touching: map(), pn_at: [], pn_name: [], pn_s: [], pn_e: [], d_s: [], d_e: [], d_msg: [], d_help: [], df_s: [], df_e: [], closure_at: -1, asks: [], walk: 0, walks: 0, pl_at: [], pl_slot: [], pl_ty: [], looked: map(), given: map(), unsure: [], method_names: map(), open_consts: [] }
     c.variants.set("Some", [vcode(tys.OPTION, 0)])
     c.variants.set("None", [vcode(tys.OPTION, 1)])
     c.variants.set("NotFound", [vcode(tys.IOERROR, 0)])
@@ -828,7 +847,7 @@ fn set_module(inout c: Ck, p: Prog, mi: i64) {
 /// What the checker settles once every body is walked: generic
 /// constructors and empty literals left undetermined are errors.
 fn finish(inout c: Ck, inout t: Tys, p: Prog) {
-    settle_map_keys(c, t, 0)
+    settle_asks(c, t, 0, true)
     flush_generic_checks(c, t, true)
     flush_generic_checks(c, t, false)
     for i in 0..c.pn_at.len() {
@@ -837,7 +856,6 @@ fn finish(inout c: Ck, inout t: Tys, p: Prog) {
             err_help(c, c.pn_s[i], c.pn_e[i], m, h)
         }
     }
-    flush_discards(c, t, p)
     var resolved_once: Map[i64, bool] = map()
     for i in 0..c.el_s.len() {
         if not tys.undetermined(t, c.el_t[i]) {
@@ -858,28 +876,543 @@ fn finish(inout c: Ck, inout t: Tys, p: Prog) {
     }
 }
 
-/// Forgets the key types a walk since `mark` left to be asked again, as
+/// Forgets the questions a walk since `mark` left to be asked again, as
 /// `truncate_errs` forgets what it reported.
-pub fn truncate_keys(inout c: Ck, mark: i64) {
-    while c.mk_t.len() > mark {
-        c.mk_t.pop()
-        c.mk_s.pop()
-        c.mk_e.pop()
-        c.mk_owner.pop()
+pub fn truncate_asks(inout c: Ck, mark: i64) {
+    while c.asks.len() > mark {
+        c.asks.pop()
     }
 }
 
-/// The key types from the `from`th on that held a variable where they were
-/// asked, asked again. Before the generics' constraints go to their callers,
-/// since one of these may be a type parameter.
-pub fn settle_map_keys(inout c: Ck, inout t: Tys, from: i64) {
+/// A question a rule asks (`ASK_*`) of a type that was not known where it was
+/// asked.
+type Ask = {
+    kind: i64,
+    ty: i64,
+    s: i64,
+    e: i64,
+    name: str,
+    /// The generic function it stands in (`key_owner`).
+    owner: str,
+    /// The closure literal it stands in, or -1.
+    closure: i64,
+}
+
+/// A map's key type ([T-MAP-KEY]).
+pub let ASK_KEY = 0
+/// What is put in order: a list's elements, or a key.
+pub let ASK_ORDER = 1
+/// What a region produces, a function or a `ref` used inside one, and what a
+/// call in one is handed.
+let ASK_REGION = 2
+let ASK_REGION_FN = 3
+let ASK_REGION_REF = 4
+pub let ASK_REGION_ARG = 5
+/// A name from outside: of a closure, a task, a parallel operation.
+let ASK_TOUCHES = 6
+let ASK_TASK = 7
+let ASK_PARALLEL = 8
+/// The elements a parallel operation is given.
+pub let ASK_ELEMENT = 9
+/// What would hold a linear value, and a name a closure captures.
+let ASK_LINEAR = 10
+let ASK_CAPTURES = 11
+/// A constant's value, and a function value's effect row.
+let ASK_CONST_REF = 12
+let ASK_ROW = 13
+/// A value nobody reads: one that can fail, or holds one that can, or only
+/// the second.
+let ASK_DISCARD = 14
+let ASK_HELD = 15
+/// What goes into a channel.
+pub let ASK_SENT = 16
+/// Linear values: a name given away, one left at a scope's end, one assigned
+/// over, one given away on some paths.
+let ASK_GIVEN = 17
+let ASK_OWED = 18
+let ASK_DROPPED = 19
+let ASK_PATHS = 20
+/// A value that can fail, bound without its type, or put into a text or printed.
+let ASK_FAILS = 21
+pub let ASK_SHOWN = 22
+
+/// Asks a rule's question of a type, now and, while a part of the type is not
+/// known, again later. Whether it was refused.
+pub fn ask(inout c: Ck, inout t: Tys, kind: i64, ty: i64, s: i64, e: i64, name: str) -> bool {
+    if refused(c, t, kind, ty, s, e, name) {
+        return true
+    }
+    if tys.undetermined(t, ty) {
+        put_off(c, kind, ty, s, e, name)
+    }
+    false
+}
+
+fn put_off(inout c: Ck, kind: i64, ty: i64, s: i64, e: i64, name: str) {
+    c.asks.push(Ask{ kind: kind, ty: ty, s: s, e: e, name: name, owner: c.key_owner, closure: c.closure_at })
+}
+
+/// Whether type `ty` breaks the rule `kind`, as far as it is known; said if
+/// it does.
+fn refused(inout c: Ck, inout t: Tys, kind: i64, ty: i64, s: i64, e: i64, name: str) -> bool {
+    if kind == ASK_KEY {
+        return not semcall.ask_map_key(c, t, ty, s, e)
+    }
+    if kind == ASK_ORDER {
+        if is_ordered(t, ty) {
+            return false
+        }
+        if name == "sort" {
+            err_help(c, s, e, "`{tys.show(t, ty)}` has no order, so `sort` cannot arrange it", "only `i64`, `f64` and `str` are ordered; use `sort_by` with a key you extract from each element")
+        } else if name == "sort_by" {
+            err_help(c, s, e, "`{tys.show(t, ty)}` has no order, so `sort_by` cannot use it as a key", "return an `i64`, `f64` or `str` from the key function")
+        } else if name == "<" {
+            err(c, s, e, "cannot compare `{tys.show(t, ty)}` values with `<`/`>`")
+        } else {
+            err(c, s, e, "cannot take min/max of `{tys.show(t, ty)}` values")
+        }
+        return true
+    }
+    if kind == ASK_REGION {
+        let k = t.k[tys.resolve(t, ty)]
+        if k == tys.K_UNIT or k == tys.K_I64 or k == tys.K_INT or k == tys.K_F64 or k == tys.K_BOOL or k == tys.K_VAR or k == tys.K_ERROR {
+            return false
+        }
+        err_help(c, s, e, "a region cannot produce a `{tys.show(t, ty)}`", "everything allocated inside a region dies at the closing brace, so only a number or a `bool` can come out — compute what you need and yield that")
+        return true
+    }
+    if kind == ASK_REGION_FN {
+        if not carries_fn(c, t, ty) {
+            return false
+        }
+        err_help(c, s, e, "a function value cannot be used inside a region", "a function written outside the region carries its captures, so what the region allocates could be kept — write the closure inside the region, or move the call out")
+        return true
+    }
+    if kind == ASK_REGION_REF {
+        if not carries_ref(c, t, ty) {
+            return false
+        }
+        err_help(c, s, e, "a `ref` cannot be used inside a region", "a reference reaches storage outside the region, so what the region allocates could outlive it — move the work out of the region, or yield a number")
+        return true
+    }
+    if kind == ASK_REGION_ARG {
+        if not carries_fn(c, t, ty) {
+            return false
+        }
+        err_help(c, s, e, "cannot pass a function into a call inside a region", "a function value written outside the region carries its captures, so what the region allocates could be kept — write the closure inside the region, or move the call out")
+        return true
+    }
+    if kind == ASK_TOUCHES {
+        return carries_ref(c, t, ty)
+    }
+    if kind == ASK_TASK {
+        if not task_shares_ref(c, t, ty) {
+            return false
+        }
+        err_help(c, s, e, "a task cannot use `{name}` -- it reaches a `ref` from outside, which tasks would share", "tasks share nothing mutable -- send the value on a channel instead")
+        return true
+    }
+    if kind == ASK_PARALLEL {
+        if not carries_ref(c, t, ty) {
+            return false
+        }
+        err_help(c, s, e, "cannot use `{name}` inside a parallel operation — it reaches a `ref` from outside, which every element would share", "elements are processed on several cores, so two of them reaching the same slot would race — use `map` or `filter` for work over shared state, or build the reference inside the function, one per element")
+        return true
+    }
+    if kind == ASK_ELEMENT {
+        return semcall.ask_parallel_elem(c, t, ty, name, s, e)
+    }
+    if kind == ASK_LINEAR {
+        if not holds_linear(c, t, ty) {
+            return false
+        }
+        err_help(c, s, e, "`{tys.show(t, ty)}` would hold a linear value", "a list, map, tuple, `ref`, `Option` or other generic cannot promise to consume what it holds exactly once -- keep the linear value in its own binding ([T-LINEAR-CONTAIN])")
+        return true
+    }
+    if kind == ASK_CAPTURES {
+        if not is_linear(c, t, ty) {
+            return false
+        }
+        err_help(c, s, e, "a closure cannot capture the linear value `{name}`", "a closure may run any number of times, so it cannot promise to consume it once ([T-LINEAR-CONTAIN]); pass it as an argument instead")
+        return true
+    }
+    if kind == ASK_FAILS or kind == ASK_SHOWN {
+        let r = tys.shallow(t, ty)
+        if t.k[r] != tys.K_FALLIBLE {
+            return false
+        }
+        if kind == ASK_FAILS {
+            err_help(c, s, e, "this expression can fail — its error must be handled", "use `try` to propagate it, `match` to handle both cases, or annotate the binding `: {tys.show(t, r)}` to hold it as a value")
+        } else if name == "" {
+            err_help(c, s, e, "cannot interpolate a fallible expression", "handle the error first with `try` or `match`")
+        } else {
+            err_help(c, s, e, "cannot {name} a fallible value", "handle the error first with `try` or `match`")
+        }
+        return true
+    }
+    if kind == ASK_DISCARD or kind == ASK_HELD {
+        let r = tys.shallow(t, ty)
+        if t.k[r] == tys.K_FALLIBLE {
+            if kind == ASK_HELD {
+                return false
+            }
+            err_help(c, s, e, "this expression can fail (`{tys.show(t, ty)}`) and its failure is discarded", "use `try` to propagate it, `match` to handle both cases, or `??` with a fallback to say what should happen instead")
+            return true
+        }
+        if not holds_fallible(c, t, r, 0) {
+            return false
+        }
+        err_help(c, s, e, "this expression holds failures (`{tys.show(t, ty)}`) and they are discarded", "bind it and handle the failures it holds — a value nothing reads is a failure nothing reports")
+        return true
+    }
+    if kind == ASK_SENT {
+        if not task_shares_ref(c, t, ty) {
+            return false
+        }
+        err_help(c, s, e, "a channel cannot carry a `ref`: the task receiving it would share the cell with the one sending it", "send the value itself, or wrap the shared state in an `actor` ([E-ACTOR])")
+        return true
+    }
+    if kind == ASK_GIVEN or kind == ASK_OWED or kind == ASK_DROPPED or kind == ASK_PATHS {
+        if not is_linear(c, t, ty) {
+            return false
+        }
+        if kind == ASK_GIVEN {
+            err_help(c, s, e, "linear value `{name}` is given away before its type is known", "say its type where it is bound, as in `let {name}: {tys.show(t, ty)} = ...` ([T-LINEAR])")
+        } else if kind == ASK_OWED {
+            err_help(c, s, e, name, "a `{tys.show(t, ty)}` must be handed on exactly once -- pass it to the function that finishes it, return it, or move it into another binding ([T-LINEAR])")
+        } else if kind == ASK_DROPPED {
+            err_help(c, s, e, "assigning to `{name}` drops a linear value that was never consumed", "consume the value it holds first -- pass it to the function that finishes it")
+        } else {
+            err_help(c, s, e, "linear value `{name}` is consumed on one path here and not on another", "every way through must consume it, or none may ([T-LINEAR])")
+        }
+        return true
+    }
+    if kind == ASK_CONST_REF {
+        if not carries_ref(c, t, ty) {
+            return false
+        }
+        err_help(c, s, e, "constant `{name}` holds a reference", "a constant is evaluated again at every mention, so each one would be a different slot — bind it with `let` inside a function instead")
+        return true
+    }
+    false
+}
+
+/// The questions from the `from`th on, asked again: those whose type is known
+/// now, or all, for the `last` time. At the end that is before the generics'
+/// constraints go to their callers, since a type asked about may be a type
+/// parameter.
+pub fn settle_asks(inout c: Ck, inout t: Tys, from: i64, last: bool) {
+    if c.asks.len() == from {
+        return
+    }
+    let waiting = c.asks.slice(from, c.asks.len())
+    truncate_asks(c, from)
     let owner = c.key_owner
-    let n = c.mk_t.len()
-    for i in from..n {
-        c.key_owner = c.mk_owner[i]
-        semcall.require_map_key(c, t, c.mk_t[i], c.mk_s[i], c.mk_e[i])
+    for a in waiting {
+        if not last and tys.undetermined(t, a.ty) {
+            c.asks.push(a)
+        } else if a.kind == ASK_ROW {
+            if t.k[tys.shallow(t, a.ty)] != tys.K_VAR {
+                record_value_row(c, t, a.s, a.ty)
+            }
+        } else {
+            c.key_owner = a.owner
+            if refused(c, t, a.kind, a.ty, a.s, a.e, a.name) and a.kind == ASK_TOUCHES and a.closure >= 0 {
+                c.ref_touching.set(a.closure, true)
+            }
+        }
     }
     c.key_owner = owner
+}
+
+// ---------------------------------------------------------------------
+// Walking a body
+// ---------------------------------------------------------------------
+
+/// What a walk learnt of an open type: which of the types made there it is
+/// (its slot), the type, and how it reads.
+type Learnt = { slot: i64, ty: i64, shown: str }
+
+/// What was looked up on a type that was open there -- a method, or a match
+/// arm's name, which may be a variant's -- and what to say if that is never
+/// done on the type it has.
+type Unsure = { ty: i64, s: i64, e: i64, words: str }
+
+/// The first walk of a body: a call on an open type answers an open type.
+/// What is done with that may settle it wrongly (`e.abs() * 2` makes an integer
+/// of it), so nothing is learnt from this walk but that another is needed.
+let WALK_FIRST = 0
+/// One that learns: such a call answers the error type, so that what is done
+/// with it settles nothing.
+pub let WALK_LEARN = 1
+/// The first walk's way, with all that was learnt.
+pub let WALK_LAST = 2
+
+let MOST_WALKS = 100
+
+/// Notes type `ty` as made at `s`..`e`, and gives it what was learnt of it.
+pub fn place(inout c: Ck, inout t: Tys, s: i64, e: i64, slot: i64, ty: i64) {
+    c.pl_at.push(prog.key(s, e))
+    c.pl_slot.push(slot)
+    c.pl_ty.push(ty)
+    if c.given.len() > 0 {
+        for l in c.given.get(prog.key(s, e)) ?? [] {
+            if l.slot == slot {
+                let _ = tys.unify(t, ty, l.ty)
+            }
+        }
+    }
+}
+
+/// A new open type with a place.
+pub fn open_at(inout c: Ck, inout t: Tys, s: i64, e: i64, slot: i64) -> i64 {
+    let ty = tys.fresh(t)
+    place(c, t, s, e, slot, ty)
+    ty
+}
+
+/// Notes a constant's type where it is named, if it is open still.
+pub fn constant_at(inout c: Ck, inout t: Tys, s: i64, e: i64, ty: i64) {
+    if c.open_consts.len() > 0 and tys.undetermined(t, ty) {
+        place(c, t, s, e, 6, ty)
+    }
+}
+
+/// Notes that something at `s`..`e` was looked up on the open type `x`. Whether
+/// it is to answer the error type for now.
+pub fn look_up(inout c: Ck, t: Tys, x: i64, s: i64, e: i64, words: str) -> bool {
+    c.unsure.push(Unsure{ ty: x, s: s, e: e, words: words })
+    look(c, t, x) and c.walk == WALK_LEARN
+}
+
+/// Notes that the open type `x` was looked up on: every place whose type it is
+/// or is part of. Whether there is one.
+pub fn look(inout c: Ck, t: Tys, x: i64) -> bool {
+    let v = t.a[tys.shallow(t, x)]
+    var found = false
+    for i in 0..c.pl_ty.len() {
+        if tys.occurs(t, v, c.pl_ty[i]) {
+            c.looked.set(i, true)
+            found = true
+        }
+    }
+    found
+}
+
+/// Checks a body: a function's, a test's, a benchmark's, or a constant's value,
+/// whose type it answers.
+///
+/// A call or a field is looked up on its receiver's type, and an empty list's
+/// elements have none before something is put in. So where a call met such a
+/// type and the walk found nothing wrong, the body is walked again with what
+/// is known of it at the end given to the empty list from the start, as if it
+/// had been written there, until a walk learns nothing more. The last walk's
+/// diagnostics stand (docs/self-hosting.md §6.105).
+fn check_body(inout c: Ck, inout t: Tys, p: Prog, d: i64) -> i64 {
+    let errs0 = errs(c)
+    let asks0 = c.asks.len()
+    let el0 = c.el_s.len()
+    let gc0 = c.gc_s.len()
+    let pk0 = c.pk_name.len()
+    let pn0 = c.pn_at.len()
+    let bo0 = c.bo_var.len()
+    if c.given.len() > 0 {
+        c.given = map()
+    }
+    // A constant's type may be open still, and what a walk that is forgotten
+    // settled of it is taken back.
+    var held: [i64] = []
+    for x in c.open_consts {
+        tys.open_vars(t, x, held)
+    }
+    c.walk = WALK_FIRST
+    c.walks = 0
+    var ty = walk_once(c, t, p, d)
+    // Whether a receiver without a place has had its second walk.
+    var twice = false
+    while true {
+        if c.walk == WALK_FIRST and errs(c) > errs0 {
+            break
+        }
+        var next = WALK_LEARN
+        if c.looked.len() > 0 and c.walk != WALK_LAST {
+            if c.walk == WALK_LEARN and not learn(c, t) {
+                next = WALK_LAST
+            }
+        } else if not twice and known_late(c, t).len() > 0 {
+            // Only what was done with an open type says what it is.
+            twice = not learn(c, t)
+        } else {
+            break
+        }
+        // What this walk wrote down goes, by list and by place.
+        truncate_errs(c, errs0)
+        truncate_asks(c, asks0)
+        while c.el_s.len() > el0 {
+            c.el_s.pop()
+            c.el_len.pop()
+            c.el_t.pop()
+        }
+        while c.gc_s.len() > gc0 {
+            c.gc_s.pop()
+            c.gc_e.pop()
+            c.gc_t.pop()
+        }
+        while c.pk_name.len() > pk0 {
+            c.pk_name.pop()
+            c.pk_fresh.pop()
+            c.pk_s.pop()
+            c.pk_e.pop()
+            c.pk_owner.pop()
+            c.pk_named.pop()
+        }
+        while c.pn_at.len() > pn0 {
+            c.pn_at.pop()
+            c.pn_name.pop()
+            c.pn_s.pop()
+            c.pn_e.pop()
+        }
+        while c.bo_var.len() > bo0 {
+            c.bo_var.pop()
+            c.bo_ifaces.pop()
+            c.bo_s.pop()
+            c.bo_e.pop()
+            c.bo_bounds.pop()
+            c.bo_names.pop()
+        }
+        if c.walks == MOST_WALKS {
+            let (s, e, name) = body_name(p, d)
+            let _ = err_help(c, s, e, "the types in `{name}` are not settled after 100 rounds", "write the type of an empty list, an empty map or a `None`, as in `var xs: [str] = []`")
+            return ty
+        }
+        forget_body(c, p, d)
+        tys.unsettle(t, held)
+        c.walk = next
+        c.walks += 1
+        ty = walk_once(c, t, p, d)
+    }
+    // What was asked too early in a walk that another followed was asked again
+    // there, of types known from the start.
+    settle_asks(c, t, asks0, false)
+    if errs(c) == errs0 {
+        for u in known_late(c, t) {
+            let _ = err_help(c, u.s, u.e, u.words, "its type is known only later — say it where the value is made, as in `var xs: [str] = []`")
+        }
+    }
+    ty
+}
+
+/// What this walk looked up on a type that was open there and is known now.
+fn known_late(c: Ck, t: Tys) -> [Unsure] {
+    var out: [Unsure] = []
+    for u in c.unsure {
+        let k = t.k[tys.shallow(t, u.ty)]
+        if k != tys.K_VAR and k != tys.K_ERROR {
+            out.push(u)
+        }
+    }
+    out
+}
+
+fn body_name(p: Prog, d: i64) -> (i64, i64, str) {
+    let k = prog.kind(p, d)
+    if k != ast.D_FN and k != ast.D_CONST {
+        return (prog.s(p, d), prog.e(p, d), prog.text(p, d))
+    }
+    let nm = prog.sl(p, d, if k == ast.D_FN { 2 } else { 1 })
+    (prog.s(p, nm), prog.e(p, nm), prog.name(p, nm))
+}
+
+/// Forgets what was written down of a body's expressions by where they stand.
+/// A declaration's nodes come right before its own.
+fn forget_body(inout c: Ck, p: Prog, d: i64) {
+    if prog.kind(p, d) == ast.D_FN {
+        // What a generic function asks of its type parameters.
+        let owner = c.cur + "::" + prog.name(p, prog.sl(p, d, 2))
+        c.key_generics.delete(owner)
+        c.par_generics.delete(owner)
+    }
+    var x = d - 1
+    while x >= 0 {
+        let k = prog.kind(p, x)
+        if k >= ast.D_FN and k <= ast.D_PLS {
+            return
+        }
+        if k >= ast.E_INT and k < ast.P_WILD {
+            let key = prog.ekey(p, x)
+            let s = prog.es(p, x)
+            c.expr_types.delete(key)
+            c.value_rows.delete(key)
+            c.callee_rows.delete(key)
+            c.ok_wrapped.delete(key)
+            c.float_lits.delete(s)
+            c.closure_types.delete(s)
+            c.ref_touching.delete(s)
+            c.f_types.delete(key)
+            c.f_checked.delete(key)
+            c.f_wraps.delete(key)
+            c.n_kind.delete(key)
+            c.c_kind.delete(key)
+            c.m_kind.delete(key)
+            c.mem_kind.delete(key)
+            c.cop_kind.delete(key)
+        }
+        c.f_binds.delete(prog.key(prog.s(p, x), prog.e(p, x)))
+        c.parallel_ok.delete(prog.s(p, x))
+        x -= 1
+    }
+}
+
+fn walk_once(inout c: Ck, inout t: Tys, p: Prog, d: i64) -> i64 {
+    c.pl_at = []
+    c.pl_slot = []
+    c.pl_ty = []
+    if c.looked.len() > 0 {
+        c.looked = map()
+    }
+    c.unsure = []
+    let k = prog.kind(p, d)
+    var ty = tys.UNIT
+    if k == ast.D_FN {
+        check_fn(c, t, p, d)
+    } else if k == ast.D_TEST {
+        walk_test(c, t, p, d)
+    } else if k == ast.D_BENCH {
+        walk_bench(c, t, p, d)
+    } else {
+        ty = walk_const(c, t, p, d)
+    }
+    ty
+}
+
+/// Keeps what this walk found out about the places it looked at. Whether it
+/// is more than was known.
+fn learn(inout c: Ck, inout t: Tys) -> bool {
+    var more = false
+    for i in c.looked.keys() {
+        let k = t.k[tys.shallow(t, c.pl_ty[i])]
+        if k == tys.K_VAR or k == tys.K_ERROR {
+            continue
+        }
+        // A part that a call not looked up yet has made is not known either.
+        let now = tys.reopened(t, c.pl_ty[i])
+        let shown = tys.show(t, now)
+        var rest: [Learnt] = []
+        var had = ""
+        for l in c.given.get(c.pl_at[i]) ?? [] {
+            if l.slot == c.pl_slot[i] {
+                had = l.shown
+            } else {
+                rest.push(l)
+            }
+        }
+        if had != shown {
+            more = true
+        }
+        rest.push(Learnt{ slot: c.pl_slot[i], ty: now, shown: shown })
+        c.given.set(c.pl_at[i], rest)
+    }
+    more
 }
 
 pub fn set_add_pub(inout m: Map[str, [i64]], owner: str, i: i64) {
@@ -956,17 +1489,6 @@ fn flush_generic_checks(inout c: Ck, inout t: Tys, keys: bool) {
     }
 }
 
-/// Discarded statements whose type was a variable when checked.
-fn flush_discards(inout c: Ck, inout t: Tys, p: Prog) {
-    for i in 0..c.pending_disc_s.len() {
-        let r = tys.shallow(t, c.pending_disc_t[i])
-        if t.k[r] == tys.K_FALLIBLE {
-            let (m, h) = disc_words(tys.show(t, r))
-            err_help(c, c.pending_disc_s[i], c.pending_disc_e[i], m, h)
-        }
-    }
-}
-
 /// The words of what `finish` reports, shared with the query engine's
 /// split checker (compiler/front/src/split.gr).
 pub fn pn_words(name: str) -> (str, str) {
@@ -983,10 +1505,6 @@ pub fn el_words() -> (str, str) {
 
 pub fn pk_par_words(shown: str) -> (str, str) {
     ("this call reaches a parallel operation with `{shown}`, which reaches a `ref` — every element would share it", "elements are processed on several cores, so two of them reaching the same slot would race — pass a type that holds no `ref`, or use `map` inside the callee")
-}
-
-pub fn disc_words(shown: str) -> (str, str) {
-    ("this expression can fail (`{shown}`) and its failure is discarded", "use `try` to propagate it, `match` to handle both cases, or `??` with a fallback to say what should happen instead")
 }
 
 // ---------------------------------------------------------------------
@@ -1387,20 +1905,12 @@ fn collect_consts(inout c: Ck, inout t: Tys, p: Prog) {
             err(c, prog.s(p, nm), prog.e(p, nm), "duplicate constant `{prog.name(p, nm)}`")
             continue
         }
-        let te = prog.sl(p, d, 2)
-        let init = prog.sl(p, d, 3)
-        var ty = tys.ERROR
-        if te >= 0 {
-            let want = resolve_type(c, t, p, te, [])
-            check_expr(c, t, p, init, want)
-            ty = want
-        } else {
-            ty = infer_expr(c, t, p, init)
+        let ty = check_body(c, t, p, d)
+        if prog.sl(p, d, 2) < 0 and tys.undetermined(t, ty) {
+            c.open_consts.push(ty)
         }
         let resolved = tys.resolve(t, ty)
-        if carries_ref(c, t, resolved) {
-            err_help(c, prog.s(p, nm), prog.e(p, nm), "constant `{prog.name(p, nm)}` holds a reference", "a constant is evaluated again at every mention, so each one would be a different slot — bind it with `let` inside a function instead")
-        }
+        let _ = ask(c, t, ASK_CONST_REF, resolved, prog.s(p, nm), prog.e(p, nm), prog.name(p, nm))
         c.consts.set(key, resolved)
         c.const_pub.set(key, prog.sl(p, d, 0) != 0)
     }
@@ -1672,6 +2182,7 @@ fn collect_impls(inout c: Ck, inout t: Tys, p: Prog) {
                     continue
                 }
                 c.impls_q.set(slot, key)
+                c.method_names.set(prog.name(p, mid), true)
                 c.impls_iface.set(slot, iname)
             }
             continue
@@ -1822,6 +2333,7 @@ fn collect_impls(inout c: Ck, inout t: Tys, p: Prog) {
                 continue
             }
             c.impls_q.set(slot, key)
+            c.method_names.set(mname, true)
             c.impls_iface.set(slot, iname)
         }
     }
@@ -2955,7 +3467,13 @@ pub fn consume(inout c: Ck, inout t: Tys, p: Prog, e: i64) {
     if b < 0 {
         return
     }
-    if c.b_moved[b] or not is_linear(c, t, c.b_ty[b]) {
+    if c.b_moved[b] {
+        return
+    }
+    if not is_linear(c, t, c.b_ty[b]) {
+        if c.linear_types.len() > 0 {
+            let _ = ask(c, t, ASK_GIVEN, c.b_ty[b], prog.s(p, id), prog.e(p, id), name)
+        }
         return
     }
     if not c.b_owned[b] and c.b_kind[b] == BK_PARAM {
@@ -2998,8 +3516,12 @@ pub fn report_unconsumed(inout c: Ck, inout t: Tys, from: i64, when: str) {
             continue
         }
         let ends_own = c.b_kind[i] == BK_PARAM and linear_module_of(c, t, c.b_ty[i]) == c.cur
-        if c.b_owned[i] and not c.b_moved[i] and not ends_own and is_linear(c, t, c.b_ty[i]) {
-            owed.push(i)
+        if c.b_owned[i] and not c.b_moved[i] and not ends_own {
+            if is_linear(c, t, c.b_ty[i]) {
+                owed.push(i)
+            } else if c.linear_types.len() > 0 {
+                let _ = ask(c, t, ASK_OWED, c.b_ty[i], c.b_at_s[i], c.b_at_e[i], "linear value `{c.b_name[i]}` is never consumed{when}")
+            }
         }
     }
     // By where each was bound.
@@ -3048,7 +3570,8 @@ fn merge_linear(inout c: Ck, inout t: Tys, snaps: [[bool]], leaves: [bool], s: i
         if i >= c.b_name.len() or c.b_dead[i] >= 0 {
             continue
         }
-        if not (c.b_owned[i] and is_linear(c, t, c.b_ty[i])) {
+        let linear = is_linear(c, t, c.b_ty[i])
+        if not c.b_owned[i] or not linear and (c.linear_types.len() == 0 or not tys.undetermined(t, c.b_ty[i])) {
             continue
         }
         var votes: [bool] = []
@@ -3063,11 +3586,13 @@ fn merge_linear(inout c: Ck, inout t: Tys, snaps: [[bool]], leaves: [bool], s: i
         let first = votes[0]
         for v in votes {
             if v != first {
-                err_help(c, s, e, "linear value `{c.b_name[i]}` is consumed on one path here and not on another", "every way through must consume it, or none may ([T-LINEAR])")
+                let _ = ask(c, t, ASK_PATHS, c.b_ty[i], s, e, c.b_name[i])
                 break
             }
         }
-        c.b_moved[i] = first
+        if linear {
+            c.b_moved[i] = first
+        }
     }
 }
 
@@ -3078,36 +3603,52 @@ fn merge_linear(inout c: Ck, inout t: Tys, snaps: [[bool]], leaves: [bool], s: i
 fn check_module(inout c: Ck, inout t: Tys, p: Prog) {
     for d in p.m_decls[c.cur_mi] {
         let k = prog.kind(p, d)
-        if k == ast.D_FN {
-            check_fn(c, t, p, d)
-        } else if k == ast.D_TEST {
-            c.fn_ret_ty = tys.UNIT
-            c.fn_err_ty = tys.fresh(t)
-            c.err_open = true
-            push_scope(c)
-            for prm in prog.items(p, prog.sl(p, d, 0)) {
-                let ty = resolve_type(c, t, p, prog.sl(p, prm, 2), [])
-                if prog.sl(p, prm, 0) != 0 {
-                    err(c, prog.s(p, prm), prog.e(p, prm), "a property test parameter is supplied by the runner, so it cannot be `inout` or `own`")
-                }
-                if not generatable(t, ty) {
-                    err_help(c, prog.s(p, prm), prog.e(p, prm), "cannot generate values of type `{tys.show(t, ty)}`", "property tests generate `i64`, `f64`, `bool`, `str`, lists of those, and `Option` of those")
-                }
-                let pn = prog.sl(p, prm, 1)
-                tir_bind(c, p, pn, ty)
-                insert_binding(c, prog.name(p, pn), ty, false, BK_GEN, false, prog.s(p, prm), prog.e(p, prm), 0)
-            }
-            check_block_discarded(c, t, p, prog.sl(p, d, 1))
-            pop_scope(c)
-        } else if k == ast.D_BENCH {
-            c.fn_ret_ty = tys.UNIT
-            c.fn_err_ty = tys.fresh(t)
-            c.err_open = true
-            push_scope(c)
-            check_block_discarded(c, t, p, prog.sl(p, d, 0))
-            pop_scope(c)
+        if k == ast.D_FN or k == ast.D_TEST or k == ast.D_BENCH {
+            let _ = check_body(c, t, p, d)
         }
     }
+}
+
+/// A constant's value; its type.
+fn walk_const(inout c: Ck, inout t: Tys, p: Prog, d: i64) -> i64 {
+    let te = prog.sl(p, d, 2)
+    let init = prog.sl(p, d, 3)
+    if te < 0 {
+        return infer_expr(c, t, p, init)
+    }
+    let want = resolve_type(c, t, p, te, [])
+    check_expr(c, t, p, init, want)
+    want
+}
+
+fn walk_test(inout c: Ck, inout t: Tys, p: Prog, d: i64) {
+    c.fn_ret_ty = tys.UNIT
+    c.fn_err_ty = tys.fresh(t)
+    c.err_open = true
+    push_scope(c)
+    for prm in prog.items(p, prog.sl(p, d, 0)) {
+        let ty = resolve_type(c, t, p, prog.sl(p, prm, 2), [])
+        if prog.sl(p, prm, 0) != 0 {
+            err(c, prog.s(p, prm), prog.e(p, prm), "a property test parameter is supplied by the runner, so it cannot be `inout` or `own`")
+        }
+        if not generatable(t, ty) {
+            err_help(c, prog.s(p, prm), prog.e(p, prm), "cannot generate values of type `{tys.show(t, ty)}`", "property tests generate `i64`, `f64`, `bool`, `str`, lists of those, and `Option` of those")
+        }
+        let pn = prog.sl(p, prm, 1)
+        tir_bind(c, p, pn, ty)
+        insert_binding(c, prog.name(p, pn), ty, false, BK_GEN, false, prog.s(p, prm), prog.e(p, prm), 0)
+    }
+    check_block_discarded(c, t, p, prog.sl(p, d, 1))
+    pop_scope(c)
+}
+
+fn walk_bench(inout c: Ck, inout t: Tys, p: Prog, d: i64) {
+    c.fn_ret_ty = tys.UNIT
+    c.fn_err_ty = tys.fresh(t)
+    c.err_open = true
+    push_scope(c)
+    check_block_discarded(c, t, p, prog.sl(p, d, 0))
+    pop_scope(c)
 }
 
 fn check_fn(inout c: Ck, inout t: Tys, p: Prog, d: i64) {
@@ -3193,12 +3734,10 @@ fn check_fn(inout c: Ck, inout t: Tys, p: Prog, d: i64) {
     if ret == tys.UNIT and tail >= 0 {
         let n = call_name(p, tail)
         let leaves = n == "exit" or n == "panic" or n == "fail"
-        let resolved = tys.shallow(t, body_ty)
-        let may_propagate = c.fn_err_ty >= 0
-        if not leaves and not may_propagate and t.k[resolved] == tys.K_FALLIBLE {
-            err_help(c, prog.es(p, tail), prog.ee(p, tail), "this expression can fail (`{tys.show(t, body_ty)}`) and its failure is discarded", "use `try` to propagate it, `match` to handle both cases, or `??` with a fallback to say what should happen instead")
-        } else if not leaves and t.k[resolved] != tys.K_FALLIBLE and holds_fallible(c, t, resolved, 0) {
-            err_help(c, prog.es(p, tail), prog.ee(p, tail), "this expression holds failures (`{tys.show(t, body_ty)}`) and they are discarded", "bind it and handle the failures it holds — a value nothing reads is a failure nothing reports")
+        if not leaves {
+            // A function that can fail itself hands the failure on.
+            let kind = if c.fn_err_ty >= 0 { ASK_HELD } else { ASK_DISCARD }
+            let _ = ask(c, t, kind, body_ty, prog.es(p, tail), prog.ee(p, tail), "")
         }
     }
     let ends_with_return = last >= 0 and prog.kind(p, last) == ast.S_RETURN
@@ -3311,18 +3850,7 @@ pub fn check_block_with(inout c: Ck, inout t: Tys, p: Prog, b: i64, want: i64) -
             ty = check_stmt(c, t, p, st)
             c.discarding = saved
             if disc and prog.kind(p, st) == ast.S_EXPR {
-                let sh = tys.shallow(t, ty)
-                if t.k[sh] == tys.K_VAR {
-                    c.pending_disc_s.push(prog.stmt_s(p, st))
-                    c.pending_disc_e.push(prog.stmt_e(p, st))
-                    c.pending_disc_t.push(ty)
-                }
-                let resolved = tys.shallow(t, ty)
-                if t.k[resolved] == tys.K_FALLIBLE {
-                    err_help(c, prog.stmt_s(p, st), prog.stmt_e(p, st), "this expression can fail (`{tys.show(t, ty)}`) and its failure is discarded", "use `try` to propagate it, `match` to handle both cases, or `??` with a fallback to say what should happen instead")
-                } else if holds_fallible(c, t, resolved, 0) {
-                    err_help(c, prog.stmt_s(p, st), prog.stmt_e(p, st), "this expression holds failures (`{tys.show(t, ty)}`) and they are discarded", "bind it and handle the failures it holds — a value nothing reads is a failure nothing reports")
-                }
+                let _ = ask(c, t, ASK_DISCARD, ty, prog.stmt_s(p, st), prog.stmt_e(p, st), "")
             }
         }
         if i + 1 < n {
@@ -3404,7 +3932,9 @@ pub fn defer_closure(inout c: Ck, params: [i64], body: i64, ptys: [i64], ret: i6
     c.dc_at.push(at)
 }
 
-pub fn defer_field(inout c: Ck, recv: i64, name: i64, out: i64) {
+pub fn defer_field(inout c: Ck, recv: i64, name: i64, s: i64, e: i64, out: i64) {
+    c.df_s.push(s)
+    c.df_e.push(e)
     c.df_level.push(c.df_depth)
     c.df_recv.push(recv)
     c.df_name.push(name)
@@ -3422,7 +3952,11 @@ pub fn settle_deferred_fields(inout c: Ck, inout t: Tys, p: Prog, level: i64) {
     var recvs: [i64] = []
     var names: [i64] = []
     var outs: [i64] = []
+    var ss: [i64] = []
+    var es: [i64] = []
     for i in start..n {
+        ss.push(c.df_s[i])
+        es.push(c.df_e[i])
         recvs.push(c.df_recv[i])
         names.push(c.df_name[i])
         outs.push(c.df_out[i])
@@ -3432,10 +3966,19 @@ pub fn settle_deferred_fields(inout c: Ck, inout t: Tys, p: Prog, level: i64) {
         c.df_recv.pop()
         c.df_name.pop()
         c.df_out.pop()
+        c.df_s.pop()
+        c.df_e.pop()
     }
     for i in 0..recvs.len() {
         let got = semmeth.field_type_of(c, t, p, recvs[i], names[i], prog.s(p, names[i]), prog.e(p, names[i]))
-        tys.unify(t, outs[i], got)
+        if c.walk == WALK_FIRST and c.looked.len() > 0 {
+            // What was done with it may have made it another type since: the
+            // next walk of this body knows, and says so.
+            let _ = tys.unify(t, outs[i], got)
+        } else {
+            check_row_fits(c, t, got, outs[i], ss[i], es[i])
+            unify_or_report(c, t, ss[i], es[i], got, outs[i])
+        }
     }
 }
 
@@ -3465,6 +4008,8 @@ fn check_deferred_closure(inout c: Ck, inout t: Tys, p: Prog, d: Late) {
     let turned = moved_as_of(c, d.mark, d.moved)
     push_scope(c)
     c.closure_floors.push(depth(c) - 1)
+    let outer_closure = c.closure_at
+    c.closure_at = at
     let saved_conc = c.concurrent_depth
     c.concurrent_depth = 0
     let saved_touch = c.closure_touches_outside_ref
@@ -3492,6 +4037,7 @@ fn check_deferred_closure(inout c: Ck, inout t: Tys, p: Prog, d: Late) {
     c.df_depth -= 1
     c.concurrent_depth = saved_conc
     c.closure_floors.pop()
+    c.closure_at = outer_closure
     pop_scope(c)
     c.hide_from = now_from
     c.hide_to = now_to
@@ -3602,9 +4148,7 @@ pub fn check_stmt(inout c: Ck, inout t: Tys, p: Prog, st: i64) -> i64 {
         } else {
             let ty = infer_expr(c, t, p, init)
             let resolved = tys.shallow(t, ty)
-            if t.k[resolved] == tys.K_FALLIBLE {
-                err_help(c, prog.es(p, init), prog.ee(p, init), "this expression can fail — its error must be handled", "use `try` to propagate it, `match` to handle both cases, or annotate the binding `: {tys.show(t, resolved)}` to hold it as a value")
-            }
+            let _ = ask(c, t, ASK_FAILS, resolved, prog.es(p, init), prog.ee(p, init), "")
             bound = ty
         }
         c.closure_touches_outside_ref = saw_ref
@@ -3624,8 +4168,8 @@ pub fn check_stmt(inout c: Ck, inout t: Tys, p: Prog, st: i64) -> i64 {
                 let id = prog.sl(p, target, 0)
                 let name = prog.name(p, id)
                 let b = lookup(c, name)
-                if b >= 0 and c.b_owned[b] and not c.b_moved[b] and is_linear(c, t, c.b_ty[b]) {
-                    err_help(c, prog.s(p, id), prog.e(p, id), "assigning to `{name}` drops a linear value that was never consumed", "consume the value it holds first -- pass it to the function that finishes it")
+                if b >= 0 and c.b_owned[b] and not c.b_moved[b] and c.linear_types.len() > 0 {
+                    let _ = ask(c, t, ASK_DROPPED, c.b_ty[b], prog.s(p, id), prog.e(p, id), name)
                 }
                 if b >= 0 {
                     c.b_moved[b] = false
@@ -4054,7 +4598,7 @@ pub fn merge_fallible_branches_at(inout c: Ck, inout t: Tys, p: Prog, a: i64, b:
 
 pub fn path_crosses_ref(inout c: Ck, inout t: Tys, p: Prog, target: i64) -> bool {
     let mark = errs(c)
-    let keys = c.mk_t.len()
+    let asked = c.asks.len()
     var cur = target
     var found = false
     while prog.kind(p, cur) == ast.E_FIELD or prog.kind(p, cur) == ast.E_INDEX {
@@ -4068,7 +4612,7 @@ pub fn path_crosses_ref(inout c: Ck, inout t: Tys, p: Prog, target: i64) -> bool
         cur = recv
     }
     truncate_errs(c, mark)
-    truncate_keys(c, keys)
+    truncate_asks(c, asked)
     found
 }
 
@@ -4761,6 +5305,7 @@ fn check_expr_inner(inout c: Ck, inout t: Tys, p: Prog, e: i64, expected: i64) {
             c.el_s.push(prog.s(p, e))
             c.el_len.push(prog.e(p, e) - prog.s(p, e))
             c.el_t.push(elem)
+            place(c, t, prog.s(p, e), prog.e(p, e), 1, elem)
         }
         return
     }
@@ -4790,6 +5335,8 @@ fn check_expr_inner(inout c: Ck, inout t: Tys, p: Prog, e: i64, expected: i64) {
             c.el_s.push(prog.s(p, e))
             c.el_len.push(prog.e(p, e) - prog.s(p, e))
             c.el_t.push(tys.mapt(t, kt, vt))
+            place(c, t, prog.s(p, e), prog.e(p, e), 2, kt)
+            place(c, t, prog.s(p, e), prog.e(p, e), 3, vt)
         }
         return
     }
@@ -5000,8 +5547,8 @@ fn infer_post(inout c: Ck, inout t: Tys, p: Prog, e: i64, ty: i64) -> i64 {
     let key = prog.ekey(p, e)
     let k = prog.kind(p, e)
     c.f_types.set(key, ty)
-    if c.linear_types.len() > 0 and holds_linear(c, t, ty) {
-        err_help(c, prog.es(p, e), prog.ee(p, e), "`{tys.show(t, ty)}` would hold a linear value", "a list, map, tuple, `ref`, `Option` or other generic cannot promise to consume what it holds exactly once -- keep the linear value in its own binding ([T-LINEAR-CONTAIN])")
+    if c.linear_types.len() > 0 {
+        let _ = ask(c, t, ASK_LINEAR, ty, prog.es(p, e), prog.ee(p, e), "")
     }
     record_value_row(c, t, key, ty)
     if k == ast.E_IDENT {
@@ -5010,38 +5557,40 @@ fn infer_post(inout c: Ck, inout t: Tys, p: Prog, e: i64, ty: i64) -> i64 {
         if c.closure_floors.len() > 0 {
             let floor = c.closure_floors[c.closure_floors.len() - 1]
             let at = scope_of(c, name)
-            if at >= 0 and at < floor and carries_ref(c, t, ty) {
+            if at >= 0 and at < floor and ask(c, t, ASK_TOUCHES, ty, prog.s(p, id), prog.e(p, id), "") {
                 c.closure_touches_outside_ref = true
             }
         }
         if c.go_floor >= 0 {
             let at = scope_of(c, name)
-            if at >= 0 and at < c.go_floor and task_shares_ref(c, t, ty) {
-                err_help(c, prog.s(p, id), prog.e(p, id), "a task cannot use `{name}` -- it reaches a `ref` from outside, which tasks would share", "tasks share nothing mutable -- send the value on a channel instead")
+            if at >= 0 and at < c.go_floor and ask(c, t, ASK_TASK, ty, prog.s(p, id), prog.e(p, id), name) {
                 return tys.ERROR
             }
         }
         if c.parallel_fn_floor >= 0 {
             let at = scope_of(c, name)
-            if at >= 0 and at < c.parallel_fn_floor and carries_ref(c, t, ty) {
-                err_help(c, prog.s(p, id), prog.e(p, id), "cannot use `{name}` inside a parallel operation — it reaches a `ref` from outside, which every element would share", "elements are processed on several cores, so two of them reaching the same slot would race — use `map` or `filter` for work over shared state, or build the reference inside the function, one per element")
+            if at >= 0 and at < c.parallel_fn_floor and ask(c, t, ASK_PARALLEL, ty, prog.s(p, id), prog.e(p, id), name) {
                 return tys.ERROR
             }
         }
     }
-    if c.region_depth > 0 and arrived_from_outside_region(c, p, e) and carries_fn(c, t, ty) {
-        err_help(c, prog.es(p, e), prog.ee(p, e), "a function value cannot be used inside a region", "a function written outside the region carries its captures, so what the region allocates could be kept — write the closure inside the region, or move the call out")
-        return tys.ERROR
-    }
-    if c.region_depth > 0 and carries_ref(c, t, ty) {
-        err_help(c, prog.es(p, e), prog.ee(p, e), "a `ref` cannot be used inside a region", "a reference reaches storage outside the region, so what the region allocates could outlive it — move the work out of the region, or yield a number")
-        return tys.ERROR
+    if c.region_depth > 0 {
+        if arrived_from_outside_region(c, p, e) and ask(c, t, ASK_REGION_FN, ty, prog.es(p, e), prog.ee(p, e), "") {
+            return tys.ERROR
+        }
+        if ask(c, t, ASK_REGION_REF, ty, prog.es(p, e), prog.ee(p, e), "") {
+            return tys.ERROR
+        }
     }
     ty
 }
 
 fn record_value_row(inout c: Ck, inout t: Tys, key: i64, ty: i64) {
     let sh = tys.shallow(t, ty)
+    if t.k[sh] == tys.K_VAR {
+        put_off(c, ASK_ROW, ty, key, key, "")
+        return
+    }
     if t.k[sh] != tys.K_FN {
         return
     }
@@ -5074,9 +5623,7 @@ fn infer_expr_inner(inout c: Ck, inout t: Tys, p: Prog, e: i64) -> i64 {
             if prog.kind(p, pc) == ast.PC_EXPR {
                 let inner = prog.sl(p, pc, 0)
                 let ty = infer_expr(c, t, p, inner)
-                if t.k[tys.shallow(t, ty)] == tys.K_FALLIBLE {
-                    err_help(c, prog.es(p, inner), prog.ee(p, inner), "cannot interpolate a fallible expression", "handle the error first with `try` or `match`")
-                }
+                let _ = ask(c, t, ASK_SHOWN, ty, prog.es(p, inner), prog.ee(p, inner), "")
             }
         }
         return tys.STR
@@ -5101,6 +5648,7 @@ fn infer_expr_inner(inout c: Ck, inout t: Tys, p: Prog, e: i64) -> i64 {
             c.el_s.push(prog.s(p, e))
             c.el_len.push(prog.e(p, e) - prog.s(p, e))
             c.el_t.push(elem)
+            place(c, t, prog.s(p, e), prog.e(p, e), 1, elem)
         }
         return tys.list(t, elem)
     }
@@ -5127,6 +5675,8 @@ fn infer_expr_inner(inout c: Ck, inout t: Tys, p: Prog, e: i64) -> i64 {
             c.el_s.push(prog.s(p, e))
             c.el_len.push(prog.e(p, e) - prog.s(p, e))
             c.el_t.push(mt)
+            place(c, t, prog.s(p, e), prog.e(p, e), 2, kt)
+            place(c, t, prog.s(p, e), prog.e(p, e), 3, vt)
         }
         return mt
     }
@@ -5229,11 +5779,7 @@ fn infer_expr_inner(inout c: Ck, inout t: Tys, p: Prog, e: i64) -> i64 {
         let ty = check_block(c, t, p, b)
         c.region_floors.pop()
         c.region_depth -= 1
-        let r = tys.resolve(t, ty)
-        let rk = t.k[r]
-        if not (rk == tys.K_UNIT or rk == tys.K_I64 or rk == tys.K_INT or rk == tys.K_F64 or rk == tys.K_BOOL or rk == tys.K_VAR or rk == tys.K_ERROR) {
-            err_help(c, prog.s(p, b), prog.e(p, b), "a region cannot produce a `{tys.show(t, ty)}`", "everything allocated inside a region dies at the closing brace, so only a number or a `bool` can come out — compute what you need and yield that")
-        }
+        let _ = ask(c, t, ASK_REGION, ty, prog.s(p, b), prog.e(p, b), "")
         return ty
     }
     if k == ast.E_TRY {
@@ -5345,12 +5891,7 @@ fn if_no_else(inout c: Ck, inout t: Tys, p: Prog, e: i64, then_ty: i64, after_th
         ws = prog.es(p, tt)
         we = prog.ee(p, tt)
     }
-    let resolved = tys.shallow(t, then_ty)
-    if t.k[resolved] == tys.K_FALLIBLE {
-        err_help(c, ws, we, "this expression can fail (`{tys.show(t, then_ty)}`) and its failure is discarded", "use `try` to propagate it, `match` to handle both cases, or `??` with a fallback to say what should happen instead")
-    } else if holds_fallible(c, t, resolved, 0) {
-        err_help(c, ws, we, "this expression holds failures (`{tys.show(t, then_ty)}`) and they are discarded", "bind it and handle the failures it holds — a value nothing reads is a failure nothing reports")
-    }
+    let _ = ask(c, t, ASK_DISCARD, then_ty, ws, we, "")
     tys.UNIT
 }
 
@@ -5378,8 +5919,8 @@ fn infer_ident(inout c: Ck, inout t: Tys, p: Prog, id: i64) -> i64 {
             let at = c.b_scope[b]
             captured = at < floor
         }
-        if captured and is_linear(c, t, c.b_ty[b]) {
-            return err_help(c, prog.s(p, id), prog.e(p, id), "a closure cannot capture the linear value `{name}`", "a closure may run any number of times, so it cannot promise to consume it once ([T-LINEAR-CONTAIN]); pass it as an argument instead")
+        if captured and c.linear_types.len() > 0 and ask(c, t, ASK_CAPTURES, c.b_ty[b], prog.s(p, id), prog.e(p, id), name) {
+            return tys.ERROR
         }
         if c.b_moved[b] {
             return err_help(c, prog.s(p, id), prog.e(p, id), "use of moved value `{name}`", "ownership was transferred with `own` — the value is gone here")
@@ -5407,6 +5948,7 @@ fn infer_ident(inout c: Ck, inout t: Tys, p: Prog, id: i64) -> i64 {
     match c.consts.get(q) {
         Some(ty) -> {
             tir_name(c, ik, NR_CONST, q, [])
+            constant_at(c, t, prog.s(p, id), prog.e(p, id), ty)
             return ty
         }
         None -> ()
@@ -5423,7 +5965,7 @@ fn infer_ident(inout c: Ck, inout t: Tys, p: Prog, id: i64) -> i64 {
         if c.fn_ngen[fid] > 0 {
             var fresh: [i64] = []
             for _ in 0..c.fn_ngen[fid] {
-                fresh.push(tys.fresh(t))
+                fresh.push(open_at(c, t, prog.s(p, id), prog.e(p, id), 8 + fresh.len()))
             }
             tir_name(c, ik, NR_FN, q, fresh)
             semcall.hold_generics(c, q, fresh, prog.s(p, id), prog.e(p, id), true)
@@ -5480,7 +6022,7 @@ pub fn instantiate_variant(inout c: Ck, inout t: Tys, p: Prog, def: i64, vi: i64
     let (_, ftys) = tys.variant_fields(t, def, vi)
     var fresh: [i64] = []
     for _ in 0..ngen {
-        fresh.push(tys.fresh(t))
+        fresh.push(open_at(c, t, s, e, 64 + fresh.len()))
     }
     if args.len() != ftys.len() {
         return err(c, s, e, "variant `{vname}` takes {ftys.len()} argument(s), got {args.len()}")
@@ -5513,7 +6055,7 @@ fn infer_struct_lit(inout c: Ck, inout t: Tys, p: Prog, e: i64) -> i64 {
     let (fnames, ftys) = tys.struct_fields(t, def)
     var fresh: [i64] = []
     for _ in 0..ngen {
-        fresh.push(tys.fresh(t))
+        fresh.push(open_at(c, t, prog.s(p, e), prog.e(p, e), 64 + fresh.len()))
     }
     var seen: [str] = []
     for pr in prog.items(p, prog.sl(p, e, 2)) {
@@ -5667,8 +6209,8 @@ fn infer_binary(inout c: Ck, inout t: Tys, p: Prog, e: i64) -> i64 {
         let r = tys.shallow(t, ty)
         if t.k[r] == tys.K_VAR {
             let _ = tys.unify(t, ty, tys.I64)
-        } else if not is_ordered(t, r) {
-            let _ = err(c, prog.s(p, e), prog.e(p, e), "cannot compare `{tys.show(t, ty)}` values with `<`/`>`")
+        } else {
+            let _ = ask(c, t, ASK_ORDER, ty, prog.s(p, e), prog.e(p, e), "<")
         }
         return tys.BOOL
     }

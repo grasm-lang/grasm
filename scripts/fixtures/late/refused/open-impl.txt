@@ -1,0 +1,4 @@
+refused/open-impl.gr:18:26: error: type mismatch: expected `str`, found `i64`
+                let a: str = e.area()
+                             ^^^^^^^^
+1 error(s) found

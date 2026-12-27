@@ -1,0 +1,4 @@
+refused/open-r-unit.gr:6:41: error: type mismatch: expected `i64`, found `()`
+                match i { 1 -> e.len() _ -> print("a") }
+                                            ^^^^^^^^^^
+1 error(s) found

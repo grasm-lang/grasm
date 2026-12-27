@@ -1,0 +1,11 @@
+fn main() {
+    var rs = []
+    for i in 0..2 {
+        if i == 1 {
+            let r = rs[0]
+            let ys = [1, 2].par_map(|k| k + r.value)
+            print("{ys}")
+        }
+        rs.push(ref(5))
+    }
+}

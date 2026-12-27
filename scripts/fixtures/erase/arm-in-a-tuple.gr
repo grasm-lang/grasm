@@ -1,0 +1,17 @@
+type Part =
+    | Star
+    | Text(s: str)
+
+fn main() {
+    var xs: [Part] = []
+    for i in 0..3 {
+        if i > 0 {
+            let w = match (xs[i - 1], i) {
+                (Star, _) -> "star"
+                (other, n) -> "other {n}"
+            }
+            print(w)
+        }
+        xs.push(if i == 0 { Star } else { Text("a") })
+    }
+}

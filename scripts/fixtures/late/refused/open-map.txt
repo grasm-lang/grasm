@@ -1,0 +1,5 @@
+refused/open-map.gr:5:34: error: no method `to_upper` on `f64`
+                Some(v) -> print("{v.to_upper()}")
+                                     ^^^^^^^^
+  help: a free function `fn to_upper(f64, ...)` would also work here (UFCS)
+1 error(s) found

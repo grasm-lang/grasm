@@ -41,6 +41,15 @@
 #                   that calls a method is read without types (§6.95)      latetest
 #   actor-row       the row an actor's method declares is taken for its body
 #                   (§6.96)                                                latetest
+#   open-*          of a type known only later (§6.105): a field read does not
+#                   wait for its closure, and is not compared with what it was
+#                   used as; a method is not looked up on it; a rule is not
+#                   asked again once it is known; a match arm's name is not
+#                   looked up on it, or the walk before is believed about that
+#                   name; a body is walked once, or without end; the first
+#                   walk's guesses are learnt, or nothing is from the last one;
+#                   what a walk settled of a constant stays, or a constant's
+#                   name is no place                       erasetest, latetest
 #   write-*         a constant written by a method, a name no local has lent
 #                   `inout`, a constant written under its module's name, or
 #                   an outside name lent in a task is let through (§6.83)
@@ -188,6 +197,66 @@ late_control() {
         echo "MISSED: $name failed for another reason"
     fi
 }
+# erase_control NAME WHY FILE OLD NEW...: plant, then erasetest against the
+# planted build must fail with a line matching WHY.
+erase_control() {
+    local name=$1 why=$2 file=$3
+    shift 3
+    ran=$((ran + 1))
+    if ! plant "$name" "$file" "$@"; then
+        missed=$((missed + 1))
+        MISSED+=("$name: could not be planted: $(tail -3 "$WORK/$name.log" 2>/dev/null | tr '\n' ' ')")
+        echo "MISSED: $name could not be planted"
+    elif FRONT="$WORK/$name" scripts/erasetest.sh >"$WORK/$name.out" 2>&1; then
+        missed=$((missed + 1))
+        MISSED+=("$name: erasetest passed")
+        echo "MISSED: $name (erasetest passed)"
+    elif grep -E "$why" "$WORK/$name.out" >/dev/null; then
+        caught=$((caught + 1))
+        echo "caught: $name -- $(grep -hE "$why" "$WORK/$name.out" | head -1 | cut -c1-160)"
+    else
+        missed=$((missed + 1))
+        MISSED+=("$name: erasetest failed, but not for its reason: $(grep -m2 'BAD' "$WORK/$name.out" | tr '\n' ' ' | cut -c1-240)")
+        echo "MISSED: $name failed for another reason"
+    fi
+}
+erase_control open-field 'BAD: scripts/fixtures/erase/[a-z-]*field[a-z-]*.gr.*accepted without the type' sema.gr \
+    '        if c.walk == WALK_FIRST and c.looked.len() > 0 {
+' '        if true {
+            c.looked = map()
+' \
+    '    let v = t.a[sh]
+    // Innermost block first' '    let v = 0 - 1
+    // Innermost block first'
+erase_control open-method 'BAD: scripts/fixtures/erase/no-method.gr' semmeth.gr \
+    'if t.k[tys.shallow(t, recv_ty)] == tys.K_VAR and looks_up(c, t, name, recv_ty) {' 'if false {'
+erase_control open-asked 'BAD: scripts/fixtures/erase/late-order.gr.*accepted without the type' sema.gr \
+    '    if c.asks.len() == from {
+' '    if true {
+'
+erase_control open-arm 'BAD: scripts/fixtures/erase/bare-arm.gr.*another TIR' sempat.gr \
+    'if t.k[r] == tys.K_VAR and (name == "Ok"' 'if false and (name == "Ok"'
+erase_control open-kept 'BAD: scripts/fixtures/erase/arm-in-a-tuple.gr' sema.gr \
+    '        c.f_binds.delete(prog.key(prog.s(p, x), prog.e(p, x)))
+' ''
+late_control open-once 'LATE FAILED: right/open-const-place' sema.gr \
+    '        if c.looked.len() > 0 and c.walk != WALK_LAST {
+' '        if false {
+'
+late_control open-first 'LATE FAILED: right/open-learnt-wrong' sema.gr \
+    'if c.walk == WALK_LEARN and not learn(c, t) {' 'if not learn(c, t) and c.walk == WALK_LEARN {'
+late_control open-last 'LATE FAILED: right/open-learnt-last' sema.gr \
+    'twice = not learn(c, t)' 'twice = true'
+late_control open-constant 'LATE FAILED: right/open-const-none' sema.gr \
+    '        tys.unsettle(t, held)
+' ''
+late_control open-named 'LATE FAILED: right/open-const-place' sema.gr \
+    '            constant_at(c, t, prog.s(p, id), prog.e(p, id), ty)
+' ''
+late_control open-bound 'LATE FAILED: refused/open-r-bound' sema.gr \
+    'let MOST_WALKS = 100
+' 'let MOST_WALKS = 1000
+'
 late_control late-names 'LATE FAILED: refused/01-' sema.gr \
     '    c.hide_from.push(d.mark)
 ' '    c.hide_from.push(c.b_name.len())
@@ -236,10 +305,12 @@ late_control late-key-literal 'LATE FAILED: refused/key-02-' sema.gr \
     '    if prs.len() > 0 {
         let k' '    if prs.len() < 0 {
         let k'
-late_control late-key-unasked 'LATE FAILED: refused/key-01-' semcall.gr \
-    'if ask_map_key(c, t, k, s, e) and tys.undetermined(t, k) {' 'if ask_map_key(c, t, k, s, e) and s < 0 {'
+late_control late-key-unasked 'LATE FAILED: refused/key-01-' sema.gr \
+    '    if tys.undetermined(t, ty) {
+        put_off(' '    if kind != ASK_KEY and tys.undetermined(t, ty) {
+        put_off('
 late_control late-key-owner 'LATE FAILED: refused/key-05-' sema.gr \
-    '        c.key_owner = c.mk_owner[i]
+    '            c.key_owner = a.owner
 ' ''
 late_control late-key-value 'LATE FAILED: refused/key-03-' sema.gr \
     '            semcall.hold_generics(c, q, fresh, prog.s(p, id), prog.e(p, id), true)
@@ -348,4 +419,4 @@ echo "controls: $ran   caught: $caught   missed: $missed"
 if [ ${#MISSED[@]} -gt 0 ]; then
     printf '  %s\n' "${MISSED[@]}"
 fi
-[ "$missed" -eq 0 ] && [ "$caught" -eq "$ran" ] && [ "$ran" -ge 40 ]
+[ "$missed" -eq 0 ] && [ "$caught" -eq "$ran" ] && [ "$ran" -ge 51 ]

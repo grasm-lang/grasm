@@ -1,0 +1,4 @@
+refused/open-no-field.gr:9:23: error: `_` has no field `d`
+                print("{g.d}")
+                          ^
+1 error(s) found

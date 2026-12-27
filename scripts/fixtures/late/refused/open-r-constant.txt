@@ -1,0 +1,4 @@
+refused/open-r-constant.gr:6:26: error: type mismatch: expected `i64`, found `str`
+                let n: i64 = v.to_upper()
+                             ^^^^^^^^^^^^
+1 error(s) found

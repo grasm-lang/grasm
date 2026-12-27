@@ -427,7 +427,8 @@ pub fn resolve(inout t: Tys, x: i64) -> i64 {
     y
 }
 
-fn occurs(t: Tys, v: i64, x: i64) -> bool {
+/// Whether variable `v` is, or is part of, `x`.
+pub fn occurs(t: Tys, v: i64, x: i64) -> bool {
     let y = shallow(t, x)
     let k = t.k[y]
     if k == K_VAR {
@@ -604,6 +605,69 @@ pub fn holds_var(t: Tys, x: i64) -> bool {
 // Display: the checker's `TypeDisplay`, which diagnostics and a few
 // decisions (`show(..).contains('_')`) read.
 // ---------------------------------------------------------------------
+
+/// Adds the variables nothing has settled that `x` is or holds to `out`.
+pub fn open_vars(t: Tys, x: i64, inout out: [i64]) {
+    let y = shallow(t, x)
+    let k = t.k[y]
+    if k == K_VAR {
+        if not out.contains(t.a[y]) {
+            out.push(t.a[y])
+        }
+        return
+    }
+    if k == K_TUPLE or k == K_UNION or k == K_NAMED or k == K_FN {
+        for i in items(t, y) {
+            open_vars(t, i, out)
+        }
+    }
+    if k == K_LIST or k == K_REF or k == K_FN or k == K_MAP or k == K_FALLIBLE {
+        open_vars(t, t.a[y], out)
+    }
+    if k == K_MAP or k == K_FALLIBLE {
+        open_vars(t, t.b[y], out)
+    }
+}
+
+/// Takes back what settled the variables `vs`.
+pub fn unsettle(inout t: Tys, vs: [i64]) {
+    for v in vs {
+        t.subst[v] = -1
+    }
+}
+
+/// `x` resolved, with a variable in the place of every error type in it.
+pub fn reopened(inout t: Tys, x: i64) -> i64 {
+    let y = resolve(t, x)
+    let k = t.k[y]
+    if k == K_ERROR {
+        return fresh(t)
+    }
+    if k == K_TUPLE or k == K_UNION or k == K_NAMED or k == K_FN {
+        var xs: [i64] = []
+        var same = true
+        for i in items(t, y) {
+            let z = reopened(t, i)
+            same = same and z == i
+            xs.push(z)
+        }
+        let a = if k == K_FN { reopened(t, t.a[y]) } else { t.a[y] }
+        if same and a == t.a[y] {
+            return y
+        }
+        return mk(t, k, a, 0, t.c[y], xs)
+    }
+    if k == K_LIST or k == K_REF {
+        let inner = reopened(t, t.a[y])
+        return if inner == t.a[y] { y } else { mk(t, k, inner, 0, -1, []) }
+    }
+    if k == K_MAP or k == K_FALLIBLE {
+        let a = reopened(t, t.a[y])
+        let b = reopened(t, t.b[y])
+        return if a == t.a[y] and b == t.b[y] { y } else { mk(t, k, a, b, -1, []) }
+    }
+    y
+}
 
 /// A type as Rust's `TypeDisplay` shows one it was handed resolved only at
 /// its top: a variable inside it, bound or not, is `_`.

@@ -1,0 +1,4 @@
+refused/open-arm-payload.gr:10:17: error: variant `Text` has 1 field(s) — bind them: `Text(..)`
+                    Text -> true
+                    ^^^^
+1 error(s) found

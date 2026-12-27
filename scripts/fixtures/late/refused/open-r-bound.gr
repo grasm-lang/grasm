@@ -1,0 +1,423 @@
+fn main() {
+    var a0 = []
+    var a1 = []
+    var a2 = []
+    var a3 = []
+    var a4 = []
+    var a5 = []
+    var a6 = []
+    var a7 = []
+    var a8 = []
+    var a9 = []
+    var a10 = []
+    var a11 = []
+    var a12 = []
+    var a13 = []
+    var a14 = []
+    var a15 = []
+    var a16 = []
+    var a17 = []
+    var a18 = []
+    var a19 = []
+    var a20 = []
+    var a21 = []
+    var a22 = []
+    var a23 = []
+    var a24 = []
+    var a25 = []
+    var a26 = []
+    var a27 = []
+    var a28 = []
+    var a29 = []
+    var a30 = []
+    var a31 = []
+    var a32 = []
+    var a33 = []
+    var a34 = []
+    var a35 = []
+    var a36 = []
+    var a37 = []
+    var a38 = []
+    var a39 = []
+    var a40 = []
+    var a41 = []
+    var a42 = []
+    var a43 = []
+    var a44 = []
+    var a45 = []
+    var a46 = []
+    var a47 = []
+    var a48 = []
+    var a49 = []
+    var a50 = []
+    var a51 = []
+    var a52 = []
+    var a53 = []
+    var a54 = []
+    var a55 = []
+    var a56 = []
+    var a57 = []
+    var a58 = []
+    var a59 = []
+    var a60 = []
+    var a61 = []
+    var a62 = []
+    var a63 = []
+    var a64 = []
+    var a65 = []
+    var a66 = []
+    var a67 = []
+    var a68 = []
+    var a69 = []
+    var a70 = []
+    var a71 = []
+    var a72 = []
+    var a73 = []
+    var a74 = []
+    var a75 = []
+    var a76 = []
+    var a77 = []
+    var a78 = []
+    var a79 = []
+    var a80 = []
+    var a81 = []
+    var a82 = []
+    var a83 = []
+    var a84 = []
+    var a85 = []
+    var a86 = []
+    var a87 = []
+    var a88 = []
+    var a89 = []
+    var a90 = []
+    var a91 = []
+    var a92 = []
+    var a93 = []
+    var a94 = []
+    var a95 = []
+    var a96 = []
+    var a97 = []
+    var a98 = []
+    var a99 = []
+    var a100 = []
+    var a101 = []
+    var a102 = []
+    var a103 = []
+    var a104 = []
+    for i in 0..107 {
+        if a103.len() > 0 {
+            a104.push(a103[0].trim())
+        }
+        if a102.len() > 0 {
+            a103.push(a102[0].trim())
+        }
+        if a101.len() > 0 {
+            a102.push(a101[0].trim())
+        }
+        if a100.len() > 0 {
+            a101.push(a100[0].trim())
+        }
+        if a99.len() > 0 {
+            a100.push(a99[0].trim())
+        }
+        if a98.len() > 0 {
+            a99.push(a98[0].trim())
+        }
+        if a97.len() > 0 {
+            a98.push(a97[0].trim())
+        }
+        if a96.len() > 0 {
+            a97.push(a96[0].trim())
+        }
+        if a95.len() > 0 {
+            a96.push(a95[0].trim())
+        }
+        if a94.len() > 0 {
+            a95.push(a94[0].trim())
+        }
+        if a93.len() > 0 {
+            a94.push(a93[0].trim())
+        }
+        if a92.len() > 0 {
+            a93.push(a92[0].trim())
+        }
+        if a91.len() > 0 {
+            a92.push(a91[0].trim())
+        }
+        if a90.len() > 0 {
+            a91.push(a90[0].trim())
+        }
+        if a89.len() > 0 {
+            a90.push(a89[0].trim())
+        }
+        if a88.len() > 0 {
+            a89.push(a88[0].trim())
+        }
+        if a87.len() > 0 {
+            a88.push(a87[0].trim())
+        }
+        if a86.len() > 0 {
+            a87.push(a86[0].trim())
+        }
+        if a85.len() > 0 {
+            a86.push(a85[0].trim())
+        }
+        if a84.len() > 0 {
+            a85.push(a84[0].trim())
+        }
+        if a83.len() > 0 {
+            a84.push(a83[0].trim())
+        }
+        if a82.len() > 0 {
+            a83.push(a82[0].trim())
+        }
+        if a81.len() > 0 {
+            a82.push(a81[0].trim())
+        }
+        if a80.len() > 0 {
+            a81.push(a80[0].trim())
+        }
+        if a79.len() > 0 {
+            a80.push(a79[0].trim())
+        }
+        if a78.len() > 0 {
+            a79.push(a78[0].trim())
+        }
+        if a77.len() > 0 {
+            a78.push(a77[0].trim())
+        }
+        if a76.len() > 0 {
+            a77.push(a76[0].trim())
+        }
+        if a75.len() > 0 {
+            a76.push(a75[0].trim())
+        }
+        if a74.len() > 0 {
+            a75.push(a74[0].trim())
+        }
+        if a73.len() > 0 {
+            a74.push(a73[0].trim())
+        }
+        if a72.len() > 0 {
+            a73.push(a72[0].trim())
+        }
+        if a71.len() > 0 {
+            a72.push(a71[0].trim())
+        }
+        if a70.len() > 0 {
+            a71.push(a70[0].trim())
+        }
+        if a69.len() > 0 {
+            a70.push(a69[0].trim())
+        }
+        if a68.len() > 0 {
+            a69.push(a68[0].trim())
+        }
+        if a67.len() > 0 {
+            a68.push(a67[0].trim())
+        }
+        if a66.len() > 0 {
+            a67.push(a66[0].trim())
+        }
+        if a65.len() > 0 {
+            a66.push(a65[0].trim())
+        }
+        if a64.len() > 0 {
+            a65.push(a64[0].trim())
+        }
+        if a63.len() > 0 {
+            a64.push(a63[0].trim())
+        }
+        if a62.len() > 0 {
+            a63.push(a62[0].trim())
+        }
+        if a61.len() > 0 {
+            a62.push(a61[0].trim())
+        }
+        if a60.len() > 0 {
+            a61.push(a60[0].trim())
+        }
+        if a59.len() > 0 {
+            a60.push(a59[0].trim())
+        }
+        if a58.len() > 0 {
+            a59.push(a58[0].trim())
+        }
+        if a57.len() > 0 {
+            a58.push(a57[0].trim())
+        }
+        if a56.len() > 0 {
+            a57.push(a56[0].trim())
+        }
+        if a55.len() > 0 {
+            a56.push(a55[0].trim())
+        }
+        if a54.len() > 0 {
+            a55.push(a54[0].trim())
+        }
+        if a53.len() > 0 {
+            a54.push(a53[0].trim())
+        }
+        if a52.len() > 0 {
+            a53.push(a52[0].trim())
+        }
+        if a51.len() > 0 {
+            a52.push(a51[0].trim())
+        }
+        if a50.len() > 0 {
+            a51.push(a50[0].trim())
+        }
+        if a49.len() > 0 {
+            a50.push(a49[0].trim())
+        }
+        if a48.len() > 0 {
+            a49.push(a48[0].trim())
+        }
+        if a47.len() > 0 {
+            a48.push(a47[0].trim())
+        }
+        if a46.len() > 0 {
+            a47.push(a46[0].trim())
+        }
+        if a45.len() > 0 {
+            a46.push(a45[0].trim())
+        }
+        if a44.len() > 0 {
+            a45.push(a44[0].trim())
+        }
+        if a43.len() > 0 {
+            a44.push(a43[0].trim())
+        }
+        if a42.len() > 0 {
+            a43.push(a42[0].trim())
+        }
+        if a41.len() > 0 {
+            a42.push(a41[0].trim())
+        }
+        if a40.len() > 0 {
+            a41.push(a40[0].trim())
+        }
+        if a39.len() > 0 {
+            a40.push(a39[0].trim())
+        }
+        if a38.len() > 0 {
+            a39.push(a38[0].trim())
+        }
+        if a37.len() > 0 {
+            a38.push(a37[0].trim())
+        }
+        if a36.len() > 0 {
+            a37.push(a36[0].trim())
+        }
+        if a35.len() > 0 {
+            a36.push(a35[0].trim())
+        }
+        if a34.len() > 0 {
+            a35.push(a34[0].trim())
+        }
+        if a33.len() > 0 {
+            a34.push(a33[0].trim())
+        }
+        if a32.len() > 0 {
+            a33.push(a32[0].trim())
+        }
+        if a31.len() > 0 {
+            a32.push(a31[0].trim())
+        }
+        if a30.len() > 0 {
+            a31.push(a30[0].trim())
+        }
+        if a29.len() > 0 {
+            a30.push(a29[0].trim())
+        }
+        if a28.len() > 0 {
+            a29.push(a28[0].trim())
+        }
+        if a27.len() > 0 {
+            a28.push(a27[0].trim())
+        }
+        if a26.len() > 0 {
+            a27.push(a26[0].trim())
+        }
+        if a25.len() > 0 {
+            a26.push(a25[0].trim())
+        }
+        if a24.len() > 0 {
+            a25.push(a24[0].trim())
+        }
+        if a23.len() > 0 {
+            a24.push(a23[0].trim())
+        }
+        if a22.len() > 0 {
+            a23.push(a22[0].trim())
+        }
+        if a21.len() > 0 {
+            a22.push(a21[0].trim())
+        }
+        if a20.len() > 0 {
+            a21.push(a20[0].trim())
+        }
+        if a19.len() > 0 {
+            a20.push(a19[0].trim())
+        }
+        if a18.len() > 0 {
+            a19.push(a18[0].trim())
+        }
+        if a17.len() > 0 {
+            a18.push(a17[0].trim())
+        }
+        if a16.len() > 0 {
+            a17.push(a16[0].trim())
+        }
+        if a15.len() > 0 {
+            a16.push(a15[0].trim())
+        }
+        if a14.len() > 0 {
+            a15.push(a14[0].trim())
+        }
+        if a13.len() > 0 {
+            a14.push(a13[0].trim())
+        }
+        if a12.len() > 0 {
+            a13.push(a12[0].trim())
+        }
+        if a11.len() > 0 {
+            a12.push(a11[0].trim())
+        }
+        if a10.len() > 0 {
+            a11.push(a10[0].trim())
+        }
+        if a9.len() > 0 {
+            a10.push(a9[0].trim())
+        }
+        if a8.len() > 0 {
+            a9.push(a8[0].trim())
+        }
+        if a7.len() > 0 {
+            a8.push(a7[0].trim())
+        }
+        if a6.len() > 0 {
+            a7.push(a6[0].trim())
+        }
+        if a5.len() > 0 {
+            a6.push(a5[0].trim())
+        }
+        if a4.len() > 0 {
+            a5.push(a4[0].trim())
+        }
+        if a3.len() > 0 {
+            a4.push(a3[0].trim())
+        }
+        if a2.len() > 0 {
+            a3.push(a2[0].trim())
+        }
+        if a1.len() > 0 {
+            a2.push(a1[0].trim())
+        }
+        if a0.len() > 0 {
+            a1.push(a0[0].trim())
+        }
+        a0.push("x")
+    }
+    print("{a104.len()}")
+}

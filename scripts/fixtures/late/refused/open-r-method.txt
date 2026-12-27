@@ -1,0 +1,5 @@
+refused/open-r-method.gr:6:15: error: no method `parse_i64` on `str`
+                e.parse_i64()
+                  ^^^^^^^^^
+  help: a free function `fn parse_i64(str, ...)` would also work here (UFCS)
+1 error(s) found

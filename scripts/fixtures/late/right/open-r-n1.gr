@@ -1,0 +1,8 @@
+fn main() {
+    let x = "a"
+    let a = |k| "{x}{k.len()}"
+    let x = 7
+    let b = |k| "{x}{k}"
+    print("{a(b(1)).len()}")
+    print(b(2))
+}

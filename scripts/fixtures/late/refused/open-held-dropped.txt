@@ -1,0 +1,5 @@
+refused/open-held-dropped.gr:10:13: error: this expression can fail — its error must be handled
+        let x = f(1)
+                ^^^^
+  help: use `try` to propagate it, `match` to handle both cases, or annotate the binding `: i64 ! str` to hold it as a value
+1 error(s) found

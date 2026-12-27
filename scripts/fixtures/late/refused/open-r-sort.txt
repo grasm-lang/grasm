@@ -1,0 +1,8 @@
+refused/open-r-sort.gr:4:5: error: `P` has no order, so `sort` cannot arrange it
+        xs.sort()
+        ^^^^^^^^^
+  help: only `i64`, `f64` and `str` are ordered; use `sort_by` with a key you extract from each element
+refused/open-r-sort.gr:5:13: error: cannot take min/max of `P` values
+        print("{xs.max() == None}")
+                ^^^^^^^^
+2 error(s) found
