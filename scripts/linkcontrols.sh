@@ -75,6 +75,11 @@
 #               shows it -> linkdiff (text stubs: the inlined copy's symbol
 #               binds)
 #
+# And a program that is killed, in both builds and every time, which is no
+# fault in the linker: linktest runs a killed one again from a new file, once,
+# and had taken two killed ones for the same:
+#   killed      -> linktest (the program and the side that was killed)
+#
 # First the unmutated linker passes the three gates on the same programs, and
 # the unmutated Grasm command reprotest, so a failure below is the fault's and
 # not the corner's.
@@ -185,7 +190,7 @@ expect() {
         if [ "$code" != 0 ] && grep -cF -- "$symptom" "$log" >/dev/null; then
             caught=$((caught + 1))
             echo "caught: $name by $(basename "$gate" .sh) (exit $code; \"$symptom\")"
-        elif [ "$code" != 0 ] && grep -ciE -- "timed out after" "$log" >/dev/null; then
+        elif [ "$code" != 0 ] && grep -cF -- "the link by compiler/link timed out after" "$log" >/dev/null; then
             caught=$((caught + 1))
             echo "caught: $name by $(basename "$gate" .sh) (exit $code; a program ran past the limit)"
         elif [ "$code" != 0 ]; then
@@ -288,6 +293,20 @@ shim ccnouuid strip 'exec /usr/bin/strip -no_uuid "$@"' -- \
 
 shim ccdebugmap cc 'a=(); for x in "$@"; do [ "$x" = -Wl,-S ] || a+=("$x"); done; exec /usr/bin/cc "${a[@]}"' -- \
     scripts/reprotest.sh "NOT REPRODUCIBLE (cc)"
+
+mkdir -p "$WORK/killed"
+cat >"$WORK/killed/killed.gr" <<'EOF'
+extern fn raise(signal: i64) -> i64
+
+fn main() {
+    unsafe {
+        raise(9)
+    }
+    print("done")
+}
+EOF
+DIRS="$WORK/killed" LINK_PROGRAMS='' expect killed "$WORK/link-clean" \
+    scripts/linktest.sh "killed.gr (Cranelift): the link by cc was ended by signal 9"
 
 # The relocated install. grasm_cmd NAME: compiler/grasm from $WORK/src into
 # $WORK/cmd-NAME/grasm, beside the rt.o the unmutated one made.

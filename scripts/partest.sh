@@ -16,12 +16,14 @@
 # a call kept to one thread for nothing would print the right answer too.
 #
 # Then faults planted in a copy of the runtime, each of which must fail these
-# programs:
+# programs, and by the difference it makes: a program that passes its time
+# limit has shown none, and is an error of the control:
 #
 #   exit-at-once   `exit` in an element does not wait for the earlier ones
 #   panic-at-once  nor does a panic
 #   look-skipped   a parallel call does not ask what its function holds
 #   look-shallow   a closure held by a closure is not looked into
+#   look-again     a closure held in many places is looked into in each
 #   net-unasked    `net_workers` does not ask
 #
 # `PARTEST_ONLY=<regex>` runs the programs whose names it matches, without the
@@ -52,10 +54,17 @@ if [ ! -s "$WORK/count.so" ]; then
     exit 1
 fi
 
+# What is said of a run that passed its limit.
+LATE="did not end within its limit"
+
 # same NAME HOW STATUS: whether the run whose output is in $WORK/o and $WORK/e
 # gave what is stored; if not, says how it differs.
 same() {
     local n=$1 how=$2 status=$3 err
+    if [ "$status" = 124 ]; then
+        echo "PARTEST FAILED: ${n#"$FIX/"} $how: $LATE"
+        return 1
+    fi
     err=$(head -1 "$WORK/e")
     if [ "$status" = "$(cat "$n.status")" ] && [ "$err" = "$(cat "$n.err")" ] && cmp -s "$WORK/o" "$n.out"; then
         return 0
@@ -99,6 +108,11 @@ programs() {
         want=$(sed -n '1s|^//! threads: ||p' "$f")
         [ -n "$want" ] || continue
         timeout 60 "${COUNT[@]}" "$WORK/n" >/dev/null 2>"$WORK/e"
+        if [ $? = 124 ]; then
+            echo "PARTEST FAILED: ${n#"$FIX/"} counted: $LATE"
+            bad=1
+            continue
+        fi
         i=$(sed -n 's/^threads \([0-9]*\)$/\1/p' "$WORK/e")
         case $want:${i:-x} in
             some:[1-9]*) counted=$((counted + 1)) ;;
@@ -124,39 +138,47 @@ fi
 caught=0
 planted=0
 
-# fault NAME PROGRAMS FILE OLD NEW: a copy of the command with a runtime whose
-# FILE has NEW in place of OLD, which PROGRAMS must fail.
+# fault NAME PROGRAMS WHY FILE OLD NEW: a copy of the command with a runtime
+# whose FILE has NEW in place of OLD, which PROGRAMS must fail, saying WHY.
 fault() {
-    local name=$1 only=$2 file=$3
+    local name=$1 only=$2 why=$3 file=$4
     planted=$((planted + 1))
     rm -rf "${WORK:?}/rt" "${WORK:?}/cmd"
     cp -R compiler/rt "$WORK/rt"
     mkdir "$WORK/cmd"
     cp "$GRASM" "$WORK/cmd/grasm"
-    if ! python3 scripts/s3_mutate.py "$WORK/rt/src/$file" "$4" "$5" >"$WORK/log" 2>&1 ||
+    if ! python3 scripts/s3_mutate.py "$WORK/rt/src/$file" "$5" "$6" >"$WORK/log" 2>&1 ||
         ! "$GRASM" build "$WORK/rt/src/main.gr" --native -o "$WORK/cmd/rt.o" >"$WORK/log" 2>&1; then
         echo "MISSED: $name could not be planted: $(tail -2 "$WORK/log" | tr '\n' ' ')"
         return
     fi
     if programs "$WORK/cmd/grasm" "$only" >"$WORK/log"; then
         echo "MISSED: $name: every program passes"
-    else
+    elif grep -F "$LATE" "$WORK/log" >"$WORK/late"; then
+        echo "MISSED: $name: a run was cut short, which shows nothing: $(head -1 "$WORK/late" | cut -c1-150)"
+    elif grep -E "^PARTEST FAILED: $why" "$WORK/log" >"$WORK/why"; then
         caught=$((caught + 1))
-        echo "caught: $name -- $(head -1 "$WORK/log" | cut -c1-150)"
+        echo "caught: $name -- $(head -1 "$WORK/why" | cut -c1-150)"
+    else
+        echo "MISSED: $name: failed, but not for its reason: $(head -1 "$WORK/log" | cut -c1-150)"
     fi
 }
 
-fault exit-at-once '^end/own-(1|4)' io.gr $'export fn grt_exit(code: i64) {\n    wait_for_earlier()\n' \
+fault exit-at-once '^end/own-(1|4)' 'end/own-[14][^ ]* built, run [0-9]+: status ' io.gr $'export fn grt_exit(code: i64) {\n    wait_for_earlier()\n' \
     $'export fn grt_exit(code: i64) {\n'
-fault panic-at-once '^end/own-(2|5)' io.gr $'pub fn panic_bytes(p: addr, n: i64) {\n    wait_for_earlier()\n' \
+fault panic-at-once '^end/own-(2|5)' 'end/own-[25][^ ]* built, run [0-9]+: status ' io.gr $'pub fn panic_bytes(p: addr, n: i64) {\n    wait_for_earlier()\n' \
     $'pub fn panic_bytes(p: addr, n: i64) {\n'
-fault look-skipped '^ref/own-(ref-parameter|way-field)$' par.gr \
+fault look-skipped '^ref/own-(ref-parameter|way-field)$' \
+    'ref/own-[a-z-]+ (built, run [0-9]+: status |starts [1-9][0-9]* threads, not none)' par.gr \
     'if reaches_ref(f, LOOK_MAX) or reaches_ref(l, LOOK_MAX) {' 'if false {'
-fault look-shallow '^ref/own-ref-(called-by-a-called|in-a-struct)$' par.gr \
+fault look-shallow '^ref/own-ref-(called-by-a-called|in-a-struct)$' \
+    'ref/own-ref-[a-z-]+ (built, run [0-9]+: status |starts [1-9][0-9]* threads, not none)' par.gr \
     'let m = funcs.captures_mask(v)' 'let m = funcs.captures_mask(v).bit_and(if looked > 1 { 0 } else { -1 })'
-fault look-again '^ref/own-shared-60-levels$' par.gr \
+fault look-again '^ref/own-shared-60-levels$' \
+    'ref/own-shared-60-levels starts 0 threads, not some' par.gr \
     '(leaf(v) or not add_seen(v, seen, room, held))' 'leaf(v)'
-fault net-unasked '^ref/own-net-fails$' par.gr \
+fault net-unasked '^ref/own-net-fails$' \
+    'ref/own-net-fails built, run [0-9]+: status 0, not 101' par.gr \
     'if n > 1 and n <= NET_WORKERS_MAX and' 'if n < 0 and'
 
 echo "controls: $planted   caught: $caught"

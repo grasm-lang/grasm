@@ -113,32 +113,43 @@ link_twice() {
 }
 
 # Runs the reference `$1` and ours ($WORK/a/p) and compares them; extra
-# environment in `$2`. Prints a reason and fails when they differ.
+# environment in `$2`. Fails when they differ, or when either did not end by
+# itself (`s3_cut`, `scripts/lib/s3.sh`), with the reason in `why`: called
+# directly, not in `$(...)`, where `s3_exec` would lose its count.
 compare_runs() {
-    local ref=$1 envs=$2
+    local ref=$1 envs=$2 rc oc cut
     through "$WORK/a/p" "$WORK/run_ours"
     # shellcheck disable=SC2086
-    env $envs $S3_RUN "$ref" >"$WORK/r.out" 2>"$WORK/r.err" </dev/null
-    local rc=$?
+    s3_exec "$WORK/r.out" "$WORK/r.err" "$ref" env $envs
+    rc=$?
     # shellcheck disable=SC2086
-    env $envs $S3_RUN "$WORK/run_ours" >"$WORK/o.out" 2>"$WORK/o.err" </dev/null
-    local oc=$?
+    s3_exec "$WORK/o.out" "$WORK/o.err" "$WORK/run_ours" env $envs
+    oc=$?
+    if cut=$(s3_cut "$rc"); then
+        cut="the link by cc $cut"
+    elif cut=$(s3_cut "$oc"); then
+        cut="the link by compiler/link $cut"
+    fi
     if [ "$rc" = 124 ] || [ "$oc" = 124 ]; then
-        echo "TIMEOUT cc $rc ours $oc"
+        why="TIMEOUT: $cut (cc $rc, compiler/link $oc)"
         return 2
+    fi
+    if [ -n "$cut" ]; then
+        why="$cut (cc $rc, compiler/link $oc)"
+        return 1
     fi
     if cmp -s "$WORK/r.out" "$WORK/o.out" && [ "$rc" = "$oc" ] && cmp -s "$WORK/r.err" "$WORK/o.err"; then
         return 0
     fi
-    echo "exit $rc (cc) vs $oc (compiler/link)"
-    diff "$WORK/r.out" "$WORK/o.out" | head -6 | sed 's/^/    /'
-    diff "$WORK/r.err" "$WORK/o.err" | head -4 | sed 's/^/    /'
+    why="exit $rc (cc) vs $oc (compiler/link)
+$(diff "$WORK/r.out" "$WORK/o.out" | head -6 | sed 's/^/    /')
+$(diff "$WORK/r.err" "$WORK/o.err" | head -4 | sed 's/^/    /')"
     return 1
 }
 
 note_failure() {
     local why=$1 src=$2 half=$3
-    if [ "${why%% *}" = TIMEOUT ]; then
+    if [ "${why%% *}" = TIMEOUT: ]; then
         timedout=$((timedout + 1))
         TIMEDOUT+=("$src ($half) — $why")
     else
@@ -181,7 +192,7 @@ for k in "${!S3_SRC[@]}"; do
     if ! why=$(link_twice "${argv[@]}" -strip); then
         cl_fail=$((cl_fail + 1))
         note_failure "$why" "$src" Cranelift
-    elif linked=$((linked + 2)) && why=$(compare_runs "$WORK/cl" "$envs"); then
+    elif linked=$((linked + 2)) && compare_runs "$WORK/cl" "$envs"; then
         cl_pass=$((cl_pass + 1))
     else
         cl_fail=$((cl_fail + 1))
@@ -205,7 +216,7 @@ for k in "${!S3_SRC[@]}"; do
     if ! why=$(link_twice "$WORK/p.o" "$S3_RT" -dead_strip); then
         s3_fail=$((s3_fail + 1))
         note_failure "$why" "$src" s3
-    elif linked=$((linked + 2)) && why=$(compare_runs "$WORK/s3cc" ""); then
+    elif linked=$((linked + 2)) && compare_runs "$WORK/s3cc" ""; then
         s3_pass=$((s3_pass + 1))
     else
         s3_fail=$((s3_fail + 1))
@@ -223,7 +234,7 @@ for entry in "${LINK_FIXTURES[@]}"; do
     fi
     if ! why=$(link_twice "${FX_OBJS[@]}" "${FX_FLAGS[@]}"); then
         note_failure "$why" "fixture $name" C
-    elif linked=$((linked + 2)) && why=$(compare_runs "$WORK/fx/$name/ref" ""); then
+    elif linked=$((linked + 2)) && compare_runs "$WORK/fx/$name/ref" ""; then
         fx_pass=$((fx_pass + 1))
     else
         note_failure "$why" "fixture $name" C
@@ -249,7 +260,7 @@ for name in "${GRASM_FIXTURES[@]}"; do
     # Exported as `grasm build --native` exports an `export fn`.
     if ! why=$(link_twice "$WORK/gx/p.o" "$S3_RT" -dead_strip -exported_symbol _fixture_uncalled); then
         note_failure "$why" "fixture $name" s3
-    elif linked=$((linked + 2)) && why=$(compare_runs "$WORK/gx/ref" ""); then
+    elif linked=$((linked + 2)) && compare_runs "$WORK/gx/ref" ""; then
         if [ "$(cat "$WORK/o.out")" = "fixture_uncalled through dlsym: 42" ]; then
             gx_pass=$((gx_pass + 1))
         else
@@ -267,7 +278,7 @@ echo "Cranelift objects: identical: $cl_pass   failed: $cl_fail"
 echo "Grasm backend objects: in the subset: $in_subset   identical: $s3_pass   failed: $s3_fail"
 echo "C fixtures: identical: $fx_pass of ${#LINK_FIXTURES[@]}"
 echo "Grasm fixtures (s3): as expected: $gx_pass of ${#GRASM_FIXTURES[@]}"
-echo "links by compiler/link (each made twice, compared): $linked   timed out: $timedout   no TIR: ${#S3_NOTIR[@]}"
+echo "links by compiler/link (each made twice, compared): $linked   timed out: $timedout   no TIR: ${#S3_NOTIR[@]}   killed by the system and run again from a new file: $s3_reruns"
 if [ "$external" -gt 0 ]; then
     corpus_external_covered "${EXTERNAL[@]}" || exit 1
 fi

@@ -23,6 +23,9 @@
 # reference. Interpreted, and compiled and run with the leak check on, they
 # must print that.
 #
+# A run that passes the limit (`GRASM_RUN_LIMIT`, `scripts/lib/corpus.sh`)
+# fails, on whichever side it is.
+#
 # `FRONT=`, `TIRINTERP=`, `S3=` name prebuilt binaries; `S3_RT=` the runtime,
 # `LINKER=` the linker.
 set -uo pipefail
@@ -76,6 +79,12 @@ declare -a FAILED=()
 while IFS= read -r f; do
     $RUN_LIMIT "$REF" run "$f" >"$WORK/ref.out" 2>"$WORK/ref.err" </dev/null
     rc=$?
+    # A reference that was cut short says nothing, and an engine cut short
+    # beside it would say the same.
+    if [ "$rc" = 124 ] || { [ "$rc" -gt 128 ] && [ "$rc" -lt 160 ]; }; then
+        FAILED+=("$f — grasm run did not end by itself (exit $rc; the limit is ${RUN_LIMIT_SECONDS}s), so there is nothing to compare with")
+        continue
+    fi
     if ! "$FRONT" tir "$f" >"$WORK/p.tir" 2>"$WORK/front.err"; then
         FAILED+=("$f — front tir refuses it: $(head -1 "$WORK/front.err")")
         continue

@@ -116,13 +116,25 @@ for k in "${!S3_SRC[@]}"; do
         FAILED+=("$src — the Cranelift build fails: $(head -1 "$WORK/cl.log")")
         continue
     fi
-    $S3_RUN "$WORK/p.cl" >"$WORK/cl.out" 2>"$WORK/cl.err" </dev/null
+    s3_exec "$WORK/cl.out" "$WORK/cl.err" "$WORK/p.cl"
     cl_code=$?
-    $S3_RUN "$WORK/p.s3" >"$WORK/s3run.out" 2>"$WORK/s3run.err" </dev/null
+    s3_exec "$WORK/s3run.out" "$WORK/s3run.err" "$WORK/p.s3"
     s3_code=$?
+    # Two runs cut short would look the same (`s3_cut`, `scripts/lib/s3.sh`).
+    if cut=$(s3_cut "$cl_code"); then
+        cut="the Cranelift build $cut"
+    elif cut=$(s3_cut "$s3_code"); then
+        cut="the Grasm build $cut"
+    fi
     if [ "$cl_code" = 124 ] || [ "$s3_code" = 124 ]; then
         timedout=$((timedout + 1))
-        TIMEDOUT+=("$src — Cranelift $cl_code, s3 $s3_code")
+        TIMEDOUT+=("$src — $cut (Cranelift $cl_code, s3 $s3_code)")
+        continue
+    fi
+    if [ -n "$cut" ]; then
+        fail=$((fail + 1))
+        FAILED+=("$src — $cut (Cranelift $cl_code, s3 $s3_code)")
+        echo "MISMATCH: $src — $cut (exit $cl_code vs $s3_code)"
         continue
     fi
     if cmp -s "$WORK/cl.out" "$WORK/s3run.out" && [ "$cl_code" = "$s3_code" ] && cmp -s "$WORK/cl.err" "$WORK/s3run.err"; then
@@ -141,7 +153,7 @@ echo "in the subset, by scripts/s3_subset.py:"
 printf '  %s\n' "${IN[@]}"
 echo
 echo "subset: $in_subset in, $out_subset out, $external external, of ${#S3_SRC[@]} programs with a main"
-echo "identical: $pass   mismatched: $fail   timed out: $timedout   no TIR: ${#S3_NOTIR[@]}"
+echo "identical: $pass   mismatched: $fail   timed out: $timedout   no TIR: ${#S3_NOTIR[@]}   killed by the system and run again from a new file: $s3_reruns"
 if [ "$external" -gt 0 ]; then
     # Set aside only because another gate builds them.
     corpus_external_covered "${EXTERNAL[@]}" || exit 1

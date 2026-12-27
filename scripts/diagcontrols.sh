@@ -213,6 +213,11 @@ erase_control() {
         missed=$((missed + 1))
         MISSED+=("$name: erasetest passed")
         echo "MISSED: $name (erasetest passed)"
+    elif grep 'does not end within a minute' "$WORK/$name.out" >"$WORK/$name.late"; then
+        # A checker stopped at its limit has not shown the fault.
+        missed=$((missed + 1))
+        MISSED+=("$name: a check was cut short, which shows nothing: $(head -1 "$WORK/$name.late" | cut -c1-240)")
+        echo "MISSED: $name: a check was cut short"
     elif grep -E "$why" "$WORK/$name.out" >/dev/null; then
         caught=$((caught + 1))
         echo "caught: $name -- $(grep -hE "$why" "$WORK/$name.out" | head -1 | cut -c1-160)"
