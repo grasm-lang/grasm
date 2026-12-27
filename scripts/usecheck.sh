@@ -23,13 +23,19 @@ corpus_require
 # program is linked with the Grasm runtime's poisoned build alone
 # (docs/self-hosting.md §6.12), so the Rust runtime's is neither built nor
 # linked, and `GRASM` names the compiler.
+# Without rtwith.sh, `RT_GRASM_ALONE=1` takes the command `GRASM` with the
+# runtime beside it as they are, that archive being a poisoned one already.
 # A Grasm command (one with its rt.o beside it, the stage-2 command:
 # docs/self-hosting.md §6.36) links every program with that rt.o and reads no
 # GRASM_LINKER, so its poisoned build is a copy of the command beside the
 # runtime built with POISON = true -- no cargo, and nothing of Rust.
 POISON_COPY=
 if [ "${RT_GRASM_ALONE:-}" = 1 ]; then
-    echo "the Grasm runtime's poisoned build, linked alone"
+    if [ -n "${RTSWAP_RT:-}" ]; then
+        echo "the Grasm runtime's poisoned build, linked alone"
+    else
+        echo "the runtime beside ${GRASM:-./target/release/grasm}, built poisoned by the caller"
+    fi
     GRASM=${GRASM:-./target/release/grasm}
 elif [ -n "${GRASM:-}" ] && [ -f "$(dirname "$GRASM")/rt.o" ]; then
     echo "the Grasm command's own runtime, poisoned: a copy of $GRASM beside rt.o built with POISON = true"
