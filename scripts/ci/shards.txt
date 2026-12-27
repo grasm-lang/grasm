@@ -30,7 +30,7 @@ clictlB base clicontrols:2/3
 clictlC base clicontrols:3/3
 playtest base playtest
 tirdiff base tirdiff tirrefuse frontsmoke tircontrols tokentest asttest parsediag frontcontrols loaddiff tomldiff
-diagdiff base diagdiff latetest writetable rowtable partest diagcontrols tirtest tirccall agreetest nativegaps fuzz_tir fuzz_front fuzz_diag
+diagdiff base diagdiff latetest erasetest writetable rowtable partest diagcontrols tirtest tirccall agreetest nativegaps fuzz_tir fuzz_front fuzz_diag
 hostx64 base,llvm hostx64 encodetest encodetest_x64 encodetest_wasm objtest_x64
 linkld base,ld1115 linkdiff linkdiff_x64 linkcontrols x64controls
 reproarchive base,sysroot reproarchive rtlayout elfrtlayout rustfinal minostest conformance kernel gatecheck grammar
