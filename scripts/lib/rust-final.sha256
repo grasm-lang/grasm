@@ -3,7 +3,7 @@
 # `scripts/rustfinal.sh` builds, by host, and its SHA-256. A gate reading a
 # file of `RUST_FINAL` refuses it unless its SHA-256 is the one here.
 #
-# commit a090b8f6; the Rust tree of the patch release 1.1.2: crates/ 2f6a6376,
+# commit ec732faf; the Rust tree of the patch release 1.1.2: crates/ 7bc6bd2e,
 # Cargo.toml ac160838, Cargo.lock a91703ea (git tree hashes); rustc 1.99.1
 # (58cf8f9c3 2026-10-13). A host with no line here has no recorded reference
 # yet. Against 2aa113c6's, the ten files of this Mac all changed.
@@ -27,15 +27,15 @@
 # were not (docs/self-hosting.md §6.36): sdk26.5-ld1267 is CI's
 # macos-latest (macOS 26.7.2), sdk15.2-ld1115.7.3 this repository's Mac.
 #
-# commit: a090b8f6
+# commit: ec732faf
 # rustc: 1.99.1 (58cf8f9c3 2026-10-13)
 #
 # host                  sha256                                                            file
 aarch64-apple-darwin  a048a6023f13460256779e905824c2ba249252cbe6d75e360ceea9fb4a05e3f7  aarch64-unknown-linux-gnu/libgrasm_rt_abi.a
 aarch64-apple-darwin  1dcd35aeb69363b0607df92ec7dd2ee94a21fe3c1173cee74b09ebeab51eed82  aarch64-unknown-linux-gnu/libgrasm_rt_abi.poison.a
-aarch64-apple-darwin@sdk15.2-ld1115.7.3  8aa272b9c32a0a64f62ffa96c72fa96e43398b4d7ff2f523d4f5026407049da5  grasm
+aarch64-apple-darwin@sdk15.2-ld1115.7.3  fbd5eb7061e31ec641bb3feb76f7ec5cecc7bf3fa024d4da653c4a7978f0c484  grasm
 aarch64-apple-darwin@sdk15.2-ld1115.7.3  972ea8b2dd4b5bec5b1813c55a9e7df90fb09b117295a061a026eb57facd76dd  grasm-link
-aarch64-apple-darwin  86c25e76ceeb9e09bc92dafeb0c41e11ef925ade5ea52028235c4521f13a885c  grasm_wasm.wasm
+aarch64-apple-darwin  4f8c9353966e1c07a4e8a51ee2fbd90ad742053096db5d25b2c6e4d6e90f6c34  grasm_wasm.wasm
 aarch64-apple-darwin  6756ee4b04a85f2d7679dfbad2c7fe84f0f0ff6c76f7126955c88b2941b7237c  libgrasm_rt_abi.a
 aarch64-apple-darwin  04123da80d747f0f05987c43dc1867c6797307aebfe4b1433f69eef87505ea46  libgrasm_rt_abi.poison.a
 aarch64-apple-darwin  0b116234522b79d8e2d700f22120d0d3c22003dcda8235b78696a54457f0ffc7  x86_64-apple-darwin/libgrasm_rt_abi.a
