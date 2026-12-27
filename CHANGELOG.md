@@ -125,6 +125,10 @@ everything under 1.1.1 below as well.
 
 ### Fixed
 
+- **A call in a `test` or a `bench` is held to a type parameter's bound**
+  ([T-INTERFACE-UNSATISFIED]), as one in a function is: `say(3)` for `fn say[T:
+  Show](x: T)` was accepted there where no function came after it, and the test
+  failed when it ran. Shown in 1.1.0.
 - **`grasm check` could end in a stack overflow** where a value is put into a
   `ref` of its own type before that type is known: `var r = ref(None)` and then
   `r.value = Some(r)`. It says now that the type is not determined. Shown in

@@ -5295,23 +5295,27 @@ fn first_error(src: &str) -> String {
 #[test]
 fn a_type_that_would_hold_itself_through_a_ref_is_refused() {
     assert_eq!(
-        first_error(r##"fn main() {
+        first_error(
+            r##"fn main() {
     var r = ref(None)
     r.value = Some(r)
     print("{r.value.is_some()}")
 }
-"##),
+"##
+        ),
         "2:17: error: `Option[_]` leaves a type parameter undetermined"
     );
     assert_eq!(
-        first_error(r##"type B[T] = { v: T }
+        first_error(
+            r##"type B[T] = { v: T }
 
 fn main() {
     var xs = []
     xs.push(ref(B{ v: xs }))
     print("x")
 }
-"##),
+"##
+        ),
         "4:14: error: this empty literal's element type is not determined by anything"
     );
 }
@@ -5321,7 +5325,8 @@ fn main() {
 /// closure being settled, whose own names had been taken for the first's.
 #[test]
 fn a_closure_settled_inside_another_sees_the_names_of_its_own_line() {
-    check_ok(r##"type S = { c: str }
+    check_ok(
+        r##"type S = { c: str }
 fn main() {
     let x = S{ c: "abc" }
     let a = |k| "{x.c}{k.len()}"
@@ -5330,9 +5335,11 @@ fn main() {
     print("{a(b(1)).len()}")
     print(b(2))
 }
-"##);
+"##,
+    );
     assert_eq!(
-        first_error(r##"type S = { c: str }
+        first_error(
+            r##"type S = { c: str }
 fn main() {
     let x = 7
     let a = |k| "{x}{k.len()}"
@@ -5341,7 +5348,8 @@ fn main() {
     print("{a(b(1)).len()}")
     print(b(2))
 }
-"##),
+"##
+        ),
         "6:19: error: cannot apply `*` to `S`"
     );
 }
@@ -6448,7 +6456,13 @@ fn every_built_in_method_is_in_the_list_of_their_names() {
     let body = &src[from..from + src[from..].find("\n    }\n").expect("its end")];
     let mut seen = 0;
     for arm in body.lines().filter(|l| l.contains("=>")) {
-        let names = arm.split("=>").next().unwrap_or("").split(" if ").next().unwrap_or("");
+        let names = arm
+            .split("=>")
+            .next()
+            .unwrap_or("")
+            .split(" if ")
+            .next()
+            .unwrap_or("");
         for name in names.split('"').skip(1).step_by(2) {
             assert!(
                 grasm_sema::builtins::METHODS.contains(&name),
@@ -6458,4 +6472,60 @@ fn every_built_in_method_is_in_the_list_of_their_names() {
         }
     }
     assert!(seen > 100, "only {seen} names found");
+}
+
+/// A bounded call is settled at the end of the body it stands in, a test's and
+/// a benchmark's too: they were left to the next function, and where none
+/// followed nothing asked ([T-INTERFACE-UNSATISFIED]). Beside another error of
+/// that body each keeps its place.
+#[test]
+fn a_bound_is_asked_of_the_calls_in_tests_and_benchmarks() {
+    let head = r##"interface Show {
+    fn show(self) -> str
+}
+
+fn say[T: Show](x: T) -> str {
+    x.show()
+}
+
+fn main() {
+    print("a")
+}
+
+"##;
+    let said = "14:12: error: `i64` does not implement `Show`";
+    for (body, want) in [
+        (
+            r##"test "bound" {
+    assert(say(3) == "3")
+}
+"##,
+            said,
+        ),
+        (
+            r##"bench "bound" {
+    assert(say(3) == "3")
+}
+"##,
+            said,
+        ),
+        (
+            r##"test "bound" {
+    assert(say(3) == "3")
+    let n: str = 4
+}
+"##,
+            said,
+        ),
+        (
+            r##"test "bound" {
+    let n: str = 4
+    assert(say(3) == "3")
+}
+"##,
+            "14:18: error: type mismatch: expected `str`, found `i64`",
+        ),
+    ] {
+        assert_eq!(first_error(&format!("{head}{body}")), want, "for:\n{body}");
+    }
 }

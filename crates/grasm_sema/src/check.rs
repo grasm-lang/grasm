@@ -3353,6 +3353,7 @@ different name, or call it as a method if you meant to extend a type (UFCS)",
         self.scopes.push(scope);
         self.check_block_discarded(&t.body);
         self.scopes.pop();
+        self.flush_bound_obligations();
     }
 
     fn check_bench(&mut self, b: &BenchDecl) {
@@ -3362,6 +3363,7 @@ different name, or call it as a method if you meant to extend a type (UFCS)",
         self.scopes.push(HashMap::new());
         self.check_block_discarded(&b.body);
         self.scopes.pop();
+        self.flush_bound_obligations();
     }
 
     /// Checks one body, and again as long as a method or a field was looked

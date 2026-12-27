@@ -272,6 +272,13 @@ given to an open one it is searched for that one, which would make it hold itsel
 and `ref` was not searched. In 1.1.0 by its published binary. The types are
 written out there now, each of them, so that a new one cannot be left out.
 
+**A type parameter's bound is not asked of a call in a test -- *closed 2026-12-27
+for 1.1.2, was S3, both commands*.** `say(3)` in a `test` or a `bench`, for `fn
+say[T: Show](x: T)` and an `i64` that has no `impl Show`, was accepted where no
+function came after it: the bounds of a body were settled at the end of the next
+function's ([T-INTERFACE-UNSATISFIED]). They are settled at the end of their own.
+In 1.1.0 too.
+
 **A function that reaches a `ref` by a longer way passes `par_map` -- *open, S3,
 both commands*.** [T-REF-CAPTURE] refuses `xs.par_map(|k| bump(r, k))` for an `r`
 from outside, and not the same function
