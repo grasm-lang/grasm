@@ -142,7 +142,8 @@ And one S3, a closure in a loop or in a generic function that no native build
 took.
 
 **Closed on 2026-12-27 for 1.1.2**, in the Rust command: a stack overflow of `grasm
-check`, S1, in 1.1.0 too.
+check`, S1, in 1.1.0 too; and a closure checked with another's
+names, S2, which only 1.1.2's own tree had.
 
 **Closed on 2026-12-19** (docs/self-hosting.md §6.38), in the Rust
 command's native builds, for 1.1.2: an interpolation
@@ -192,6 +193,13 @@ commands*.** Lines that run only inside a `go` task, in the task or in a
 function it calls, are listed as uncovered.
 
 ## Found on 2026-12-27 by asking what is checked of a type not known yet
+
+**A closure settled inside another sees that one's names -- *closed 2026-12-27 for
+1.1.2, was S2, the Rust command; in no published version*.** `print(a(b(1)))`, with
+`a` and `b` closures that wait for their first call: `a`'s body is checked while
+`b`'s call is, and was given the names of `b`'s line, not of its own, wherever a
+name is bound twice. A right program was refused and a wrong one accepted. Since
+79ad0006, in 1.1.2's own tree.
 
 **`grasm check` ends in a stack overflow -- *closed 2026-12-27 for 1.1.2, was S1,
 the Rust command*.** `var r = ref(None)`, then `r.value = Some(r)`; and `var xs =

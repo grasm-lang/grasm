@@ -1209,7 +1209,6 @@ fn put(scope: &mut HashMap<String, Binding>, name: &str, was: Option<Binding>) -
 /// What `scopes_as_written` took out of the open scopes.
 struct ScopesNow {
     inner: Vec<HashMap<String, Binding>>,
-    later: Vec<(usize, String, Option<Binding>)>,
     /// How much of `bound` had been written.
     bound: usize,
 }
@@ -4248,24 +4247,29 @@ closing brace — yield a number from the region and return that",
             .skip(d.depth)
             .map(std::mem::take)
             .collect();
-        let mut later = Vec::new();
+        let bound = self.bound.len();
         for name in &d.names {
+            let mut back = Vec::new();
             for at in self.bound_at.get(name).into_iter().flatten().rev() {
                 if *at < d.bound {
                     break;
                 }
                 let (depth, _, before) = &self.bound[*at];
                 if *depth < d.depth {
-                    let now = put(&mut self.scopes[*depth], name, before.clone());
-                    later.push((*depth, name.clone(), now));
+                    back.push((*depth, before.clone()));
                 }
             }
+            // Noted like any other change. A closure written later than this
+            // one may be settled from inside its body, and finds its own names
+            // by what `bound` says has changed since: put back in silence,
+            // `let x = 7` before one and `let x = S{..}` before the other made
+            // both read the first.
+            for (depth, before) in back {
+                let now = put(&mut self.scopes[depth], name, before);
+                self.note_before(depth, name, now);
+            }
         }
-        ScopesNow {
-            inner,
-            later,
-            bound: self.bound.len(),
-        }
+        ScopesNow { inner, bound }
     }
 
     fn scopes_as_now(&mut self, depth: usize, now: ScopesNow) {
@@ -4278,9 +4282,6 @@ closing brace — yield a number from the region and return that",
                     put(&mut self.scopes[at], &name, before);
                 }
             }
-        }
-        for (at, name, b) in now.later.into_iter().rev() {
-            put(&mut self.scopes[at], &name, b);
         }
         for (scope, was) in self.scopes.iter_mut().skip(depth).zip(now.inner) {
             *scope = was;

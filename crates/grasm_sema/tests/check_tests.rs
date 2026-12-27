@@ -5319,3 +5319,37 @@ fn main() {
         "4:14: error: this empty literal's element type is not determined by anything"
     );
 }
+
+/// A closure bound by a `let` is settled where it is first called, with the
+/// names as they were at the `let`: also when that call stands inside another
+/// closure being settled, whose own names had been taken for the first's.
+#[test]
+fn a_closure_settled_inside_another_sees_the_names_of_its_own_line() {
+    check_ok(
+        r##"type S = { c: str }
+fn main() {
+    let x = S{ c: "abc" }
+    let a = |k| "{x.c}{k.len()}"
+    let x = 7
+    let b = |k| "{x * 2}{k}"
+    print("{a(b(1)).len()}")
+    print(b(2))
+}
+"##,
+    );
+    assert_eq!(
+        first_error(
+            r##"type S = { c: str }
+fn main() {
+    let x = 7
+    let a = |k| "{x}{k.len()}"
+    let x = S{ c: "abc" }
+    let b = |k| "{x * 2}{k}"
+    print("{a(b(1)).len()}")
+    print(b(2))
+}
+"##
+        ),
+        "6:19: error: cannot apply `*` to `S`"
+    );
+}
