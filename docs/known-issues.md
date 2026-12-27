@@ -141,6 +141,9 @@ and S2 a constant changed in place, and a function or a variant lent `inout`.
 And one S3, a closure in a loop or in a generic function that no native build
 took.
 
+**Closed on 2026-12-27 for 1.1.2**, in the Rust command: a stack overflow of `grasm
+check`, S1, in 1.1.0 too.
+
 **Closed on 2026-12-19** (docs/self-hosting.md §6.38), in the Rust
 command's native builds, for 1.1.2: an interpolation
 appended onto the string one of its pieces reads -- a wrong string, or a
@@ -187,6 +190,15 @@ interpreter to interpreter at every switch now, as the `ref`s' does.
 **`grasm test --coverage` does not count what a task runs -- *open, S4, both
 commands*.** Lines that run only inside a `go` task, in the task or in a
 function it calls, are listed as uncovered.
+
+## Found on 2026-12-27 by asking what is checked of a type not known yet
+
+**`grasm check` ends in a stack overflow -- *closed 2026-12-27 for 1.1.2, was S1,
+the Rust command*.** `var r = ref(None)`, then `r.value = Some(r)`; and `var xs =
+[]`, then `xs.push(ref(B{ v: xs }))` for `type B[T] = { v: T }`. Before a type is
+given to an open one it is searched for that one, which would make it hold itself,
+and `ref` was not searched. In 1.1.0 by its published binary. The types are
+written out there now, each of them, so that a new one cannot be left out.
 
 ## Found on 2026-12-26 by holding this page to the release's bar
 

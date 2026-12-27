@@ -375,19 +375,33 @@ impl Unifier {
         }
     }
 
+    /// Whether `v` stands somewhere in `ty`. Every type is written out: with
+    /// `ref` left to a `_ => false`, `r.value = Some(r)` made a type inside
+    /// itself, and the checker went round in it until its stack was gone.
     fn occurs(&self, v: VarId, ty: &Type) -> bool {
         match self.shallow_resolve(ty) {
             Type::Var(w) => w == v,
-            Type::Tuple(items) => items.iter().any(|i| self.occurs(v, i)),
-            Type::List(inner) => self.occurs(v, &inner),
-            Type::Map(mk, mv) => self.occurs(v, &mk) || self.occurs(v, &mv),
-            Type::Named { args, .. } => args.iter().any(|a| self.occurs(v, a)),
+            Type::Tuple(items) | Type::Union(items) | Type::Named { args: items, .. } => {
+                items.iter().any(|i| self.occurs(v, i))
+            }
+            Type::List(inner) | Type::Ref(inner) => self.occurs(v, &inner),
+            Type::Map(a, b) | Type::Fallible(a, b) => self.occurs(v, &a) || self.occurs(v, &b),
             Type::Fn { params, ret, .. } => {
                 params.iter().any(|p| self.occurs(v, p)) || self.occurs(v, &ret)
             }
-            Type::Fallible(ok, err) => self.occurs(v, &ok) || self.occurs(v, &err),
-            Type::Union(ms) => ms.iter().any(|m| self.occurs(v, m)),
-            _ => false,
+            Type::I64
+            | Type::Int(_)
+            | Type::F64
+            | Type::Bool
+            | Type::Str
+            | Type::Bytes
+            | Type::StrBuf
+            | Type::ByteBuf
+            | Type::Addr
+            | Type::Unit
+            | Type::Range
+            | Type::Generic(_)
+            | Type::Error => false,
         }
     }
 

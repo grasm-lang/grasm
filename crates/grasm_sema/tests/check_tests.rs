@@ -5277,3 +5277,45 @@ fn bare_ok_and_err_over_a_fallible_value_are_refused() {
         );
     }
 }
+
+/// The place and the words of the first message of `src`.
+fn first_error(src: &str) -> String {
+    let owned = src.to_string();
+    let diags = with_compiler_stack(move || analyze(&owned).1);
+    let Some(d) = diags.first() else {
+        return String::new();
+    };
+    let at = grasm_syntax::span::LineIndex::new(src).line_col(d.span.start);
+    format!("{}:{}: error: {}", at.line, at.col, d.message)
+}
+
+/// A value put into a `ref` of its own type before that type is known would
+/// make the type hold itself. `ref` was not looked into for that, and the
+/// checker went round in it until its stack was gone.
+#[test]
+fn a_type_that_would_hold_itself_through_a_ref_is_refused() {
+    assert_eq!(
+        first_error(
+            r##"fn main() {
+    var r = ref(None)
+    r.value = Some(r)
+    print("{r.value.is_some()}")
+}
+"##
+        ),
+        "2:17: error: `Option[_]` leaves a type parameter undetermined"
+    );
+    assert_eq!(
+        first_error(
+            r##"type B[T] = { v: T }
+
+fn main() {
+    var xs = []
+    xs.push(ref(B{ v: xs }))
+    print("x")
+}
+"##
+        ),
+        "4:14: error: this empty literal's element type is not determined by anything"
+    );
+}

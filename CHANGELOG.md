@@ -104,6 +104,10 @@ everything under 1.1.1 below as well.
 
 ### Fixed
 
+- **`grasm check` could end in a stack overflow** where a value is put into a
+  `ref` of its own type before that type is known: `var r = ref(None)` and then
+  `r.value = Some(r)`. It says now that the type is not determined. Shown in
+  1.1.0.
 - **A number changed because of a string elsewhere in the program.** An integer
   in a string inside another string's `{...}`, as the `3` of
   `"a{"b{half(3)}"}"` with `half` taking an `f64`, could make a float of an
