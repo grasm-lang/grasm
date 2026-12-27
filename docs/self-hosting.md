@@ -17120,11 +17120,12 @@ expression. 19 files in the tree have such an interpolation; the tree, the
 diagnostics and the TIR of each are the Rust command's, byte for byte.
 
 **Checked** against the Rust command with its own mend (96f69e76). Of the 2,261
-programs git tracks, the 2,083 outside `compiler/`: `check` the same bytes for all,
-`tir` for the 1,978 both accept; `front tir` words a refusal in its own way, and both
-refuse the other 105. The 178 of `compiler/`, whose ceilings take minutes each
-here: `check` NOT RUN, `tir` and querytest running when this was written. The
-programs for 0 to 64 dots print 3, run and built. latetest passes and has three more:
+programs git tracks, `tir` gives the same bytes for the 2,156 both accept, the 178
+of `compiler/` among them; `front tir` words a refusal in its own way, and both refuse
+the other 105. `check` gives the same bytes for all 2,083 outside `compiler/`; for
+the 178, whose ceilings take minutes each here, it was NOT RUN. querytest passes:
+2,867 the same, none different, 292 skipped. The programs for 0 to 64 dots print 3,
+run and built. latetest passes and has three more:
 `right/nest-01`, with a number after each of 0 to 72 dots, three levels, and a
 literal past `i64`; `refused/nest-02`, mistakes two and three levels deep in both
 files; and `refused/nest-03`, the parser's own diagnostics there. Two planted
