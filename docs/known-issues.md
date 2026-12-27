@@ -304,6 +304,12 @@ refused where `fs` is a `[fn(i64) -> i64 / {Ask}]`, and accepted where it is a
 `var fs = []` of the line above. A call of `fs[0]` outside the block is refused as
 an unhandled effect all the same ([T-EFFECT-DISCHARGE]).
 
+**A method on what a later-settled `None` holds is not built -- *open, S3, the Rust
+command*.** `var best = None`, a `match best` with a method called on `Some(v)`'s `v`,
+and `best = Some("a")` below it: `grasm run` is right and a native build stops with
+"a call of `to_upper` that this backend cannot resolve the way the checker did". In
+1.1.0 too. The Grasm toolchain builds it.
+
 **Some uses of a type known later are refused though they are right -- *open, S3,
 both commands*.** `xs[0][1]`, `for c in xs[0]`, `xs[0] ?? 0`, `xs[0](1)` and a pattern
 with fields, `Some(v)`, above the line that says what `xs` holds: "cannot index

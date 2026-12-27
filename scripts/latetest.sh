@@ -19,10 +19,10 @@
 #                    the runtime by its C names. Each must stop and name the
 #                    whole key, and neither may once a fault is planted in it.
 #
-# The answers are stored, so no reference command is asked. One program is
-# known not to get through one command, by name and by what it says (`KNOWN`);
-# it is counted apart, and if it gets through after all it must print its
-# answer like the others.
+# The answers are stored, so no reference command is asked. Four programs
+# are known not to be built by the Rust command, by name and by what it says
+# (`KNOWN`); they are counted apart, and one that gets through after all must
+# print its answer like the others.
 #
 # `FRONT=` names a prebuilt frontend and holds it alone to what the checker
 # says of each program, which is all a planted fault needs
@@ -41,7 +41,10 @@ trap 'rm -rf "$WORK"' EXIT
 cd scripts/fixtures/late || exit 1
 
 # NAME<tab>HOW<tab>what the command says of it. `both` is run and built.
-KNOWN='right/16-in-a-generic-function	built	the generated code did not verify'
+KNOWN='right/16-in-a-generic-function	built	the generated code did not verify
+right/open-const-place	built	this backend cannot resolve the way the checker did
+right/open-learnt-map	built	this backend cannot resolve the way the checker did
+right/open-none	built	this backend cannot resolve the way the checker did'
 
 failed=0
 checked=0
