@@ -1058,6 +1058,9 @@ struct Checker {
     late_rows: Vec<((u32, u32), Type)>,
     /// The body being checked, and what is known of its open types.
     body: Body,
+    /// The types of constants that their own value leaves open. The first body
+    /// that uses one settles it.
+    open_consts: Vec<Type>,
     /// module → (alias → full target module name)
     module_imports: HashMap<String, HashMap<String, String>>,
     scopes: Vec<HashMap<String, Binding>>,
@@ -1212,8 +1215,6 @@ struct Body {
     learning: bool,
     /// Whether nothing more can be learnt.
     last: bool,
-    /// Whether an answer may have settled something that was not its own.
-    guessed: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -1222,11 +1223,13 @@ enum Unseen {
     Variant,
 }
 
-/// How often a body is checked for the sake of its open types.
+/// How often a body is checked again for the sake of its open types.
 const MOST_WALKS: usize = 100;
 
 /// How far everything that only grows had grown before a body was checked.
 struct Mark {
+    /// What was not settled of the constants' types.
+    outside: Vec<crate::types::VarId>,
     diags: usize,
     questions: usize,
     late_rows: usize,
@@ -1510,6 +1513,7 @@ impl Checker {
             questions: Vec::new(),
             late_rows: Vec::new(),
             body: Body::default(),
+            open_consts: Vec::new(),
             module_imports: HashMap::new(),
             scopes: Vec::new(),
             closure_floors: Vec::new(),
@@ -2116,6 +2120,9 @@ land in a copy the caller never sees — return the new value from the operation
                     format!("constant `{}` holds a reference", c.name.name),
                     "a constant is evaluated again at every mention, so each one would be a different slot — bind it with `let` inside a function instead",
                 );
+            }
+            if self.uni.is_open(&resolved) {
+                self.open_consts.push(resolved.clone());
             }
             self.consts.insert(key, (resolved, c.is_pub));
         }
@@ -3378,12 +3385,12 @@ different name, or call it as a method if you meant to extend a type (UFCS)",
         // A constant's bounded calls are settled after the next body, whatever
         // becomes of this one's walks.
         let bounded = std::mem::take(&mut self.bound_obligations);
-        let mark = self.mark();
+        let mut mark = self.mark();
         self.body = Body::default();
         walk(self);
         let clean = self.diags.len() == mark.diags;
         if clean && (!self.body.looked.is_empty() || self.unseen_known()) {
-            self.settle_again(at, name, within, walk, &mark);
+            self.settle_again(at, name, within, walk, &mut mark);
         } else {
             self.ask_again(mark.questions);
         }
@@ -3404,20 +3411,19 @@ different name, or call it as a method if you meant to extend a type (UFCS)",
         name: &str,
         within: Span,
         walk: &mut dyn FnMut(&mut Self),
-        mark: &Mark,
+        mark: &mut Mark,
     ) {
-        // An answer that went into something else has settled it, perhaps
-        // wrongly: `xs[0].abs() * 2` made an `i64` of it. Only when none did
-        // can the types of this walk be believed.
-        let own = !self.body.guessed
-            && self.body.answers.iter().all(|a| {
-                let Type::Var(v) = a else { return false };
-                matches!(self.uni.shallow_resolve(a), Type::Var(w) if w == *v)
-            });
-        self.body.last = own && !self.learn();
+        // Nothing is learnt from the first walk. An answer that went into
+        // something else has settled it, perhaps wrongly: `xs[0].abs() * 2`
+        // made an `i64` of it.
+        self.body.last = false;
         let owner = format!("{}::{name}", self.current_module);
         let mut once_more = true;
-        for _ in 1..MOST_WALKS {
+        for _ in 0..MOST_WALKS {
+            if !once_more {
+                // What this body makes of a constant stands now.
+                mark.outside.clear();
+            }
             self.forget(mark, within);
             // Its own type parameters that are keys, or a parallel operation's
             // elements.
@@ -3430,9 +3436,17 @@ different name, or call it as a method if you meant to extend a type (UFCS)",
             self.body.unseen.clear();
             walk(self);
             if self.body.last || self.body.looked.is_empty() {
-                // A constant's open type may have been settled by this body.
-                if self.unseen_known() && std::mem::take(&mut once_more) {
-                    continue;
+                if self.unseen_known() {
+                    // What only this walk has settled, as the arithmetic in
+                    // `xs.push(xs[0].abs() + 1)` does; or, once, a constant's
+                    // open type.
+                    if self.learn() {
+                        self.body.last = false;
+                        continue;
+                    }
+                    if std::mem::take(&mut once_more) {
+                        continue;
+                    }
                 }
                 self.ask_again(mark.questions);
                 return;
@@ -3478,6 +3492,21 @@ different name, or call it as a method if you meant to extend a type (UFCS)",
     /// A new open type made at `span`, or what has been learnt of it.
     fn open_at(&mut self, span: Span, which: u64) -> Type {
         self.open_place((span.start, span.end, which))
+    }
+
+    /// The type of a constant named at `span`: a place like a literal's where
+    /// its own value leaves it open.
+    fn constant_at(&mut self, ty: Type, span: Span) -> Type {
+        if self.uni.is_open(&ty) {
+            let place = (span.start, span.end, 6);
+            if self.body.given.contains_key(&place) {
+                let known = self.open_place(place);
+                self.uni.unify(&known, &ty);
+            } else {
+                self.body.open.push((place, ty.clone()));
+            }
+        }
+        ty
     }
 
     /// The type arguments of a generic function named at `span`.
@@ -3567,7 +3596,15 @@ different name, or call it as a method if you meant to extend a type (UFCS)",
     }
 
     fn mark(&self) -> Mark {
+        let mut outside = Vec::new();
+        for t in &self.open_consts {
+            self.uni.resolve(t).with_open(&mut |v| {
+                outside.extend(v);
+                Type::Error
+            });
+        }
         Mark {
+            outside,
             diags: self.diags.len(),
             questions: self.questions.len(),
             late_rows: self.late_rows.len(),
@@ -3587,6 +3624,9 @@ different name, or call it as a method if you meant to extend a type (UFCS)",
     /// Takes back everything the check of the body at `within` has written
     /// down since `mark`.
     fn forget(&mut self, mark: &Mark, within: Span) {
+        for v in &mark.outside {
+            self.uni.reopen(*v);
+        }
         self.diags.truncate(mark.diags);
         self.questions.truncate(mark.questions);
         self.late_rows.truncate(mark.late_rows);
@@ -7426,7 +7466,7 @@ write back to — copy it into a local first, as in `var {} = {}`",
         {
             let q = format!("{}::{}", self.current_module, id.name);
             self.tir_name(id.span, crate::tirfacts::NameRes::Const(q));
-            return ty;
+            return self.constant_at(ty, id.span);
         }
         // Function referenced as a value. A fallible function's `! E` is
         // part of what it answers with, so it has to travel with the value —
@@ -8828,7 +8868,7 @@ parts have names worth writing",
                     if let Some((ty, is_pub)) = self.consts.get(&qual).cloned() {
                         if is_pub {
                             self.tir_name(span, crate::tirfacts::NameRes::Const(qual.clone()));
-                            return ty;
+                            return self.constant_at(ty, name.span);
                         }
                         return self.error_help(
                             name.span,
@@ -9081,7 +9121,6 @@ parts have names worth writing",
             return Some(Type::Error);
         }
         if first.is_some() {
-            self.body.guessed = true;
             return None;
         }
         if !placed || self.body.last {

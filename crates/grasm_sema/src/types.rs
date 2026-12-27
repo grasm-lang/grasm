@@ -375,6 +375,11 @@ impl Unifier {
         }
     }
 
+    /// Takes back what `v` was found to be.
+    pub(crate) fn reopen(&mut self, v: VarId) {
+        self.subst[v as usize] = None;
+    }
+
     /// Whether some part of `ty` is not known.
     pub fn is_open(&self, ty: &Type) -> bool {
         match ty {

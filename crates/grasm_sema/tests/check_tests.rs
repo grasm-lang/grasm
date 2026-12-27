@@ -6420,6 +6420,114 @@ fn main() {
     }
 }
 "##,
+        r##"let NONE = None
+
+fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            var best = NONE
+            best = Some(e.abs() * 2)
+            print("{best}")
+        }
+        xs.push(-1.5)
+    }
+}
+"##,
+        r##"let EMPTY = []
+
+fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            let l = [e.abs()] + EMPTY
+            print("{l}")
+        }
+        xs.push(-1.5)
+    }
+}
+"##,
+        r##"let EMPTY = []
+
+fn main() {
+    var xs = []
+    for i in 0..2 {
+        if i == 1 {
+            let e = xs[0]
+            let l = [e.abs() * 2] + EMPTY
+            print("{l}")
+        }
+        xs.push(-1.5)
+    }
+}
+"##,
+        r##"let NONE = None
+
+fn main() {
+    var xs = []
+    var best = NONE
+    for i in 0..3 {
+        if i > 0 {
+            let e = xs[0]
+            match best {
+                Some(b) -> print("{b.abs() + 1.0}")
+                None -> print("none")
+            }
+            best = Some(e.abs() * 2)
+        }
+        xs.push(-1.5)
+    }
+}
+"##,
+        r##"fn main() {
+    var xs = []
+    var out = []
+    for i in 0..3 {
+        if i > 0 {
+            let e = xs[0]
+            if out.len() > 0 {
+                let z = out[0]
+                print("{z.abs()}")
+            }
+            out.push(e.abs() * 2)
+        }
+        xs.push(-1.5)
+    }
+}
+"##,
+        r##"fn main() {
+    var xs = []
+    for i in 0..3 {
+        if xs.len() > 0 {
+            xs.push(xs[0].abs() + 1)
+        }
+    }
+    print("{xs.len()}")
+}
+"##,
+        r##"fn main() {
+    var xs = []
+    var total = None
+    var seen = map()
+    for w in ["abc", "de"] {
+        if xs.len() > 0 {
+            let e = xs[0]
+            total = Some(e.len() * 2)
+            seen.set(e.to_upper(), e.len() + 1)
+            for k in seen.keys() {
+                print("{k.len()} {seen.get(k) ?? 0}")
+            }
+        }
+        match total {
+            Some(n) -> print("{n.abs()}")
+            None -> print("-")
+        }
+        xs.push(w)
+    }
+}
+"##,
     ] {
         check_ok(src);
     }

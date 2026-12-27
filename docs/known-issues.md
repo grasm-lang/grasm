@@ -230,9 +230,9 @@ A body in which that happened is checked again now, with what the literal has
 turned out to hold given to it, until nothing is learnt; so it is accepted or
 refused as the program with the type written there, in the same words. It is
 checked a hundred times at most, and refused past that by name. None of the
-repository's programs needed a second time. A call on a type that only a
-constant's later use settles is refused: "cannot tell what `f` is called on
-here".
+repository's programs needed a second time. Where a call's type is known in the
+end and the body could not be checked with it, the call is refused: "cannot tell
+what `f` is called on here".
 
 What was asked of a type only where it stood, and passed when it was open, is
 asked again at the body's end: whether `sort`, `max` and `<` can order it
