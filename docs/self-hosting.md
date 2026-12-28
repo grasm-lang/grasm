@@ -17377,7 +17377,7 @@ copy, and are the same with it.
 ### 6.107 The Rust half of 6.105, and where the gates of 1.1.2 stand
 
 Written 2026-12-28, for the tree of d66146db. Work goes on: gates are still running on arm64 macOS, and GitHub has not run this
-branch since 04a7f3c9. The counts below are those of that day at 21:30 and will be replaced when both are through.
+branch since 04a7f3c9. The counts below are those of that day at 21:15 and will be replaced when both are through.
 
 **The Rust checker** walks a body again by section 6.105's rules, and with the same words
 (`settle_body`, `learn`, `look`, `ask` in `crates/grasm_sema/src/check.rs`). Three
@@ -17434,7 +17434,7 @@ in `compiler/s3` one function of 721 differs, `wasm32.link`, by the constant. On
 promise integration, 16 runs of 16 under the two flags ending in the panic; so did `wasmdiff` and `fuzz_wasmmath`. The gate's floors for an
 engine without that integration are this branch's own new depths, less 1%.
 
-**Where the gates stand**, on 2026-12-28 at 21:30, of 276: 233 have passed on arm64 macOS, the Rust command for what 1.1.2 ships, stage 2
+**Where the gates stand**, on 2026-12-28 at 21:15, of 276: 233 have passed on arm64 macOS, the Rust command for what 1.1.2 ships, stage 2
 for the gates that ask for it, each on the command of this tree or on one shown above, or in the sections before, to say the same. For the last
 such step, to this tree's toolchain, that rests on the code (section 6.98) and on 2,261 of 2,457 files compared, not on all of them.
 43 have not passed on this tree:
