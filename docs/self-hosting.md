@@ -17286,6 +17286,33 @@ shape: with the old runtime it crashes, with the new it prints what the Rust run
 prints, and so do the three. `rtcontrols` plants the fault as `env-ref`. rtcontrols, rtswap whole,
 xrtswap and s3rc: NOT RUN on it when this was written.
 
+### 6.98 A constant whose type its own value leaves open (2026-12-28; S3 in the toolchain's language server, in no release)
+
+`let nothing = []` has a list of nothing said for its elements. The checker leaves that type open, and the first body that uses
+the constant settles it, whichever module that body is in. The language server's engine (§6.27) checks each module from what the program's declarations
+are before any body. There the type is open, so it reported "this empty literal's element type is not determined by anything" in a program
+that `check` accepts. Every version of the engine did. The Rust language server, which is the one 1.1.0 has and 1.1.2 ships, checks the
+program whole and does not.
+
+**The rule.** When the declarations have been read and the type of a constant is still open, no module's check is its own. The program is
+checked whole, as `check` does it, and nothing of it is kept for the next edit. A constant that another one settles, `let more = nothing + [1]`,
+is not open by then, and costs nothing. The change is in `query.check` alone.
+
+**Found by** `querytest`, whole, on c614f8f0: red for nine programs of 3,502, five fixtures of `latetest` (`right/open-const-abs`,
+`-list`, `-none`, `-place`, `refused/open-r-constant`) and four literals of the Rust tests. All nine were written for
+section 6.105. That red run is what shows that the gate holds the rule: no planted fault does on this branch.
+
+**Held by.** `querytest` whole on d66146db, 3,502 programs of 3,502, none different, 306 skipped as the loader or the parser reports: the script ran
+unchanged over its own list in 36 parts, and its floors were held to the sums. Of the command's 2,299 functions only `query.check` has other
+machine code, and `compiler/s3`, the linker and the runtime's object are the same bytes. In the command one function calls it, the language server's
+`lsp.diagnostics_for`, which only `grasm lsp` reaches, and its address is taken nowhere; in `front`, where it is again the one function of 846 that differs,
+`querytest`'s command alone calls it. So `check`, `tir`, `build`, `run` and `test` do not go through it, and a pass on the toolchain before says the same of
+this one, but for what asks the language server. `check` and `tir` of the two were compared as well, for 2,261 of the 2,457 tracked files: the same for each. The
+other 196, of `compiler/`, `tools/tirinterp` and `tools/playground`, were not waited for, as they take minutes each and could not reach the change either.
+
+`clicontrols` could not have planted `query-reuse` since section 6.89, whose commit took a name out of the line the control changes. Its text is
+the present one now (d66146db); alone, the control is caught for its own reason, and the unchanged command passes the same edits with 21 modules reused.
+
 ### 6.105 A type known only later is looked at again once it is known (S1 and S2, 2026-12-27)
 
 `var xs = []` says nothing about the elements, and what reads one before anything was put in had no type to be held to. The
@@ -17349,8 +17376,8 @@ copy, and are the same with it.
 
 ### 6.107 The Rust half of 6.105, and where the gates of 1.1.2 stand
 
-Written 2026-12-28, for the tree of e0008f5c. Work goes on: gates are still running on arm64 macOS, and GitHub has not run this
-branch since 04a7f3c9. The counts below are those of that day at 13:45 and will be replaced when both are through.
+Written 2026-12-28, for the tree of d66146db. Work goes on: gates are still running on arm64 macOS, and GitHub has not run this
+branch since 04a7f3c9. The counts below are those of that day at 21:30 and will be replaced when both are through.
 
 **The Rust checker** walks a body again by section 6.105's rules, and with the same words
 (`settle_body`, `learn`, `look`, `ask` in `crates/grasm_sema/src/check.rs`). Three
@@ -17385,8 +17412,8 @@ now, and name the program and the side. macOS now and then holds the signature o
 written over it, and kills it; where a gate writes programs so, a killed one is run once more from a new file, and counted. `partest`,
 `diagcontrols` and `linkcontrols` do not take a run cut short for a planted fault found. `s3subset` (649 programs), `linktest` (652 and 649), `frontsmoke`,
 `partest` and `fuzz_s3` ran whole with the scripts as they are now, with no run cut short and none repeated; so did `linkcontrols`, 23 faults of 23 found, and `tirdiff` over the 2,277 files outside
-`compiler/`, where the 181 programs both refuse were refused by exit code 1 on both sides. `ra_check` has
-not run with the new script yet. `ra_check_x64` passed with the old one and a limit of an hour a program, in 6,890 seconds in all,
+`compiler/`, where the 181 programs both refuse were refused by exit code 1 on both sides; and `ra_check`, 649 programs in 3,245 stressed
+runs, with all 35,286 planted faults found. `ra_check_x64` passed with the old one and a limit of an hour a program, in 6,890 seconds in all,
 so no program in it can have been stopped twice.
 
 **The crates' own tests**, `cargo test` and `clippy` over the whole workspace as `ci.yml` runs them, had not run whole since 2026-12-25,
@@ -17407,11 +17434,15 @@ in `compiler/s3` one function of 721 differs, `wasm32.link`, by the constant. On
 promise integration, 16 runs of 16 under the two flags ending in the panic; so did `wasmdiff` and `fuzz_wasmmath`. The gate's floors for an
 engine without that integration are this branch's own new depths, less 1%.
 
-**Where the gates stand**, on 2026-12-28 at 13:45, of 276: 230 have passed on arm64 macOS, the Rust command for what 1.1.2 ships, stage 2
-for the gates that ask for it, each on the command of this tree or on one shown above, or in the sections before, to say the same.
-46 have not passed on this tree:
+**Where the gates stand**, on 2026-12-28 at 21:30, of 276: 233 have passed on arm64 macOS, the Rust command for what 1.1.2 ships, stage 2
+for the gates that ask for it, each on the command of this tree or on one shown above, or in the sections before, to say the same. For the last
+such step, to this tree's toolchain, that rests on the code (section 6.98) and on 2,261 of 2,457 files compared, not on all of them.
+43 have not passed on this tree:
 
-- not run yet, or running, for they are queued on this machine: `ra_check`, `diagcontrols`, `clidiff`, `querytest`, `fixpoint`, `stagediff`,
+- `clidiff`, running: 16 of its 24 sections passed on the toolchain before 1ae68e43, every one that compares `check`, `run`, `test` and the builds among them; the
+  registry's four and `journal`, `dap`, `lsp` and `lspedit` run on this tree's;
+- not run yet, or running, for they are queued on this machine: `diagcontrols`, `stagediff` (begun twice and ended both times for want of memory or
+  space, with no result),
   `hostarm64`, `hostx64`, `reproarchive`, `ddc`, `xs3subset`, `s3controls`, `x64controls`, `rtcontrols`, `rtdialectcontrols`,
   `frontcontrols`, `tircontrols`, `fixpointcontrols`, `clicontrols`, `tlscontrols`, `selfperf`;
 - `playtest` ran whole on 9038364d with one red line, its floor: 507 programs compared with the Rust module, and 508 asked. All 507 were right,

@@ -293,6 +293,15 @@ from outside, and not the same function
 Every one runs right, in one thread, since [T-REF-CAPTURE]'s native half asks what
 the function holds (below, 2026-12-25). 1.1.0 ran them on several.
 
+**The Grasm toolchain's language server reports a constant whose type a later
+function settles -- *closed 2026-12-28, was S3, in no published version: 1.1.0's
+language server is the Rust one, and so is 1.1.2's*.** `let nothing = []` and,
+below it or in another module, `fn all() -> [i64] { nothing }`: `grasm check`
+accepts it, and `grasm lsp` said "this empty literal's element type is not
+determined by anything", or "leaves a type parameter undetermined" for a `None`.
+Its engine checks each module from the declarations alone, where the type is still
+open. It checks such a program whole now (docs/self-hosting.md §6.98).
+
 **A `match` on a constant whose type a later function settles is not checked --
 *open, S3, both commands*.** `let NONE = None`, a function that matches it and calls
 a method on what `Some(v)` holds, and below it one that returns it as an
