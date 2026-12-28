@@ -24,10 +24,10 @@
 // hundredths of `8 * (parameters + locals) + 56` bytes, the engine's frame
 // as measured on V8 (§6.24).
 //
-// In a program's module (docs/self-hosting.md §6.26) the scale is 1.08, the
-// shadow stack modelling the engine's nearly one to one -- 1.0 and a margin
-// of at least 5% for every shape of `scripts/fixtures/wasmstack/` under each
-// of V8's tiers, measured (TurboFan from the start needed 1.02) -- and the
+// In a program's module (docs/self-hosting.md §6.26) the scale is 1.33: the
+// most a shape of `scripts/fixtures/wasmstack/` needs under any of V8's
+// tiers, 1.26 with TurboFan from the start, and a margin of 5%. It was 1.08,
+// until TurboFan inlined more of the runtime into a recursion -- and the
 // runtime's floor of
 // 6 MiB below its first asking (`compiler/rt/src/fiber.gr`) is the bound, as
 // a native build's 6 MiB of the machine's stack is. No engine stack holds

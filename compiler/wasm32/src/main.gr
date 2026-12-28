@@ -68,7 +68,7 @@ type LinkOpts = {
     stack_size: i64,
     /// A function that may recurse keeps a shadow frame of this many
     /// hundredths of its engine frame (`body.gr`); -1 for the module's own,
-    /// 108 for a program's (§6.26), 700 for one built `--exports` (§6.24).
+    /// 133 for a program's (§6.26), 700 for one built `--exports` (§6.24).
     floor_scale: i64,
     /// A segment of a program's shadow stack, in bytes: what one engine
     /// stack holds (§6.26).
@@ -615,7 +615,11 @@ pub fn link(progs: [MirProg], o: LinkOpts) -> bytes ! str {
             }
         }
     }
-    let scale = if o.floor_scale >= 0 { o.floor_scale } else if l.exports { 700 } else { 108 }
+    // A program's: V8 took at most 1.26 times the estimate, `doubles` of
+    // `scripts/fixtures/wasmstack/` with TurboFan from the start (`parmap`
+    // 1.23, `closure` 1.19, `tree` 1.14, the others 1.02 at most), and 0.95
+    // under its default tiering; node 25.2.1, 2026-12-28 (§6.26).
+    let scale = if o.floor_scale >= 0 { o.floor_scale } else if l.exports { 700 } else { 133 }
     let round = if l.exports { 16 } else { 8 }
     // Types: every kept function's, every import's, the tag's, `_start`'s.
     var types: Map[str, i64] = {}
