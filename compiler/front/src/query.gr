@@ -218,6 +218,25 @@ pub fn check(inout q: Engine, uri: str, l: Loaded) -> Ck {
     var r = sema.first_rows(ef1, cr1)
     let (c0, t0) = sema.collect_with(p, r)
     var t = t0
+    // A constant whose type its own value leaves open (`let nothing = []`) is
+    // settled by whichever body uses it first, in any module: no module's
+    // check is its own, so the program is checked whole and nothing is kept
+    // of it (docs/self-hosting.md §6.98).
+    var open = false
+    for x in c0.open_consts {
+        if tys.undetermined(t, x) {
+            open = true
+        }
+    }
+    if open {
+        if at >= 0 {
+            q.prog_check[at] = no_check()
+            q.has_check[at] = false
+        }
+        let (c, _) = sema.check_with(p, r)
+        q.n_checked += n
+        return c
+    }
     let coll = split.facts_since(sema.new_ck(), c0, t)
     let rows1 = rows_text(ef1)
     let crows1 = placed_rows(cr1, bases)
