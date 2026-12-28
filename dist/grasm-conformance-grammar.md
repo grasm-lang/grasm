@@ -236,6 +236,7 @@ fn main() {
 //! 2009 {a0: 1, a1: 2, q: 502}
 //! {4: 1} 4 outer
 //! {a longer text than fits in a word: 1} 7
+//! false true
 type S = | Empty | Full(v: i64)
 fn describe(s: S) -> str {
     match s {
@@ -314,6 +315,20 @@ fn main() {
         None -> {"none": 7}
     }
     print("{q} {k}")
+
+    // The scrutinee's type may be known only from a later line. A native build
+    // took `Empty` for a new name there, and the first arm for every value.
+    var seen = []
+    for v in [Full(1), Empty] {
+        if seen.len() > 0 {
+            let first = match seen[0] {
+                Empty -> true
+                _ -> false
+            }
+            print("{first} {not first}")
+        }
+        seen.push(v)
+    }
 }
 ```
 

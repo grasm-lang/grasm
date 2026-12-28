@@ -17322,6 +17322,74 @@ Of the examples, the tools and the packages 5,803 types were taken away and none
 load 100, so the suite leaves it out); 161 of them, in `tools/tirinterp`, were not compared at first, for want of `compiler` in the
 copy, and are the same with it.
 
+### 6.107 The Rust half of 6.105, and where the gates of 1.1.2 stand
+
+Written 2026-12-28, for the tree of 6e7bb789. Work goes on: gates are still running on arm64 macOS, and GitHub has not run this
+branch since 04a7f3c9. The counts below are those of that day at 07:18 and will be replaced when both are through.
+
+**The Rust checker** walks a body again by section 6.105's rules, and with the same words
+(`settle_body`, `learn`, `look`, `ask` in `crates/grasm_sema/src/check.rs`). Three
+faults of its own went with it. A type was given to an open one inside a `ref`
+to itself, and the checker ran out of stack; the search for that names every form a type has now, so
+a new one cannot be left out. A closure settled inside another was checked with that one's names
+since 79ad0006, in no release. And f3cf9346, which names every variable once before the
+backend reads the program, takes from the checker whether a `match` arm's bare name is a variant: for a
+type known only later that answer came too early, and what was built took the arm
+always; it comes when the type is known now. It is the only thing that commit takes from the
+checker that depends on a type.
+
+The two checkers give the same `check` and `tir` for the 1,687 clause programs, fixtures
+and literals of the Rust tests, and `erasetest` counts the same for both.
+
+**What it changed.** Over the 2,302 tracked files outside `compiler/grasm`, `check`, `ast` and `tir` of the Rust command before and
+after differ for four: the three clause programs that this section extends, and `right/24` of `latetest`, where `tir` had a hole.
+Of the 1,227 with a `main`, 1,152 build to the same bytes or are refused in the same words by both; the other 75 are this section's own.
+What the checker hands on, every table of it, is the same for 2,445 files but this section's own, `right/24` and `T-INFER-LOCAL`. So a gate
+that passed on the command before, built or run, says the same of this one, but where it reads those files; those ran again.
+
+**A fault this section's round had brought**, in no release: the Grasm toolchain's `check` ended in a panic on a list that leaves a
+`region`, where it has to refuse it, because the list of types was read before the type asked for was in it (S1; 2633adc9; `refused/open-region-list` of
+`latetest`, `open-region` of `diagcontrols`). The toolchain before and after gives the same `check` and `tir` for the 2,445 tracked
+files outside `compiler/grasm`, but for that program, and for `compiler/grasm/src/main.gr`, which imports the other eleven files there;
+and of the 2,299 functions of the command only `sema::refused` has other machine code. So a pass on the one says the same of the
+other, and the gates that read diagnostics ran again.
+
+**Runs that were cut short.** `ra_check`, `ra_check_x64`, `fuzz_s3`, `s3subset`, `linktest` and `frontsmoke` could take two runs of a program that were
+stopped at the time limit, or that the system killed, for two that agree, and `tirdiff` any two failures for two refusals. They fail
+now, and name the program and the side. macOS now and then holds the signature of the program a file held before against the one
+written over it, and kills it; where a gate writes programs so, a killed one is run once more from a new file, and counted. `partest`,
+`diagcontrols` and `linkcontrols` do not take a run cut short for a planted fault found. `s3subset` (649 programs), `linktest` (652 and 649), `frontsmoke`,
+`partest` and `fuzz_s3` ran whole with the scripts as they are now, with no run cut short and none repeated; so did `tirdiff` over the 2,277 files outside
+`compiler/`, where the 181 programs both refuse were refused by exit code 1 on both sides. `ra_check` and `linkcontrols` have
+not run with the new scripts yet. `ra_check_x64` passed with the old one and a limit of an hour a program, in 6,890 seconds in all,
+so no program in it can have been stopped twice.
+
+**The crates' own tests**, `cargo test` and `clippy` over the whole workspace as `ci.yml` runs them, had not run whole since 2026-12-25,
+and both failed on 2633adc9: 818 tests passed and two failed, and clippy refused three places. Both tests were too short, and the command
+was right: one counted the uses of a type parameter among the outermost types only, the other held programs whose expectations name
+file, line and column to the message alone. 6e7bb789 mends them and changes no byte of the ten files `scripts/rustfinal.sh` builds. On
+6e7bb789, with rustc 1.99.1 on arm64 macOS: 820 passed, none failed, in 46 test programs; clippy with `-D warnings`, all targets,
+passes. The other steps of `ci.yml` that this machine can run are being run on the same commit, with the Rust command; one failed,
+`site.py --check`, as `site/` was not regenerated; it is in this commit.
+
+**Where the gates stand**, on 2026-12-28 at 07:18, of 276: 227 have passed on arm64 macOS, the Rust command for what 1.1.2 ships, stage 2
+for the gates that ask for it, each on the command of this tree or on one shown above, or in the sections before, to say the same; but
+for two, `linkdiff_x64` and `reprotest`, whose passes are of an older stage 2 and which run again. 49 have not passed on this tree:
+
+- not run yet, for they are queued on this machine: `ra_check`, `linkcontrols`, `diagcontrols`, `clidiff`, `querytest`, `fixpoint`, `stagediff`,
+  `hostarm64`, `hostx64`, `reproarchive`, `ddc`, `xs3subset`, `wasmsubset`, `playtest`, `wasmdiff`, `s3controls`, `x64controls`,
+  `rtcontrols`, `rtdialectcontrols`, `frontcontrols`, `tircontrols`, `fixpointcontrols`, `clicontrols`, `wasmcontrols`, `tlscontrols`,
+  `selfperf`;
+- last of a whole run, which this was not: `litter`, `sitefacts`, `site`. `sitefacts` records the figures of a run's own logs, so the
+  figures on the site are still those of 2026-12-25;
+- for want of a tool or of its version here, so on GitHub: `b43diff`, `b46diff` (11 of its 12 families pass here), `b47diff`,
+  `b49diff`, `b50diff`, `b51diff`, `b53diff`, `b54diff`, `b56diff`, `b57diff`, `b59diff`, `b40diff` (jmods), `packet4diff` (tshark),
+  `encodetest_wasm` (llvm-mc);
+- on Linux only, so on GitHub: `objtest_elf`, `elfsubset`, `elfrtswap`, `linkdiff_elf`, `elfcontrols`;
+- `bigio`, which needs more free memory than this machine had.
+
+**GitHub: not run yet.** Linux and x86-64 macOS have no result for this tree.
+
 ## 7. Bootstrap and trust
 
 - **During the migration:** stage 0 is the Rust-built `grasm`. S6 names

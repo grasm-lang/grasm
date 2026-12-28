@@ -1240,6 +1240,11 @@ fn main() {
     // exited 0.
     let f = |x| risky_of(x)
     f(1)
+    // Nor may it be bound, shown or printed: the type is known a line later
+    // than it was asked for, and the failure was lost with no word.
+    let late = f(1)
+    print("{f(1)}")
+    print(f(1))
     if true {
         risky()
     }
@@ -1768,6 +1773,10 @@ fn main() {
 //! returned from a function, and one built from another: 7 2
 //! captured by value, so a later write is not seen: 1
 //! -3 -1
+//! kept 1
+//! told 2
+//! kept 3
+//! told 4
 fn double(n: i64) -> i64 {
     n * 2
 }
@@ -1784,6 +1793,25 @@ fn adder(k: i64) -> fn(i64) -> i64 {
 
 fn compose(f: fn(i64) -> i64) -> fn(i64) -> i64 {
         |x| f(f(x))
+}
+
+type Teller = { say: fn(i64) -> i64 / {io}, n: i64 }
+
+fn kept(n: i64) -> i64 {
+    print("kept {n}")
+    n
+}
+
+// What this performs comes by the field's type. A list whose first element it
+// is holds functions that print, so `told` fits after it: the type
+// of the list was made without the field, and refused them (§6.97).
+fn by_field(t: Teller) -> i64 {
+    t.say(t.n)
+}
+
+fn told(t: Teller) -> i64 {
+    print("told {t.n}")
+    t.n
 }
 
 fn main() {
@@ -1830,6 +1858,13 @@ fn main() {
     // Negative literals are written directly — no need for `0 - n`.
     let below = -3
     print("{below} {[1, 2].get(9) ?? -1}")
+
+    let fs = [by_field, told]
+    let _ = [fs[0](Teller{ say: kept, n: 1 }), fs[1](Teller{ say: kept, n: 2 })]
+    var g = by_field
+    let _ = g(Teller{ say: kept, n: 3 })
+    g = told
+    let _ = g(Teller{ say: kept, n: 4 })
 }
 ```
 
@@ -2055,6 +2090,11 @@ fn boxed[T](x: T) -> str {
 //! tag: T-INFER-LOCAL
 //! expect: output
 //! 3 2.5 hi true
+//! 3 6
+//! [3, 5]
+//! 12
+type Point = { n: i64 }
+
 fn main() {
     // No annotations: each type comes from the initializer.
     let i = 3
@@ -2062,6 +2102,28 @@ fn main() {
     let s = "hi"
     let b = i > 1
     print("{i} {f} {s} {b}")
+
+    // And where that says only a part of it, from what follows. What is asked
+    // of `words[0]` before the first `push` is read is asked of a text all the
+    // same: its methods, their arguments and what they give. A checker that
+    // asked nothing let `let n: i64 = words[0].to_upper()` through.
+    var words = []
+    for w in ["abc", "de"] {
+        if words.len() > 0 {
+            let n: i64 = words[0].len()
+            print("{n} {words[0].len() * 2}")
+        }
+        words.push(w)
+    }
+    var lists = []
+    for l in [[2, 4], [1]] {
+        if lists.len() > 0 {
+            print("{lists[0].map(|x| x + 1)}")
+        }
+        lists.push(l)
+    }
+    let twice = |p| p.n * 2
+    print("{twice(Point{ n: 6 })}")
 }
 ```
 
@@ -3739,6 +3801,7 @@ fn main() {
 //! tag: T-REF-CAPTURE
 //! expect: output
 //! [started, finished] 2
+//! [started, finished, started, finished] [other, started, finished]
 // A captured `ref` may be written through, and that is what lets an effect
 // handler accumulate.
 //
@@ -3750,6 +3813,9 @@ fn main() {
 // obvious spelling was refused and so was the reference that answers it, which
 // is what made `inout` on an effect operation look like the only option left
 // ([E-EFFECT-NO-INOUT]) — and that silently discarded the write.
+//
+// A handler that is a value is let go of like any other, and so is what its
+// operations captured: the reference is no box to be released with it.
 type Sink = { lines: [str] }
 
 effect Audit {
@@ -3761,12 +3827,24 @@ fn work() / {Audit} {
     Audit.record("finished")
 }
 
+fn into(sink: ref Sink) -> AuditHandler {
+    AuditHandler{ record: |e| sink.lines.push(e) }
+}
+
 fn main() {
     let sink = ref(Sink{ lines: [] })
     with Audit handled_by AuditHandler{ record: |e| sink.lines.push(e) } {
         work()
     }
     print("{sink.lines} {sink.lines.len()}")
+    let other = ref(Sink{ lines: ["other"] })
+    for to in [sink, other] {
+        let keep = into(to)
+        with Audit handled_by keep {
+            work()
+        }
+    }
+    print("{sink.lines} {other.lines}")
 }
 ```
 

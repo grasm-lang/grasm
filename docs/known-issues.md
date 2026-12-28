@@ -4792,6 +4792,12 @@ for by restating [T-EFFECT-OP-RESULT], [T-REGION-FOREIGN] and
 and [L-LIB-MAP] came to one line net, inside the slack: 3,544 lines, 70
 pages.
 
+**And for 1.1.2's clauses, 2026-12-26.** They had taken the specification to
+3,576 lines, 71 pages, and the kernel check said so. 36 lines of history and
+argument came out of `spec/grammar.md`, `spec/semantics.md` and
+`spec/types.md` (34c4c1b9); every rule and every example stayed. With what the
+release's later clauses added it is 3,544 lines, 70 pages, on 2026-12-28.
+
 > From [T-FN-TYPE-ROW-CARRIED], as it read:
 >
 > This needed saying because it was not true. The row lived only in the syntax
