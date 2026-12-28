@@ -17430,7 +17430,12 @@ for the gates that ask for it, each on the command of this tree or on one shown 
 - on Linux only, so on GitHub: `objtest_elf`, `elfsubset`, `elfrtswap`, `linkdiff_elf`, `elfcontrols`;
 - `bigio`, which needs more free memory than this machine had.
 
-**GitHub: not run yet.** Linux and x86-64 macOS have no result for this tree.
+**GitHub: not run yet.** Linux and x86-64 macOS have no result for this tree. Nor will GitHub pass every gate that has none here. Its last
+run of the whole suite, on 2026-12-25, on master's 3d26f38d, had twenty comparisons with outside programs red, each with the
+same failure when the Rust command took the toolchain's place, so for the versions of those programs there: nine of the fourteen above
+(`b40diff`, `b43diff`, `b47diff`, `b49diff`, `b50diff`, `b51diff`, `b53diff`, `b56diff`, `b57diff`), `b46diff`, whose comparison was
+mended since, and `gostddiff`, `caldiff`, `b39diff`, `b41diff`, `b42diff`, `b45diff`, `b52diff`, `b58diff`, `b60diff` and `b61diff`, which
+pass here. `b54diff`, `b59diff`, `packet4diff` and `encodetest_wasm` passed there.
 
 ## 7. Bootstrap and trust
 
