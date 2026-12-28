@@ -263,8 +263,13 @@ for fx in scripts/fixtures/wasmrefuse/*.gr; do
 done
 
 # The stack (§6.26). Each shape's depth without JS promise integration as
-# measured on 2026-11-25 at the scale 1.08, the floor (less 1%, below).
-declare -A BEFORE=([closure]=3117 [doubles]=7487 [locals]=5104 [mutual]=9359 [plain]=8639 [tree]=6239 [parmap]=8632 [spawn]=8638)
+# measured on 2026-12-28 at the scale 1.33 (node 25.2.1, arm64 macOS), the
+# floor (less 1%, below). At the scale 1.08, from 2026-11-25, they were 3117,
+# 7487, 5104, 9359, 8639, 6239, 8632 and 8638: a frame 1.23 times as large, a
+# depth about a fifth less. A branch whose toolchain puts a copy of a small function that
+# calls itself into its own body reaches more on five of them, two levels
+# then sharing a frame; this one does not, so all eight fell.
+declare -A BEFORE=([closure]=2493 [doubles]=5910 [locals]=4158 [mutual]=7486 [plain]=7018 [tree]=5104 [parmap]=7011 [spawn]=7018)
 GUARANTEED=10000
 DEEP_MSG='panic: stack overflow: recursion too deep'
 stack_ok=0
