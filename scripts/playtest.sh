@@ -637,8 +637,20 @@ if want corpus; then
     echo "  stack switching, held under JSPI to grasm run: $sw_held"
     echo "  recursing past what the Rust module's stack holds, held under JSPI to grasm run: $dp_held"
     echo "  without JSPI, the sample (scripts/lib/playsample.txt): $nj_n   as under JSPI (or refused as the Rust module refuses): $nj_same   deeper than one engine stack, the panic: $nj_deep"
-    floor=${PLAYTEST_FLOOR:-508}
+    # Two floors. The first is on the programs compared with the Rust module
+    # too: 508 until 2026-12-28, when it became 507, as [E-CONST]'s program
+    # had got a `par_map` and is held among the threads since. The second is
+    # on all that are held to `grasm run`, of every kind: 507, 23, 4 and 3 on
+    # that day, 508, 22, 4 and 3 before. So a program that only changes its
+    # kind is not one lost, and one lost does not pass for a change of kind.
+    # `PLAYTEST_FLOOR` sets the first and `PLAYTEST_FLOOR_ALL` the second,
+    # which without it is not above a first one that was set.
+    floor=${PLAYTEST_FLOOR:-507}
     [ "$co_compared" -ge "$floor" ] || failed "corpus: $co_compared compared, below the floor of $floor"
+    floor_all=${PLAYTEST_FLOOR_ALL:-${PLAYTEST_FLOOR:-537}}
+    co_all=$((co_compared + th_held + sw_held + dp_held))
+    echo "corpus: held to grasm run in all: $co_all, of at least $floor_all"
+    [ "$co_all" -ge "$floor_all" ] || failed "corpus: $co_all held to grasm run in all, below the floor of $floor_all"
     sample_n=$(grep -cvE '^(#|$)' scripts/lib/playsample.txt)
     [ "$nj_n" = "$sample_n" ] || [ "${DIRS:-}" != "" ] || failed "the sample names $sample_n programs and $nj_n ran"
 fi
