@@ -29,7 +29,7 @@ failing closure inside a range, each refused by both checkers; a closure let thr
 program's own function named `each`, by both checkers; a string builder left behind each time an interpolation
 is left part-way, in both commands; one in `compiler/wasm32`, which no
 release ships yet, run by an engine without JS promise integration, a module refusing a recursion at
-3,117 to 9,359 calls, by shape, below the 10,000 [E-RECURSION-DEPTH]
+2,493 to 7,486 calls, by shape, below the 10,000 [E-RECURSION-DEPTH]
 guarantees; one in the Grasm playground, which no release ships yet -- with
 no stack switched (an engine without JS promise integration) a recursion
 refused at 334 to 1,774 calls; one in `compiler/vcode`, a frame of more
@@ -2650,12 +2650,25 @@ clause's panic, "stack overflow: recursion too deep", and exit 101 -- never
 a trap, which is why it is S3 and not S2. The deepest each shape of
 `scripts/fixtures/wasmstack/` reaches there, measured by `wasmsubset` with
 `GRASM_WASM_STACKS=0` standing in for such an engine: `closure` (through a
-function value and `map`) 3,117, `locals` 5,104, `tree` 6,239, `doubles`
-7,487, `parmap` (inside `par_map`) 8,632, `spawn` (inside `spawn`) 8,638,
-`plain` (`1 + depth(n - 1)`) 8,639, `mutual` 9,359, and `wasmsubset` holds
-each to that less 1%. Without JSPI no shape now reaches 10,000. Before
-hops existed `mutual` reached 10,089 and the others 3,390 to 9,368; they
-lost about 7% (12% on `tree`) when the shadow frames were made 1.08 times
+function value and `map`) 2,493, `locals` 4,158, `tree` 5,104, `doubles`
+5,910, `parmap` (inside `par_map`) 7,011, `spawn` (inside `spawn`) and
+`plain` (`1 + depth(n - 1)`) 7,018, `mutual` 7,486 (2026-12-28), and
+`wasmsubset` holds each to that less 1%. Without JSPI no shape reaches
+10,000.
+
+**That is about a fifth less than before 2026-12-28** (3,117, 5,104, 6,239,
+7,487, 8,632, 8,638, 8,639 and 9,359), and it concerns only programs that
+the Grasm toolchain compiles to wasm, which no release ships yet. The wasm
+module of the releases, the playground's, is the Rust one and did not
+change. A longer panic path in the runtime (docs/self-hosting.md §6.74) had
+made V8's TurboFan inline other calls into a recursive function, and with
+`--no-liftoff` the frame of `closure` outgrew the shadow frame: a recursion
+past any depth ended in the engine's `RangeError` and not in the clause's
+panic. The shadow frames are 1.33 times the engine frame's estimate since,
+and were 1.08 times.
+
+Before hops existed `mutual` reached 10,089 and the others 3,390 to 9,368; they
+had lost about 7% (12% on `tree`) when the shadow frames were made 1.08 times
 the engine frame's estimate rather than 1.0, so that no tier of V8 traps:
 with V8's TurboFan compiling from the start (`--no-liftoff`) a level of
 `mutual` took 2% more of the engine's stack than its estimate, so at 1.0 it
@@ -2694,8 +2707,9 @@ engine stack hop to a fresh one, synchronously, through
 and the runtime's own floor, 6 MiB below where a recursion first asks, is
 the bound, as a native build's 6 MiB of the machine's stack is. The deepest
 each shape reaches under node's default stack and no flag, measured by
-`wasmsubset`: `closure` 21,841, `locals` 35,740, `tree` 43,685, `doubles`
-52,421, `parmap` 60,481, `plain` 60,488, `spawn` 60,488, `mutual` 65,528;
+`wasmsubset`: `closure` 17,471, `locals` 29,122, `tree` 35,740, `doubles`
+41,385, `parmap` 49,137, `plain` 49,144, `spawn` 49,144, `mutual` 52,420
+(2026-12-28; about a fifth less than before, for the reason in the open entry above);
 past each the panic and 101, never a trap, under V8's default tiering and,
 in `wasmsubset`'s check of the tiers, under `--liftoff-only` and
 `--no-liftoff` too (the margin above, measured on this V8 alone). Held by

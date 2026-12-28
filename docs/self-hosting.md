@@ -9298,6 +9298,31 @@ the default tiering (200,000 shallow calls before the deep one, so that
 TurboFan's code runs it) needed less room, not more: 0.50 or below on
 `plain` and `mutual`.
 
+**The scale is 1.33 since 2026-12-28, and every recursion's depth fell by about a fifth** (S3). Since §6.74's change of the runtime,
+`closure`, run past any depth under `--no-liftoff`, ended in V8's `RangeError` and not in the clause's panic; no other tier showed it, nor a
+run without a flag. The change made the runtime's panic path longer, and TurboFan then inlined other calls into the recursive function,
+whose frame outgrew the estimate. `wasmsubset` had not run on this branch between that change and this day. The smallest scale at which
+each shape is safe, measured as in the table above on this branch's sources with node 25.2.1, and the depths:
+
+| shape | default, Liftoff only, TurboFan only | with JSPI, at 1.08 and 1.33 | without, at 1.08 and 1.33 |
+|---|---|---|---|
+| `closure` | 92, 92, **119** | 21,840, 17,471 | 3,117, 2,493 |
+| `doubles` | 94, 94, 80 | 52,421, 41,385 | 7,487, 5,910 |
+| `locals` | 91, 91, 91 | 35,740, 29,122 | 5,104, 4,158 |
+| `mutual` | 83, 83, 102 | 65,529, 52,420 | 9,359, 7,486 |
+| `parmap` | 93, 93, 93 | 60,481, 49,137 | 8,632, 7,011 |
+| `plain` | 93, 93, 93 | 60,488, 49,144 | 8,639, 7,018 |
+| `spawn` | 93, 93, 93 | 60,488, 49,144 | 8,638, 7,018 |
+| `tree` | 95, 95, 70 | 43,685, 35,740 | 6,239, 5,104 |
+
+The most needed here is 1.19. The scale is larger because the toolchain's next work, on a branch of its own, puts a copy of a small function that
+calls itself into its own body, and `doubles` needs 1.26 there; 1.33 leaves the rule's 5% on both, and the two do not part at a merge.
+With JSPI the least is 17,471, over the 10,000 guaranteed, which `wasmsubset` asks of every shape as before. Without it all eight fell below the gate's
+floors, which are the new depths less 1%: a trap is worse than a shallower panic, and the depth without JSPI is an open S3 already. On that
+other branch, two levels then sharing a frame, five shapes reach more, and **a merge of this branch keeps the floors there.** The estimate
+knows nothing of what an engine inlines, so another change of the runtime may need another scale; `wasmsubset`'s tiers find it, and the
+planted fault `w-tier` is the scale 1.08 now.
+
 #### Step two, as built
 
 (2026-11-25, this branch, the main checkout's compiler and node v25.2.1;
@@ -17324,8 +17349,8 @@ copy, and are the same with it.
 
 ### 6.107 The Rust half of 6.105, and where the gates of 1.1.2 stand
 
-Written 2026-12-28, for the tree of 6e7bb789. Work goes on: gates are still running on arm64 macOS, and GitHub has not run this
-branch since 04a7f3c9. The counts below are those of that day at 07:18 and will be replaced when both are through.
+Written 2026-12-28, for the tree of e0008f5c. Work goes on: gates are still running on arm64 macOS, and GitHub has not run this
+branch since 04a7f3c9. The counts below are those of that day at 13:45 and will be replaced when both are through.
 
 **The Rust checker** walks a body again by section 6.105's rules, and with the same words
 (`settle_body`, `learn`, `look`, `ask` in `crates/grasm_sema/src/check.rs`). Three
@@ -17359,9 +17384,9 @@ stopped at the time limit, or that the system killed, for two that agree, and `t
 now, and name the program and the side. macOS now and then holds the signature of the program a file held before against the one
 written over it, and kills it; where a gate writes programs so, a killed one is run once more from a new file, and counted. `partest`,
 `diagcontrols` and `linkcontrols` do not take a run cut short for a planted fault found. `s3subset` (649 programs), `linktest` (652 and 649), `frontsmoke`,
-`partest` and `fuzz_s3` ran whole with the scripts as they are now, with no run cut short and none repeated; so did `tirdiff` over the 2,277 files outside
-`compiler/`, where the 181 programs both refuse were refused by exit code 1 on both sides. `ra_check` and `linkcontrols` have
-not run with the new scripts yet. `ra_check_x64` passed with the old one and a limit of an hour a program, in 6,890 seconds in all,
+`partest` and `fuzz_s3` ran whole with the scripts as they are now, with no run cut short and none repeated; so did `linkcontrols`, 23 faults of 23 found, and `tirdiff` over the 2,277 files outside
+`compiler/`, where the 181 programs both refuse were refused by exit code 1 on both sides. `ra_check` has
+not run with the new script yet. `ra_check_x64` passed with the old one and a limit of an hour a program, in 6,890 seconds in all,
 so no program in it can have been stopped twice.
 
 **The crates' own tests**, `cargo test` and `clippy` over the whole workspace as `ci.yml` runs them, had not run whole since 2026-12-25,
@@ -17369,17 +17394,34 @@ and both failed on 2633adc9: 818 tests passed and two failed, and clippy refused
 was right: one counted the uses of a type parameter among the outermost types only, the other held programs whose expectations name
 file, line and column to the message alone. 6e7bb789 mends them and changes no byte of the ten files `scripts/rustfinal.sh` builds. On
 6e7bb789, with rustc 1.99.1 on arm64 macOS: 820 passed, none failed, in 46 test programs; clippy with `-D warnings`, all targets,
-passes. The other steps of `ci.yml` that this machine can run are being run on the same commit, with the Rust command; one failed,
-`site.py --check`, as `site/` was not regenerated; it is in this commit.
+passes. The other steps of `ci.yml` that this machine can run passed on the same commit, with the Rust command, `difftest` (649 programs) and
+`leakcheck` (624) among them, but for one: `site.py --check` failed, as `site/` was not regenerated. It was in the next commit, and passes.
 
-**Where the gates stand**, on 2026-12-28 at 07:18, of 276: 227 have passed on arm64 macOS, the Rust command for what 1.1.2 ships, stage 2
-for the gates that ask for it, each on the command of this tree or on one shown above, or in the sections before, to say the same; but
-for two, `linkdiff_x64` and `reprotest`, whose passes are of an older stage 2 and which run again. 49 have not passed on this tree:
+**A program compiled to wasm** by the Grasm toolchain ended a recursion past any depth in V8's `RangeError` and not in the clause's
+panic, for one shape of eight, `closure`, when V8 compiles with TurboFan from the start (`--no-liftoff`; S3; since dd4b636c, section 6.74;
+in no release, whose wasm module is the Rust one). `wasmsubset` holds it and was red for it here on 2026-12-28. 7ef9d496 makes the shadow frames
+1.33 times the engine frame's estimate and not 1.08, and every recursion's depth falls by about a fifth (section 6.26). The toolchain's
+stage 2 is the same bytes before and after, `front`, the linker and the runtime's object too, as nothing in the command calls the wasm backend;
+in `compiler/s3` one function of 721 differs, `wasm32.link`, by the constant. On 9038364d
+`wasmsubset` passed whole: 533 programs of 533 as `grasm run` and as the native build, 8 shapes of 8 with at least 10,000 calls under JS
+promise integration, 16 runs of 16 under the two flags ending in the panic; so did `wasmdiff` and `fuzz_wasmmath`. The gate's floors for an
+engine without that integration are this branch's own new depths, less 1%.
 
-- not run yet, for they are queued on this machine: `ra_check`, `linkcontrols`, `diagcontrols`, `clidiff`, `querytest`, `fixpoint`, `stagediff`,
-  `hostarm64`, `hostx64`, `reproarchive`, `ddc`, `xs3subset`, `wasmsubset`, `playtest`, `wasmdiff`, `s3controls`, `x64controls`,
-  `rtcontrols`, `rtdialectcontrols`, `frontcontrols`, `tircontrols`, `fixpointcontrols`, `clicontrols`, `wasmcontrols`, `tlscontrols`,
-  `selfperf`;
+**Where the gates stand**, on 2026-12-28 at 13:45, of 276: 230 have passed on arm64 macOS, the Rust command for what 1.1.2 ships, stage 2
+for the gates that ask for it, each on the command of this tree or on one shown above, or in the sections before, to say the same.
+46 have not passed on this tree:
+
+- not run yet, or running, for they are queued on this machine: `ra_check`, `diagcontrols`, `clidiff`, `querytest`, `fixpoint`, `stagediff`,
+  `hostarm64`, `hostx64`, `reproarchive`, `ddc`, `xs3subset`, `s3controls`, `x64controls`, `rtcontrols`, `rtdialectcontrols`,
+  `frontcontrols`, `tircontrols`, `fixpointcontrols`, `clicontrols`, `tlscontrols`, `selfperf`;
+- `playtest` ran whole on 9038364d with one red line, its floor: 507 programs compared with the Rust module, and 508 asked. All 507 were right,
+  and so were the 30 of other kinds and the 30 runs of the stack. [E-CONST]'s program has had a `par_map` since 709cfbf1, so the gate
+  holds it among the threads. Mended in e0008f5c: the floor is 507, and a second one, of 537, is on all that are held to `grasm run`, as
+  many as before. The mended script ran on the conformance programs here, green, and red with either floor one too high. It has not run whole
+  since, and does on GitHub;
+- `wasmcontrols` has not run on this branch: one of its 25 faults, `w-leb`, is found by `encodetest_wasm` only, which asks for a tool this
+  machine lacks. On the branch of the toolchain's next work, with the same constant, the gate found the other 24 on 2026-12-28, which says
+  nothing of this branch's own bytes. It runs whole on GitHub;
 - last of a whole run, which this was not: `litter`, `sitefacts`, `site`. `sitefacts` records the figures of a run's own logs, so the
   figures on the site are still those of 2026-12-25;
 - for want of a tool or of its version here, so on GitHub: `b43diff`, `b46diff` (11 of its 12 families pass here), `b47diff`,
