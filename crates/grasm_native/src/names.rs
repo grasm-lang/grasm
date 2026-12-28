@@ -244,7 +244,7 @@ fn put_generics(te: &mut TypeExpr, new: &HashMap<String, String>) {
     inner_types(te, &mut |t| put_generics(t, new));
 }
 
-/// Every type a declaration writes, its body's `let`s included.
+/// Every outermost type a declaration writes, its body's `let`s left out.
 fn each_type(d: &mut Decl, f: &mut dyn FnMut(&mut TypeExpr)) {
     match d {
         Decl::Fn(d) => {
@@ -702,7 +702,7 @@ fn agree(
 #[cfg(test)]
 mod tests {
     use super::{agree, bindings, parameters_agree, plain};
-    use super::{renamed, renamed_before, shown, whole, Names};
+    use super::{each_type, inner_types, renamed, renamed_before, shown, whole, Names};
     use crate::uses;
     use grasm_syntax::ast::{Decl, Expr, FnDecl, Ident, Module, Stmt, TypeExpr};
     use std::collections::{HashMap, HashSet};
@@ -926,6 +926,25 @@ fn main() {
         assert_eq!(names.wrong, Some(read));
     }
 
+    /// `te` and every type in it.
+    fn types_in(te: &mut TypeExpr, f: &mut dyn FnMut(&mut TypeExpr)) {
+        f(te);
+        inner_types(te, &mut |t| types_in(t, f));
+    }
+
+    /// Every type a `let` writes, those in a closure it binds included.
+    fn let_types(st: &mut Stmt, f: &mut dyn FnMut(&mut TypeExpr)) {
+        let Stmt::Let { ty, init, .. } = st else {
+            return;
+        };
+        ty.iter_mut().for_each(|t| types_in(t, f));
+        if let Expr::Closure { body, .. } = init {
+            if let Expr::Block(b) = &mut **body {
+                b.stmts.iter_mut().for_each(|s| let_types(s, f));
+            }
+        }
+    }
+
     /// A parameter has a name of its own, and a type that is still written as
     /// the source has it is found: the program may have a type of that name.
     #[test]
@@ -960,7 +979,7 @@ fn main() {
             let mut left = 0;
             loop {
                 let (mut spoiled, mut k) = (now.clone(), 0);
-                super::each_type(&mut spoiled, &mut |te| {
+                let mut spoil = |te: &mut TypeExpr| {
                     let TypeExpr::Name { path, .. } = te else {
                         return;
                     };
@@ -971,7 +990,14 @@ fn main() {
                         }
                         k += 1;
                     }
-                });
+                };
+                each_type(&mut spoiled, &mut |t| types_in(t, &mut spoil));
+                if let Decl::Fn(d) = &mut spoiled {
+                    d.body
+                        .stmts
+                        .iter_mut()
+                        .for_each(|s| let_types(s, &mut spoil));
+                }
                 if left == k {
                     break;
                 }
@@ -1019,7 +1045,7 @@ fn main() {
             });
             xs.sort();
             let of: Vec<_> = xs.iter().map(|(_, n)| names.replaced_by(n)).collect();
-            let first = Some(xs[0].1.as_str()).filter(|_| noted);
+            let first = noted.then_some(xs[0].1.as_str());
             assert_eq!(of, [None, first, None], "{between}");
         }
     }

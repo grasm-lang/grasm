@@ -150,8 +150,8 @@ impl<T: Holds> Drop for Held<T> {
         }
         FREEING.set(depth + 1);
         drop(items);
-        // Taken one at a time and freed with the list let go: freeing one can
-        // put more on it.
+        // Taken one at a time, the list let go: freeing one can put more on it.
+        #[allow(clippy::while_immutable_condition, reason = "an empty list ends it")]
         while depth == 0 {
             let Some(v) = TO_FREE
                 .try_with(|q| q.borrow_mut().pop())

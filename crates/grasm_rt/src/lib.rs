@@ -4131,8 +4131,8 @@ const LOOK_MAX: usize = 1 << 22;
 /// a text, a struct of such fields or another value that holds nothing: its
 /// elements have one type. What it costs does not grow with those.
 ///
-/// A box that has more than one holder is followed once: sixty values, each
-/// holding the one before it twice, are 2^60 ways down.
+/// A box with more than one holder is followed once: 60 nested pairs are 2^60 ways.
+#[allow(clippy::len_zero, reason = "is_empty() changes the bytes")]
 unsafe fn reaches_ref(v: *mut RtVal, max: usize) -> Option<bool> {
     let mut left: Vec<*mut RtVal> = vec![v];
     let mut seen: hashbrown::HashSet<*mut RtVal> = hashbrown::HashSet::new();

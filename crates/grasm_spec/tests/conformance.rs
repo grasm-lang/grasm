@@ -199,22 +199,28 @@ fn run_case(case: &Case) -> (i32, String, Vec<String>) {
         .lines()
         .any(|l| l.trim_start().starts_with("import "))
     {
-        return run_program(&case.source);
+        return run_program(&case.path.to_string_lossy(), &case.source);
     }
     let program = match grasm_sema::loader::load_from_disk(&case.path) {
         Ok(p) => p,
         Err(e) => return (1, String::new(), vec![e]),
     };
-    let mut diags: Vec<String> = program
-        .diagnostics
-        .iter()
-        .map(|d| d.message.clone())
-        .collect();
+    // Spans are places in all the files laid end to end, as `grasm` has them.
+    let told = |d: &grasm_syntax::Diagnostic| {
+        let f = &program.files[program.file_of(d.span)];
+        let mut d = d.clone();
+        d.span = grasm_syntax::Span::new(
+            d.span.start.saturating_sub(f.base),
+            d.span.end.saturating_sub(f.base),
+        );
+        said(&d, &f.path, &f.src)
+    };
+    let mut diags: Vec<String> = program.diagnostics.iter().map(told).collect();
     diags.extend(
         grasm_sema::check::check_program(&program)
             .diagnostics
             .iter()
-            .map(|d| d.message.clone()),
+            .map(told),
     );
     if !diags.is_empty() {
         return (1, String::new(), diags);
@@ -224,22 +230,27 @@ fn run_case(case: &Case) -> (i32, String, Vec<String>) {
     (code, String::from_utf8_lossy(&out).into_owned(), Vec::new())
 }
 
-fn run_program(source: &str) -> (i32, String, Vec<String>) {
+/// A diagnostic as `grasm` prints it, `file:line:col: error: message`, by the
+/// function `grasm` prints it with, so that an expectation may name the place
+/// or leave it out. The line of source it quotes is not in it: an expectation
+/// is of what is said about the program, not of the program.
+fn said(d: &grasm_syntax::Diagnostic, file: &str, src: &str) -> String {
+    let printed = d.render(file, src, &grasm_syntax::LineIndex::new(src));
+    let place = printed.find(&d.message).expect("the message is printed");
+    let mut m = format!("{}{}", &printed[..place], d.message);
+    if let Some(h) = &d.help {
+        m.push_str(" | help: ");
+        m.push_str(h);
+    }
+    m
+}
+
+fn run_program(file: &str, source: &str) -> (i32, String, Vec<String>) {
     let mut out = Vec::new();
     // A panic goes to stderr now ([E-PANIC-EXIT]), so it is collected rather
     // than read back out of the program's own output.
     let (code, fault, diags) = grasm_interp::run_src_capturing_fault(source, &mut out);
-    let messages = diags
-        .iter()
-        .map(|d| {
-            let mut m = d.message.clone();
-            if let Some(h) = &d.help {
-                m.push_str(" | help: ");
-                m.push_str(h);
-            }
-            m
-        })
-        .collect();
+    let messages = diags.iter().map(|d| said(d, file, source)).collect();
     let mut text = String::from_utf8_lossy(&out).into_owned();
     if let Some(f) = fault {
         text.push_str(&f);
@@ -493,7 +504,7 @@ fn every_tutorial_program_compiles_and_runs() {
             }
             continue;
         }
-        let (code, _stdout, diags) = run_program(&src);
+        let (code, _stdout, diags) = run_program("docs/tutorial.md", &src);
         if !diags.is_empty() {
             failures.push(format!(
                 "docs/tutorial.md:{line}: does not compile: {diags:?}\n{src}"
