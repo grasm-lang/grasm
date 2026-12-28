@@ -489,8 +489,8 @@ control query-bound '^DIFF: grasm lsp kept more programs than four' "ONLY=lspedi
     'pub let MAX_PROGRAMS = 1000'
 
 control query-reuse '^DIFF: grasm lsp edit session on scripts/fixtures/lspedit/chain/main.gr -- the engine reused nothing' "ONLY=lspedit FILES=$WORK/chain" "$QUERY" \
-    '        if same_program and not deep {' \
-    '        if false and same_program and not deep {'
+    '        if same_program {' \
+    '        if false and same_program {'
 
 control query-switch '^DIFF: grasm lsp edit session on scripts/fixtures/lspedit/chain/main.gr' "ONLY=lspedit FILES=$WORK/chain" "$QUERY" \
     '    split.finish_facts(c0, coll, mods, eff.list)
