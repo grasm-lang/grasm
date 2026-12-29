@@ -17458,18 +17458,25 @@ in `compiler/s3` one function of 721 differs, `wasm32.link`, by the constant. On
 promise integration, 16 runs of 16 under the two flags ending in the panic; so did `wasmdiff` and `fuzz_wasmmath`. The gate's floors for an
 engine without that integration are this branch's own new depths, less 1%.
 
-**Where the gates stand**, on 2026-12-29 at 07:43, of 276: 227 have passed on arm64 macOS, the Rust command for what 1.1.2 ships, stage 2
+**Where the gates stand**, on 2026-12-29 at 14:25, of 276: 236 have passed on arm64 macOS, the Rust command for what 1.1.2 ships, stage 2
 for the gates that ask for it, each on the command of this tree or on one shown above, or in the sections before, to say the same. For the last
 two such steps, to this tree's toolchain, sections 6.98 and 6.99 show it: one function changed by the first, which only the language server
 and `querytest` reach, and `check` and `tir` the same for all 2,457 tracked files; three changed and three new by the second, in what
-interprets. A pass that rests on the toolchain's interpreter, or on the source of it, is not counted until the gate has run again. 49 have not passed on this tree:
+interprets. A pass that rests on the toolchain's interpreter, or on the source of it, is not counted until the gate has run again. `frontsmoke`, `tirinterp`, `latetest`,
+`partest` and `wasmsubset` have; so have the gates that read every tracked file, `fmttest` and `linttest` whole, `asttest`, `tokentest`, `stagediff`, `tirdiff`, `querytest` and
+`diagdiff` on the 21 files that changed or import one that did, `diagdiff` with the 67 programs of the specification that must be refused beside them. 40 have not passed on this tree:
 
-- to run again for that change, all green on the toolchain before it: `frontsmoke`, `tirinterp`, `latetest`, `partest`, `wasmsubset` and `fixpoint`; and `tirdiff`,
-  `querytest` and `diagdiff` for the 21 files that changed or import one that did. `fmttest`, `linttest`, `asttest`, `tokentest` and `stagediff`, which read
-  every tracked file too, have run again, the last three on those 21;
-- `clidiff`: of its 24 sections, 16 passed on the toolchain before 1ae68e43, and the registry's four and `journal` on the one after. `dap` was red there (section 6.99) and passes on this
-  tree's, 1,027 sessions, 1,013 of them the same as they stand and the other 14 by the exceptions the script has had and counts. `run`, `test`, `schedules`, `stack`, `bench`, `bundle` and `journal` interpret and run again; `lsp` and `lspedit` have not run yet;
-- not run yet, or running, for they are queued on this machine: `clicontrols`, `diagcontrols`,
+- to run again for that change: `fixpoint`, green on the toolchain of c614f8f0, and 24 of the 42 controls of `clicontrols`, which passed whole on the toolchain before the change,
+  42 caught of 42: the 24 are those whose section of `clidiff` runs a program through the interpreter;
+- `clidiff`: of its 24 sections, 8 passed on the toolchain before 1ae68e43 and the registry's four on the one after, and reach nothing that changed since. Ten interpret and run again on
+  this tree's: `dap`, `run` and `test` have passed; `journal`, `bundle`, `schedules`, `stack`, `bench`, `lines` and `source` have not yet. `dap` was red on the toolchain before (section 6.99). `lsp`
+  passes on this tree's, 2,474 sessions;
+- `lspedit`, `clidiff`'s last section, ended red on this tree's toolchain at first, by a floor and by no answer: its 103 sessions were the same as the Rust server's, but reused 1,053 modules
+  where the script asked for 1,100. The sessions are every 25th tracked file, 2,457 now and 2,091 when that floor was set. It is the sample: each of the 103 reuses as many on the
+  toolchain before 1ae68e43 as on this one, and the files that were the sample then reuse 1,229 modules on this tree, against 1,218 then. The floor is 950
+  now (42383ef1), a tenth below what is measured, as the old one was. With it the section passes, by the script as it stands; an engine planted to check one module of four again
+  that it could have kept, which answers right and which no other rule of the section sees, reuses 808 and is red by the floor;
+- not run yet, or running, for they are queued on this machine:
   `hostarm64`, `hostx64`, `reproarchive`, `ddc`, `s3controls`, `x64controls`, `rtcontrols`, `rtdialectcontrols`,
   `frontcontrols`, `fixpointcontrols`, `tlscontrols`, `selfperf`;
 - `playtest` ran whole on 9038364d with one red line, its floor: 507 programs compared with the Rust module, and 508 asked. All 507 were right,
