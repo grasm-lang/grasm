@@ -104,6 +104,7 @@ pub let OP_DBG_LET = 109
 pub let OP_DBG_LETTUPLE = 110
 pub let OP_DBG_CLOSURE = 111
 pub let OP_J_BUILTIN = 112
+pub let OP_DBG_CONSTBODY = 114
 /// Its one child, evaluated on a fresh host stack: put over every `DEEP`th
 /// level of an operator chain, which nests as deep as it is long.
 pub let OP_DEEP = 113
@@ -1392,6 +1393,20 @@ fn register(inout ld: Loader, e: i64) {
     }
 }
 
+/// Keeps the names of the variables read since `max_var` was reset, for the
+/// debug adapter, as entry `at` of `fn_vnames`: a function's id, or for a
+/// constant the number of functions and its own.
+fn keep_names(inout ld: Loader, at: i64) {
+    while ld.fn_vnames.len() <= at {
+        ld.fn_vnames.push([])
+    }
+    var names: [str] = []
+    for v in 0..(ld.max_var + 1) {
+        names.push(ld.vnames.get(v) ?? "")
+    }
+    ld.fn_vnames[at] = names
+}
+
 fn define(inout ld: Loader, e: i64) {
     let t = ld.t
     match kw(t, e) {
@@ -1409,19 +1424,22 @@ fn define(inout ld: Loader, e: i64) {
             let body = expr(ld, kid_elems(t, e)[1])
             ld.fn_body[fid] = body
             ld.fn_frame[fid] = frame_of(ld.max_var + 1)
-            var names: [str] = []
-            for v in 0..(ld.max_var + 1) {
-                names.push(ld.vnames.get(v) ?? "")
-            }
-            ld.fn_vnames[fid] = names
+            keep_names(ld, fid)
             ld.cur_fid = -1
         }
         "const" -> {
             let ci = ld.const_ids.get(word(t, e, 1)) ?? 0
+            // Its variables are numbered from 0, as a function's are: their
+            // names, and its closures', are kept after the functions'.
+            let at = ld.fn_name.len() + ci
             ld.max_var = -1
+            ld.vnames = map()
+            ld.cur_fid = at
             let init = expr(ld, kid_elems(t, e)[0])
             ld.const_init[ci] = init
             ld.const_frame[ci] = frame_of(ld.max_var + 1)
+            keep_names(ld, at)
+            ld.cur_fid = -1
         }
         "impl" -> {
             let ty = word(t, e, 2)

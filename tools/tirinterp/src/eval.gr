@@ -548,6 +548,7 @@ fn ev_rest(inout cx: Cx, e: i64) -> Value {
         111 -> dbg_closure(cx, e)
         112 -> builtins.journaled(cx, e)
         113 -> deep_node(cx, e)
+        114 -> dbg_const_body(cx, e)
         _ -> panic("tirinterp: node {e} has no evaluation (opcode {cx.op[e]})")
     }
 }
@@ -581,6 +582,13 @@ fn dbg_fn_body(inout cx: Cx, e: i64) -> Value {
     debug.enter_fn(cx, cx.a[e])
     let r = dbg_inner(cx, e)
     debug.leave_fn(cx)
+    r
+}
+
+fn dbg_const_body(inout cx: Cx, e: i64) -> Value {
+    debug.enter_const(cx, cx.a[e])
+    let r = ev(cx, kid(cx, e, 0))
+    debug.leave_closure(cx)
     r
 }
 

@@ -113,16 +113,27 @@ fn push_binding(inout cx: Cx, name: str, var_id: i64, v: Value) {
 /// now, and its parameters' scope.
 /// Turns the program's nodes into the debugger's, once, before `main` runs:
 /// blocks, `match`es, `let`s, closures, `inout` calls and `print`s become
-/// nodes of their own, and every function's body, `for` body and closure
-/// body is put under a node that keeps the reference's frames and scopes
+/// nodes of their own, and every function's body, constant's initializer,
+/// `for` body and closure body is put under a node that keeps the reference's frames and scopes
 /// (the `OP_DBG_*` arms of `eval`). A task of a `concurrent` block runs the
-/// nodes as they were, but for its prints, which go to its block.
+/// nodes as they were, but for its prints, which go to its block; a
+/// constant's initializer, which has one node for both, is there under a
+/// block of one statement.
 pub fn rewrite(inout cx: Cx) {
+    var consts = cx.p
+    for ci in 0..consts.const_init.len() {
+        if consts.const_init[ci] >= 0 {
+            consts.const_init[ci] = wrap(cx, load.OP_DBG_CONSTBODY, consts.fn_body.len() + ci, consts.const_init[ci])
+        }
+    }
+    cx.p = consts
     let n = cx.op.len()
     var tops = cx.op
     for e in 0..n {
         if tops[e] == load.OP_BUILTIN and cx.a[e] == 1 {
             tops[e] = load.OP_TASK_PRINT
+        } else if tops[e] == load.OP_DBG_CONSTBODY {
+            tops[e] = load.OP_BLOCK
         }
     }
     cx.d_task_op = tops
@@ -307,6 +318,25 @@ pub fn enter_closure(inout cx: Cx, ci: i64, serial: i64) {
     }
 }
 
+/// A constant's initializer begins, read for the first time: scopes of its
+/// own, in which its variables have its names and the reader's are not
+/// bound. It is no frame, and the position it ends at stays, as in the
+/// reference. `leave_closure` ends it.
+pub fn enter_const(inout cx: Cx, at: i64) {
+    var saved_names = cx.d_saved_names
+    var act = cx.d_act
+    cx.d_saved_names = []
+    cx.d_act = []
+    saved_names.push(cx.d_names)
+    act.push(cx.d_sc.len())
+    cx.d_saved_names = saved_names
+    cx.d_act = act
+    cx.d_names = cx.p.fn_vnames[at]
+    push_scope(cx)
+}
+
+/// A closure's call or a constant's initializer ended: its scopes go, and
+/// the names are the caller's again.
 pub fn leave_closure(inout cx: Cx) {
     let a = popped_act(cx)
     while cx.d_sc.len() > a {

@@ -1957,6 +1957,154 @@ if want dap; then
             dap_compare "$kind $src" "$WORK/d.in" "$src"
         done
     done <"$WORK/mains"
+    # Constants read for the first time under the debugger, a block of
+    # statements each: read beside the reader's own variables, by another
+    # constant, in a condition, a loop's and a `match`'s head, first in a
+    # task (which does not stop), with a closure made in the block, and with
+    # a fault inside it. No corpus program had but one of these, and the
+    # Grasm command showed the reader's names there until 2026-12-29
+    # (docs/known-issues.md). Not under `FILES`, which names what is run.
+    if [ -z "${FILES:-}" ]; then
+        mkdir -p "$WORK/dapconst"
+        cat >"$WORK/dapconst/reader.gr" <<'GR'
+let TOTAL = {
+    let half = 4
+    var sum = 0
+    sum = sum + half
+    sum
+}
+
+fn main() {
+    let x = 1
+    let total = TOTAL
+    let after = 2
+    print("{x} {total} {after} {TOTAL}")
+}
+GR
+        cat >"$WORK/dapconst/nested.gr" <<'GR'
+let INNER = {
+    let x = 3
+    let y = x * x
+    y
+}
+
+let OUTER = {
+    let x = 10
+    let sum = x + INNER
+    let more = sum + INNER
+    more
+}
+
+fn twice(n: i64) -> i64 {
+    let total = n * 2
+    total
+}
+
+let CALLED = {
+    let xs = [1, 2, 3]
+    var total = 0
+    for x in xs {
+        let t = twice(x)
+        total = total + t
+    }
+    total
+}
+
+fn main() {
+    let name = "reader"
+    if OUTER > 5 {
+        let total = CALLED
+        print("{name} {total}")
+    }
+    var i = 0
+    while i < INNER {
+        i = i + 4
+    }
+    match Some(OUTER) {
+        Some(x) -> print("{x} {i}")
+        None -> print("none")
+    }
+}
+GR
+        cat >"$WORK/dapconst/closure.gr" <<'GR'
+let ADDED = {
+    let base = 5
+    let add: fn(i64) -> i64 = |k| {
+        let total = k + base
+        total
+    }
+    let first = add(1)
+    first + add(2)
+}
+
+let STEP: fn(i64) -> i64 = |k| {
+    let x = k + 1
+    x * 2
+}
+
+fn main() {
+    let x = 7
+    let total = ADDED
+    let f = STEP
+    let y = f(x)
+    print("{x} {total} {y}")
+}
+GR
+        cat >"$WORK/dapconst/task.gr" <<'GR'
+let TOTAL = {
+    let half = 4
+    let whole = half * 2
+    whole
+}
+
+let OTHER = {
+    let x = TOTAL
+    x + 1
+}
+
+fn main() / {io, async} {
+    let x = 1
+    concurrent {
+        go {
+            print(TOTAL + x)
+        }
+        go {
+            print(TOTAL + OTHER)
+        }
+    }
+    let total = TOTAL
+    let more = OTHER
+    print("{total} {more}")
+}
+GR
+        cat >"$WORK/dapconst/fault.gr" <<'GR'
+let XS = [1, 2]
+
+let BAD = {
+    let at = 5
+    let total = XS[at]
+    total
+}
+
+fn show(name: str) {
+    let total = BAD
+    print("{name} {total}")
+}
+
+fn main() {
+    let x = 1
+    show("n{x}")
+}
+GR
+        for src in "$WORK"/dapconst/*.gr; do
+            for kind in step next bp; do
+                python3 scripts/lib/dapscript.py "$kind" "$src" "$WORK/d.in"
+                dap_compare "$kind $src" "$WORK/d.in" "$src"
+            done
+            python3 scripts/lib/dapscript.py fixed evaluate "$src" "$WORK/d.in"
+            dap_compare "evaluate $src" "$WORK/d.in" && d_fixed=$((d_fixed + 1))
+        done
+    fi
     # The fixed sessions, on `examples/hello.gr`; launches that fail, on
     # every tenth conformance program that must not compile and the
     # registry app; a journal given to launch, on the recordings above.
