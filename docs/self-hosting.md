@@ -17307,11 +17307,35 @@ unchanged over its own list in 36 parts, and its floors were held to the sums. O
 machine code, and `compiler/s3`, the linker and the runtime's object are the same bytes. In the command one function calls it, the language server's
 `lsp.diagnostics_for`, which only `grasm lsp` reaches, and its address is taken nowhere; in `front`, where it is again the one function of 846 that differs,
 `querytest`'s command alone calls it. So `check`, `tir`, `build`, `run` and `test` do not go through it, and a pass on the toolchain before says the same of
-this one, but for what asks the language server. `check` and `tir` of the two were compared as well, for 2,261 of the 2,457 tracked files: the same for each. The
-other 196, of `compiler/`, `tools/tirinterp` and `tools/playground`, were not waited for, as they take minutes each and could not reach the change either.
+this one, but for what asks the language server. `check` and `tir` of the two were compared as well, for all 2,457 tracked files: the same for each.
 
 `clicontrols` could not have planted `query-reuse` since section 6.89, whose commit took a name out of the line the control changes. Its text is
 the present one now (d66146db); alone, the control is caught for its own reason, and the unchanged command passes the same edits with 21 modules reused.
+
+### 6.99 A constant's block has names of its own under the debugger (2026-12-29; S4 in the toolchain's `grasm dap`, in no release)
+
+A constant is made when it is first read ([E-CONST]), so a debugger that steps into the statement that reads it stops inside the block of
+its initializer. Its variables are numbered from 0, as a function's are. The toolchain's debugger kept no names for them and
+looked the numbers up in the names of the reader: for `let TOTAL = { let half = 4 .. }`, read by a `main` that has bound `x`, the pane
+said `x` = 4, and `evaluate` answered so. A closure made in such a block had no names either. The program ran right.
+
+**The rule** is the Rust command's (`Interp::constant`). The initializer sees no variable of its reader; it is no frame of the
+call stack; the position stays at its last statement until the next one begins. So `debug.rewrite` puts a node over each constant's
+initializer, which gives it scopes and names of its own while it runs and puts the reader's back, on an error too. `load.gr` keeps a
+constant's names after the functions', in the table that only the debugger reads. A task never stops, and runs the initializer as it did. `const_value` is not
+changed.
+
+**Found by** `clidiff`'s `dap` section on 2026-12-29: one session red of 1,005, the steps through [E-CONST]'s program, whose
+`ASKED`, there since 3c31ca67, is the only constant of the corpus programs that is a block of statements.
+
+**Held by** that session and by twenty more that the section writes itself (91cba839), four kinds for each of five programs: a reader with
+variables of its own; a constant read by another, in a condition and in the heads of a `while` and a `match`; a closure made in
+the block; a first read in a task; a fault inside the block. On the toolchain before, nineteen of the twenty are red.
+
+**What it does not touch.** Of the command's 2,299 functions three have other machine code, `eval.ev_rest`, `debug.rewrite` and `load.define`, and
+three are new; `front`, `compiler/s3`, the linker and the runtime's object are the same bytes. By every reference in the object, only `run`,
+`test`, `bench`, `dap` and a bundled program reach any of the six. So a pass of what only checks, builds, formats or asks the
+language server says the same of this toolchain, and what interprets runs again on it (section 6.107).
 
 ### 6.105 A type known only later is looked at again once it is known (S1 and S2, 2026-12-27)
 
@@ -17434,17 +17458,20 @@ in `compiler/s3` one function of 721 differs, `wasm32.link`, by the constant. On
 promise integration, 16 runs of 16 under the two flags ending in the panic; so did `wasmdiff` and `fuzz_wasmmath`. The gate's floors for an
 engine without that integration are this branch's own new depths, less 1%.
 
-**Where the gates stand**, on 2026-12-28 at 21:15, of 276: 233 have passed on arm64 macOS, the Rust command for what 1.1.2 ships, stage 2
+**Where the gates stand**, on 2026-12-29 at 07:43, of 276: 227 have passed on arm64 macOS, the Rust command for what 1.1.2 ships, stage 2
 for the gates that ask for it, each on the command of this tree or on one shown above, or in the sections before, to say the same. For the last
-such step, to this tree's toolchain, that rests on the code (section 6.98) and on 2,261 of 2,457 files compared, not on all of them.
-43 have not passed on this tree:
+two such steps, to this tree's toolchain, sections 6.98 and 6.99 show it: one function changed by the first, which only the language server
+and `querytest` reach, and `check` and `tir` the same for all 2,457 tracked files; three changed and three new by the second, in what
+interprets. A pass that rests on the toolchain's interpreter, or on the source of it, is not counted until the gate has run again. 49 have not passed on this tree:
 
-- `clidiff`, running: 16 of its 24 sections passed on the toolchain before 1ae68e43, every one that compares `check`, `run`, `test` and the builds among them; the
-  registry's four and `journal`, `dap`, `lsp` and `lspedit` run on this tree's;
-- not run yet, or running, for they are queued on this machine: `diagcontrols`, `stagediff` (begun twice and ended both times for want of memory or
-  space, with no result),
-  `hostarm64`, `hostx64`, `reproarchive`, `ddc`, `xs3subset`, `s3controls`, `x64controls`, `rtcontrols`, `rtdialectcontrols`,
-  `frontcontrols`, `tircontrols`, `fixpointcontrols`, `clicontrols`, `tlscontrols`, `selfperf`;
+- to run again for that change, all green on the toolchain before it: `frontsmoke`, `tirinterp`, `latetest`, `partest`, `wasmsubset` and `fixpoint`; and `tirdiff`,
+  `querytest` and `diagdiff` for the 21 files that changed or import one that did. `fmttest`, `linttest`, `asttest`, `tokentest` and `stagediff`, which read
+  every tracked file too, have run again, the last three on those 21;
+- `clidiff`: of its 24 sections, 16 passed on the toolchain before 1ae68e43, and the registry's four and `journal` on the one after. `dap` was red there (section 6.99) and passes on this
+  tree's, 1,027 sessions, 1,013 of them the same as they stand and the other 14 by the exceptions the script has had and counts. `run`, `test`, `schedules`, `stack`, `bench`, `bundle` and `journal` interpret and run again; `lsp` and `lspedit` have not run yet;
+- not run yet, or running, for they are queued on this machine: `clicontrols`, `diagcontrols`,
+  `hostarm64`, `hostx64`, `reproarchive`, `ddc`, `s3controls`, `x64controls`, `rtcontrols`, `rtdialectcontrols`,
+  `frontcontrols`, `fixpointcontrols`, `tlscontrols`, `selfperf`;
 - `playtest` ran whole on 9038364d with one red line, its floor: 507 programs compared with the Rust module, and 508 asked. All 507 were right,
   and so were the 30 of other kinds and the 30 runs of the stack. [E-CONST]'s program has had a `par_map` since 709cfbf1, so the gate
   holds it among the threads. Mended in e0008f5c: the floor is 507, and a second one, of 537, is on all that are held to `grasm run`, as

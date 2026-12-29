@@ -302,6 +302,18 @@ determined by anything", or "leaves a type parameter undetermined" for a `None`.
 Its engine checks each module from the declarations alone, where the type is still
 open. It checks such a program whole now (docs/self-hosting.md §6.98).
 
+**The Grasm toolchain's debugger shows a constant's block under the reader's
+names -- *closed 2026-12-29, was S4, in no published version: 1.1.0's `grasm dap`
+is the Rust one, and so is 1.1.2's*.** `let TOTAL = { let half = 4 ... }`, read for
+the first time in a `main` whose own first variable is `x`: stopped inside the
+block, the toolchain's variables pane said `x` = 4, and nothing of `half`. A
+constant's variables are numbered from 0, as a function's are, and were looked up in
+the reader's names; those of a closure made in the block had none. What the program
+does was right, stepped or not. The block has names and scopes of its own now
+(docs/self-hosting.md §6.99). 1.1.0's `grasm dap` shows the block's variables with
+their names, and the reader's beside them; 1.1.2's, like the toolchain's now, shows the
+block's alone, as a constant's initializer sees nothing of who reads it ([E-CONST]).
+
 **A `match` on a constant whose type a later function settles is not checked --
 *open, S3, both commands*.** `let NONE = None`, a function that matches it and calls
 a method on what `Some(v)` holds, and below it one that returns it as an
