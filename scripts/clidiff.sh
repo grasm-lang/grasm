@@ -2259,9 +2259,15 @@ if want lspedit; then
         # (2,082 files to 2,091, 79 of the 84 sampled files other ones) the
         # section gave 1,087 steps, 410 with a diagnostic and 1,218 modules
         # reused -- the same with stage 1 and stage 2 here and on CI, so the
-        # engine's, not either build's -- and the reuse floor is a margin
-        # below that (docs/self-hosting.md §6.36).
-        if [ "$e_runs" -lt 85 ] || [ "$e_steps" -lt 1000 ] || [ "$e_diag" -lt 370 ] || [ "$e_reused" -lt 1100 ] || [ "$e_unordered" -gt 5 ]; then
+        # engine's, not either build's (docs/self-hosting.md §6.36). At
+        # 7135e0a2 (2,457 files) it is 103 sessions, 1,296 steps, 499 with a
+        # diagnostic and 1,053 modules reused, and session by session the same
+        # with 795199cd, the toolchain before the engine was last changed
+        # (§6.98), and with 26bebb4f, the one after; the 84 files sampled at
+        # 3244f323 and the four sessions beside them reuse 1,229 there. The
+        # reuse floor is as far below the 1,053 as 1,100 was below the 1,218:
+        # a tenth.
+        if [ "$e_runs" -lt 85 ] || [ "$e_steps" -lt 1000 ] || [ "$e_diag" -lt 370 ] || [ "$e_reused" -lt 950 ] || [ "$e_unordered" -gt 5 ]; then
             fail "lspedit compared too little, or set too much aside: $e_runs sessions, $e_steps steps, $e_diag with a diagnostic, $e_reused modules reused, $e_unordered alike but for a hash-ordered \"did you mean\""
         fi
     fi
