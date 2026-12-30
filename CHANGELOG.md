@@ -103,9 +103,7 @@ everything under 1.1.1 below as well.
   compile to the same instructions as before.
 - **What the packages of a program perform in it is worked out once**, not once for
   each package whose manifest has `capabilities`. A program is checked a second
-  time now where its functions perform more than their types say (above), and `grasm
-  check` of the Grasm compiler, where both hold, takes 2.65 million million
-  instructions; it took 2.81 with neither change.
+  time now where its functions perform more than their types say (above).
 - **Some programs cost a little more than in 1.1.0.** Under `grasm run`, a
   method that changes an element or a field in place, `v[i].push(x)` or
   `s.xs.push(x)`, takes about a quarter and an eighth more cycles in a loop of
@@ -118,6 +116,12 @@ everything under 1.1.1 below as well.
   `wordfreq` of the benchmarks runs 4.4 per cent more instructions; the likely
   cause is the fix for an interpolation appended onto the string it reads,
   below.
+
+  `grasm check` itself takes 2.6 to 3.7 per cent more instructions than in 1.1.0
+  on four of the five large packages measured (`unicodenorm`, `big5hkscs`,
+  `gb18030` and `chinesecal`) and 19 per cent fewer on the fifth, `uts46`. On two
+  applications, `linkstore` and `apigateway`, it takes about a half and a third of
+  what it took, and on a third, the demo of `http_server`, about the same.
 - **A long chain of `^` is refused with a message.** Each `^` counts towards
   the nesting cap ([G-NEST-LIMIT]), so a chain past it is "code is nested too
   deeply". 1.1.0 accepted one of 100,000 terms and overflowed its stack on
