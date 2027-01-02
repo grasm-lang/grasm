@@ -344,8 +344,6 @@ fn flush_middle(inout c: PyCursor, text: str, from_line: i64, from_col: i64,
     }
 }
 
-/// One `{...}` inside an f-string: the expression, an optional `!r`, an
-/// optional `:spec`, and the closing brace. Answers the column after it.
 /// One bracket more. Python opens 200 and no more.
 fn open_bracket(inout c: PyCursor, column: i64) ! TokenizeError {
     if c.level >= 200 {
@@ -358,6 +356,8 @@ fn close_bracket(inout c: PyCursor) {
     c.level = if c.level > 0 { c.level - 1 } else { 0 }
 }
 
+/// One `{...}` inside an f-string: the expression, an optional `!r`, an
+/// optional `:spec`, and the closing brace. Answers the column after it.
 fn read_replacement(inout c: PyCursor, line: str, chars: [str], from: i64) -> i64 ! TokenizeError {
     var i = from
     try open_bracket(c, i)

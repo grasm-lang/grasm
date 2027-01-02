@@ -244,6 +244,11 @@ pub fn fixups(image: bytes, at: i64) -> [ChainFixup] ! FixupError {
                 let raw = try le(image, at + seg.fileoff + off, 8)
                 let (f0, next) = try decode(raw, cs.format, base, info.imports)
                 var f = f0
+                // A pointer is in one chain. Starts that lead into another's
+                // would give each of its pointers again.
+                if out.len() > image.len() / 4 {
+                    fail(ChainMalformed("more fixups than the file holds"))
+                }
                 f.address = seg.vmaddr + off
                 out.push(f)
                 if next == 0 {
@@ -370,4 +375,29 @@ test "a name outside the file is refused" {
     }
     // Two sections where the file holds one.
     assert_eq(segments(changed(image(), 32 + 40 + 64, [2])), "refused")
+}
+
+/// Sixteen pages of eight bytes each, and one chain that leads through all of
+/// them, so that the first page's has sixteen pointers, the next one's fifteen.
+fn overlapping() -> bytes {
+    return unhex("cffaedfe0c00000100000000020000000200000058000000000000000000000019000000480000005f5f54455854000000000000000000000000" +
+        "0000000000008000000000000000d800000000000000800000000000000007000000070000000000000000000000340000801000000078000000" +
+        "5a000000000000001c0000005a0000005a0000000000000001000000000000000100000008000000360000000800020000000000000000000000" +
+        "000010000000000000000000000000000000000000000000000000000000000000000000000000000000" +
+        (0..15).map(|_i| "0000000000001000").join("") + "0000000000000000")
+}
+
+fn counted(data: bytes) -> str {
+    let r: [ChainFixup] ! FixupError = fixups(data, 0)
+    return match r {
+        Ok(x) -> "{x.len()}"
+        Err(_e) -> "refused"
+    }
+}
+
+test "chains that lead into one another are refused before they fill the memory" {
+    // How many pages start a chain is at 176.
+    assert_eq(counted(changed(overlapping(), 176, [1])), "16")
+    assert_eq(counted(changed(overlapping(), 176, [2])), "31")
+    assert_eq(counted(overlapping()), "refused")
 }

@@ -148,7 +148,7 @@ fn rebases(image: bytes, at: i64, d: bytes, segs: [MachSeg], inout out: [DyldFix
         } else {
             fail(DyldInfoMalformed("a rebase opcode {op}"))
         }
-        for _k in 0..(try run_of(times, image)) {
+        for _k in 0..(try run_of(times, image, out.len())) {
             let a = try address(segs, st)
             out.push(DyldFixup{ kind: "rebase", address: a, ordinal: 0, symbol: "", addend: 0, weak_import: false, target: try pointer_at(image, at, segs, a),
                 bind_type: 1 })
@@ -225,7 +225,7 @@ fn binds(image: bytes, d: bytes, kind: str, segs: [MachSeg], inout out: [DyldFix
         } else {
             fail(DyldInfoMalformed("a bind opcode {op}"))
         }
-        for _k in 0..(try run_of(times, image)) {
+        for _k in 0..(try run_of(times, image, out.len())) {
             out.push(DyldFixup{ kind: kind, address: try address(segs, st), ordinal: st.ordinal, symbol: st.symbol, addend: st.addend,
                 weak_import: st.flags.bit_and(1) != 0, target: 0, bind_type: bind_type })
             st.offset = st.offset + 8 + skip
@@ -234,9 +234,11 @@ fn binds(image: bytes, d: bytes, kind: str, segs: [MachSeg], inout out: [DyldFix
 }
 
 /// A run of fixups, whose length is the file's word. Each is for a pointer of
-/// eight bytes, so more than the file holds are not there.
-fn run_of(times: i64, image: bytes) -> i64 ! DyldInfoError {
-    if times < 0 or times > image.len() / 8 {
+/// eight bytes, so more than one for each byte of the file, those before it
+/// counted, are not there: rebases and three kinds of binds may name a pointer
+/// each, and a few bytes may ask for a run again and again.
+fn run_of(times: i64, image: bytes, before: i64) -> i64 ! DyldInfoError {
+    if times < 0 or times > image.len() - before {
         fail(DyldInfoMalformed("a run of {times} fixups"))
     }
     return times
@@ -383,4 +385,25 @@ fn said(data: bytes) -> str {
 test "a run of more fixups than the file holds is refused" {
     assert_eq(said(image()), "3")
     assert_eq(said(endless()), "refused")
+}
+
+/// `runs` runs of twenty rebases each, in three bytes a run.
+fn many(runs: i64) -> bytes {
+    var head = endless().slice(0, 152)
+    let size = 2 + 3 * runs
+    // rebase_size, behind the command's two words and rebase_off.
+    head.set(116, size)
+    var ops = [32, 0]
+    for _k in 0..runs {
+        ops.push(128)
+        ops.push(20)
+        ops.push(0)
+    }
+    return head.concat(bytes_of(ops))
+}
+
+test "runs of more fixups than the file holds together are refused" {
+    assert_eq(said(many(1)), "20")
+    assert_eq(said(many(9)), "180")
+    assert_eq(said(many(20)), "refused")
 }
