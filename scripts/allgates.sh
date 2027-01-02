@@ -84,7 +84,9 @@ mkdir -p "$LOGS"
 # SQLite 3.51.1. On 2026-10-25 a Homebrew upgrade moved all of them at once --
 # `python3` to 3.15 (no Pillow), `python3.13` to 3.13.17, pip to 26.2.2,
 # SQLite to 3.54.1 -- and twenty-five gates failed on code that had not
-# changed. Each pin can be overridden; when the pinned version is not
+# changed. `pycookies`, and `pyurlparse` for a bracketed host, follow 3.13.17
+# since 2027-01-02, and the oracles of those two refuse an older Python by
+# name. Each pin can be overridden; when the pinned version is not
 # installed the gate runs against whatever is, and the line below says so.
 PYSHIM=$(mktemp -d)
 PY3=${GRASM_PYTHON3:-python3.14}

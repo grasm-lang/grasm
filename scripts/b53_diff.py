@@ -17,7 +17,10 @@
 - Node 25's StringDecoder: write and end over chunked input, in every
   encoding it accepts.
 - CPython 3.13's http.cookies: SimpleCookie.load, setting values and
-  attributes, and output, CookieError messages included.
+  attributes, and output, CookieError messages included; 3.13.14 or later,
+  whose refusal of control characters the package follows. Control
+  characters stand in headers, raw and in octal, in values, in every
+  attribute, and in Morsels made by hand.
 """
 import os
 import random
@@ -77,9 +80,10 @@ def go_tool(name, src):
 
 
 def family(name, op, lines, oracle_argv, chunk=500):
-    want = subprocess.run(oracle_argv, input="\n".join(lines) + "\n", capture_output=True, text=True).stdout.splitlines()
+    asked = subprocess.run(oracle_argv, input="\n".join(lines) + "\n", capture_output=True, text=True)
+    want = asked.stdout.splitlines()
     if len(want) != len(lines):
-        print(f"{name}: the oracle answered {len(want)} of {len(lines)}"); sys.exit(1)
+        print(f"{name}: the oracle answered {len(want)} of {len(lines)}: {asked.stderr[-400:]}"); sys.exit(1)
     for k in range(0, len(lines), chunk):
         cases.append((name, op, case_file("\n".join(lines[k:k + chunk]) + "\n"), want[k:k + chunk]))
 
@@ -420,7 +424,7 @@ family("nodestringdecoder", "nodestringdecoder", [nodestringdecoder_line() for _
        ["node", os.path.join(LIB, "nodestringdecoder/oracle.js")])
 
 
-# --- Python's http.cookies, against CPython 3.13 ---------------------------------------------------------------
+# --- Python's http.cookies, against CPython 3.13.14 or later ---------------------------------------------------------------
 
 CK_KEYS = ["a", "sid", "SID", "x-y", "k.1", "$Path", "$Domain", "$Foo", "$Version", "Path", "path", "Secure", "secure", "HttpOnly", "Max-Age", "max-age",
            "Comment", "expires", "SameSite", "a=b", "k,v", "a(b)", "a>b", "a@b", "q?", "{x}", "é", "a b", "", "1", "_"]
@@ -464,7 +468,39 @@ def ck_hex(t):
     return t.encode().hex() or "-"
 
 
+# The control characters, and their neighbours that are none.
+CK_CODES = [*range(32), 127, 32, 126, 128, 159]
+CK_ALL = ["expires", "path", "comment", "domain", "max-age", "secure", "httponly", "version", "samesite"]
+
+
+def ck_control():
+    return rng.choice(["\r\n", "\r", "\n", "\x00", "\x7f", "\r\nSet-Cookie: admin=1"] + [chr(rng.choice(CK_CODES))] * 4)
+
+
+def ck_control_line():
+    """A control character in a header, an attribute, a value, or a Morsel made by hand."""
+    r = rng.random()
+    t = rng.choice(["", "x", "/"]) + ck_control() + rng.choice(["", "y", "; z"])
+    if r < 0.4:
+        octal = "".join(f"\\{ord(c):03o}" if ord(c) < 32 or ord(c) >= 127 and ord(c) < 256 else c for c in t)
+        v = rng.choice([f'"{octal}"', f'"{octal}"', f'"{t}"', t])
+        name = rng.choice(CK_PLAIN + CK_ATTRS * 2 + ["Secure", "HttpOnly"])
+        return f"ld {ck_hex('a=b; ' * (rng.random() < 0.8) + name + '=' + v + rng.choice(['', '; c=d', '; Secure']))}"
+    if r < 0.5:
+        return f"st {ck_hex(rng.choice(['a', 'a' + ck_control()]))} {ck_hex(t)}"
+    if r < 0.75:
+        name = rng.choice(CK_ALL + ["Path", "DOMAIN", "bogus", "pa" + ck_control()])
+        return f"st {ck_hex('a')} {ck_hex('b')} {ck_hex('a')} {ck_hex(name)} {ck_hex(t)}"
+    where = rng.choice(["coded", "value", "attr", "none"])
+    parts = [ck_hex("a"), ck_hex(t if where == "value" else "b"), ck_hex(t if where == "coded" else "b")]
+    for name in rng.sample(CK_ALL, rng.randrange(1, 4)):
+        parts += [ck_hex(name), ck_hex(t if where == "attr" else rng.choice(["", "1", "/"]))]
+    return "mo " + " ".join(parts)
+
+
 def pycookies_line():
+    if rng.random() < 0.25:
+        return ck_control_line()
     if rng.random() < 0.75:
         return f"ld {ck_hex(ck_header())}"
     key = rng.choice(["a", "sid", "x.y", "k!", "a b", "Path", "a=b", "é", ""])

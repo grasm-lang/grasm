@@ -344,6 +344,9 @@ fn nodestringdecoder_line(f: [str]) -> str {
 }
 
 fn cookie_steps(inout c: SimpleCookie, f: [str]) -> () ! CookieError {
+    if f[0] == "mo" {
+        return ()
+    }
     if f[0] == "ld" {
         try pycookies.load(c, unhex(f[1]))
         return ()
@@ -357,8 +360,21 @@ fn cookie_steps(inout c: SimpleCookie, f: [str]) -> () ! CookieError {
     return ()
 }
 
+/// A Morsel made by hand, past every check on the way in.
+fn by_hand(f: [str]) -> SimpleCookie {
+    var attrs: [(str, CookieAttr)] = []
+    var i = 4
+    while i + 1 < f.len() {
+        let name = unhex(f[i])
+        attrs = attrs.filter(|a| a.0 != name)
+        attrs.push((name, if f[i + 1] == "~" { AttrNone } else { AttrText(unhex(f[i + 1])) }))
+        i = i + 2
+    }
+    return SimpleCookie{ morsels: [Morsel{ key: unhex(f[1]), value: unhex(f[2]), coded: unhex(f[3]), attrs: attrs }] }
+}
+
 fn pycookies_line(f: [str]) -> str {
-    var c = pycookies.new_cookie()
+    var c = if f[0] == "mo" { by_hand(f) } else { pycookies.new_cookie() }
     let err = match cookie_steps(c, f) {
         Ok(_u) -> "-"
         Err(e) -> match e {
@@ -366,8 +382,12 @@ fn pycookies_line(f: [str]) -> str {
             CookieKeyError(m) -> "K:" + hex_text(m)
         }
     }
+    let written = match pycookies.output(c) {
+        Ok(s) -> hex_text(s)
+        Err(e) -> "E:" + hex_text(pycookies.error_text(e))
+    }
     let vals = pycookies.values(c).map(|kv| hex_text(kv.0) + "=" + hex_text(kv.1)).join(",")
-    return err + " " + hex_text(pycookies.output(c)) + " " + (if vals == "" { "-" } else { vals })
+    return err + " " + written + " " + (if vals == "" { "-" } else { vals })
 }
 
 fn main() / {io} {

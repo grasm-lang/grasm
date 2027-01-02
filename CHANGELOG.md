@@ -135,6 +135,16 @@ everything under 1.1.1 below as well.
   longer than the file. Both are refused now, and an empty file too, as `zstd -d`
   does. `packages/debfile` reads packages through it. Shown in 1.1.0; not in
   1.0.0, which has no such package.
+- **`packages/pycookies` could write a line break into the `Set-Cookie`
+  header**, and so a second header that the program did not set. An attribute was
+  written as it was given, and `load` made a line break out of the octal
+  escapes of `Path="/\015\012Set-Cookie: admin=1"`, a header in which there is
+  none; a value read with one in it was written back with it. A control character
+  is refused now wherever it comes in, with CPython's message, as CPython does
+  since 3.13.12 to 3.13.14 (CVE-2026-3644 among them). **`set` refuses one too**,
+  which it used to escape, and **`output` gives `str ! CookieError`**, for a cookie
+  put together by hand: write `try pycookies.output(c)`, or say what to do with
+  `??` or `match`. Shown in 1.1.0; not in 1.0.0.
 
 ### Fixed
 

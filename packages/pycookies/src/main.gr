@@ -1,6 +1,12 @@
-// Python's `http.cookies`, as CPython 3.13 reads and writes cookies:
+// Python's `http.cookies`, as CPython 3.13.17 reads and writes cookies:
 // `SimpleCookie.load`, setting a value and an attribute, `output`, and
 // the `_quote` and `_unquote` rules under them.
+//
+// A control character (U+0000 to U+001F, and U+007F) is refused wherever it
+// could come in, and again on the way out. CPython 3.13.1, which the other
+// ports of Python here follow, let it through, so that a cookie could write
+// a line break into the header. The checks are those of 3.13.12
+// (gh-143919), 3.13.13 (gh-145599, CVE-2026-3644) and 3.13.14 (gh-90309).
 //
 // Python web code (WSGI apps, test clients, scrapers) reads Cookie
 // headers through this module and writes Set-Cookie with it, and it is
@@ -16,8 +22,9 @@
 //     attribute name before it, or a bare word that is not a flag,
 //     abandons the whole header. The cookies read so far are applied in
 //     order, and an attribute Morsel does not know, or a key with a
-//     character outside the legal set, raises CookieError part way --
-//     what was applied stays.
+//     character outside the legal set, or a control character in a value
+//     or an attribute, raises CookieError part way -- what was applied
+//     stays.
 //   - Values come back unquoted (`\"`, `\\`, and three-digit octal
 //     escapes); a value set from Python is quoted when it holds anything
 //     but the legal characters, with octal escapes for the rest of
@@ -161,6 +168,11 @@ fn hex(n: i64, width: i64) -> str {
         v = v.shr(4)
     }
     return out
+}
+
+/// `http.cookies._has_control_character(s)`.
+fn has_control(s: str) -> bool {
+    return s.codes().any(|c| c < 32 or c == 127)
 }
 
 // ---- the cookie pattern
@@ -326,6 +338,9 @@ fn set_morsel(inout c: SimpleCookie, key: str, value: str, coded: str) -> () ! C
     if not is_legal_key(key) {
         fail(CookieError("Illegal key " + py_repr(key)))
     }
+    if has_control(value) or has_control(coded) {
+        fail(CookieError("Control characters are not allowed in cookies " + py_repr(key) + " " + py_repr(value) + " " + py_repr(coded)))
+    }
     let at = find(c, key)
     if at < 0 {
         c.morsels.push(Morsel{ key: key, value: value, coded: coded, attrs: [] })
@@ -339,6 +354,12 @@ fn set_attr(inout m: Morsel, name: str, value: CookieAttr) -> () ! CookieError {
     let k = lowered(name)
     if not reserved().contains(k) {
         fail(CookieError("Invalid attribute " + py_repr(k)))
+    }
+    match value {
+        AttrText(t) -> if has_control(t) {
+            fail(CookieError("Control characters are not allowed in cookies " + py_repr(k) + " " + py_repr(t)))
+        }
+        _ -> {}
     }
     var attrs = m.attrs.filter(|a| a.0 != k)
     attrs.push((k, value))
@@ -451,7 +472,9 @@ fn sorted_strs(xs: [str]) -> [str] {
     return out
 }
 
-/// `morsel.OutputString()`.
+/// `morsel.OutputString()`. Like Python's, it writes a Morsel as it is: one
+/// made by `load`, `set` and `set_attribute` holds no control character, and
+/// of one made by hand only `output` asks.
 pub fn morsel_string(m: Morsel) -> str {
     var parts = [m.key + "=" + m.coded]
     for name in sorted_strs(m.attrs.map(|a| a.0)) {
@@ -470,13 +493,72 @@ pub fn morsel_string(m: Morsel) -> str {
     return parts.join("; ")
 }
 
-/// `cookie.output()`: one `Set-Cookie:` line per cookie, by key.
-pub fn output(c: SimpleCookie) -> str {
-    let keys = sorted_strs(c.morsels.map(|m| m.key))
-    return keys.map(|k| "Set-Cookie: " + morsel_string(c.morsels[find(c, k)])).join("\r\n")
+/// `cookie.output()`: one `Set-Cookie:` line per cookie, by key. It fails
+/// where a Morsel made by hand holds a control character.
+pub fn output(c: SimpleCookie) -> str ! CookieError {
+    var lines: [str] = []
+    for k in sorted_strs(c.morsels.map(|m| m.key)) {
+        let line = "Set-Cookie: " + morsel_string(c.morsels[find(c, k)])
+        if has_control(line) {
+            fail(CookieError("Control characters are not allowed in cookies"))
+        }
+        lines.push(line)
+    }
+    return lines.join("\r\n")
 }
 
 /// The cookies' keys and values, by key.
 pub fn values(c: SimpleCookie) -> [(str, str)] {
     return sorted_strs(c.morsels.map(|m| m.key)).map(|k| (k, c.morsels[find(c, k)].value))
+}
+
+fn refusal(r: () ! CookieError) -> str {
+    return match r {
+        Ok(_) -> "accepted"
+        Err(e) -> error_text(e)
+    }
+}
+
+test "a header cannot bring a line break into an attribute" {
+    // Octal: the header itself holds no control character.
+    var c = new_cookie()
+    let r: () ! CookieError = load(c, "sid=1; Path=\"/\\015\\012Set-Cookie: admin=1\"")
+    assert_eq(refusal(r), "Control characters are not allowed in cookies 'path' '/\\r\\nSet-Cookie: admin=1'")
+    assert_eq(output(c) ?? "refused", "Set-Cookie: sid=1")
+}
+
+test "a header cannot bring a control character into a value" {
+    for v in ["\"x\r\nSet-Cookie: admin=1\"", "\"x\\015\\012y\"", "\"\\177\"", "\"a\tb\""] {
+        var c = new_cookie()
+        let r: () ! CookieError = load(c, "sid=" + v)
+        assert(refusal(r).starts_with("Control characters are not allowed in cookies 'sid' "))
+        assert_eq(c.morsels.len(), 0)
+    }
+}
+
+test "no value and no attribute is set with a control character" {
+    for code in 0..160 {
+        let t = "x" + code.to_char()
+        let bad = code < 32 or code == 127
+        var c = new_cookie()
+        let r: () ! CookieError = set(c, "sid", t)
+        assert_eq(refusal(r) != "accepted", bad)
+        var d = new_cookie()
+        let s: () ! CookieError = set(d, "sid", "1")
+        assert_eq(refusal(s), "accepted")
+        for name in reserved() {
+            let a: () ! CookieError = set_attribute(d, "sid", name, Some(t))
+            assert_eq(refusal(a) != "accepted", bad)
+        }
+    }
+}
+
+fn by_hand(coded: str, path: str) -> SimpleCookie {
+    return SimpleCookie{ morsels: [Morsel{ key: "sid", value: "1", coded: coded, attrs: [("path", AttrText(path))] }] }
+}
+
+test "a cookie made by hand is asked on the way out" {
+    assert_eq(output(by_hand("1", "/")) ?? "refused", "Set-Cookie: sid=1; Path=/")
+    assert_eq(output(by_hand("1", "/\r\nX: 1")) ?? "refused", "refused")
+    assert_eq(output(by_hand("1\n", "/")) ?? "refused", "refused")
 }

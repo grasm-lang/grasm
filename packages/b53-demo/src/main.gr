@@ -70,8 +70,14 @@ fn python() {
     assert_eq(pyemailutils.formataddr("Jean-Pierre Lefèvre", "jp@x.fr") ?? "", "=?utf-8?q?Jean-Pierre_Lef=C3=A8vre?= <jp@x.fr>")
     var c = pycookies.new_cookie()
     assert((pycookies.load(c, "a=b; Path=/; Secure; c=\"x\\073y\"") ?? ()) == ())
-    assert_eq(pycookies.output(c), "Set-Cookie: a=b; Path=/; Secure\r\nSet-Cookie: c=\"x\\073y\"")
+    assert_eq(pycookies.output(c) ?? "", "Set-Cookie: a=b; Path=/; Secure\r\nSet-Cookie: c=\"x\\073y\"")
     assert_eq(pycookies.values(c)[1].1, "x;y")
+    // A line break is refused, here one written in octal.
+    let split: () ! CookieError = pycookies.load(c, "a=b; Path=\"/\\015\\012Set-Cookie: c=d\"")
+    assert_eq(match split {
+        Ok(_) -> "accepted"
+        Err(e) -> pycookies.error_text(e)
+    }, "Control characters are not allowed in cookies 'path' '/\\r\\nSet-Cookie: c=d'")
     print("python: CPython's")
 }
 
