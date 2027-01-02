@@ -159,6 +159,12 @@ everything under 1.1.1 below as well.
   `http.one_line` does it. No call changes. A program that put two headers into
   one value, or folded a long one, sends one line instead: call `with_header` for
   each. In every published version.
+- **Seven more readers took a damaged file for a good one, or stopped on it.**
+  Each was shown in 1.1.0, and none of these packages is in 1.0.0.
+  - `packages/bzip2` read the first stream of a file and passed over the rest, so
+    what `cat a.bz2 b.bz2` or `pbzip2` writes lost everything after the first
+    part, without an error. Every stream is read now. One that is cut off is
+    refused; what starts no stream is passed over, as `bzip2 -d` does.
 
 ### Fixed
 

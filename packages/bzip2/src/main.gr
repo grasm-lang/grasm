@@ -235,14 +235,40 @@ pub fn unbwt(last: [i64], origin: i64) -> [i64] ! Bzip2Error {
 
 // ------------------------------------------------------------- the decoder
 
-/// A whole `.bz2` stream.
+/// A whole `.bz2` file: every stream in it, run together.
+///
+/// Two files one after the other are one file whose contents are both, as
+/// `cat a.bz2 b.bz2` makes and `pbzip2` writes. What follows the last stream
+/// and is not the start of another is passed over, as `bzip2 -d` does with a
+/// warning; the start of a stream that is cut off is an error.
 pub fn decode(data: bytes) -> bytes ! Bzip2Error {
     if not is_bzip2(data) {
         fail(NotBzip2(magic_of(data)))
     }
     var r = reader(data)
-    let _skip = try take(r, 32)
     var out: [i64] = []
+    var at = 0
+    while starts_stream(data, at) {
+        if at + 4 > data.len() {
+            fail(Truncated(data.len() * 8))
+        }
+        r.at = at * 8
+        try read_stream(r, out)
+        at = (r.at + 7) / 8
+    }
+    return bytes_of(out)
+}
+
+/// Whether what is left from `at` is a stream's first four bytes, or as many
+/// of them as there are. Nothing left is no stream.
+fn starts_stream(data: bytes, at: i64) -> bool {
+    let left = data.len() - at
+    return left > 0 and data.at(at) == 66 and (left < 2 or data.at(at + 1) == 90) and (left < 3 or data.at(at + 2) == 104) and
+    (left < 4 or data.at(at + 3) >= 49 and data.at(at + 3) <= 57)
+}
+
+fn read_stream(inout r: Bzip2Bits, inout out: [i64]) -> () ! Bzip2Error {
+    let size = ((try take(r, 32)).bit_and(255) - 48) * 100000
     var stream_crc = 0
     var going = true
     while going {
@@ -260,7 +286,7 @@ pub fn decode(data: bytes) -> bytes ! Bzip2Error {
         if high != block_magic_high() or low != block_magic_low() {
             fail(BadBlockMagic(r.at - 48))
         }
-        let block = try read_block(r)
+        let block = try read_block(r, size)
         for v in block.0 {
             out.push(v)
         }
@@ -270,7 +296,6 @@ pub fn decode(data: bytes) -> bytes ! Bzip2Error {
         }
         stream_crc = combine_crc(stream_crc, computed)
     }
-    return bytes_of(out)
 }
 
 /// The forty-eight bits that start a block: pi's digits, 0x314159265359.
@@ -298,7 +323,8 @@ fn magic_of(data: bytes) -> str {
     return bytes_of([data.at(0), data.at(1), data.at(2)]).to_str()
 }
 
-fn read_block(inout r: Bzip2Bits) -> ([i64], i64) ! Bzip2Error {
+/// `size` is the most a block of this stream holds before its runs are undone.
+fn read_block(inout r: Bzip2Bits, size: i64) -> ([i64], i64) ! Bzip2Error {
     let crc = try take(r, 32)
     let randomised = try take_bit(r)
     if randomised != 0 {
@@ -306,6 +332,9 @@ fn read_block(inout r: Bzip2Bits) -> ([i64], i64) ! Bzip2Error {
     }
     let origin = try take(r, 24)
     let used = try read_symbol_map(r)
+    if used.len() == 0 {
+        fail(BadCode(r.at))
+    }
     let groups = try take(r, 3)
     if groups < 2 or groups > 6 {
         fail(BadGroupCount(groups))
@@ -318,7 +347,7 @@ fn read_block(inout r: Bzip2Bits) -> ([i64], i64) ! Bzip2Error {
         tables.push(try read_lengths(r, alphabet))
     }
     let symbols = try read_symbols(r, tables, selectors, alphabet)
-    let mtf = try expand_runs(symbols, used.len())
+    let mtf = try expand_runs(symbols, used.len(), size)
     let last = unmove_to_front(mtf, used)
     return (rle1_decode(try unbwt(last, origin)), crc)
 }
@@ -521,7 +550,7 @@ fn one_symbol(inout r: Bzip2Bits, limits: [i64], bases: [i64], perms: [i64],
 /// `11` and `011` and `0011` — and an encoder choosing between them would
 /// waste the difference. Every other symbol is a move-to-front index shifted
 /// up by one to make room.
-fn expand_runs(symbols: [i64], alphabet: i64) -> [i64] ! Bzip2Error {
+fn expand_runs(symbols: [i64], alphabet: i64, size: i64) -> [i64] ! Bzip2Error {
     var out: [i64] = []
     var run = 0
     var weight = 1
@@ -529,6 +558,11 @@ fn expand_runs(symbols: [i64], alphabet: i64) -> [i64] ! Bzip2Error {
         if symbol <= 1 {
             run = run + (symbol + 1) * weight
             weight = weight * 2
+            // Twenty symbols can say a run of a million. A block has a most
+            // it can hold, and a run past it is damage.
+            if out.len() + run > size {
+                fail(BadCode(symbol))
+            }
             continue
         }
         for _i in 0..run {
@@ -611,4 +645,63 @@ pub fn crc32(data: [i64]) -> i64 {
 pub fn combine_crc(running: i64, block: i64) -> i64 {
     let rotated = running.shl(1).bit_or(running.ushr(31)).bit_and(4294967295)
     return rotated.bit_xor(block)
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn joined(a: bytes, b: bytes) -> bytes {
+    return bytes_of(a.to_list() + b.to_list())
+}
+
+fn one() -> bytes {
+    return unhex("425a6831314159265359cfbaa0b4000001910040000201a000219a68334d0cbc5dc914e142433eea82d0")
+}
+
+fn two() -> bytes {
+    return unhex("425a6839314159265359cddc8d9a0000008180000084802000219819846177245385090cddc8d9a0")
+}
+
+fn says(d: bytes) -> str {
+    let r: bytes ! Bzip2Error = decode(d)
+    return match r {
+        Ok(v) -> v.to_str()
+        Err(_e) -> "refused"
+    }
+}
+
+test "every stream of a file is read" {
+    assert_eq(says(one()), "one ")
+    assert_eq(says(joined(one(), two())), "one two")
+    assert_eq(says(joined(joined(one(), two()), one())), "one twoone ")
+}
+
+test "a file cut off anywhere is refused" {
+    for n in 0..one().len() {
+        assert_eq(says(one().slice(0, n)), "refused")
+    }
+    for n in 1..two().len() {
+        assert_eq(says(joined(one(), two().slice(0, n))), "refused")
+    }
+}
+
+test "what is no stream after the last one is passed over" {
+    for tail in ["0000", "42", "425a", "425a30", "425a683030", "0a425a6839"] {
+        let whole = tail != "42" and tail != "425a"
+        assert_eq(says(joined(one(), unhex(tail))), if whole { "one " } else { "refused" })
+    }
+}
+
+test "a run is no longer than a block" {
+    // Forty RUNBs would be a run of two million million.
+    var runs: [i64] = []
+    for _i in 0..40 {
+        runs.push(1)
+    }
+    let r: [i64] ! Bzip2Error = expand_runs(runs, 2, 900000)
+    assert(match r {
+        Ok(_) -> false
+        Err(_e) -> true
+    })
 }
