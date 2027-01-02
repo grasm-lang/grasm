@@ -36,8 +36,14 @@ type Icmpv6Error =
     | TooShort(found: i64)
     | BadOption
 
+/// A message read. One shorter than the fixed part of its kind -- an echo's
+/// identifier and sequence number, a neighbor advertisement's flags and
+/// target -- is refused here, so `echo_id`, `target` and the others below,
+/// which have no error to give, find what they read in a message of their
+/// kind. Of a message too short to have it, a number is -1, an address is
+/// empty and a flag is false.
 pub fn decode(data: bytes) -> Icmpv6Message ! Icmpv6Error {
-    if data.len() < 4 {
+    if data.len() < 4 or data.len() < 4 + fixed_part(data.at(0)) {
         fail(TooShort(data.len()))
     }
     Icmpv6Message{ kind: data.at(0), code: data.at(1), checksum: data.at(2) * 256 + data.at(3),
@@ -69,6 +75,13 @@ pub fn checksum_holds(data: bytes, src: bytes, dst: bytes) -> bool {
 /// that has none.
 fn options_at(kind: i64) -> i64 {
     if kind == 133 { 4 } else if kind == 134 { 12 } else if kind == 135 or kind == 136 { 20 } else if kind == 137 { 36 } else { -1 }
+}
+
+/// How long the fixed part of a message's body is: all an echo has before
+/// its data, and where the options begin in Neighbor Discovery.
+fn fixed_part(kind: i64) -> i64 {
+    let options = options_at(kind)
+    if kind == 128 or kind == 129 { 4 } else if options > 0 { options } else { 0 }
 }
 
 /// The options of a Neighbor Discovery message.
@@ -110,7 +123,7 @@ pub fn encode_options(options: [NdOption]) -> bytes {
 }
 
 fn word16(b: bytes, at: i64) -> i64 {
-    b.at(at) * 256 + b.at(at + 1)
+    if at + 2 > b.len() { -1 } else { b.at(at) * 256 + b.at(at + 1) }
 }
 
 pub fn echo_id(m: Icmpv6Message) -> i64 {
@@ -124,20 +137,47 @@ pub fn echo_seq(m: Icmpv6Message) -> i64 {
 /// The target address of a neighbor solicitation, advertisement or
 /// redirect.
 pub fn target(m: Icmpv6Message) -> bytes {
-    m.body.slice(4, 20)
+    if m.body.len() < 20 { bytes_of([]) } else { m.body.slice(4, 20) }
 }
 
 /// A neighbor advertisement's flags: router, solicited, override.
 pub fn na_flags(m: Icmpv6Message) -> (bool, bool, bool) {
-    let f = m.body.at(0)
+    let f = if m.body.len() == 0 { 0 } else { m.body.at(0) }
     (f.bit_and(128) != 0, f.bit_and(64) != 0, f.bit_and(32) != 0)
 }
 
 /// A router advertisement's hop limit and router lifetime in seconds.
 pub fn ra_hop_limit(m: Icmpv6Message) -> i64 {
-    m.body.at(0)
+    if m.body.len() == 0 { -1 } else { m.body.at(0) }
 }
 
 pub fn ra_lifetime(m: Icmpv6Message) -> i64 {
     word16(m.body, 2)
+}
+
+fn said(data: [i64]) -> str {
+    let r: Icmpv6Message ! Icmpv6Error = decode(bytes_of(data))
+    return match r {
+        Ok(m) -> if m.kind == 135 or m.kind == 136 or m.kind == 137 { "{target(m).len()}" } else if m.kind == 134 {
+            "{ra_hop_limit(m)} {ra_lifetime(m)}"
+        } else if m.kind == 128 or m.kind == 129 { "{echo_id(m)} {echo_seq(m)}" } else { "other" }
+        Err(_e) -> "refused"
+    }
+}
+
+test "a message shorter than its kind's fixed part is refused" {
+    for kind in [(128, 4), (129, 4), (134, 12), (135, 20), (136, 20), (137, 36)] {
+        for n in 0..kind.1 {
+            assert_eq(said([kind.0, 0, 0, 0] + bytes_filled(n, 0).to_list()), "refused")
+        }
+        assert(said([kind.0, 0, 0, 0] + bytes_filled(kind.1, 0).to_list()) != "refused")
+    }
+    assert_eq(said([128, 0, 0, 0, 1, 2, 0, 5]), "258 5")
+    assert_eq(said([1, 0, 0, 0]), "other")
+}
+
+test "what a message is too short to have has an answer" {
+    let m = Icmpv6Message{ kind: 1, code: 0, checksum: 0, body: bytes_of([]) }
+    assert_eq("{echo_id(m)} {echo_seq(m)} {target(m).len()} {ra_hop_limit(m)} {ra_lifetime(m)}", "-1 -1 0 -1 -1")
+    assert_eq(na_flags(m), (false, false, false))
 }
