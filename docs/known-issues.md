@@ -96,10 +96,12 @@ and in 1.1.0 and 1.1.1: `pycookies` wrote a line break into a header;
 `pyurlparse` accepted text beside a bracketed host; `zstd`, `bzip2`, `xzfile`,
 `lzmaalone`, `lz4`, `lz4frame.block_decode` and `apng` read a damaged file as a
 good one; `gif` and `flacdec` stopped on one; `bzip2` lost every stream but the
-first; and `xzfile` refused good files. Changed in the same step, no clause
+first; and `xzfile` refused good files; and fifty-eight more, below, which a sweep with
+damaged files and the gate made of it found. Changed in the same step, no clause
 being broken: `http` and `http_client` write a line break in a header as a space.
 
-**Open S1 in a package: one**, `gitindex` on a split index (below).
+**Open S1 in a package: none.** Open S3: readers without a limit for nesting, or slow on it,
+functions that cannot refuse, and ten that accept a file that is not whole, all below.
 
 **Closed on 2026-12-23 in the Grasm toolchain** (docs/self-hosting.md §6.42),
 all S1, all `inout` arguments: one lost when a later argument leaves the
@@ -384,18 +386,126 @@ signature changed and no program stops compiling; one that put two headers in
 one value on purpose, or folded a long one, writes one line. **With an earlier
 version:** ask for the control characters in any value that comes from outside.
 
-**gitindex reads a split index as if it were whole -- *open, S1, both
-commands*.** In 1.1.0 and 1.1.1; not in 1.0.0. After `git update-index
---split-index`, `.git/index` holds only what changed since a shared file was
-written, and says so in an extension called `link`. `decode` gives the entries
-it finds, some with an empty path, and `link` among `extensions`. Git's format
-says that a reader which does not know an extension must stop, unless its name
-starts with a capital letter; `decode` passes over them all, and so over stray
-bytes before the checksum, where `git ls-files` refuses the file. A sparse index
-(`sdir`) gives directories among its entries, which are right. **Until it is
-mended:** refuse an index whose `extensions` hold `link`.
+**Fifty-eight more packages stopped on what they read, never came back, took all
+the memory, or gave a wrong answer without a word -- *closed 2027-01-02 for 1.1.2,
+were S1, both commands*.** Each was shown in 1.1.0 with its published binary, and
+holds in 1.1.1, whose packages are the same. Of them 1.0.0 has `postgres`,
+`wasmvm` and `x25519`. Each has a test that fails on the code before.
 
-**Three that accept a cut file, and give nothing wrong -- *no clause is broken*.**
+They were found by a sweep: of the 621 packages with a function that reads and can
+refuse, 603 were given a small good file whole, cut at every length, with stray
+bytes after it, with each of its first 64 bytes as 0, 1, 127, 128 and 255, and with
+one byte changed in 400 places. What was not reached, for want of a good
+file: of those that read bytes `blowfish`, `cast5`, `ed448`, `gvar`, `idea`,
+`modarith`, `tlsverify` and `x25519`, which the gate reaches; of those that read text `audiodsp`, `awssig`,
+`bitmapindex`, `casefold`, `htmlentities`, `lca`, `log`, `maildir`, `taptest` and
+`uuidnamed`. The gate `damaged` goes over 343 packages that read bytes, every one
+but `pkgbom`, with fewer variations. Neither says that an answer is right, only
+that one comes; a wrong one was seen where a cut file was accepted or two
+programs were compared. The gate found one that the sweep had passed, `codesig`.
+
+With 1.1.0 or 1.1.1 the caller cannot catch a panic, so it has to ask before, or
+not read what comes from a source it does not trust:
+
+| Package | What it was given | What came | What to do with 1.1.0 or 1.1.1 |
+| --- | --- | --- | --- |
+| `formdata`, `grpcwire` | a character above U+00FF, written out | a panic; below it, a wrong name | refuse a part or a header that has one |
+| `formdata` | `filename` before `name` | the file's name as the part's | none |
+| `tlshandshake`, `tlsverify` (`tlsclient`) | a key share or a signature of a wrong size | a panic; a signature that OpenSSL refuses could hold | connect only to servers you trust |
+| `x25519` | a key that is not 32 bytes long | a panic | ask for the length |
+| `amqpframe`, `postgres` | a frame, a table or a row that is cut | a panic | connect only to servers you trust |
+| `amqpframe` | a 64-bit integer | refused, or written wrong | send 32-bit ones |
+| `icmpv6`, `pflog` | less than its fixed part | a panic | ask for the length |
+| `dnssec` | a name beyond ASCII | a panic, or packed wrong | give the name as punycode |
+| `sshcert` | a signature with an integer of 33 bytes | held valid | check the certificate with OpenSSH as well |
+| `gitindex` | a split index | a part of it | refuse one with `link` among its `extensions` |
+| `tiff` | more than 64 strips | black below them | write it with fewer |
+| `gpx` | `<wpt lat="1" lon="2"/>`, or single quotes | a neighbour's name, or 0 and 0 | none |
+| `bencode` | text beyond ASCII | a length in characters | none |
+| `codepage` | `iso-8859-9` | the letters of 8859-15 | do not ask for it |
+| `tzrule` | `EST5EDT`, a rule without dates | always summer time | add `,M3.2.0,M11.1.0` |
+| `properties` | a character beyond U+FFFF as two escapes | a panic | write the character itself |
+| `plist`, `flatbuffers`, `ion` | a 32-bit float that is minus infinity, minus zero or very small | another number | keep it in 64 bits |
+| `dwarfaddr` | a name beyond Latin-1 | a panic | none |
+| `caffile`, `aiff`, `aufile`, `midi`, `flacmeta`, `jpeg`, `uuencode`, `gpx`, `wasmvm` | a file that is cut | what is left, as if it were all | compare the length with what it should be |
+| `bmpread`, `tiff`, `rpmfile`, `wavmeta`, `isobmff`, `jpeg`, `dyldinfo`, `dwarfaddr`, `gpx` | a size or a count that the file does not hold | no end, or all the memory | read only files you trust |
+| `bencode`, `pytokenize` | thousands of lists or f-strings in one another | all the memory | count the brackets before |
+| `matroska`, `jpegmeta`, `symtab`, `chainedfixups`, `elfread`, `ranlibindex`, `debugnames`, `dwarfline`, `codesig`, `cff`, `cmap`, `glyf`, `basetable`, `varstore`, `csreq`, `jks`, `midx`, `xar`, `zipcrypto`, `terminfo`, `tzfile`, `wkt` | a file that is cut, or a place outside it | a panic | read only files you trust |
+
+**gpx does not read the time of a point -- *open, S3, both commands*.** `time` of
+a `GpxPoint` is -1 always. Comments, CDATA and names with a prefix (`gpx:wpt`) are
+not read either. **formdata** does not put together a name that is sent in pieces,
+`filename*0*`; it is as if there were none (S3). **tzrule** takes the year of an
+instant in UTC, so a rule by which summer time lasts all year is an hour out in
+the last or first hours of a year (S3).
+
+**Nesting: how deep each reader goes -- *open, S3, both commands*.** These read by
+calling themselves, and past some depth the program ends with "stack overflow:
+recursion too deep", which is clean and which the caller cannot catch. Measured
+on 2027-01-02 at 1,000, 10,000 and 100,000 levels, under `grasm run` and in native
+builds, with the Rust command and the one Grasm builds of itself; all of them
+read 1,000. No run ended by a signal.
+
+| Reader | 10,000 levels | 100,000 levels |
+| --- | --- | --- |
+| `json`, `jsjson`, `jqformat`, `pyjson`, `goprintf`, `msgpack`, `bson`, `asn1`, `netstring`, `nginxconf`, `perlpack`, `pyemailutils`, `pymarshal`, `redis`, `ron`, `rubymarshal`, `unitparse`, `wkb`, `bencode` | read by all four | too deep |
+| `perlstorable`, `spdx`, `v8serial`, `xml`, `csreq.compile` | too deep natively with the Rust command; read by the others | too deep |
+| `avro` | too deep under `run` of the Rust command; read by the others | too deep |
+| `gettextmo`, `javaserial`, `regex`, `gotemplate` | too deep with the Rust command; read by the other | too deep |
+| `lexgen`, `xmlrpcwire` | too deep but for `run` of the Grasm command | too deep |
+| `cssparse`, `yaml`, `toml` | read natively (`cssparse` too deep with the Rust command); slow, below | not ended in 25 s |
+| `protoschema` | read by all four | too deep; over 3 GB under `run` of the Grasm command, below |
+
+A limit of their own, far below that, have `rubyjson`, `npminstallchecks`,
+`perljsonpp`, `cbor`, `ubjson`, `ion`, `exporttrie`, `gobuildconstraint`,
+`graphqlparse`, `plist`, `pyliteral`, `sexpr`, `thriftcompact`, `htmlparse`, `amqpframe`
+and `pytokenize`; and `gojson`, `gonetmail`, `npmini`, `yamlish`, `lispreadnumber` and
+`csreq.decompile` read 100,000 natively. **Until the others have one:** count the opening
+brackets of what comes from outside before you read it. `json`, `xml`, `msgpack`,
+`redis` and `yaml` are the ones that most often read what another machine sends.
+
+**Time and memory that grow with the square of the input -- *open, S3, both
+commands*.** Native, with the command Grasm builds of itself, on an M1 Pro:
+`cssparse` on blocks in one another, 2.1 s for 4,000, 8.3 s for 8,000 and 34 s for
+16,000; `yaml` on flow lists in one another, 1.3 s for 8,000, 4.9 s for 16,000
+and 21 s for 32,000; `toml` on arrays in one another, 0.14 s for 1,000 and 2.3 s for 4,000. `csreq.compile` built by
+the Rust command, 3.2 s for 10,000 brackets and 12 s for 20,000. `lispreadnumber`
+under `grasm run`, 10 s for a number of 4,000 digits and 39 s for 8,000; natively
+0.07 s. `protoschema` gives every message its full name, `A.A.A`, so messages in
+one another need 125 MB at 8,000 deep and 1 GB at 32,000.
+
+**What someone else says may cost time or memory -- *open, S3, both commands*.**
+
+- `encpkcs8` derives its key as many times over as the file says, and `postgres`
+  as often as the server says in SCRAM. Four thousand million is a number they may
+  say, and the program works through them all. `asn1.parse` shows the count in a
+  file before; a server has to be one you trust, and PostgreSQL's own says 4,096.
+- `bmpread` needs about 0.75 GB for a run-length picture of 2^26 pixels, the most it
+  takes, and a file of some seventy bytes can say that it is one.
+
+**Functions that cannot refuse -- *open, S3, both commands*.** All but the one
+of `codesig` have no error in their type, which cannot change before 2.0, and they end
+the program where their argument is too short or of a wrong size. Ask for the length first. No peer's input
+reaches one of these unasked through a package here that speaks a protocol; that
+was followed through `noise`, `tlsclient`, `tlsverify`, `sshkdf` and the JWT
+packages, and where it was not so it is mended above.
+
+- Too short an input: `mpls.decode_entry`, `ospf.lsa_header` and `lsa_checksum`,
+  `goquote.decode_rune`, `rustescape.debug_char`, `sdlevent` (`u32_at`, `i32_at`,
+  `kind_of`, `decode`), `crc64.from_bytes`, `xzfile.check_kind`, `pcframe`
+  (`from_rgb`, `from_gray`), `suffixarray.lcp_array`, `keymap.decode_all`,
+  `cbor.is_canonical`.
+- An image whose space for the signature lies past its end:
+  `codesig.linker_sign_limit`. `linker_sign` refuses it.
+- A key, a nonce or a block of a wrong size: `aes`, `age.public_of`, `aria`,
+  `camellia`, `chacha20`, `chachapoly`, `ed25519`, `noise.initiate`, `nonce`,
+  `numtheory.crt`, `p256`, `poly1305`, `rc2`, `rfc6979.start`, and of `x25519` all
+  but `shared_secret`.
+
+**Ten that accept a file the real program refuses -- *open, S3, both commands*.**
+S3 and no higher, because what they give is the content that is there, the same as
+from the whole file where nothing but padding or free space is missing. But they do
+not say that the file is not whole.
 
 - `cpio`: an archive that lacks the last byte of padding after its `TRAILER!!!`
   is read; `cpio -it` and `bsdtar` refuse it. Every entry is there.
@@ -406,6 +516,11 @@ mended:** refuse an index whose `extensions` hold `link`.
   start of the right content.
 - `lz4frame`: a skippable frame that is cut off is passed over, as by lz4 1.10.0,
   which the package follows; 1.11.1 refuses it.
+- `webp`, `sgiimage` and `gettextmo` read a file without its last byte, and
+  `pkgbom` one without its last 52. Each gives what the whole file gives, on the files
+  tried.
+- `pcapng` reads an empty file, and one cut between two blocks; `pnm` passes over stray
+  bytes after a plain bitmap; `base32` takes a last group of a length that no encoder writes.
 
 **The packages that follow another program follow one release of it -- *by
 design*.** "As CPython 3.13 runs it" in a package's header means 3.13.1, the

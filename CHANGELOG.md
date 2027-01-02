@@ -183,6 +183,73 @@ everything under 1.1.1 below as well.
     `decompress_framed` compares the length the frame gives.
   - `packages/apng` gave the frames it found when a file was cut off between two,
     fewer than the file says it has. It holds the count to what is there now.
+- **Fifty-eight more packages stopped on what they read, never came back from it,
+  took all the memory, or gave a wrong answer without a word.** They were found by
+  giving every reader of the packages a small good file cut at every length, with
+  stray bytes after it, and with its bytes changed. All are mended, and a gate,
+  `damaged`, does the same over 343 packages from now on. Shown in 1.1.0; in
+  1.0.0 are only `postgres`, `wasmvm` and `x25519`. No signature changed. **With
+  1.1.0 or 1.1.1**, what each did and what to do is in `docs/known-issues.md`.
+
+  *What a peer or a client sends.*
+  - `packages/formdata`: a file name such as `filename*=UTF-8''日.txt`, with the
+    character written out, ended the program, and one in Latin-1 came out
+    wrong. A part whose `filename` came before its `name` had the file's name for
+    its own. Names come out as they were sent, in the charset they name.
+  - `packages/grpcwire`: the same for a status message beyond Latin-1.
+  - `packages/tlshandshake`, and so `tlsclient`: an X25519 share shorter than 32
+    bytes from the server ended the client. `packages/tlsverify`: so did a
+    signature whose lengths run past it, and one written in a form that DER does
+    not have could hold. `packages/x25519`: `shared_secret` gives `None` for a key
+    that is not 32 bytes long.
+  - `packages/amqpframe`: a frame or a table that is not all there ended the
+    program, and so did tables nested deep enough; more than a hundred deep is
+    refused now. A 64-bit integer was not read, and written wrong.
+  - `packages/postgres`: a cut row from the server ended the client.
+  - `packages/icmpv6`, `packages/pflog`: a short message or header did.
+  - `packages/dnssec`: a name beyond ASCII ended the program or was packed wrong.
+  - `packages/sshcert`: a certificate whose signature has a byte too many was
+    held valid.
+
+  *Wrong answers from good files.*
+  - `packages/gitindex`: after `git update-index --split-index` the file holds only
+    what changed, and was read as if it were the index. It is refused, as by any
+    reader that does not know the extension.
+  - `packages/tiff`: of a picture in more than 64 strips only the first 64 were
+    read and the rest left black.
+  - `packages/gpx`: a point that closes itself took the name and the elevation of
+    the next one; an attribute in single quotes was not seen and made a place 0
+    and 0; `write` left routes out and wrote an `&` as it was.
+  - `packages/codepage`: ISO 8859-9 was taken for 8859-15. It is refused; the page
+    is not here.
+  - `packages/bencode`: lengths counted characters and not bytes, so a torrent
+    with a name beyond ASCII had another infohash.
+  - `packages/tzrule`: `EST5EDT`, a zone without dates, was always in summer time;
+    it has the dates of the United States now, as in the C libraries. Day 365 of
+    a year without a leap day ended the program, and `/-1`, Greenland's, was
+    refused.
+  - `packages/properties`: a character beyond U+FFFF, which Java writes as two
+    escapes, ended the program.
+  - `packages/plist`, `packages/flatbuffers` and `packages/ion`: a 32-bit float of
+    minus infinity, minus zero, or one too small for an exponent came out as
+    another number.
+  - `packages/dwarfaddr`: a name beyond Latin-1 ended the program.
+
+  *Files that are damaged or made to harm.*
+  - Cut off, and read as if they were whole: `caffile`, `aiff`, `aufile`, `midi`,
+    `gpx`, `jpeg`, `uuencode`, `wasmvm` and `flacmeta`. They refuse it now.
+  - Never came back, or took all the memory: `bmpread`, `tiff`, `rpmfile`,
+    `wavmeta`, `isobmff`, `dyldinfo`, `dwarfaddr`, `jpeg`, `gpx` and, from ten
+    thousand lists in one another, `bencode`.
+  - Ended the program: those, and `matroska`, `jpegmeta`, `symtab`,
+    `chainedfixups`, `elfread`, `ranlibindex`, `debugnames`, `dwarfline`, `cff`,
+    `cmap`, `glyf`, `basetable`, `varstore`, `codesig`, `csreq`, `jks`, `midx`,
+    `xar`, `zipcrypto`, `terminfo`, `tzfile` and `wkt`.
+  - `packages/jpeg` refuses, by name, what it gave wrong pixels for: a picture of
+    four components, and one whose first scan does not hold them all.
+  - `packages/pytokenize` refuses 150 f-strings in one another, 201 brackets and
+    100 indentations, as Python does. Each f-string took the whole line again, so
+    a thousand of them, in five kilobytes, took 1.4 GB; a line is kept once now.
 
 ### Fixed
 

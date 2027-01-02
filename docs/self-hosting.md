@@ -17471,6 +17471,13 @@ with `lz4frame.block_decode`, and `apng`; and `http` writes a line break in a he
 Python is a later one. Nothing in `crates/`, `compiler/` or `tools/` uses them, so the commands are the same.
 `pycookies`, and `pyurlparse` for that host, follow CPython 3.13.17 and not 3.13.1; their oracles refuse a Python without those checks.
 
+**Fifty-eight more** were changed on the same day, for the same question asked of all of them: does a reader come back from a file that is cut,
+lengthened or changed? docs/known-issues.md has each, with what it did. 621 packages have a function that reads and can refuse, and 603 were swept. The
+commands are the same again: of these packages the toolchain uses `codesig` alone, for `linker_sign_limit`, which is as it was, and its linker is the same
+bytes before and after. What asks it from now on is a gate, `damaged`, with a small good file
+for each of 343 packages that read bytes, 89,221 variations of them, and three planted faults that it has to catch; `pkgbom`, whose smallest file is 35 KB, is
+the one it names and leaves out. It makes 277 gates. It found one package that the sweep had passed with a larger file, `codesig`, and more places in `jpeg`.
+
 **Where the gates stand**, on 2026-12-29 at 14:25, of 276: 236 have passed on arm64 macOS, the Rust command for what 1.1.2 ships, stage 2
 for the gates that ask for it, each on the command of this tree or on one shown above, or in the sections before, to say the same. For the last
 two such steps, to this tree's toolchain, sections 6.98 and 6.99 show it: one function changed by the first, which only the language server
