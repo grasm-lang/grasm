@@ -181,6 +181,8 @@ everything under 1.1.1 below as well.
     was cut off after a match, and gave what came before. A block ends with five
     literals at least, and `liblz4` holds it to that; so do they now.
     `decompress_framed` compares the length the frame gives.
+  - `packages/apng` gave the frames it found when a file was cut off between two,
+    fewer than the file says it has. It holds the count to what is there now.
 
 ### Fixed
 

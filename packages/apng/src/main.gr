@@ -98,11 +98,32 @@ fn over(dst: [i64], src: [i64]) -> [i64] {
     return out + [oa]
 }
 
+/// An fcTL's content; the frame's data follows in the chunks after it.
+fn control_of(body: bytes) -> ApngControl ! ApngError {
+    if body.len() != 26 {
+        fail(ApngMalformed("an fcTL of the wrong size"))
+    }
+    return ApngControl{ w: be32(body, 4), h: be32(body, 8), x: be32(body, 12), y: be32(body, 16), num: be16(body, 20),
+        den: be16(body, 22), dispose: body.at(24), blend: body.at(25), data: [] }
+}
+
+/// Four bytes a pixel.
+fn pixels_of(canvas: [[i64]]) -> bytes {
+    var flat: [i64] = []
+    for p in canvas {
+        for item in p {
+            flat.push(item)
+        }
+    }
+    return bytes_of(flat)
+}
+
 pub fn decode(data: bytes) -> Apng ! ApngError {
     let found = png.chunks(data) ?? fail(ApngMalformed("not a PNG"))
     var ihdr: [i64] = []
     var plte: [i64] = []
     var trns: [i64] = []
+    var count = 0
     var plays = 0
     var controls: [ApngControl] = []
     var current = 0 - 1
@@ -116,23 +137,34 @@ pub fn decode(data: bytes) -> Apng ! ApngError {
         } else if c.0 == "tRNS" {
             trns = body.to_list()
         } else if c.0 == "acTL" {
+            if body.len() != 8 {
+                fail(ApngMalformed("an acTL of the wrong size"))
+            }
             animated = true
+            count = be32(body, 0)
             plays = be32(body, 4)
         } else if c.0 == "fcTL" {
-            if body.len() != 26 {
-                fail(ApngMalformed("an fcTL of the wrong size"))
-            }
-            controls.push(ApngControl{ w: be32(body, 4), h: be32(body, 8), x: be32(body, 12), y: be32(body, 16), num: be16(body, 20),
-                den: be16(body, 22), dispose: body.at(24), blend: body.at(25), data: [] })
+            controls.push(try control_of(body))
             current = controls.len() - 1
         } else if c.0 == "IDAT" and current >= 0 {
             controls[current].data = controls[current].data + body.to_list()
         } else if c.0 == "fdAT" and current >= 0 {
+            if body.len() < 4 {
+                fail(ApngMalformed("an fdAT of the wrong size"))
+            }
             controls[current].data = controls[current].data + body.slice(4, body.len()).to_list()
         }
     }
     if not animated or controls.len() == 0 {
         fail(ApngNotAnimated)
+    }
+    // acTL says how many frames there are, and a file cut between two of them
+    // has fewer.
+    if controls.len() != count {
+        fail(ApngMalformed("{controls.len()} frames, and acTL says {count}"))
+    }
+    if ihdr.len() != 13 {
+        fail(ApngMalformed("no IHDR, or one of the wrong size"))
     }
     let w = be32(bytes_of(ihdr), 0)
     let h = be32(bytes_of(ihdr), 4)
@@ -157,13 +189,7 @@ pub fn decode(data: bytes) -> Apng ! ApngError {
                 canvas[k] = if c.blend == 1 and i > 0 { over(canvas[k], src) } else { src }
             }
         }
-        var flat: [i64] = []
-        for p in canvas {
-            for item in p {
-                flat.push(item)
-            }
-        }
-        frames.push(ApngFrame{ delay_num: c.num, delay_den: if c.den == 0 { 100 } else { c.den }, pixels: bytes_of(flat) })
+        frames.push(ApngFrame{ delay_num: c.num, delay_den: if c.den == 0 { 100 } else { c.den }, pixels: pixels_of(canvas) })
         // Disposal; "previous" on the first frame means "background".
         if c.dispose == 1 or c.dispose == 2 and i == 0 {
             for y in 0..c.h {
@@ -176,4 +202,32 @@ pub fn decode(data: bytes) -> Apng ! ApngError {
         }
     }
     return Apng{ width: w, height: h, plays: plays, frames: frames }
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn three() -> bytes {
+    return unhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489000000086163544c0000000300000000ceedbac00000001a666354" +
+        "4c0000000000000001000000010000000000000000000100190000441f2df90000000d49444154789c63e06464fa0f00012f010cca7761bf0000001a" +
+        "6663544c0000000100000001000000010000000000000000000100190000df6cc72d000000116664415400000002789c63106264fa0f000153011583" +
+        "ad03210000001a6663544c000000030000000100000001000000000000000000010019000032fa14c4000000116664415400000004789c63906664fa" +
+        "0f000177011e6810272e0000000049454e44ae426082")
+}
+
+fn frames_of(d: bytes) -> i64 {
+    let r: Apng ! ApngError = decode(d)
+    return match r {
+        Ok(a) -> a.frames.len()
+        Err(_e) -> 0
+    }
+}
+
+test "a file cut off anywhere has no frames" {
+    assert_eq(frames_of(three()), 3)
+    // The last twelve bytes are IEND, which holds nothing.
+    for n in 0..(three().len() - 12) {
+        assert_eq(frames_of(three().slice(0, n)), 0)
+    }
 }
