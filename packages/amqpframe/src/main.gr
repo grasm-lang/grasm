@@ -123,7 +123,7 @@ pub fn decode(data: bytes, at: i64) -> (AmqpFrame, i64) ! AmqpError {
         fail(BadFrameType(kind))
     }
     let size = read32(data, at + 3)
-    if at + 7 + size > data.len() {
+    if at + 8 + size > data.len() {
         fail(Truncated(at))
     }
     // The frame-end byte is redundant — the length already said where the
@@ -356,6 +356,10 @@ pub fn decode_table(data: bytes, at: i64) -> ([(str, AmqpValue)],
         out.push((name.0, value.0))
         i = value.1
     }
+    // The last entry ran on past the length the table gave.
+    if i != stop {
+        fail(Truncated(i))
+    }
     return (out, stop)
 }
 
@@ -379,8 +383,15 @@ fn decode_value(data: bytes, at: i64) -> (AmqpValue, i64) ! AmqpError {
         fail(Truncated(at))
     }
     let letter = bytes_of([data.at(at)]).to_str()
+    let fixed = if letter == "S" or letter == "I" { 4 } else if letter == "t" { 1 } else { 0 }
+    if at + 1 + fixed > data.len() {
+        fail(Truncated(at))
+    }
     if letter == "S" {
         let length = read32(data, at + 1)
+        if at + 5 + length > data.len() {
+            fail(Truncated(at))
+        }
         var out: [i64] = []
         for k in 0..length {
             out.push(data.at(at + 5 + k))
@@ -429,4 +440,51 @@ pub fn value_text(value: AmqpValue) -> str {
         return ""
     }
     return "{value.number}"
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn frame_says(data: bytes) -> i64 {
+    let r: (AmqpFrame, i64) ! AmqpError = decode(data, 0)
+    return match r {
+        Ok(f) -> f.1
+        Err(_e) -> -1
+    }
+}
+
+fn table_says(data: bytes) -> i64 {
+    let r: ([(str, AmqpValue)], i64) ! AmqpError = decode_table(data, 0)
+    return match r {
+        Ok(t) -> t.0.len()
+        Err(_e) -> -1
+    }
+}
+
+test "a frame cut off anywhere is refused" {
+    for whole in [heartbeat(), body(1, "text".to_bytes())] {
+        assert_eq(frame_says(whole), whole.len())
+        for n in 0..whole.len() {
+            assert_eq(frame_says(whole.slice(0, n)), -1)
+        }
+    }
+}
+
+test "a table whose values run past its end is refused" {
+    // Three entries: a long string, an integer, a boolean.
+    let whole = unhex("00000016" + "016153000000027879" + "0162490000000a" + "01637401")
+    assert_eq(table_says(whole), -1)
+    let good = unhex("00000014" + "016153000000027879" + "0162490000000a" + "01637401")
+    assert_eq(table_says(good), 3)
+    // The same bytes with the length in front saying less and the data cut
+    // there, so that each value in turn runs out.
+    for n in 0..20 {
+        let cut = bytes_of([0, 0, 0, n]).concat(good.slice(4, 4 + n))
+        assert_eq(table_says(cut), if n == 0 { 0 } else if n == 9 { 1 } else if n == 16 { 2 } else { -1 })
+        // And with the rest of the frame still behind it.
+        let short = bytes_of([0, 0, 0, n]).concat(good.slice(4, 24))
+        assert_eq(table_says(short), if n == 0 { 0 } else if n == 9 { 1 } else if n == 16 { 2 } else { -1 })
+    }
+    assert_eq(table_says(unhex("0000000701615300ffffff")), -1)
 }
