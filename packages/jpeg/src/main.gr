@@ -451,13 +451,17 @@ pub fn decode(data: bytes) -> JpegDecoded ! JpegPixelError {
     var height = 0
     var interval = 0
     var scan_at = -1
+    var colours = ""
     var at = 2
     while at + 3 < data.len() and scan_at < 0 {
         if data.at(at) != 255 {
             at = at + 1
         } else {
             let marker = data.at(at + 1)
-            if marker == 216 or (marker >= 208 and marker <= 215) or marker == 1 {
+            if marker == 255 {
+                // Any number of these may stand before a marker.
+                at = at + 1
+            } else if marker == 216 or (marker >= 208 and marker <= 215) or marker == 1 {
                 at = at + 2
             } else {
                 let seglen = u16_at(data, at + 2)
@@ -482,6 +486,8 @@ pub fn decode(data: bytes) -> JpegDecoded ! JpegPixelError {
                         fail(Truncated(body))
                     }
                     interval = u16_at(data, body)
+                } else if marker == 224 or marker == 238 {
+                    colours = named_colours(data, body, end, marker, colours)
                 } else if marker == 218 {
                     try read_sos(data, body, end, comps)
                     scan_at = end
@@ -506,7 +512,22 @@ pub fn decode(data: bytes) -> JpegDecoded ! JpegPixelError {
             }
         }
     }
-    return try run_scan(data, scan_at, width, height, comps, quant, tabs, interval)
+    // Three components with nothing said are luma and chroma, but where their
+    // names spell it out, as libjpeg has it.
+    let rgb = comps.len() == 3 and (colours == "rgb" or colours == "" and comps[0].id == 82 and comps[1].id == 71 and comps[2].id == 66)
+    return try run_scan(data, scan_at, width, height, comps, quant, tabs, interval, rgb)
+}
+
+/// What an APP0 or APP14 segment says of three components: "ycc", "rgb", or
+/// what was known before it. A JFIF file's are always luma and chroma.
+fn named_colours(data: bytes, from: i64, end: i64, marker: i64, known: str) -> str {
+    if marker == 224 and end - from >= 14 and data.slice(from, from + 5).to_str() == "JFIF\u{0}" {
+        return "ycc"
+    }
+    if marker == 238 and known != "ycc" and end - from >= 12 and data.slice(from, from + 5).to_str() == "Adobe" {
+        return if data.at(from + 11) == 0 { "rgb" } else { "adobe" }
+    }
+    return known
 }
 
 /// DQT: one or more tables, each a id/precision byte then 64 or 128 values in
@@ -675,6 +696,7 @@ fn run_scan(
     quant: [i64],
     tabs: [HuffTable],
     interval: i64,
+    rgb: bool,
 ) -> JpegDecoded ! JpegPixelError {
     var hmax = 1
     var vmax = 1
@@ -729,12 +751,12 @@ fn run_scan(
         width: width,
         height: height,
         comps: comps.len(),
-        pixels: interleave(planes, dims, comps, width, height, hmax, vmax),
+        pixels: interleave(planes, dims, comps, width, height, hmax, vmax, rgb),
     }
 }
 
-/// Planes to interleaved samples: grayscale straight through, three
-/// components through YCbCr.
+/// Planes to interleaved samples: grayscale and RGB straight through, any
+/// other three components through YCbCr.
 ///
 /// Every plane is brought to full resolution first rather than sampled per
 /// pixel, because the filter that matches libjpeg reads a pixel's neighbours
@@ -747,6 +769,7 @@ fn interleave(
     height: i64,
     hmax: i64,
     vmax: i64,
+    rgb: bool,
 ) -> bytes {
     let n = comps.len()
     var full: [bytes] = []
@@ -772,10 +795,10 @@ fn interleave(
                 let yy = full.get(0).unwrap_or(bytes_filled(1, 0)).at(y * fw.get(0).unwrap_or(1) + x)
                 let cb = full.get(1).unwrap_or(bytes_filled(1, 128)).at(y * fw.get(1).unwrap_or(1) + x)
                 let cr = full.get(2).unwrap_or(bytes_filled(1, 128)).at(y * fw.get(2).unwrap_or(1) + x)
-                let rgb = ycbcr(yy, cb, cr)
+                let pixel = if rgb { [yy, cb, cr] } else { ycbcr(yy, cb, cr) }
                 var k = 0
                 while k < 3 {
-                    out.set(base + k, rgb.get(k).unwrap_or(0))
+                    out.set(base + k, pixel.get(k).unwrap_or(0))
                     k = k + 1
                 }
             }
@@ -979,4 +1002,40 @@ test "a gray picture is one block a unit whatever its factors say" {
     let a = decode(gray()) ?? panic("refused")
     let b = decode(changed(gray(), 100, [34])) ?? panic("refused")
     assert(a.pixels == b.pixels)
+}
+
+/// The colours with another APP segment than JFIF's, or with none.
+fn marked(segment: [i64]) -> bytes {
+    return colour().slice(0, 2).concat(bytes_of(segment)).concat(colour().slice(20, colour().len()))
+}
+
+/// The three components named R, G and B, in the frame and in the scan.
+fn named(whole: bytes) -> bytes {
+    let n = whole.len() - colour().len()
+    var out = whole
+    for (at, id) in [(168, 82), (171, 71), (174, 66), (285, 82), (287, 71), (289, 66)] {
+        out.set(at + n, id)
+    }
+    return out
+}
+
+fn same(a: bytes, b: bytes) -> bool {
+    return (decode(a) ?? panic("refused")).pixels == (decode(b) ?? panic("refused")).pixels
+}
+
+test "what a file says of its colours decides, as libjpeg has it" {
+    // APP14, its last byte the transform: 0 for none, 1 for luma and chroma.
+    let adobe = [255, 238, 0, 14, 65, 100, 111, 98, 101, 0, 100, 0, 0, 0, 0]
+    let plain = marked(adobe + [0])
+    assert(not same(plain, colour()))
+    assert(same(marked(adobe + [1]), colour()))
+    assert(same(marked([]), colour()))
+    assert(same(named(marked([])), plain))
+    // JFIF is luma and chroma, whatever the names and whatever comes after it.
+    assert(same(named(colour()), colour()))
+    assert(same(colour().slice(0, 20).concat(bytes_of(adobe + [0])).concat(colour().slice(20, colour().len())), colour()))
+}
+
+test "a marker may stand behind bytes that fill" {
+    assert(same(colour().slice(0, 20).concat(bytes_of([255, 255])).concat(colour().slice(20, colour().len())), colour()))
 }
