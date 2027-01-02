@@ -275,6 +275,9 @@ pub fn split_list(value: str) -> [str] {
 }
 
 /// Write a content line back out, folded.
+///
+/// A CR or LF in any part of it is written as a space: a line break in a text
+/// is `\n` (`escape_text`), and a bare one would begin another property.
 pub fn render(line: ContentLine) -> str {
     var out = line.name
     for param in line.params {
@@ -295,7 +298,7 @@ pub fn render(line: ContentLine) -> str {
             }
         }
     }
-    return fold(out + ":" + line.value)
+    return fold((out + ":" + line.value).replace("\r", " ").replace("\n", " "))
 }
 
 fn needs_quotes(value: str) -> bool {
@@ -308,4 +311,10 @@ fn needs_quotes(value: str) -> bool {
         i = i + 1
     }
     return false
+}
+
+test "a content line is one line" {
+    let param = LineParam{ name: "CN", values: ["x\r\ny"] }
+    let line = ContentLine{ name: "SUMMARY", params: [param], value: "a\r\nATTACH:b" }
+    assert_eq(render(line), "SUMMARY;CN=x  y:a  ATTACH:b")
 }

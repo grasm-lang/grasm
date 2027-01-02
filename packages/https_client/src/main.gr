@@ -104,13 +104,21 @@ fn header_end(data: bytes) -> i64 {
     return 0 - 1
 }
 
+/// A text on one line: a space in place of each CR and LF.
+fn one_line(text: str) -> str {
+    return text.replace("\r", " ").replace("\n", " ")
+}
+
 /// The request line and headers, as bytes.
+///
+/// A CR or LF in anything but the body is written as a space, so none of it
+/// can add a header or a second request.
 pub fn request_of(method: str, host: str, path: str,
     headers: [(str, str)], body: bytes) -> bytes {
-    var text = method + " " + path + " HTTP/1.1\r\nHost: " + host +
+    var text = one_line(method) + " " + one_line(path) + " HTTP/1.1\r\nHost: " + one_line(host) +
     "\r\n"
     for header in headers {
-        text = text + header.0 + ": " + header.1 + "\r\n"
+        text = text + one_line(header.0) + ": " + one_line(header.1) + "\r\n"
     }
     if body.len() > 0 {
         text = text + "Content-Length: {body.len()}\r\n"
@@ -371,4 +379,9 @@ pub fn method_after(status: i64, method: str) -> str {
         return "HEAD"
     }
     return "GET"
+}
+
+test "nothing but the body brings a line break" {
+    let made = request_of("GET\r\nX-A: 1", "h\r\nX-B: 2", "/ HTTP/1.1\r\nX-C: 3", [("X-D\r\nX-E", "4\r\n\r\nX-F: 5")], "x\r\ny".to_bytes()).to_str()
+    assert_eq(made, "GET  X-A: 1 / HTTP/1.1  X-C: 3 HTTP/1.1\r\nHost: h  X-B: 2\r\nX-D  X-E: 4    X-F: 5\r\nContent-Length: 4\r\nConnection: close\r\n\r\nx\r\ny")
 }

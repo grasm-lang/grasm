@@ -318,18 +318,26 @@ fn handle_connection_frame(inout c: H2Connection,
     return false
 }
 
+/// A text on one line: a space in place of each CR and LF.
+fn one_line(text: str) -> str {
+    return text.replace("\r", " ").replace("\n", " ")
+}
+
 /// The pseudo-headers a request must open with, in order.
 ///
 /// All four, before any ordinary header, and lower-cased: HTTP/2 has no
 /// request line, so the method and the path are headers, and a server that
 /// sees them out of order treats the stream as malformed.
+///
+/// A CR or LF is written as a space: no field may hold one (RFC 9113, 8.2.1),
+/// and a proxy that speaks HTTP/1 behind it would make a header of it.
 pub fn request_headers(method: str, host: str, path: str,
     extra: [(str, str)]) -> [HeaderPair] {
-    var out: [HeaderPair] = [hpack.pair(":method", method),
-        hpack.pair(":scheme", "https"), hpack.pair(":authority", host),
-        hpack.pair(":path", path)]
+    var out: [HeaderPair] = [hpack.pair(":method", one_line(method)),
+        hpack.pair(":scheme", "https"), hpack.pair(":authority", one_line(host)),
+        hpack.pair(":path", one_line(path))]
     for header in extra {
-        out.push(hpack.pair(header.0.to_lower(), header.1))
+        out.push(hpack.pair(one_line(header.0.to_lower()), one_line(header.1)))
     }
     return out
 }
@@ -422,4 +430,9 @@ pub fn close(inout c: H2Connection) / {net} {
     }
     tlsclient.close(tls)
     c.tls = tlsclient.no_connection()
+}
+
+test "no header holds a line break" {
+    let made = request_headers("GET", "h\r\nA: 1", "/\r\nB: 2", [("X\r\nC", "3\r\nD: 4")])
+    assert_eq(made.map(|p| p.name + "=" + p.value).join("|"), ":method=GET|:scheme=https|:authority=h  A: 1|:path=/  B: 2|x  c=3  D: 4")
 }

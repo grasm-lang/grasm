@@ -199,16 +199,24 @@ pub fn decode_word(text: str) -> str ! MimeError {
 // its comment described behaviour it did not have, so it is gone rather than
 // shipped. `decode_word` handles one word, which is the part that is right.
 
+/// A text on one line: a space in place of each CR and LF.
+fn one_line(text: str) -> str {
+    return text.replace("\r", " ").replace("\n", " ")
+}
+
 /// Fold a header line at 78 characters, breaking only at spaces.
 ///
 /// A header longer than a line is continued by starting the next line with
 /// whitespace, which is the one continuation rule the format has. Breaking
 /// anywhere else changes the value.
+///
+/// A CR or LF in the name or the value is written as a space, so neither can
+/// add a header.
 pub fn fold_header(name: str, value: str) -> str {
-    var out = "{name}: "
+    var out = "{one_line(name)}: "
     var column = out.len()
     var first = true
-    for word in value.split(" ") {
+    for word in one_line(value).split(" ") {
         if not first and column + word.len() + 1 > 78 {
             out = out + "\r\n "
             column = 1
@@ -238,4 +246,8 @@ pub fn unfold_header(text: str) -> str {
         }
     }
     out
+}
+
+test "a folded header is one header" {
+    assert_eq(fold_header("Subject", "a\r\nBcc: b@example.org"), "Subject: a  Bcc: b@example.org")
 }

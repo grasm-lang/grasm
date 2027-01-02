@@ -191,10 +191,11 @@ pub fn accept_response(r: Request) -> str ! WsError {
 
 /// The request a client opens with. The key is sixteen random bytes, base64 —
 /// which the caller supplies, so this declares nothing and a test is
-/// reproducible.
+/// reproducible. A CR or LF in the host or the path is written as a space
+/// (`http.one_line`), so neither can add a header.
 pub fn open_request(host: str, path: str, key_bytes: bytes) -> str {
-    "GET {path} HTTP/1.1\r\n" +
-    "Host: {host}\r\n" +
+    "GET {http.one_line(path)} HTTP/1.1\r\n" +
+    "Host: {http.one_line(host)}\r\n" +
     "Upgrade: websocket\r\n" +
     "Connection: Upgrade\r\n" +
     "Sec-WebSocket-Key: {bytes_codec.encode_base64(key_bytes)}\r\n" +
@@ -406,4 +407,9 @@ pub fn joined(frames: [Frame]) -> bytes {
         }
     }
     bytes_of(out)
+}
+
+test "the opening request has the lines it was made with" {
+    let made = open_request("h\r\nX-A: 1", "/?q=\r\nX-B: 2", bytes_filled(16, 1))
+    assert_eq(made.split("\r\n").slice(0, 3).join("|"), "GET /?q=  X-B: 2 HTTP/1.1|Host: h  X-A: 1|Upgrade: websocket")
 }

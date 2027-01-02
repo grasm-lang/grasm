@@ -35,21 +35,29 @@ pub fn with_retry(e: Event, ms: i64) -> Event {
     return out
 }
 
+/// A text on one line: a space in place of each CR and LF.
+fn one_line(text: str) -> str {
+    return text.replace("\r", " ").replace("\n", " ")
+}
+
 /// The wire form. A multi-line value becomes several `data:` lines.
+///
+/// A CR ends a line of an event stream as an LF does, alone or before one. In
+/// the id, the name and a comment each is written as a space.
 pub fn encode(e: Event) -> str {
     var lines: [str] = []
     if e.id != "" {
-        lines.push("id: {e.id}")
+        lines.push("id: {one_line(e.id)}")
     }
     if e.name != "" {
-        lines.push("event: {e.name}")
+        lines.push("event: {one_line(e.name)}")
     }
     if e.retry_ms >= 0 {
         lines.push("retry: {e.retry_ms}")
     }
     // Every line of the value gets its own field, or the first newline would
     // terminate the event.
-    for line in e.data.split("\n") {
+    for line in e.data.replace("\r\n", "\n").replace("\r", "\n").split("\n") {
         lines.push("data: {line}")
     }
     // The blank line is the terminator, so the block ends with two newlines.
@@ -59,7 +67,7 @@ pub fn encode(e: Event) -> str {
 /// A comment, which is also the keep-alive: proxies drop an idle connection,
 /// and a colon line costs nothing and resets their timer.
 pub fn comment(text: str) -> str {
-    return ": {text}\n\n"
+    return ": {one_line(text)}\n\n"
 }
 
 pub fn keepalive() -> str {
@@ -142,4 +150,10 @@ pub fn headers() -> [str] {
         "X-Accel-Buffering: no",
         "Connection: keep-alive",
     ]
+}
+
+test "no value of an event adds a field or ends the event" {
+    let e = with_id(event("n\r\ndata: x", "a\rid: 9\r\nb\nc"), "1\n\ndata: y")
+    assert_eq(encode(e), "id: 1  data: y\nevent: n  data: x\ndata: a\ndata: id: 9\ndata: b\ndata: c\n\n")
+    assert_eq(comment("a\n\ndata: x"), ": a  data: x\n\n")
 }

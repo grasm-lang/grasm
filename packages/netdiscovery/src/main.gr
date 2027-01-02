@@ -270,12 +270,14 @@ pub fn txt_is_small(pairs: [DnsSdPair]) -> bool {
 /// before answering, and it exists to spread the replies out — a search with
 /// `MX: 1` on a network of two hundred devices produces two hundred replies
 /// in one second and loses most of them to buffer overflow.
+///
+/// A CR or LF in the target is written as a space.
 pub fn search_request(target: str, seconds: i64) -> str {
     return "M-SEARCH * HTTP/1.1\r\n" +
     "HOST: " + ssdp_address() + ":{ssdp_port()}\r\n" +
     "MAN: \"ssdp:discover\"\r\n" +
     "MX: {seconds}\r\n" +
-    "ST: " + target + "\r\n\r\n"
+    "ST: " + target.replace("\r", " ").replace("\n", " ") + "\r\n\r\n"
 }
 
 /// The search target that matches everything.
@@ -394,4 +396,8 @@ pub fn search_is_wellformed(m: SsdpMessage) -> bool {
     }
     return header_value(m, "st") != None and
     header_value(m, "mx") != None and header_value(m, "host") != None
+}
+
+test "a search target adds no header" {
+    assert(search_request("ssdp:all\r\nX-A: 1\r\n\r\n", 2).ends_with("MX: 2\r\nST: ssdp:all  X-A: 1    \r\n\r\n"))
 }

@@ -59,7 +59,8 @@ pub fn query_for(name: str) -> str ! WhoisError {
     if name.trim() == "" {
         fail(WhoisNoQuery)
     }
-    return name.trim() + "\r\n"
+    // One query a connection: a line break in the name is a space.
+    return name.trim().replace("\r", " ").replace("\n", " ") + "\r\n"
 }
 
 /// The IANA server, which is where a lookup for an unknown TLD starts.
@@ -375,4 +376,9 @@ pub fn render(r: WhoisRecord) -> str {
 /// How many fields a record holds.
 pub fn count(r: WhoisRecord) -> i64 {
     return r.field.len()
+}
+
+test "a name brings no second query" {
+    let made: str ! WhoisError = query_for(" a.example\r\nb.example ")
+    assert_eq(made ?? "", "a.example  b.example\r\n")
 }

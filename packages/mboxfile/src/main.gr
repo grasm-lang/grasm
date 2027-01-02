@@ -245,10 +245,16 @@ pub fn parse(text: str, dialect: str) -> [MboxMessage] {
     return out
 }
 
+/// A text on one line: a space in place of each CR and LF.
+fn one_line(text: str) -> str {
+    return text.replace("\r", " ").replace("\n", " ")
+}
+
 /// Write a mailbox back out.
 ///
 /// Every body line that would look like a separator is escaped, which is
-/// the only thing keeping the file readable.
+/// the only thing keeping the file readable. A CR or LF in the separator line
+/// or a header is written as a space, for the same reason.
 pub fn render(messages: [MboxMessage], dialect: str) -> str {
     var out = ""
     for message in messages {
@@ -256,9 +262,9 @@ pub fn render(messages: [MboxMessage], dialect: str) -> str {
         if message.envelope_date.len() > 0 {
             line = line + " " + message.envelope_date
         }
-        out = out + line + "\n"
+        out = out + one_line(line) + "\n"
         for header in message.headers {
-            out = out + header.0 + ": " + header.1 + "\n"
+            out = out + one_line(header.0 + ": " + header.1) + "\n"
         }
         out = out + "\n"
         if message.body.len() > 0 {
@@ -285,4 +291,9 @@ pub fn summaries(messages: [MboxMessage]) -> [(str, str, str)] {
             header_of(one.headers, "Date")))
     }
     return out
+}
+
+test "a header adds no header and no message" {
+    let m = MboxMessage{ envelope_sender: "a\nX: 1", envelope_date: "", headers: [("Subject", "s\n\nFrom b")], body: "hi\n" }
+    assert_eq(render([m], "mboxrd"), "From a X: 1\nSubject: s  From b\n\nhi\n\n")
 }

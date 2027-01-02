@@ -63,14 +63,20 @@ pub fn port_of(server: RespServer) -> i64 / {net} {
     return net_port(server.listener) ?? 0
 }
 
-/// `+text`, a status rather than data.
+/// A text on one line: a space in place of each CR and LF.
+fn one_line(text: str) -> str {
+    return text.replace("\r", " ").replace("\n", " ")
+}
+
+/// `+text`, a status rather than data. It is one line, so a CR or LF in the
+/// text is written as a space, here and in an error.
 pub fn simple(text: str) -> str {
-    return "+" + text + "\r\n"
+    return "+" + one_line(text) + "\r\n"
 }
 
 /// `-ERR text`, which a client raises.
 pub fn error(text: str) -> str {
-    return "-ERR " + text + "\r\n"
+    return "-ERR " + one_line(text) + "\r\n"
 }
 
 /// `:n`.
@@ -447,4 +453,9 @@ pub fn shutdown(inout server: RespServer) / {net} {
     }
     server.clients = []
     net_close(server.listener)
+}
+
+test "a status or an error is one reply" {
+    assert_eq(simple("OK\r\n+A"), "+OK  +A\r\n")
+    assert_eq(error("unknown command 'x\r\n$1\r\ny'"), "-ERR unknown command 'x  $1  y'\r\n")
 }

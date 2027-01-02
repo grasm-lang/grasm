@@ -177,10 +177,16 @@ pub fn render_menu(m: GopherMenu) -> str {
     return lines.join("\r\n") + "\r\n"
 }
 
-/// One item as its line.
+/// A text on one line: a space in place of each CR and LF.
+fn one_line(text: str) -> str {
+    return text.replace("\r", " ").replace("\n", " ")
+}
+
+/// One item as its line. A CR or LF in it is written as a space, so a display
+/// text cannot add an item.
 pub fn render_item(item: GopherItem) -> str {
-    return item.kind + item.display + "\t" + item.selector + "\t" +
-    item.host + "\t" + "{item.port}"
+    return one_line(item.kind + item.display + "\t" + item.selector + "\t" +
+        item.host + "\t" + "{item.port}")
 }
 
 /// A line of prose inside a menu.
@@ -197,12 +203,12 @@ pub fn info_line(text: str) -> GopherItem {
 /// The selector and a carriage-return line feed, and nothing else — no
 /// headers, no method, no version. That is the whole protocol.
 pub fn request_for(selector: str) -> str {
-    return selector + "\r\n"
+    return one_line(selector) + "\r\n"
 }
 
 /// The request for a search item, with the terms.
 pub fn search_request(selector: str, terms: str) -> str {
-    return selector + "\t" + terms + "\r\n"
+    return one_line(selector + "\t" + terms) + "\r\n"
 }
 
 /// A `gopher://` URL for an item, RFC 4266.
@@ -285,4 +291,10 @@ pub fn is_local(m: GopherMenu, host: str) -> bool {
 
 pub fn count(m: GopherMenu) -> i64 {
     return m.item.len()
+}
+
+test "a line break in an item or a request is a space" {
+    assert_eq(request_for("/a\r\n/b"), "/a  /b\r\n")
+    assert_eq(search_request("/s", "x\r\n/b"), "/s\tx  /b\r\n")
+    assert_eq(render_item(info_line("hi\r\n1Evil\t/\thost\t70")), "ihi  1Evil\t/\thost\t70\tfake\t(NULL)\t0")
 }
