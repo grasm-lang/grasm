@@ -142,9 +142,9 @@ everything under 1.1.1 below as well.
   none; a value read with one in it was written back with it. A control character
   is refused now wherever it comes in, with CPython's message, as CPython does
   since 3.13.12 to 3.13.14 (CVE-2026-3644 among them). **`set` refuses one too**,
-  which it used to escape, and **`output` gives `str ! CookieError`**, for a cookie
-  put together by hand: write `try pycookies.output(c)`, or say what to do with
-  `??` or `match`. Shown in 1.1.0; not in 1.0.0.
+  which it used to escape. In a cookie put together by hand, `morsel_string` and
+  `output` write it escaped, `\015` for a CR; the new `output_checked` fails
+  there, as Python's `output` does. Shown in 1.1.0; not in 1.0.0.
 - **`packages/pyurlparse` accepted text beside a bracketed host**:
   `http://[::1]evil.example/` had the host `::1`. A program that checks the host
   and then hands the whole text on could be led to another one. Such a URL is

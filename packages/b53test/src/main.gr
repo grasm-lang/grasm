@@ -382,9 +382,14 @@ fn pycookies_line(f: [str]) -> str {
             CookieKeyError(m) -> "K:" + hex_text(m)
         }
     }
-    let written = match pycookies.output(c) {
-        Ok(s) -> hex_text(s)
-        Err(e) -> "E:" + hex_text(pycookies.error_text(e))
+    // `output` is `output_checked` where that one answers, and holds no
+    // control character but the breaks between its lines where it does not.
+    let plain = pycookies.output(c)
+    let written = match pycookies.output_checked(c) {
+        Ok(s) -> if s == plain { hex_text(s) } else { "output:" + hex_text(plain) }
+        Err(e) -> if plain.split("\r\n").len() != c.morsels.len() or plain.replace("\r\n", "").codes().any(|x| x < 32 or x == 127) { "output:" + hex_text(plain) } else {
+            "E:" + hex_text(pycookies.error_text(e))
+        }
     }
     let vals = pycookies.values(c).map(|kv| hex_text(kv.0) + "=" + hex_text(kv.1)).join(",")
     return err + " " + written + " " + (if vals == "" { "-" } else { vals })
