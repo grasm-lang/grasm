@@ -150,6 +150,7 @@ pub fn parse(image: bytes, at: i64) -> ChainInfo ! FixupError {
     }
     var segs: [ChainSegment] = []
     let nseg = try le(p, starts, 4)
+    var listed = 0
     for i in 0..nseg {
         let off = try le(p, starts + 4 + 4 * i, 4)
         if off == 0 {
@@ -157,6 +158,11 @@ pub fn parse(image: bytes, at: i64) -> ChainInfo ! FixupError {
         }
         let s = starts + off
         let pages = try le(p, s + 20, 2)
+        // Each segment has its own list, and they stand in the payload.
+        listed = listed + pages
+        if 2 * listed > p.len() {
+            fail(ChainMalformed("more pages than the fixups hold"))
+        }
         var page_starts: [i64] = []
         for k in 0..pages {
             page_starts.push(try le(p, s + 22 + 2 * k, 2))

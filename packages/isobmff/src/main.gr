@@ -219,7 +219,7 @@ fn describe(d: bytes, trak: BmffBox) -> BmffTrack ! BmffError {
 }
 
 /// The sample table's samples.
-fn table_samples(d: bytes, stbl: BmffBox, inout taken: (i64, i64)) -> [BmffSample] ! BmffError {
+fn table_samples(d: bytes, stbl: BmffBox, inout taken: i64) -> [BmffSample] ! BmffError {
     let sizes = try sample_sizes(d, stbl, taken)
     let n = sizes.len()
     var offsets: [i64] = []
@@ -277,15 +277,14 @@ fn table_samples(d: bytes, stbl: BmffBox, inout taken: (i64, i64)) -> [BmffSampl
 }
 
 /// Samples of one size need nothing in the file for each of them, so their
-/// count is the file's word. `taken` is how many were taken on it and how many
-/// bytes they come to, over every track and fragment: above two million they
-/// have to fit in the file. Files that name far fewer bytes than samples are
-/// rare, and the most samples of one size found in a real one are 131,687, a
-/// recording of 267 KB.
-fn plausible(d: bytes, b: BmffBox, n: i64, size: i64, inout taken: (i64, i64)) -> () ! BmffError {
-    taken = (taken.0 + n, taken.1 + n * (if size < 1 { 1 } else { size }))
-    if taken.0 > 2097152 and taken.1 > d.len() {
-        fail(BmffMalformed(b.offset, "{n} samples in a file of {d.len()} bytes"))
+/// count is the file's word. `taken` is how many were taken on it, over every
+/// track and fragment: two million, and 32 for each byte of the file. QuickTime
+/// says size 1 for compressed sound and counts its frames, two to a byte in
+/// ADPCM: a minute of it is 2,646,000 in 1.3 MB, and an hour 158,760,000 in 80.
+fn plausible(length: i64, b: BmffBox, n: i64, inout taken: i64) -> () ! BmffError {
+    taken = taken + n
+    if taken > 2097152 + 32 * length {
+        fail(BmffMalformed(b.offset, "{n} samples in a file of {length} bytes"))
     }
 }
 
@@ -296,14 +295,14 @@ fn in_box(b: BmffBox, at: i64, n: i64, bits: i64) -> () ! BmffError {
     }
 }
 
-fn sample_sizes(d: bytes, stbl: BmffBox, inout taken: (i64, i64)) -> [i64] ! BmffError {
+fn sample_sizes(d: bytes, stbl: BmffBox, inout taken: i64) -> [i64] ! BmffError {
     var out: [i64] = []
     match try child(d, stbl, "stsz") {
         Some(b) -> {
             let fixed = try u32(d, body(b) + 4)
             let n = try u32(d, body(b) + 8)
             if fixed != 0 {
-                try plausible(d, b, n, fixed, taken)
+                try plausible(d.len(), b, n, taken)
             } else {
                 try in_box(b, body(b) + 12, n, 32)
             }
@@ -456,7 +455,7 @@ fn sync_flag(flags: i64) -> bool {
 
 /// One `trun`'s samples from decode time `dts`, numbered as chunk
 /// `chunk`; returns where its data ends.
-fn run(d: bytes, b: BmffBox, h: BmffTraf, start: i64, dts: i64, chunk: i64, inout out: [BmffSample], inout taken: (i64, i64)) -> i64 ! BmffError {
+fn run(d: bytes, b: BmffBox, h: BmffTraf, start: i64, dts: i64, chunk: i64, inout out: [BmffSample], inout taken: i64) -> i64 ! BmffError {
     var p = body(b)
     let v1 = (try u8(d, p)) == 1
     let flags = (try u32(d, p)).bit_and(16777215)
@@ -473,7 +472,7 @@ fn run(d: bytes, b: BmffBox, h: BmffTraf, start: i64, dts: i64, chunk: i64, inou
         p = p + 4
     }
     if flags.bit_and(3840) == 0 {
-        try plausible(d, b, n, h.size, taken)
+        try plausible(d.len(), b, n, taken)
     }
     var t = dts
     for i in 0..n {
@@ -509,7 +508,7 @@ fn run(d: bytes, b: BmffBox, h: BmffTraf, start: i64, dts: i64, chunk: i64, inou
 }
 
 /// Adds every fragment's samples to its track.
-fn fragments(d: bytes, moov: BmffBox, inout tracks: [BmffTrack], inout taken: (i64, i64)) -> () ! BmffError {
+fn fragments(d: bytes, moov: BmffBox, inout tracks: [BmffTrack], inout taken: i64) -> () ! BmffError {
     let defaults = try trex_defaults(d, moov)
     for moof in try boxes(d, 0, d.len()) {
         if moof.kind != "moof" {
@@ -561,7 +560,7 @@ fn fragments(d: bytes, moov: BmffBox, inout tracks: [BmffTrack], inout taken: (i
 pub fn tracks(d: bytes) -> [BmffTrack] ! BmffError {
     let moov = try top(d, "moov")
     var out: [BmffTrack] = []
-    var taken = (0, 0)
+    var taken = 0
     for trak in try children(d, moov) {
         if trak.kind != "trak" {
             continue
@@ -660,12 +659,26 @@ test "every track and fragment draws on one count" {
     // `moof` at 625, `traf` at 649, and one `trun` at 713, which says how many
     // samples of two bytes it has at 725.
     let whole = in_fragments()
-    let trun = whole.slice(713, 725).concat(bytes_of([0, 16, 0, 1])).concat(whole.slice(729, 733))
-    for (many, size, want) in [(1, 84, "sowt1048577"), (2, 104, "refused")] {
+    let trun = whole.slice(713, 725).concat(bytes_of([0, 16, 48, 136])).concat(whole.slice(729, 733))
+    for (many, size, want) in [(1, 84, "sowt1061000"), (2, 104, "refused")] {
         var made = changed(changed(whole, 628, [24 + size]), 652, [size]).slice(0, 713)
         for _i in 0..many {
             made = made.concat(trun)
         }
         assert_eq(said(made), want)
+    }
+}
+
+test "sound that QuickTime counts by its frames is not too much" {
+    // ADPCM of one channel at 44,100 Hz: the samples and the file's length, for
+    // a minute, an hour, and a count that no such file has.
+    let stsz = BmffBox{ kind: "stsz", offset: 0, size: 20, header: 8 }
+    for (samples, length, want) in [(2646000, 1346400, "read"), (158760000, 80700000, "read"), (2646000, 733, "refused")] {
+        var taken = 0
+        let r: () ! BmffError = plausible(length, stsz, samples, taken)
+        assert_eq(match r {
+            Ok(_v) -> "read"
+            Err(_e) -> "refused"
+        }, want)
     }
 }

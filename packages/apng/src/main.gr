@@ -143,13 +143,19 @@ fn canvas_of(ihdr: [i64], controls: [ApngControl], still: i64, leads: bool, held
     // Every frame is the whole canvas, and a frame that changes one pixel takes
     // sixty bytes of the file. The largest animation found here, a GIF of 684
     // frames of 1126x671, comes to 517 million pixels in 1.9 MB, and another to
-    // 1161 for each of its bytes.
-    if controls.len() > (268435456 + 1024 * held) / (w * h) {
+    // 1161 for each of its bytes. A recording of 1920x1080 in which little moves
+    // is 140 frames in 20 KB, 290 million pixels.
+    if controls.len() > (1073741824 + 1024 * held) / (w * h) {
         fail(ApngMalformed("{controls.len()} frames of {w}x{h} in {held} bytes"))
     }
     return (w, h)
 }
 
+/// Every frame of an animation, each as the whole picture of four bytes a pixel.
+///
+/// The frames together are held to 1,073,741,824 pixels and 1,024 for each byte
+/// of the file, which is 4 GiB of memory and 4 KiB a byte. A file of 20 KB can
+/// ask for all of it: read `acTL` and `IHDR` first where that is too much.
 pub fn decode(data: bytes) -> Apng ! ApngError {
     let found = png.chunks(data) ?? fail(ApngMalformed("not a PNG"))
     var ihdr: [i64] = []
@@ -280,4 +286,16 @@ test "a canvas and a first frame are held against the data" {
         "4c00000000000000020000000100000000000000000001000a0000f929b6790000000b4944415478da630808000000f300a1f34c24300000001a6663" +
         "544c00000001000000010000000100000000000000000001000a0000c10cda040000000e666441540000000278da63480000006200616e0f48af0000" +
         "000049454e44ae426082")), 0)
+}
+
+test "a long recording in which little moves is not too large" {
+    let ihdr = [0, 0, 7, 128, 0, 0, 4, 56, 8, 6, 0, 0, 0]
+    let whole = ApngControl{ w: 1920, h: 1080, x: 0, y: 0, num: 1, den: 30, dispose: 0, blend: 0, data: [] }
+    for (frames, want) in [(140, "1920"), (517, "1920"), (600, "refused")] {
+        let r: (i64, i64) ! ApngError = canvas_of(ihdr, (0..frames).map(|_i| whole), 8100, true, 20000)
+        assert_eq(match r {
+            Ok(size) -> "{size.0}"
+            Err(_e) -> "refused"
+        }, want)
+    }
 }

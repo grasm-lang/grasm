@@ -83,10 +83,9 @@ fn signed(v: i64, n: i64) -> i64 {
     return if v >= top { v - 2 * top } else { v }
 }
 
-/// The least length of a sound chunk that stands for "not known". A program
-/// that writes to a pipe cannot go back to fill the length in: SoX writes
-/// 0x7F000008 and a count of frames that comes to 0x7F000000 bytes, others
-/// 0xFFFFFFFF.
+/// The bytes of sound that stand for "not known". A program that writes to a
+/// pipe cannot go back to fill the length in: SoX writes as many frames as
+/// these bytes hold and the length they come to, others 0xFFFFFFFF.
 fn unknown_length() -> i64 {
     return 2130706432
 }
@@ -97,7 +96,8 @@ fn sound_held(n: i64, from: i64, size: i64) -> (i64, bool) ! AiffError {
     if n <= size - from and (n == 0 or n >= 8) {
         return (n, false)
     }
-    if n < unknown_length() {
+    // A frame that does not divide them leaves a few out.
+    if n < unknown_length() - 1024 {
         fail(AiffMalformed("sound data that runs past the end"))
     }
     return (size - from, true)
@@ -299,4 +299,16 @@ test "sound written to a pipe is read to the end of the file" {
     assert_eq(said(with_lengths(0, 0)), "[]")
     assert_eq(said(with_lengths(3, 0)), "refused")
     assert_eq(said(with_lengths(3, 100)), "refused")
+}
+
+test "SoX's length for a pipe is known for every frame" {
+    for channels in 1..9 {
+        for width in 1..5 {
+            let samples = (0..(3 * channels)).to_list()
+            let whole = (encode(channels, 8000, 8 * width, false, samples) ?? bytes_of([])).to_list()
+            let frames = 2130706432 / (channels * width)
+            let piped = whole.slice(0, 22) + be(frames, 4) + whole.slice(26, 42) + be(8 + frames * channels * width, 4) + whole.slice(46, 54 + 3 * channels * width)
+            assert_eq(said(bytes_of(piped)), "{samples}")
+        }
+    }
 }

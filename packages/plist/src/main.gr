@@ -259,7 +259,7 @@ pub fn parse_binary(raw: bytes) -> ref PlistValue ! PlistError {
 /// thirty dictionaries that each name the next twice would be a thousand
 /// million. Writers name each container once, and then a file has fewer
 /// references than bytes; what the count beyond that leaves room for is a text
-/// named again and again. Of 537 plists of macOS the largest comes to 25
+/// named again and again, for data is not copied. Of 537 plists of macOS the largest comes to 25
 /// million here, in a file of 752 KB.
 fn spend(inout spent: i64, raw: bytes, size: i64, at: i64) -> () ! PlistError {
     spent = spent + 64 + size
@@ -348,7 +348,7 @@ fn read_sized(raw: bytes, offsets: [i64], trailer: PlistTrailer, at: i64,
         if count > raw.len() - body {
             fail(PlistTruncated(body))
         }
-        try spend(spent, raw, count, body)
+        // Nothing of it is copied, so it is an object like a number.
         return ref(PlistData(raw.slice(body, body + count)))
     }
     if high == 5 {
@@ -991,4 +991,24 @@ test "objects that are shared do not grow without end" {
     assert(said(doubling(6)) != "refused")
     assert_eq(said(doubling(40)), "refused")
     assert_eq(said(doubling(60)), "refused")
+}
+
+test "data that is shared costs no more than a number" {
+    // An array that names one piece of 60,000 bytes 3,000 times.
+    let many = 3000
+    let array = [175, 17, many / 256, many % 256] + (0..(2 * many)).map(|i| i % 2)
+    let data = [79, 18, 0, 0, 234, 96]
+    let first = 8 + array.len()
+    let table = first + data.len() + 60000
+    let head = "bplist00".to_bytes().to_list() + array + data
+    let whole = bytes_of(head).concat(bytes_filled(60000, 7)).concat(bytes_of([0, 0, 8] + [0, first / 256, first % 256] +
+        [0, 0, 0, 0, 0, 0, 3, 2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, table / 65536, table / 256 % 256, table % 256]))
+    let r: ref PlistValue ! PlistError = parse_binary(whole)
+    assert_eq(match r {
+        Ok(value) -> match value {
+            PlistArray(items) -> items.len()
+            _ -> 0
+        }
+        Err(_e) -> 0 - 1
+    }, many)
 }
