@@ -25,7 +25,9 @@
 # question (`scripts/withstage.sh`). The counts are derived and must add up;
 # over the whole corpus at least 1,800 files' TIR and the subset's floor of
 # executables (`scripts/lib/s3.sh`) must be compared. `FILES=` names a list
-# of files instead; `STAGEDIFF_JOBS` how many programs at a time (4).
+# of files instead; `STAGEDIFF_JOBS` how many programs at a time (4). A
+# process stopped at its limit or ended by a signal is a failure, on either
+# side and on both; a front that hangs is tried first, as a control.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 GRASM=${GRASM:-./target/release/grasm}

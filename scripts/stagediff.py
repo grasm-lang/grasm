@@ -26,22 +26,44 @@ something was compared -- at least the floors `STAGEDIFF_FLOORS="<TIR>
 <executables>"` names, when it names them.
 """
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-LIMIT = 900  # seconds for one process; a hang is a failure, not a wait
+# Seconds for one process: a hang is a failure, not a wait. A limit here stops
+# a hang and measures nothing, so each stands well over the longest run known.
+# `front tir` of compiler/grasm is that run: stage 2 took about 500 s for each
+# of its files on the Mac on 2026-12-29, four at a time, and passed 900 on
+# CI's macOS runner on 2027-01-01 (docs/self-hosting.md section 6.107).
+LIMIT = 900
+FRONT_LIMIT = 3600
 
 
-def run(argv):
+def run(argv, limit=LIMIT):
     t = time.monotonic()
     try:
-        r = subprocess.run(argv, capture_output=True, timeout=LIMIT, stdin=subprocess.DEVNULL)
+        r = subprocess.run(argv, capture_output=True, timeout=limit, stdin=subprocess.DEVNULL)
         res = (r.returncode, r.stdout, r.stderr)
     except subprocess.TimeoutExpired:
         res = ("timeout", b"", b"")
     return res, time.monotonic() - t
+
+
+def cut(*pairs):
+    """Why two runs answer nothing: one was stopped at its limit or ended by a
+    signal. Two that end so alike agree on nothing, so this is asked before
+    they are compared. Empty when both ended by themselves."""
+    def how(r):
+        if r[0] == "timeout":
+            return "stopped at its limit"
+        return f"ended by signal {-r[0]}" if r[0] < 0 else f"exit {r[0]}"
+    for tool, a, b in pairs:
+        if any(r[0] == "timeout" or r[0] < 0 for r in (a, b)):
+            return f"{tool} did not end by itself: A {how(a)}, B {how(b)}"
+    return ""
 
 
 def first_line(b):
@@ -50,14 +72,17 @@ def first_line(b):
 
 
 class Job:
-    def __init__(self, grasm, a, b, work):
+    def __init__(self, grasm, a, b, work, front_limit=FRONT_LIMIT):
         self.grasm, self.a, self.b, self.work = grasm, a, b, work
+        self.front_limit = front_limit
 
     def tir(self, k, src):
         """Both fronts on one file: (src, verdict, why, tir path or None, times)."""
-        ra, ta = run([os.path.join(self.a, "front"), "tir", src])
-        rb, tb = run([os.path.join(self.b, "front"), "tir", src])
+        ra, ta = run([os.path.join(self.a, "front"), "tir", src], self.front_limit)
+        rb, tb = run([os.path.join(self.b, "front"), "tir", src], self.front_limit)
         times = (ta, tb)
+        if cut(("it", ra, rb)):
+            return (src, "differ", cut(("it", ra, rb)), None, times)
         if ra != rb:
             what = []
             if ra[0] != rb[0]:
@@ -88,6 +113,8 @@ class Job:
         ra, sa = run([os.path.join(self.a, "s3"), tir, "-o", oa])
         rb, sb = run([os.path.join(self.b, "s3"), tir, "-o", ob])
         try:
+            if cut(("s3", ra, rb)):
+                return (src, "object differs", cut(("s3", ra, rb)), (sa, sb, 0, 0))
             if ra != rb:
                 return (src, "object differs", f"s3 exits {ra[0]} against {rb[0]}: {first_line(ra[2] or rb[2])}", (sa, sb, 0, 0))
             if ra[0] != 0:
@@ -102,6 +129,8 @@ class Job:
             xb = os.path.join(self.work, "b", str(k))
             la, ta = run([os.path.join(self.a, "link"), "-interpose", os.path.join(self.a, "rt.o"), oa, "-dead_strip", "-o", xa])
             lb, tb = run([os.path.join(self.b, "link"), "-interpose", os.path.join(self.b, "rt.o"), ob, "-dead_strip", "-o", xb])
+            if cut(("link", la, lb)):
+                return (src, "executable differs", cut(("link", la, lb)), (sa, sb, ta, tb))
             if la[0] != 0 and lb[0] != 0 and la[0] == lb[0] and \
                     unplace(la[1] + la[2], self.a, xa, oa) == unplace(lb[1] + lb[2], self.b, xb, ob):
                 # Linked by neither, alike: a program whose externs only a
@@ -128,11 +157,44 @@ def unplace(text, d, x, o):
     return text.replace(b(x), b"<out>").replace(b(o), b"<object>").replace(b(d), b"<stage>")
 
 
+def hang_control():
+    """A front that never ends, on one side, the other and both, under a limit
+    of a second: each must be a difference that names the limit, and the same
+    front answering at once must be none. Without it a limit that stopped
+    nothing, or two fronts stopped alike taken for agreement, would pass."""
+    work = tempfile.mkdtemp()
+    try:
+        for side, body in (("hangs", "exec sleep 600"), ("ends", "echo '(main m)'")):
+            os.mkdir(os.path.join(work, side))
+            p = os.path.join(work, side, "front")
+            with open(p, "w") as f:
+                f.write(f"#!/bin/sh\n{body}\n")
+            os.chmod(p, 0o755)
+        src = os.path.join(work, "x.gr")
+        with open(src, "w") as f:
+            f.write("fn main() {\n}\n")
+        caught = 0
+        for a, b in (("hangs", "ends"), ("ends", "hangs"), ("hangs", "hangs"), ("ends", "ends")):
+            limit = 1 if "hangs" in (a, b) else 60
+            _, verdict, why, _, _ = Job("", os.path.join(work, a), os.path.join(work, b), work, limit).tir(0, src)
+            want = "differ" if "hangs" in (a, b) else "same"
+            if verdict != want or (want == "differ") != ("stopped at its limit" in why):
+                print(f"error: the control: A {a}, B {b}: {verdict} {why!r}, not {want}")
+                return False
+            caught += want == "differ"
+        print(f"control: a front that hangs, on A, on B and on both: caught {caught} of 3")
+        return True
+    finally:
+        shutil.rmtree(work)
+
+
 def main():
     if len(sys.argv) != 6:
         print(__doc__)
         return 2
     grasm, a, b, files, work = sys.argv[1:]
+    if not hang_control():
+        return 1
     jobs = int(os.environ.get("STAGEDIFF_JOBS") or "4")
     os.makedirs(os.path.join(work, "a"), exist_ok=True)
     os.makedirs(os.path.join(work, "b"), exist_ok=True)
