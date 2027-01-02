@@ -39,7 +39,7 @@ hostarm64 base hostarm64 querytest
 s3controls base s3controls s3rc s3subset objtest
 wasm base,llvm wasmsubset wasmcontrols fuzz_wasmmath replaytest
 stagediff base stagediff fixpoint leakcheck
-fuzzx64 base fuzz_x64
+fuzzx64 base fuzz_x64 damaged
 xs3 base ra_check_x64 xrtswap xs3subset
 tirinterp base tirinterp rtcontrols difftest
 racheck base ra_check selfperf deepshape

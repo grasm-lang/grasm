@@ -453,6 +453,7 @@ run_gate md5diff        scripts/md5_diff.sh
 run_gate enc4diff       scripts/enc4_diff.sh
 run_gate closematchdiff scripts/closematch_diff.sh
 run_gate compressdiff   scripts/compress_diff.sh
+run_gate damaged        scripts/damaged.sh
 run_gate unixcryptdiff  scripts/unixcrypt_diff.sh
 run_gate sshkeydiff     scripts/sshkey_diff.sh
 run_gate japanesediff   scripts/japanese_diff.sh
