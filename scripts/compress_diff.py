@@ -211,8 +211,7 @@ with tempfile.TemporaryDirectory() as work:
     if built.returncode != 0:
         print(built.stdout + built.stderr); sys.exit(1)
     spoilt, wrong = damaged.check(harness, work, seed)
-if wrong:
-    print(f"  damaged files: {wrong} not as the tools have them (SEED={seed})")
+print(f"  damaged files: {wrong} not as the tools have them (SEED={seed})")
 failures += wrong
 
 total = deflate_cases + len(gz_cases) + len(writes) + len(xz_cases) + spoilt

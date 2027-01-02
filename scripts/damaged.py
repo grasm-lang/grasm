@@ -1,24 +1,28 @@
 #!/usr/bin/env python3
-"""Damaged files against every package that reads bytes.
+"""Damaged files against every function of a package that takes bytes.
 
-A reader is a public function that takes `bytes`, and otherwise only texts,
-numbers and lists of them, and that can refuse: it returns `T ! E` or an
-`Option`. Each package with one has a small good file here
-(scripts/lib/damaged_files.txt: package, function, the other arguments, all in
-hexadecimal where they are bytes or text). Its reader must accept the file, and
-must come back from the file damaged: cut short, with stray bytes after it,
-with each of its first bytes as 0, 1, 127, 128 and 255, and with one byte
-changed at places a fixed seed chooses. What it answers is its own affair; the
-packages' own gates compare that with the real programs. Here it has to answer:
-a program that ends, one that is silent for 20 seconds and one that holds more
-than a gigabyte are failures, each named with the file's package and the
-variation, and the run goes on behind it.
+That is each public function with a parameter of type `bytes` that can be
+called with what a file here can hold: bytes, texts, numbers, truth values,
+lists of them, and what another function of the package makes of the same file.
+Each has a small good file (scripts/lib/damaged_files.txt). It must accept the
+file, where it can refuse one, and must come back from the file damaged: cut
+short, with stray bytes after it, with each of its first bytes as 0, 1, 127,
+128 and 255, and with one byte changed at places a fixed seed chooses. What it
+answers is its own affair; the packages' own gates compare that with the real
+programs. Here it has to answer: a program that ends, one that is silent for 20
+seconds and one that holds more than a gigabyte are failures, each named with
+the function and the variation, and the run goes on behind it. A row that ends
+in `few` takes every twelfth variation. One that ends in `once` is a file made
+to harm, which once took all the memory or had no end: it is read as it is, any
+answer will do, and the program may hold 400 MB over it.
 
-The gate cannot pass on nothing. A package with a reader and no file must stand
-in UNCOVERED below, with the reason; the number of files has a floor; every
-variation must be answered; and the same run is made over a package written
-here that ends, hangs and takes memory on one variation each, which it has to
-catch, by name and kind.
+The gate cannot pass on nothing. Every function that takes bytes has a file, or
+a reason: it stands in UNCOVERED below, or its parameters give it (it is
+generic, has an effect, changes an argument, takes a type of its own, or takes
+bytes only in a list). `--uncovered` names each of those with its reason. The
+number of functions with a file has a floor; every variation must be answered;
+and the same run is made over a package written here that ends, hangs and takes
+memory on one variation each, which it has to catch, by name and kind.
 
 `--only PACKAGE..` runs some packages.
 """
@@ -35,13 +39,46 @@ GRASM = os.path.abspath(os.environ.get("GRASM", ROOT + "/target/release/grasm"))
 PACKAGES = os.environ.get("DAMAGED_PACKAGES", ROOT + "/packages")
 FILES = os.environ.get("DAMAGED_FILES", ROOT + "/scripts/lib/damaged_files.txt")
 WORKERS = int(os.environ.get("DAMAGED_JOBS", "4"))
-FLOOR = 330
+# A program of a quarter of the packages takes longer to build than four of a
+# sixteenth each.
+PROGRAMS = 6 * WORKERS
+FLOOR = 1270
 SILENCE = float(os.environ.get("DAMAGED_SILENCE", "20"))
 MEMORY = 1 << 30
+ONCE = 400_000_000
 
-# Packages with a reader and no file, and why.
+# Functions that take bytes, could be called here and are not, and why.
 UNCOVERED = {
-    "pkgbom": "the smallest file mkbom writes is 35 KB; b41_diff compares it with lsbom",
+    **dict.fromkeys("blowfish.decrypt_block blowfish.encrypt_block cast5.decrypt_block cast5.encrypt_block chacha20.block chacha20.hchacha ed25519.clamp ed25519.scalar_mult_base p256.from_bytes poly1305.start tls13.record_nonce x25519.clamp x25519.expand x25519.public_key x25519.scalarmult x448.clamp x448.public_key aes.encrypt_block aes.expand_key aes.new_cipher aes.encrypt_with aes.decrypt_with aes.ctr_with aes.gcm_seal_with aes.gcm_open_with age.public_of".split(),
+                    "takes a key, a block or a number of one length, and ends on another"),
+    **dict.fromkeys("crc32.update crc32.of_table crc64.update crc64.of_table oggpage.crc topiclog.encode_with".split(),
+                    "takes a table of 256 numbers from the caller"),
+    **dict.fromkeys("crc32.from_bytes crc64.from_bytes goquote.decode_rune mpls.decode_entry ospf.lsa_header sdlevent.decode sdlevent.i32_at sdlevent.kind_of sdlevent.u32_at".split(),
+                    "reads at a place that the caller has held against the length"),
+    **dict.fromkeys("ospf.lsa_checksum".split(),
+                    "takes an LSA of the caller's own, which has its header"),
+    **dict.fromkeys("krb5kdf.nfold".split(),
+                    "folds nothing out of no bytes"),
+    **dict.fromkeys("termios.raw_of".split(),
+                    "takes the kernel's own structure"),
+    **dict.fromkeys("pcframe.from_gray pcframe.from_rgb".split(),
+                    "takes as many pixels as the size it is given"),
+    **dict.fromkeys("proxyproto.render_ip".split(),
+                    "takes an address of 4 or 16 bytes"),
+    **dict.fromkeys("scrypt.derive_default".split(),
+                    "takes its own gigabyte, whatever it is given"),
+    **dict.fromkeys("ecdsa.sign ecdsa.sign_message mldsa.sign mldsa.sign_internal slhdsa.sign slhdsa.sign_internal slhdsa.sign_prehashed".split(),
+                    "signs with the caller's own key, which takes up to seconds"),
+    **dict.fromkeys("dsa.params".split(),
+                    "takes three numbers of a thousand bits that fit one another; `dsa.verify` is in pubkey_diff"),
+    **dict.fromkeys("codesig.linker_sign codesig.linker_sign_limit".split(),
+                    "signs the caller's own file, as the linker does; b42_diff and the linker's gates read the result"),
+    **dict.fromkeys("csreq.decompile_set".split(),
+                    "b45_diff has the requirements of real programs"),
+    **dict.fromkeys("encpkcs8.decrypt_pem".split(),
+                    "is encpkcs8.decrypt behind a PEM reader, and both of them have files"),
+    **dict.fromkeys("tlsverify.verify".split(),
+                    "needs a chain that is valid on the day; tlschain and tlscontrols hold it against damaged ones"),
 }
 
 SIMPLE = {"bytes", "str", "i64", "bool", "f64", "[i64]", "[bytes]", "[str]",
@@ -121,11 +158,12 @@ MAIN = '''fn main() / {io} {
     while row < end {
         let c = rows[row].split("|")
         let data = zz_list(c[zz_int(c[2])])
-        let total = zz_count(data.len())
+        let total = if c[c.len() - 1] == "once" { 1 } else { zz_count(data.len()) }
+        let step = if c[c.len() - 1] == "few" { 12 } else { 1 }
         while k < total {
             eprint("#{row} {k}")
             eprint(zz_call(c, bytes_of(zz_vary(data, k))))
-            k = k + 1
+            k = k + step
         }
         k = 0
         row = row + 1
@@ -200,19 +238,31 @@ def signatures(source):
         yield m.group(1), bool(m.group(2)), parameters(source[m.end():i - 1]), ret.split(" / ")[0], "/" in rest
 
 
-def readers(package):
-    "The readers of a package: {name: (the types of its parameters, its return type)}."
+def functions_of(package):
+    "The public functions: {name: (the types of its parameters, its return type, why it cannot be called here or None)}."
     source = open(f"{PACKAGES}/{package}/src/main.gr").read()
     if re.search(r"^(pub )?fn main\(", source, re.M):
         return {}
     found = {}
     for name, generic, par, ret, effect in signatures(source):
         types = [t for _, t, _ in par]
-        if generic or effect or any(t not in SIMPLE or io for _, t, io in par):
-            continue
-        if "bytes" in types and ("!" in ret or ret.startswith("Option")):
-            found[name] = (types, ret)
+        odd = [t for t in types if t not in SIMPLE]
+        why = ("is generic" if generic else "has an effect" if effect else "changes an argument" if any(io for *_, io in par)
+               else f"takes a {odd[0]}" if odd else "takes no bytes but in a list" if "bytes" not in types else None)
+        found[name] = (types, ret, why)
     return found
+
+
+def takers(package):
+    "Those of them that take bytes."
+    return {fn: of for fn, of in functions_of(package).items() if any(re.search(r"\bbytes\b", t) for t in of[0])}
+
+
+def refuses(ret):
+    "The patterns of a good and a bad answer, or None for a function that has no bad one."
+    if "!" in ret:
+        return "Ok", "Err(_e)"
+    return ("Some", "None") if ret.startswith("Option") else None
 
 
 def argument(ty, text):
@@ -221,6 +271,11 @@ def argument(ty, text):
             "[bytes]": "zz_parts(%s).map(|x| zz_bytes(x))",
             "[str]": "zz_parts(%s).map(|x| zz_bytes(x).to_str())",
             "[i64]": "zz_parts(%s).map(|x| zz_int(x))"}.get(ty, "zz_int(%s) as " + ty) % text
+
+
+def unpacked(field):
+    "A field with each {00*128} written out: bytes and how many times they stand there."
+    return re.sub(r"\{([0-9a-f]+)\*(\d+)\}", lambda m: m[1] * int(m[2]), field)
 
 
 def manifest(package):
@@ -234,18 +289,30 @@ def build(rows, where, name):
     os.makedirs(d + "/src", exist_ok=True)
     toml = '[package]\nname = "zz_damaged"\nversion = "1.0.0"\ncapabilities = ["io"]\n'
     imports, body = [], "fn zz_call(c: [str], d: bytes) -> str {\n    return match c[0] + \".\" + c[1] {\n"
-    calls = ""
-    for i, (package, fn, x, args) in enumerate(rows):
-        types, ret = readers(package)[fn]
+    calls, known = "", {}
+    for package, fn, x, args in rows:
+        # A value of the package's own, made of the same bytes: @function.
+        made = tuple((k, a[1:]) for k, a in enumerate(args) if a.startswith("@"))
+        if known.setdefault((package, fn), (x, made)) != (x, made):
+            sys.exit(f"{package}.{fn} has two files that are called in different ways")
+        if f'"{package}.{fn}" ->' in body:
+            continue
+        i = len(known)
+        functions = functions_of(package)
+        types, ret, _ = functions[fn]
         module, version = manifest(package)
         if module not in imports:
             imports.append(module)
             toml += f'\n[dependencies.{module}]\npath = "{PACKAGES}/{package}"\nversion = "^{version}"\n'
-        given = ", ".join("d" if k + 3 == x else argument(t, f"c[{k + 3}]") for k, t in enumerate(types))
-        good, bad = ("Some", "None") if ret.startswith("Option") and "!" not in ret else ("Ok", "Err")
-        bad += "(_e)" if bad == "Err" else ""
-        calls += (f"fn zz_f{i}({'c' if 'c[' in given else '_c'}: [str], d: bytes) -> str {{\n    return match {module}.{fn}({given}) {{\n"
-                  f"        {good}(_v) -> \"+\"\n        {bad} -> \"-\"\n    }}\n}}\n\n")
+        given = ", ".join("d" if k + 3 == x else f"m{k}" if (k, args[k][1:]) in made else argument(t, f"c[{k + 3}]") for k, t in enumerate(types))
+        calls += f"fn zz_f{i}({'c' if 'c[' in given else '_c'}: [str], d: bytes) -> str {{\n"
+        for k, maker in made:
+            way = refuses(functions[maker][1])
+            calls += (f"    let m{k} = match {module}.{maker}(d) {{\n        {way[0]}(v) -> v\n        {way[1]} -> return \"-\"\n    }}\n"
+                      if way else f"    let m{k} = {module}.{maker}(d)\n")
+        way = refuses(ret)
+        calls += (f"    return match {module}.{fn}({given}) {{\n        {way[0]}(_v) -> \"+\"\n        {way[1]} -> \"-\"\n    }}\n}}\n\n"
+                  if way else f"    let _v = {module}.{fn}({given})\n    return \"+\"\n}}\n\n")
         body += f'        "{package}.{fn}" -> zz_f{i}(c, d)\n'
     body += '        _ -> "?"\n    }\n}\n\n'
     open(d + "/grasm.toml", "w").write(toml)
@@ -268,7 +335,7 @@ def held(pid):
         return int(r.stdout.strip() or 0) * 1024
 
 
-def go(program, files, first, last, silence, answers, ends):
+def go(program, files, first, last, silence, answers, ends, steps, most=MEMORY):
     "Every variation of the rows from first up to last, started again behind each one that ends it."
     row, k = first, 0
     log = f"{files}.{first}.log"
@@ -282,8 +349,8 @@ def go(program, files, first, last, silence, answers, ends):
             now = os.path.getsize(log)
             if now != size:
                 size, since = now, time.time()
-            if held(p.pid) > MEMORY:
-                how = "took more than a gigabyte"
+            if held(p.pid) > most:
+                how = "took more than a gigabyte" if most == MEMORY else "took more than 400 MB over a small file made to harm"
             elif time.time() - since > silence:
                 how = f"was silent for {silence:g} seconds"
             if how:
@@ -307,32 +374,54 @@ def go(program, files, first, last, silence, answers, ends):
             ends.append((row, k, "ended before it began: " + said))
             return
         ends.append((*at, how or f"ended the program (exit {p.returncode}): {said[:160]}"))
-        row, k = at[0], at[1] + 1
+        row, k = at[0], at[1] + steps[at[0]]
     os.unlink(log)
 
 
-def variations(n):
-    "zz_count."
-    return 1 + min(n, 96) + 8 + 5 * min(n, 24) + 120
+def variations(args, x):
+    "Those of a row: the first alone, every twelfth, or zz_count of them."
+    if args[-1] == "once":
+        return [0]
+    n = len(args[x - 3]) // 2
+    total = 1 + min(n, 96) + 8 + 5 * min(n, 24) + 120
+    return range(0, total, 12 if args[-1] == "few" else 1)
+
+
+def share(rows):
+    "The rows for each worker, every package's in one place."
+    of = {}
+    for r, row in enumerate(rows):
+        of.setdefault(row[0], []).append(r)
+    shares = [[] for _ in range(min(len(of), PROGRAMS))]
+    for mine in sorted(of.values(), key=len, reverse=True):
+        min(shares, key=len).extend(mine)
+    return shares
 
 
 def sweep(rows, where, name, silence=SILENCE):
     "(answers, ends), each by row and variation; None if a program does not build."
-    # One program for each worker, as one alone for all would build for a minute.
     answers, ends, whole = {}, [], []
-    parts = min(len(rows), WORKERS)
+    shares = share(rows)
+    parts = len(shares)
 
     def part(n):
-        mine = rows[n::parts]
+        mine = [rows[r] for r in shares[n]]
         program = build(mine, where, f"{name}{n}")
         if not program:
             return
         files = f"{where}/{name}{n}/files"
         open(files, "w").write("".join("|".join([p, f, str(x)] + args) + "\n" for p, f, x, args in mine))
         got, over = {}, []
-        go(program, files, 0, len(mine), silence, got, over)
-        answers.update({(n + parts * r, k): a for (r, k), a in got.items()})
-        ends.extend((n + parts * r, k, how) for r, k, how in over)
+        steps = [12 if args[-1] == "few" else 1 for *_, args in mine]
+        # Each file made to harm has a process of its own, as one keeps memory.
+        alone = [r for r, (*_, args) in enumerate(mine) if args[-1] == "once"]
+        for a, b in zip([-1] + alone, alone + [len(mine)]):
+            if a + 1 < b:
+                go(program, files, a + 1, b, silence, got, over, steps)
+            if b < len(mine):
+                go(program, files, b, b + 1, silence, got, over, steps, ONCE)
+        answers.update({(shares[n][r], k): a for (r, k), a in got.items()})
+        ends.extend((shares[n][r], k, how) for r, k, how in over)
         whole.append(n)
 
     with ThreadPoolExecutor(WORKERS) as pool:
@@ -372,22 +461,34 @@ def main():
     for line in open(FILES):
         if line.strip() and not line.startswith("#"):
             package, fn, x, *args = line.rstrip("\n").split("|")
-            rows.append((package, fn, int(x), args))
+            rows.append((package, fn, int(x), [unpacked(a) for a in args]))
     only = sys.argv[2:] if sys.argv[1:2] == ["--only"] else None
     wrong = []
-    have = {p for p in sorted(os.listdir(PACKAGES)) if os.path.exists(f"{PACKAGES}/{p}/src/main.gr") and readers(p)}
-    covered = {r[0] for r in rows}
-    for p in sorted(have - covered - set(UNCOVERED)):
-        wrong.append(f"{p} reads bytes ({', '.join(readers(p))}) and has neither a file nor a reason in UNCOVERED")
-    for p in sorted(set(UNCOVERED) - (have - covered)):
-        wrong.append(f"{p} stands in UNCOVERED and has a file, or no reader")
-    for p, fn, _, _ in rows:
-        if not os.path.exists(f"{PACKAGES}/{p}") or fn not in readers(p):
-            sys.exit(f"{p}.{fn} is in files.txt and is no reader")
+    every = {p: takers(p) for p in sorted(os.listdir(PACKAGES)) if os.path.exists(f"{PACKAGES}/{p}/src/main.gr")}
+    covered = {(r[0], r[1]) for r in rows}
+    left = {}
+    for p, functions in every.items():
+        for fn, (_, _, why) in functions.items():
+            given = UNCOVERED.get(f"{p}.{fn}")
+            if (p, fn) in covered:
+                if given:
+                    wrong.append(f"{p}.{fn} stands in UNCOVERED and has a file")
+            elif given or why:
+                left[f"{p}.{fn}"] = given or why
+            else:
+                wrong.append(f"{p}.{fn} takes bytes and has neither a file nor a reason in UNCOVERED")
+    for name in sorted(set(UNCOVERED) - {f"{p}.{fn}" for p in every for fn in every[p]}):
+        wrong.append(f"{name} stands in UNCOVERED and is no function that takes bytes")
+    for p, fn in sorted(covered):
+        if p not in every or fn not in functions_of(p):
+            sys.exit(f"{p}.{fn} is in {FILES} and is no public function")
+    if sys.argv[1:] == ["--uncovered"]:
+        print(*(f"{name}: {why}" for name, why in left.items()), sep="\n")
+        sys.exit(0)
     if only:
         rows = [r for r in rows if r[0] in only]
     elif len(covered) < FLOOR:
-        wrong.append(f"{len(covered)} packages covered, and the floor is {FLOOR}")
+        wrong.append(f"{len(covered)} functions covered, and the floor is {FLOOR}")
     with tempfile.TemporaryDirectory() as where:
         got = sweep(rows, where, "damaged")
         if not got:
@@ -399,15 +500,19 @@ def main():
         for r, k, how in ends:
             if r == i:
                 wrong.append(f"{p}.{fn}, variation {k}: {how}")
-        if answers.get((i, 0)) != "+" and (i, 0) not in lost:
+        if answers.get((i, 0)) != "+" and (i, 0) not in lost and args[-1] != "once":
             wrong.append(f"{p}.{fn} does not accept its good file")
-        missing = [k for k in range(variations(len(args[x - 3]) // 2)) if (i, k) not in answers and (i, k) not in lost]
+        missing = [k for k in variations(args, x) if (i, k) not in answers and (i, k) not in lost]
         if missing:
             wrong.append(f"{p}.{fn}: {len(missing)} variations without an answer, the first {missing[0]}")
     print(*wrong, sep="\n", end="\n" if wrong else "")
-    print("not covered:", ", ".join(f"{p} ({why})" for p, why in sorted(UNCOVERED.items())))
+    of = {}
+    for why in left.values():
+        why = "takes a type of its own" if why.startswith("takes a ") else why if why in ("is generic", "has an effect", "changes an argument", "takes no bytes but in a list") else "a reason of its own"
+        of[why] = of.get(why, 0) + 1
+    print(f"not covered: {len(left)} functions ({', '.join(f'{why}: {n}' for why, n in sorted(of.items()))}); --uncovered names them")
     refused = sum(a == "-" for a in answers.values())
-    print(f"packages: {len({r[0] for r in rows})}   variations: {len(answers)}   refused: {refused}   "
+    print(f"packages: {len({r[0] for r in rows})}   functions: {len({(r[0], r[1]) for r in rows})}   variations: {len(answers)}   refused: {refused}   "
           f"ended: {len(ends)}   controls caught: {caught} of 3   {time.time() - began:.0f} s")
     sys.exit(1 if wrong or caught != 3 or not answers else 0)
 
