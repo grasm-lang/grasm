@@ -431,7 +431,12 @@ pub fn public_key(secret: bytes) -> bytes {
 /// secret has no entropy. RFC 7748 leaves whether to check optional; this
 /// answers the check rather than the value, so a caller cannot use one without
 /// having seen the other.
+///
+/// None too for a secret or a public value that is not 32 bytes long.
 pub fn shared_secret(secret: bytes, peer_public: bytes) -> Option[bytes] {
+    if secret.len() != 32 or peer_public.len() != 32 {
+        return None
+    }
     let s = scalarmult(secret, peer_public)
     var all_zero = 0
     for b in s.to_list() {
@@ -441,4 +446,13 @@ pub fn shared_secret(secret: bytes, peer_public: bytes) -> Option[bytes] {
         return None
     }
     Some(s)
+}
+
+test "a key that is not 32 bytes long gives no secret" {
+    let key = bytes_filled(32, 9)
+    assert(shared_secret(key, key).is_some())
+    for n in [0, 1, 31, 33, 64] {
+        assert(shared_secret(key, bytes_filled(n, 9)).is_none())
+        assert(shared_secret(bytes_filled(n, 9), key).is_none())
+    }
 }
