@@ -462,24 +462,31 @@ pub fn decode(data: bytes) -> JpegDecoded ! JpegPixelError {
             } else {
                 let seglen = u16_at(data, at + 2)
                 let body = at + 4
+                let end = at + 2 + seglen
+                if seglen < 2 or end > data.len() {
+                    fail(Truncated(at))
+                }
                 if marker == 219 {
-                    read_dqt(data, body, at + 2 + seglen, quant)
+                    try read_dqt(data, body, end, quant)
                 } else if marker == 196 {
-                    read_dht(data, body, at + 2 + seglen, tabs)
+                    try read_dht(data, body, end, tabs)
                 } else if marker == 192 {
-                    let got = try read_sof(data, body)
+                    let got = try read_sof(data, body, end)
                     height = got.get(0).unwrap_or(0)
                     width = got.get(1).unwrap_or(0)
-                    comps = read_sof_comps(data, body)
+                    comps = try read_sof_comps(data, body, end)
                 } else if marker == 193 or marker == 194 or marker == 199 or marker == 201 {
                     fail(Progressive)
                 } else if marker == 221 {
+                    if body + 2 > end {
+                        fail(Truncated(body))
+                    }
                     interval = u16_at(data, body)
                 } else if marker == 218 {
-                    read_sos(data, body, comps)
-                    scan_at = at + 2 + seglen
+                    try read_sos(data, body, end, comps)
+                    scan_at = end
                 }
-                at = at + 2 + seglen
+                at = end
             }
         }
     }
@@ -489,20 +496,36 @@ pub fn decode(data: bytes) -> JpegDecoded ! JpegPixelError {
     if scan_at < 0 {
         fail(NoScan)
     }
+    for c in comps {
+        if c.tq > 3 {
+            fail(BadTable("quantisation", c.tq))
+        }
+        for slot in [c.td, 4 + c.ta] {
+            if c.td > 3 or slot > 7 or tabs[slot].maxcode.len() == 0 {
+                fail(BadTable("Huffman", slot))
+            }
+        }
+    }
     return try run_scan(data, scan_at, width, height, comps, quant, tabs, interval)
 }
 
 /// DQT: one or more tables, each a id/precision byte then 64 or 128 values in
 /// zigzag order. Stored in zigzag order, because that is the order the block
 /// decode walks them in.
-fn read_dqt(data: bytes, from: i64, end: i64, inout quant: [i64]) {
+fn read_dqt(data: bytes, from: i64, end: i64, inout quant: [i64]) ! JpegPixelError {
     var p = from
-    while p < end and p < data.len() {
+    while p < end {
         let pq = data.at(p).shr(4)
         let tq = data.at(p).bit_and(15)
         p = p + 1
+        if pq > 1 or tq > 3 {
+            fail(BadTable("quantisation", tq))
+        }
+        if p + 64 * (pq + 1) > end {
+            fail(Truncated(p))
+        }
         var k = 0
-        while k < 64 and p < data.len() {
+        while k < 64 {
             if pq == 1 {
                 quant[tq * 64 + k] = u16_at(data, p)
                 p = p + 2
@@ -517,9 +540,9 @@ fn read_dqt(data: bytes, from: i64, end: i64, inout quant: [i64]) {
 
 /// DHT: a class/id byte, 16 counts, then that many symbols. `tabs` holds the
 /// DC tables at 0..3 and the AC tables at 4..7.
-fn read_dht(data: bytes, from: i64, end: i64, inout tabs: [HuffTable]) {
+fn read_dht(data: bytes, from: i64, end: i64, inout tabs: [HuffTable]) ! JpegPixelError {
     var p = from
-    while p + 16 < end and p + 16 < data.len() {
+    while p + 16 < end {
         let tc = data.at(p).shr(4)
         let th = data.at(p).bit_and(15)
         p = p + 1
@@ -533,23 +556,26 @@ fn read_dht(data: bytes, from: i64, end: i64, inout tabs: [HuffTable]) {
             i = i + 1
         }
         p = p + 16
+        if total > end - p {
+            fail(Truncated(p))
+        }
         var symbols: [i64] = []
         var j = 0
-        while j < total and p + j < data.len() {
+        while j < total {
             symbols.push(data.at(p + j))
             j = j + 1
         }
         p = p + total
-        let slot = if tc == 0 { th } else { 4 + th }
-        if slot >= 0 and slot < 8 {
-            tabs[slot] = build_huff(counts, symbols)
+        if tc > 1 or th > 3 {
+            fail(BadTable("Huffman", th))
         }
+        tabs[4 * tc + th] = build_huff(counts, symbols)
     }
 }
 
 /// SOF0: precision, height, width, then a component count.
-fn read_sof(data: bytes, from: i64) -> [i64] ! JpegPixelError {
-    if from + 5 >= data.len() {
+fn read_sof(data: bytes, from: i64, end: i64) -> [i64] ! JpegPixelError {
+    if from + 6 > end {
         fail(Truncated(from))
     }
     let precision = data.at(from)
@@ -559,17 +585,30 @@ fn read_sof(data: bytes, from: i64) -> [i64] ! JpegPixelError {
     return [u16_at(data, from + 1), u16_at(data, from + 3)]
 }
 
-/// The component descriptors of a SOF0 segment.
-fn read_sof_comps(data: bytes, from: i64) -> [Component] {
+/// The component descriptors of a SOF0 segment: one for grayscale, or three.
+fn read_sof_comps(data: bytes, from: i64, end: i64) -> [Component] ! JpegPixelError {
     var out: [Component] = []
     let n = data.at(from + 5)
+    if n != 1 and n != 3 {
+        fail(Unsupported("number of components", n))
+    }
+    if from + 6 + 3 * n > end {
+        fail(Truncated(from))
+    }
     var i = 0
-    while i < n and from + 6 + i * 3 + 2 < data.len() {
+    while i < n {
         let at = from + 6 + i * 3
+        let h = data.at(at + 1).shr(4)
+        let v = data.at(at + 1).bit_and(15)
+        if h < 1 or h > 4 or v < 1 or v > 4 {
+            fail(Unsupported("sampling factors", data.at(at + 1)))
+        }
+        // A component alone in its scan has one block a unit, whatever
+        // factors it names (T.81, A.2.2).
         out.push(Component{
             id: data.at(at),
-            h: data.at(at + 1).shr(4),
-            v: data.at(at + 1).bit_and(15),
+            h: if n == 1 { 1 } else { h },
+            v: if n == 1 { 1 } else { v },
             tq: data.at(at + 2),
             td: 0,
             ta: 0,
@@ -580,10 +619,17 @@ fn read_sof_comps(data: bytes, from: i64) -> [Component] {
 }
 
 /// SOS: which Huffman tables each component uses in this scan.
-fn read_sos(data: bytes, from: i64, inout comps: [Component]) {
+fn read_sos(data: bytes, from: i64, end: i64, inout comps: [Component]) ! JpegPixelError {
+    if from >= end or from + 1 + data.at(from) * 2 > end {
+        fail(Truncated(from))
+    }
     let ns = data.at(from)
+    if comps.len() > 0 and ns != comps.len() {
+        // The other components stand in scans of their own, which are not read.
+        fail(Unsupported("number of components in a scan", ns))
+    }
     var i = 0
-    while i < ns and from + 1 + i * 2 + 1 < data.len() {
+    while i < ns {
         let cs = data.at(from + 1 + i * 2)
         let tdta = data.at(from + 2 + i * 2)
         var ci = 0
@@ -642,6 +688,17 @@ fn run_scan(
     }
     let mcux = (width + hmax * 8 - 1) / (hmax * 8)
     let mcuy = (height + vmax * 8 - 1) / (vmax * 8)
+    var blocks = 0
+    for c in comps {
+        if hmax % c.h != 0 or vmax % c.v != 0 {
+            fail(Unsupported("sampling factors", c.h * 16 + c.v))
+        }
+        blocks = blocks + c.h * c.v
+    }
+    // A block takes two bits at the least, so the data bounds the picture.
+    if mcux * mcuy * blocks > (data.len() - from) * 4 {
+        fail(Truncated(from))
+    }
     var planes = make_planes(comps, mcux, mcuy)
     let dims = plane_dims(comps, mcux, mcuy)
     var preds: [i64] = []
@@ -659,6 +716,10 @@ fn run_scan(
                 restart(data, bits, preds)
             }
             decode_mcu(data, bits, comps, tabs, quant, ct, planes, preds, dims, mx, my)
+            if bits.hit_marker {
+                // The data ended inside this unit.
+                fail(Truncated(bits.pos))
+            }
             done = done + 1
             mx = mx + 1
         }
@@ -848,4 +909,74 @@ fn full_plane(plane: bytes, pw: i64, ph: i64, h: i64, v: i64, hmax: i64, vmax: i
         return fancy_h2v2(plane, pw, ph)
     }
     return box_upsample(plane, pw, ph, hmax / h, vmax / v)
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn colour() -> bytes {
+    return unhex("ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740" +
+        "485c4e404457453738506d51575f626768673e4d71797064785c656763ffdb0043011112121815182f1a1a2f63423842636363636363636363636363" +
+        "6363636363636363636363636363636363636363636363636363636363636363636363636363ffc00011080009000a03012200021101031101ffc400" +
+        "14000100000000000000000000000000000005ffc4001c1000020202030000000000000000000000000105110422213141ffc4001501010100000000" +
+        "000000000000000000000205ffc4001a110002020300000000000000000000000001020004031113ffda000c03010002110311003f002b0616eb5165" +
+        "07c2d0463fc195d2252b971b3150bd979cffd9")
+}
+
+fn gray() -> bytes {
+    return unhex("ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740" +
+        "485c4e404457453738506d51575f626768673e4d71797064785c656763ffc0000b080009000a01011100ffc400140001000000000000000000000000" +
+        "00000005ffc4001c1000020202030000000000000000000000000105110422213141ffda0008010100003f002b0616eb516507c2d0463fc195d23fff" +
+        "d9")
+}
+
+fn four() -> bytes {
+    return unhex("ffd8ffee000e41646f626500640000000000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740485c" +
+        "4e404457453738506d51575f626768673e4d71797064785c656763ffc00014080009000a044311004d11005911004b1100ffc4001900000203010000" +
+        "00000000000000000000000702050604ffc400231000010204060300000000000000000000000102113242710405061663a1132122ffda000e044300" +
+        "4d0059004b00003f00abd2d41c1b538fa31783c279e1ea230061b246d836a71f459a649144f90179a5a837e4324a4061b246d80d5b654b01ffd9")
+}
+
+fn said(data: bytes) -> str {
+    let r: JpegDecoded ! JpegPixelError = decode(data)
+    return match r {
+        Ok(x) -> "{x.width}x{x.height}x{x.comps} {x.pixels.len()}"
+        Err(_e) -> "refused"
+    }
+}
+
+fn changed(whole: bytes, at: i64, to: [i64]) -> bytes {
+    return whole.slice(0, at).concat(bytes_of(to)).concat(whole.slice(at + to.len(), whole.len()))
+}
+
+test "a picture that is not all there is refused" {
+    assert_eq(said(colour()), "10x9x3 270")
+    // All but the end marker, which adds no pixel.
+    for n in 0..colour().len() - 2 {
+        assert_eq(said(colour().slice(0, n)), "refused")
+    }
+    assert_eq(said(colour().slice(0, colour().len() - 2)), "10x9x3 270")
+}
+
+test "sizes, tables and factors that are none are refused" {
+    // The height and the width.
+    assert_eq(said(changed(colour(), 163, [255, 255, 255, 255])), "refused")
+    // Sampling factors of none, of more than four, and three to two.
+    for factors in [0, 2, 32, 85, 50] {
+        assert_eq(said(changed(colour(), 169, [factors])), "refused")
+    }
+    // A quantisation table and a Huffman table that are not there.
+    assert_eq(said(changed(colour(), 170, [15])), "refused")
+    assert_eq(said(changed(colour(), 24, [15])), "refused")
+    assert_eq(said(changed(colour(), 286, [34])), "refused")
+    // One component in the first scan, where the picture has three.
+    assert_eq(said(changed(colour(), 284, [1])), "refused")
+    assert_eq(said(four()), "refused")
+}
+
+test "a gray picture is one block a unit whatever its factors say" {
+    let a = decode(gray()) ?? panic("refused")
+    let b = decode(changed(gray(), 100, [34])) ?? panic("refused")
+    assert(a.pixels == b.pixels)
 }
