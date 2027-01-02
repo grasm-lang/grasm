@@ -4,7 +4,3 @@ version = "1.0.0"
 
 # Parses and builds a request body. Opens nothing.
 capabilities = []
-
-[dependencies.codepage]
-path = "../codepage"
-version = "^1.0.0"

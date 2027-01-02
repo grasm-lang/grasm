@@ -43,8 +43,6 @@
 //
 // Checked against Python's `email` package parsing the same bodies.
 
-import codepage
-
 type FormError =
     | NoBoundary()
     | Truncated(at: i64)
@@ -217,10 +215,10 @@ fn part_of(chunk: bytes) -> FormPart ! FormError {
 ///
 /// RFC 5987's `name*=UTF-8''...` form goes before the plain one, because old
 /// clients send it and the data is what it is. It is read in the charset it
-/// names: UTF-8, or one of the single-byte pages that `codepage` knows,
-/// ISO-8859-1 and windows-1252 among them. In any other, and Python's `email`
-/// does this with one it does not know, each byte is the Latin-1 character of
-/// its number, and `headers` still has what was sent.
+/// names, which is UTF-8, US-ASCII, ISO-8859-1, ISO-8859-15 or windows-1252.
+/// In any other each byte is the Latin-1 character of its number, as Python's
+/// `email` does with one it does not know, and `headers` still has what was
+/// sent, for `codepage` to read.
 pub fn parameter(header: str, name: str) -> str {
     let wanted = name.to_lower()
     var plain = ""
@@ -300,12 +298,30 @@ fn decode_extended(text: str) -> str {
         return percent_decode(value)
     }
     let ascii = charset == "us-ascii" or charset == "ascii"
-    let page = if codepage.is_known(charset) and not ascii { charset } else { "latin1" }
     var out: [str] = []
     for (c, escape) in escapes(value) {
-        out.push(if not escape or c < 128 { c.to_char() } else if ascii { "\u{fffd}" } else { (codepage.decode_byte(page, c) ?? 65533).to_char() })
+        out.push(if not escape or c < 128 { c.to_char() } else if ascii { "\u{fffd}" } else { high_character(charset, c).to_char() })
     }
     return out.join("")
+}
+
+/// What a byte from 128 up stands for in a charset, which is the byte's own
+/// number but where windows-1252 and ISO-8859-15 put something else.
+fn high_character(charset: str, byte: i64) -> i64 {
+    let name = charset.replace("-", "").replace("_", "")
+    if (name == "windows1252" or name == "cp1252") and byte < 160 {
+        // U+FFFD for the five bytes that it leaves undefined.
+        return [8364, 65533, 8218, 402, 8222, 8230, 8224, 8225, 710, 8240, 352, 8249, 338, 65533, 381, 65533,
+            65533, 8216, 8217, 8220, 8221, 8226, 8211, 8212, 732, 8482, 353, 8250, 339, 65533, 382, 376][byte - 128]
+    }
+    if name == "iso885915" or name == "latin9" {
+        for (at, character) in [(164, 8364), (166, 352), (168, 353), (180, 381), (184, 382), (188, 338), (189, 339), (190, 376)] {
+            if byte == at {
+                return character
+            }
+        }
+    }
+    return byte
 }
 
 /// The characters of a text, each `%` and its two hex digits as the byte they
@@ -409,19 +425,28 @@ pub fn boundary_from(token: str) -> str {
     return "----GrasmFormBoundary" + token
 }
 
+/// A name as it stands between the quotes of a header: a quote, a CR and a LF
+/// are written as %22, %0D and %0A, as browsers write them, so that no name can
+/// end the quotes or add a header or a part.
+fn quotable(name: str) -> str {
+    return name.replace("\"", "%22").replace("\r", "%0D").replace("\n", "%0A")
+}
+
 /// A body built from parts.
+///
+/// A CR or LF in a content type is written as a space.
 pub fn build(parts: [FormPart], boundary: str) -> bytes {
     var out: [i64] = []
     for part in parts {
         push_str(out, "--" + boundary + "\r\n")
         push_str(out, "Content-Disposition: form-data; name=\"" +
-            part.name + "\"")
+            quotable(part.name) + "\"")
         if part.filename != "" {
-            push_str(out, "; filename=\"" + part.filename + "\"")
+            push_str(out, "; filename=\"" + quotable(part.filename) + "\"")
         }
         push_str(out, "\r\n")
         if part.content_type != "" {
-            push_str(out, "Content-Type: " + part.content_type + "\r\n")
+            push_str(out, "Content-Type: " + part.content_type.replace("\r", " ").replace("\n", " ") + "\r\n")
         }
         push_str(out, "\r\n")
         var i = 0
@@ -477,6 +502,8 @@ test "a file name is read in the charset it names" {
     assert_eq(filename_of("iso-8859-1'en'n%E4'me\u{e9}"), "n\u{e4}'me\u{e9}")
     assert_eq(filename_of("windows-1252''%80"), "\u{20ac}")
     assert_eq(filename_of("ISO-8859-15''%a4"), "\u{20ac}")
+    assert_eq(filename_of("latin-9''%a4%a6%a7%be"), "\u{20ac}\u{160}\u{a7}\u{178}")
+    assert_eq(filename_of("CP1252''%81%9f%a0%ff"), "\u{fffd}\u{178}\u{a0}\u{ff}")
     assert_eq(filename_of("nope''%e4x"), "\u{e4}x")
     assert_eq(filename_of("us-ascii''%e4x"), "\u{fffd}x")
     assert_eq(filename_of("utf-8''%e4x"), "\u{fffd}x")
@@ -499,4 +526,18 @@ test "a boundary is measured in bytes" {
     let part = "\r\nContent-Disposition: form-data; name=\"f\"\r\n\r\nx\r\n--\u{e9}\u{65e5}"
     let parts: [FormPart] ! FormError = parse(("--\u{e9}\u{65e5}" + part + part + part + "--").to_bytes(), "\u{e9}\u{65e5}")
     assert_eq((parts ?? []).map(|p| p.name + p.body.to_str()).join(" "), "fx fx fx")
+}
+
+test "no name and no type brings a header or a part of its own" {
+    let end = "\"\r\nX-Evil: 1\r\n\r\nowned\r\n--B\r\nContent-Disposition: form-data; name=\"role"
+    let sent = [FormPart{ name: "a" + end, filename: "b" + end, content_type: "text/plain\r\nX-Evil: 1", headers: [], body: "admin".to_bytes() }]
+    let text = build(sent, "B").to_str()
+    assert(text.starts_with("--B\r\nContent-Disposition: form-data; name=\"a%22%0D%0AX-Evil: 1%0D%0A"))
+    let read: [FormPart] ! FormError = parse(text.to_bytes(), "B")
+    let parts = read ?? []
+    assert_eq(parts.len(), 1)
+    assert_eq(parts[0].headers.map(|h| h.0).join(" "), "Content-Disposition Content-Type")
+    assert_eq(parts[0].content_type, "text/plain  X-Evil: 1")
+    assert_eq(parts[0].filename, "b" + end.replace("\"", "%22").replace("\r", "%0D").replace("\n", "%0A"))
+    assert_eq(parts[0].body.to_str(), "admin")
 }
