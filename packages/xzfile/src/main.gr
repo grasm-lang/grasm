@@ -572,6 +572,12 @@ fn read_block(data: bytes, at: i64, check: i64,
         cursor = sized.1 + sized.0
         filters = filters - 1
     }
+    // What is left of the header is filled with zeros.
+    for i in cursor..fields_end {
+        if data.at(i) != 0 {
+            fail(XzCorrupt(i))
+        }
+    }
     if id != 33 {
         // Only LZMA2 on its own; the BCJ and delta filters would each need
         // their own pass over the output and neither is written by default.
@@ -752,7 +758,7 @@ fn read_stream(data: bytes, from: i64, limit: i64) -> XzStream ! XzError {
     var sizes: [(i64, i64)] = []
     var at = from + 12
     while at < data.len() and data.at(at) != 0 {
-        let block = try read_block(data, at, check, limit)
+        let block = try read_block(data, at, check, limit - out.len())
         var i = 0
         while i < block.data.len() {
             out.push(block.data.at(i))
@@ -776,7 +782,7 @@ fn read_stream(data: bytes, from: i64, limit: i64) -> XzStream ! XzError {
 /// between them — concatenating two of them produces a valid file whose
 /// contents are the concatenation, exactly as with `.gz`, and `xz --cat`
 /// relies on it. Nothing else may follow a stream, and an empty file is no
-/// `.xz` file: `xz` refuses both.
+/// `.xz` file: `xz` refuses both. `limit` holds for everything they come to.
 pub fn decode(data: bytes, limit: i64) -> bytes ! XzError {
     if data.len() == 0 {
         fail(XzTruncated(0))
@@ -784,7 +790,13 @@ pub fn decode(data: bytes, limit: i64) -> bytes ! XzError {
     var out: [i64] = []
     var at = 0
     while at < data.len() {
-        let stream = try read_stream(data, at, limit)
+        let stream = match read_stream(data, at, limit - out.len()) {
+            Ok(s) -> s
+            Err(e) -> match e {
+                XzTooLarge(_rest) -> fail(XzTooLarge(limit))
+                _ -> fail(e)
+            }
+        }
         var i = 0
         while i < stream.data.len() {
             out.push(stream.data.at(i))
@@ -936,4 +948,32 @@ test "a stored chunk leaves the properties as they were" {
             Err(_e) -> true
         })
     }
+}
+
+fn said_within(d: bytes, limit: i64) -> str {
+    let r: bytes ! XzError = decode(d, limit)
+    return match r {
+        Ok(v) -> v.to_str()
+        Err(e) -> match e {
+            XzTooLarge(n) -> "more than {n}"
+            _ -> "refused"
+        }
+    }
+}
+
+test "the limit holds for all streams and blocks together" {
+    // What `xz --block-size=4` writes of eight bytes, and streams of four.
+    let blocks = unhex("fd377a585a0000016922de360200210116000000742fe5a30100036f6e6520004961ac230200210116000000742fe5a301000374776f2000a2c1ac4d0002180418040000da3f1c7a3e300d8b020000000001595a")
+    assert_eq(said_within(blocks, 8), "one two ")
+    for limit in [0, 3, 4, 7] {
+        assert_eq(said_within(blocks, limit), "more than {limit}")
+        assert_eq(said_within(joined(one(), one()), limit), "more than {limit}")
+    }
+    assert_eq(said_within(joined(one(), one()), 8), "one one ")
+}
+
+test "a block's header is filled with zeros" {
+    // `one` with a header four bytes longer, and then a byte of it set.
+    assert_eq(says(unhex("fd377a585a0000016922de360300210116000000000000009e507b010100036f6e6520004961ac2300011c046f2c9cc19042990d010000000001595a")), "one ")
+    assert_eq(says(unhex("fd377a585a0000016922de3603002101160000000000000108607c760100036f6e6520004961ac2300011c046f2c9cc19042990d010000000001595a")), "refused")
 }
