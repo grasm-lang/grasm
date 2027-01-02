@@ -128,9 +128,15 @@ pub fn mvar(d: bytes) -> MvarTable ! VarError {
     let size = try uint(d, 6, 2)
     let count = try uint(d, 8, 2)
     let off = try uint(d, 10, 2)
+    if count > 0 and size < 8 {
+        fail(VarMalformed("records of {size} bytes"))
+    }
     var recs: [(str, i64, i64)] = []
     for i in 0..count {
         let r = 12 + i * size
+        if r + 8 > d.len() {
+            fail(VarMalformed("a record past the end"))
+        }
         recs.push((d.slice(r, r + 4).to_str(), try uint(d, r + 4, 2), try uint(d, r + 6, 2)))
     }
     return MvarTable{ store: if off == 0 { VarStore{ regions: [], data: [] } } else { try store(d, off) }, records: recs }
@@ -179,4 +185,33 @@ pub fn describe_hvar(h: HvarTable, glyphs: i64, vertical: bool) -> [str] {
 
 pub fn describe_mvar(m: MvarTable) -> [str] {
     return describe_store(m.store) + m.records.map(|r| "value " + r.0 + " {r.1} {r.2}")
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn table() -> bytes {
+    return unhex("0001000000000008000100006861736300000000")
+}
+
+fn said(data: bytes) -> str {
+    let r: MvarTable ! VarError = mvar(data)
+    return match r {
+        Ok(x) -> describe_mvar(x).join("/")
+        Err(_e) -> "refused"
+    }
+}
+
+fn changed(whole: bytes, at: i64, to: [i64]) -> bytes {
+    return whole.slice(0, at).concat(bytes_of(to)).concat(whole.slice(at + to.len(), whole.len()))
+}
+
+test "a table of values cut off anywhere is refused" {
+    assert_eq(said(table()), "value hasc 0 0")
+    for n in 0..table().len() {
+        assert_eq(said(table().slice(0, n)), "refused")
+    }
+    // Records shorter than the eight bytes they hold.
+    assert_eq(said(changed(table(), 7, [4])), "refused")
 }

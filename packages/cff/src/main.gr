@@ -185,20 +185,20 @@ fn private_at(t: bytes, d: CffDict) -> CffPrivate ! CffError {
     }
     let size = pv[0].shr(16)
     let off = pv[1].shr(16)
-    if off < 0 or off + size > t.len() {
+    if off < 0 or size < 0 or size > t.len() - off {
         fail(CffMalformed("a Private DICT past the end"))
     }
     let p = try dict(t.slice(off, off + size))
     let subrs = match op_value(p, 19) {
-        Some(v) -> (try index_at(t, off + v[0].shr(16))).0
+        Some(v) -> (try index_at(t, off + (v.first() ?? 0).shr(16))).0
         None -> []
     }
     let dw = match op_value(p, 20) {
-        Some(v) -> v[0]
+        Some(v) -> v.first() ?? 0
         None -> 0
     }
     let nw = match op_value(p, 21) {
-        Some(v) -> v[0]
+        Some(v) -> v.first() ?? 0
         None -> 0
     }
     return CffPrivate{ subrs: subrs, default_width: dw, nominal_width: nw }
@@ -352,7 +352,7 @@ fn pop_all_width(inout s: T2State, odd_means_width: i64, p: CffPrivate) -> [i64]
     var args = s.stack
     s.stack = []
     if s.width == None {
-        if odd_means_width.bit_xor(args.len() % 2) == 1 {
+        if args.len() > 0 and odd_means_width.bit_xor(args.len() % 2) == 1 {
             s.width = Some(p.nominal_width + args[0])
             args = args.slice(1, args.len())
         } else {
@@ -477,6 +477,9 @@ fn path_op(inout s: T2State, op: i64, p: CffPrivate) -> () ! CffError {
             line_to(s, a[a.len() - 2], a[a.len() - 1])
         }
     } else if op == 25 {
+        if a.len() < 6 {
+            fail(CffMalformed("an rlinecurve without its curve"))
+        }
         var i = 0
         while i + 1 < a.len() - 6 {
             line_to(s, a[i], a[i + 1])
@@ -583,7 +586,11 @@ pub fn outline(f: CffFont, glyph: i64) -> CffOutline ! CffError {
     if glyph < 0 or glyph >= f.charstrings.len() {
         fail(CffMalformed("no glyph {glyph}"))
     }
-    let p = if f.cid { f.privates[f.fd_select[glyph]] } else { f.privates[0] }
+    let fd = if f.cid { f.fd_select[glyph] } else { 0 }
+    if fd >= f.privates.len() {
+        fail(CffMalformed("no font {fd} for glyph {glyph}"))
+    }
+    let p = f.privates[fd]
     var s = T2State{ stack: [], x: 0, y: 0, hints: 0, mask_bytes: 0 - 1, width: None, open: false, out: [], depth: 0, done: false }
     try run(f, p, f.charstrings[glyph], s)
     end_path(s)
@@ -632,4 +639,53 @@ fn standard_strings() -> [str] {
         "Ogravesmall", "Oacutesmall", "Ocircumflexsmall", "Otildesmall", "Odieresissmall", "OEsmall", "Oslashsmall", "Ugravesmall",
         "Uacutesmall", "Ucircumflexsmall", "Udieresissmall", "Yacutesmall", "Thornsmall", "Ydieresissmall", "001.000", "001.001",
         "001.002", "001.003", "Black", "Bold", "Book", "Light", "Medium", "Regular", "Roman", "Semibold"]
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn good() -> bytes {
+    return unhex("0100040100010101024100010101121d00000024111d000000021d0000002a120000000000010101020e8b14")
+}
+
+fn negative() -> bytes {
+    return unhex("0100040100010101024100010101121d00000024111dfffffffe1d0000002a120000000000010101020e8b14")
+}
+
+fn no_operand() -> bytes {
+    return unhex("0100040100010101024100010101121d00000024111d000000011d0000002a120000000000010101020e14")
+}
+
+fn half_curve() -> bytes {
+    return unhex("0100040100010101024100010101121d00000024111d000000021d0000002e120000000000010101068b8b15190e8b14")
+}
+
+fn bare_move() -> bytes {
+    return unhex("0100040100010101024100010101121d00000024111d000000021d0000002b12000000000001010103160e8b14")
+}
+
+fn said(data: bytes) -> str {
+    let r: CffFont ! CffError = parse(data)
+    return match r {
+        Ok(f) -> {
+            let o: CffOutline ! CffError = outline(f, 0)
+            match o {
+                Ok(x) -> f.name + " {x.width}"
+                Err(_e) -> "no outline"
+            }
+        }
+        Err(_e) -> "refused"
+    }
+}
+
+test "a font whose numbers lead out of it does not end the program" {
+    assert_eq(said(good()), "A 0")
+    assert_eq(said(negative()), "refused")
+    assert_eq(said(no_operand()), "A 0")
+    assert_eq(said(half_curve()), "no outline")
+    assert_eq(said(bare_move()), "no outline")
+    for n in 0..good().len() {
+        assert_eq(said(good().slice(0, n)), "refused")
+    }
 }

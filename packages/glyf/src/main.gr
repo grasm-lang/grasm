@@ -135,9 +135,11 @@ pub fn parse_glyph(glyf: bytes, loca: bytes, long_format: bool,
     if span.1 <= span.0 {
         return empty_glyph()
     }
-    if span.1 > glyf.len() {
+    if span.1 > glyf.len() or span.0 + 10 > span.1 {
         fail(Truncated(glyph))
     }
+    // What follows is read as far as the glyph's own end and no further.
+    let limit = span.1
     let at = span.0
     var out = empty_glyph()
     out.contour_count = read_signed16(glyf, at)
@@ -146,13 +148,21 @@ pub fn parse_glyph(glyf: bytes, loca: bytes, long_format: bool,
     out.x_max = read_signed16(glyf, at + 6)
     out.y_max = read_signed16(glyf, at + 8)
     if out.contour_count < 0 {
-        out.components = read_components(glyf, at + 10)
+        out.components = read_components(glyf, at + 10, limit) ?? fail(Truncated(glyph))
         return out
     }
     var cursor = at + 10
+    if cursor + 2 * out.contour_count + 2 > limit {
+        fail(Truncated(glyph))
+    }
     var i = 0
     while i < out.contour_count {
-        out.contour_ends.push(read16(glyf, cursor))
+        let end = read16(glyf, cursor)
+        // The last one says how many points there are, so none may pass it.
+        if i > 0 and end < out.contour_ends[i - 1] {
+            fail(Truncated(glyph))
+        }
+        out.contour_ends.push(end)
         cursor = cursor + 2
         i = i + 1
     }
@@ -163,14 +173,14 @@ pub fn parse_glyph(glyf: bytes, loca: bytes, long_format: bool,
     let instruction_length = read16(glyf, cursor)
     cursor = cursor + 2 + instruction_length
 
-    let flags = read_flags(glyf, cursor, point_count)
+    let flags = read_flags(glyf, cursor, point_count, limit)
     if flags.len() < point_count {
         fail(Truncated(glyph))
     }
     // Then every x, then every y — the arrays are not interleaved, and the
     // y array cannot be found without walking the x one.
-    let xs = read_coordinates(glyf, cursor, flags, 2, 16)
-    let ys = read_coordinates(glyf, cursor, flags, 4, 32)
+    let xs = read_coordinates(glyf, cursor, flags, 2, 16, limit) ?? fail(Truncated(glyph))
+    let ys = read_coordinates(glyf, cursor, flags, 4, 32, limit) ?? fail(Truncated(glyph))
     var i2 = 0
     while i2 < point_count {
         out.points.push(GlyphPoint{ x: xs[i2], y: ys[i2],
@@ -185,13 +195,13 @@ pub fn parse_glyph(glyf: bytes, loca: bytes, long_format: bool,
 /// A flag with bit 3 set is followed by a count of how many more points share
 /// it, so the array in the file is shorter than the point count and cannot be
 /// indexed.
-fn read_flags(glyf: bytes, inout cursor: i64, point_count: i64) -> [i64] {
+fn read_flags(glyf: bytes, inout cursor: i64, point_count: i64, limit: i64) -> [i64] {
     var flags: [i64] = []
-    while flags.len() < point_count and cursor < glyf.len() {
+    while flags.len() < point_count and cursor < limit {
         let flag = glyf.at(cursor)
         cursor = cursor + 1
         flags.push(flag)
-        if flag.bit_and(8) != 0 and cursor < glyf.len() {
+        if flag.bit_and(8) != 0 and cursor < limit {
             let repeats = glyf.at(cursor)
             cursor = cursor + 1
             var k = 0
@@ -211,12 +221,16 @@ fn read_flags(glyf: bytes, inout cursor: i64, point_count: i64) -> [i64] {
 /// and nothing at all is stored. That overloading is what makes the arrays
 /// unindexable and is where two bytes per point were saved in 1990.
 fn read_coordinates(glyf: bytes, inout cursor: i64, flags: [i64],
-    short_bit: i64, same_bit: i64) -> [i64] {
+    short_bit: i64, same_bit: i64, limit: i64) -> Option[[i64]] {
     var out: [i64] = []
     var value = 0
     var i = 0
     while i < flags.len() {
         let flag = flags[i]
+        let width = if flag.bit_and(short_bit) != 0 { 1 } else if flag.bit_and(same_bit) == 0 { 2 } else { 0 }
+        if cursor + width > limit {
+            return None
+        }
         if flag.bit_and(short_bit) != 0 {
             let delta = glyf.at(cursor)
             cursor = cursor + 1
@@ -234,14 +248,17 @@ fn read_coordinates(glyf: bytes, inout cursor: i64, flags: [i64],
         out.push(value)
         i = i + 1
     }
-    return out
+    return Some(out)
 }
 
-fn read_components(glyf: bytes, from: i64) -> [i64] {
+fn read_components(glyf: bytes, from: i64, limit: i64) -> Option[[i64]] {
     var out: [i64] = []
     var cursor = from
     var more = true
-    while more and cursor + 4 <= glyf.len() {
+    while more {
+        if cursor + 4 > limit {
+            return None
+        }
         let flags = read16(glyf, cursor)
         out.push(read16(glyf, cursor + 2))
         cursor = cursor + 4
@@ -263,7 +280,7 @@ fn read_components(glyf: bytes, from: i64) -> [i64] {
         // MORE_COMPONENTS
         more = flags.bit_and(32) != 0
     }
-    return out
+    return if cursor > limit { None } else { Some(out) }
 }
 
 pub fn is_composite(g: Glyph) -> bool {
@@ -386,4 +403,44 @@ pub fn on_curve_count(g: Glyph) -> i64 {
         }
     }
     return n
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn triangle() -> bytes {
+    return unhex("000100000000000a000a000200003737370102030405060000")
+}
+
+fn out_of_order() -> bytes {
+    return unhex("000200000000000a000a0005000200003737370102030405060000")
+}
+
+fn composite() -> bytes {
+    return unhex("ffff00000000000a000a002000000000000000000000")
+}
+
+fn said(data: bytes, size: i64) -> str {
+    let r: Glyph ! GlyfError = parse_glyph(data, bytes_of([0, 0, 0, 0, 0, 0, size / 256, size % 256]), true, 0)
+    return match r {
+        Ok(g) -> "{g.points.len()} {g.components.len()} " + (0..contour_count(g)).map(|i| "{contour_with_implied(g, i).len()}").join(",")
+        Err(_e) -> "refused"
+    }
+}
+
+test "a glyph is read as far as it goes and no further" {
+    assert_eq(said(triangle(), 25), "3 0 3")
+    assert_eq(said(composite(), 22), "0 2 ")
+    for n in 1..23 {
+        assert_eq(said(triangle(), n), "refused")
+        assert_eq(said(triangle().slice(0, n), 25), "refused")
+    }
+    for n in 1..22 {
+        assert_eq(said(composite(), n), "refused")
+    }
+}
+
+test "contours that end out of order are refused" {
+    assert_eq(said(out_of_order(), 27), "refused")
 }

@@ -31,6 +31,13 @@ fn uint(d: bytes, at: i64, n: i64) -> i64 ! BaseError {
     return v
 }
 
+fn tag_at(d: bytes, at: i64) -> str ! BaseError {
+    if at + 4 > d.len() {
+        fail(BaseMalformed("a tag past the end at {at}"))
+    }
+    return d.slice(at, at + 4).to_str()
+}
+
 fn sint(d: bytes, at: i64, n: i64) -> i64 ! BaseError {
     let v = try uint(d, at, n)
     let top = 1.shl(8 * n - 1)
@@ -47,7 +54,7 @@ fn min_max(d: bytes, at: i64) -> str ! BaseError {
     let n = try uint(d, at + 4, 2)
     for i in 0..n {
         let r = at + 6 + 8 * i
-        parts.push(d.slice(r, r + 4).to_str() + ":" + (try coord(d, at, try uint(d, r + 4, 2))) + ":" + (try coord(d, at, try uint(d, r + 6, 2))))
+        parts.push((try tag_at(d, r)) + ":" + (try coord(d, at, try uint(d, r + 4, 2))) + ":" + (try coord(d, at, try uint(d, r + 6, 2))))
     }
     return parts.join(" ")
 }
@@ -71,7 +78,7 @@ fn script_at(d: bytes, tag: str, at: i64) -> BaseScript ! BaseError {
     }
     for i in 0..n {
         let r = at + 6 + 6 * i
-        mm.push(d.slice(r, r + 4).to_str() + " " + (try min_max(d, at + (try uint(d, r + 4, 2)))))
+        mm.push((try tag_at(d, r)) + " " + (try min_max(d, at + (try uint(d, r + 4, 2)))))
     }
     return BaseScript{ tag: tag, default_index: default_index, coords: coords, min_max: mm }
 }
@@ -83,7 +90,7 @@ fn axis_at(d: bytes, at: i64) -> BaseAxis ! BaseError {
     if tag_list != 0 {
         let t = at + tag_list
         for k in 0..(try uint(d, t, 2)) {
-            tags.push(d.slice(t + 2 + 4 * k, t + 6 + 4 * k).to_str())
+            tags.push(try tag_at(d, t + 2 + 4 * k))
         }
     }
     var scripts: [BaseScript] = []
@@ -91,7 +98,7 @@ fn axis_at(d: bytes, at: i64) -> BaseAxis ! BaseError {
         let s = at + script_list
         for k in 0..(try uint(d, s, 2)) {
             let r = s + 2 + 6 * k
-            scripts.push(try script_at(d, d.slice(r, r + 4).to_str(), s + (try uint(d, r + 4, 2))))
+            scripts.push(try script_at(d, try tag_at(d, r), s + (try uint(d, r + 4, 2))))
         }
     }
     return BaseAxis{ tags: tags, scripts: scripts }
@@ -123,4 +130,27 @@ fn axis_lines(name: str, a: Option[BaseAxis]) -> [str] {
 /// The table as lines, horizontal axis then vertical.
 pub fn describe(b: Base) -> [str] {
     return axis_lines("horiz", b.horizontal) + axis_lines("vert", b.vertical)
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn table() -> bytes {
+    return unhex("00010000000800000012000400016c61746e00080000000000000001726f6d6e")
+}
+
+fn said(data: bytes) -> str {
+    let r: Base ! BaseError = parse(data)
+    return match r {
+        Ok(x) -> describe(x).join("/")
+        Err(_e) -> "refused"
+    }
+}
+
+test "a table cut off anywhere is refused" {
+    assert_eq(said(table()), "horiz tags romn/horiz script latn -1 /vert -")
+    for n in 0..table().len() {
+        assert_eq(said(table().slice(0, n)), "refused")
+    }
 }
