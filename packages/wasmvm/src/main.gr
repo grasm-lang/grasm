@@ -172,7 +172,7 @@ pub fn parse(data: bytes) -> Module ! WasmError {
         let id = try byte_at(c)
         let size = try uleb(c)
         let section_end = c.at + size
-        if section_end > data.len() {
+        if size < 0 or size > data.len() - c.at {
             fail(Truncated(c.at))
         }
         if id == 1 {
@@ -230,7 +230,7 @@ pub fn parse(data: bytes) -> Module ! WasmError {
             let n = try uleb(c)
             for _i in 0..n {
                 let len = try uleb(c)
-                if c.at + len > data.len() {
+                if len < 0 or len > data.len() - c.at {
                     fail(Truncated(c.at))
                 }
                 let name = data.slice(c.at, c.at + len).to_str()
@@ -247,7 +247,7 @@ pub fn parse(data: bytes) -> Module ! WasmError {
             for i in 0..n {
                 let body_size = try uleb(c)
                 let body_end = c.at + body_size
-                if body_end > data.len() {
+                if body_size < 0 or body_size > data.len() - c.at {
                     fail(Truncated(c.at))
                 }
                 var locals: [i64] = []
@@ -262,7 +262,10 @@ pub fn parse(data: bytes) -> Module ! WasmError {
                         locals.push(t)
                     }
                 }
-                let body = data.slice(c.at, c.at + body_end - c.at)
+                if c.at > body_end {
+                    fail(BadSection(10))
+                }
+                let body = data.slice(c.at, body_end)
                 let ti = if i < type_indices.len() { type_indices[i] } else { 0 }
                 funcs.push(WasmFunc{ type_index: ti, locals: locals, body: body })
                 c.at = body_end
@@ -278,13 +281,15 @@ pub fn parse(data: bytes) -> Module ! WasmError {
                 let offset = try sleb(c)
                 let _end = try byte_at(c)
                 let len = try uleb(c)
-                if c.at + len > data.len() {
+                if len < 0 or len > data.len() - c.at {
                     fail(Truncated(c.at))
                 }
                 data_offsets.push(offset)
                 data_bytes.push(data.slice(c.at, c.at + len))
                 c.at = c.at + len
             }
+        } else if id > 13 {
+            fail(BadSection(id))
         } else {
             try skip(c, section_end - c.at)
         }
@@ -294,6 +299,11 @@ pub fn parse(data: bytes) -> Module ! WasmError {
         c.at = section_end
     }
 
+    // A module that was cut off between two sections declares functions and
+    // has no bodies for them.
+    if funcs.len() != type_indices.len() {
+        fail(BadSection(10))
+    }
     Module{
         types: types,
         funcs: funcs,
@@ -735,4 +745,39 @@ pub fn read_memory(s: Store2, at: i64, n: i64) -> [i64] {
         }
     }
     out
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn module() -> bytes {
+    return unhex("0061736d010000000105016000017f030201000a06010400412a0b")
+}
+
+fn said(data: bytes) -> str {
+    let r: Module ! WasmError = parse(data)
+    return match r {
+        Ok(x) -> "{x.funcs.len()}"
+        Err(_e) -> "refused"
+    }
+}
+
+fn changed(whole: bytes, at: i64, to: [i64]) -> bytes {
+    return whole.slice(0, at).concat(bytes_of(to)).concat(whole.slice(at + to.len(), whole.len()))
+}
+
+test "a module that is not all there is refused" {
+    assert_eq(said(module()), "1")
+    for n in 0..module().len() {
+        // Cut between two sections, a module is whole until it has declared a function.
+        assert_eq(said(module().slice(0, n)), if n == 8 or n == 15 { "0" } else { "refused" })
+    }
+}
+
+test "lengths that do not fit are refused" {
+    // A body shorter than what stands in it, a section that is none, and lengths with the sign bit set.
+    assert_eq(said(changed(module(), 22, [0])), "refused")
+    assert_eq(said(module().concat(bytes_of([200, 0]))), "refused")
+    assert_eq(said(module().concat(bytes_of([0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 1]))), "refused")
 }
