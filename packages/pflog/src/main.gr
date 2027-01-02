@@ -70,11 +70,11 @@ fn addr_len(family: i64) -> i64 {
 /// The header (the 64-byte OpenBSD layout, with addresses sized by the
 /// family) and the payload after `hdrlen` bytes.
 pub fn decode(data: bytes) -> PflogHeader ! PflogError {
-    let n = addr_len(data.at(1))
     let fixed = 100
     if data.len() < fixed {
         fail(TooShort(data.len()))
     }
+    let n = addr_len(data.at(1))
     let hdrlen = data.at(0)
     let start = if hdrlen > fixed { hdrlen } else { fixed }
     PflogHeader{ hdrlen: hdrlen, addrfamily: data.at(1), action: data.at(2), reason: data.at(3),
@@ -113,4 +113,15 @@ pub fn action_name(a: i64) -> str {
     let names = ["pass", "block", "scrub", "noscrub", "nat", "nonat", "binat", "nobinat", "rdr",
         "nordr", "synproxy-drop", "defer", "match", "divert", "rt", "afrt"]
     if a >= 0 and a < names.len() { names[a] } else { "unknown" }
+}
+
+test "a header cut off anywhere is refused" {
+    for n in 0..120 {
+        let r: PflogHeader ! PflogError = decode(bytes_filled(n, 0))
+        let found = match r {
+            Ok(h) -> h.payload.len()
+            Err(_e) -> -1
+        }
+        assert_eq(found, if n < 100 { -1 } else { n - 100 })
+    }
 }
