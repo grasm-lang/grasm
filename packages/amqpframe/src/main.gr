@@ -195,9 +195,13 @@ pub fn heartbeat() -> bytes {
 /// smaller than it: seven of header and one of frame-end. A client that
 /// splits at the maximum itself sends frames the server refuses, which is a
 /// bug that only appears on large messages.
+///
+/// A maximum of 0 is AMQP's word for none, and the body is one frame. The
+/// protocol allows no other below 4096, and one that leaves no room for a
+/// single byte is taken for that, which every peer has to accept.
 pub fn split_body(channel: i64, data: bytes, frame_max: i64) -> [bytes] {
     var out: [bytes] = []
-    let room = frame_max - 8
+    let room = if frame_max == 0 { data.len() } else if frame_max < 9 { 4088 } else { frame_max - 8 }
     var at = 0
     while at < data.len() {
         var take = data.len() - at
@@ -537,4 +541,13 @@ test "a number too long for 32 bits is written in 64" {
         let r: ([(str, AmqpValue)], i64) ! AmqpError = decode_table(encode_table([("n", int_value(n))]) ?? bytes_of([]), 0)
         assert_eq((r ?? ([], 0)).0.map(|e| "{e.1.kind}{e.1.number}").join(" "), "{kind}{n}")
     }
+}
+
+test "a body is split by any maximum" {
+    let data = bytes_filled(10000, 7)
+    for (most, sizes) in [(0, "10008"), (-1, "4096 4096 1832"), (1, "4096 4096 1832"), (8, "4096 4096 1832"), (4096, "4096 4096 1832"), (10008, "10008"), (10007, "10007 9")] {
+        assert_eq(split_body(1, data, most).map(|f| "{f.len()}").join(" "), sizes)
+    }
+    assert_eq(split_body(1, data, 9).len(), 10000)
+    assert_eq(split_body(1, "".to_bytes(), 0).len(), 0)
 }
