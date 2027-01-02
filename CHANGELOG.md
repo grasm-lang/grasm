@@ -165,6 +165,8 @@ everything under 1.1.1 below as well.
     what `cat a.bz2 b.bz2` or `pbzip2` writes lost everything after the first
     part, without an error. Every stream is read now. One that is cut off is
     refused; what starts no stream is passed over, as `bzip2 -d` does.
+  - `packages/gif` panicked on a picture cut off inside an extension, and did not
+    come back from a code size that no GIF has. Both are errors now.
 
 ### Fixed
 

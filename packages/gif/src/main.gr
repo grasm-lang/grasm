@@ -232,6 +232,10 @@ pub fn deinterlace(pixels: [i64], width: i64, height: i64) -> [i64] {
 /// immediately preceding step; the answer is the previous string plus its own
 /// first character, and a decoder missing that case fails only on runs.
 pub fn lzw_decode(codes: bytes, minimum: i64) -> [i64] ! GifError {
+    // A code has twelve bits at most.
+    if minimum < 0 or minimum > 12 {
+        fail(BadCode(minimum))
+    }
     let clear = (1).shl(minimum)
     let stop = clear + 1
     var table = starting_table(clear)
@@ -479,8 +483,15 @@ fn read_blocks(inout image: GifImage, data: bytes, from: i64) ! GifError {
         if marker != 33 {
             fail(Truncated(at))
         }
+        // The label, and a size or a first sub-block's length.
+        if at + 3 > data.len() {
+            fail(Truncated(at))
+        }
         let label = data.at(at + 1)
         if label == 249 {
+            if at + 7 > data.len() {
+                fail(Truncated(at))
+            }
             let control = data.at(at + 3)
             disposal = control.ushr(2).bit_and(7)
             delay = read16(data, at + 4)
@@ -542,6 +553,9 @@ fn read_frame(image: GifImage, data: bytes, at: i64, delay: i64,
         let entries = palette_entries(packed.bit_and(7))
         frame.palette = read_palette(data, next, entries)
         next = next + entries * 3
+    }
+    if next >= data.len() {
+        fail(Truncated(data.len()))
     }
     let minimum = data.at(next)
     let block = read_sub_blocks(data, next + 1)
@@ -735,5 +749,37 @@ fn draw_frame(inout canvas: [i64], image: GifImage, frame: GifFrame) {
             canvas[to + 1] = colour.1
             canvas[to + 2] = colour.2
         }
+    }
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn picture() -> bytes {
+    return unhex("47494638396103000200810000000000ff000000ff000000ff21ff0b4e45545343415045322e30030103000021fe046e6f74650021f9040105000100" +
+        "2c00000000030002000008080001041030406040003b")
+}
+
+test "a file cut off in an extension is refused" {
+    // The first picture's own data starts at 70; what is missing of
+    // that is filled in.
+    for n in 0..picture().len() {
+        let r: GifImage ! GifError = parse(picture().slice(0, n))
+        let frames = match r {
+            Ok(g) -> g.frames.len()
+            Err(_e) -> 0
+        }
+        assert_eq(frames, if n > 70 { 1 } else { 0 })
+    }
+}
+
+test "a code has twelve bits at most" {
+    for minimum in [0 - 1, 13, 63, 64, 255] {
+        let r: [i64] ! GifError = lzw_decode(bytes_of([1, 2, 3, 4]), minimum)
+        assert(match r {
+            Ok(_) -> false
+            Err(_e) -> true
+        })
     }
 }
