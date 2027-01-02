@@ -137,9 +137,12 @@ everything under 1.1.1 below as well.
   the connection was opened and called verified. Shown with the packages of
   1.1.0 and of 1.1.1 on 1.1.0's published macOS binary, natively, in a bundle
   and under `grasm run`; 1.0.0 has no such package. Each signature is checked
-  now, and with it what OpenSSL asks of a chain: that an issuer is a CA and may
-  sign, how long the path is, the dates, the purpose, and that no critical
-  extension is unknown. **If a program of yours used these packages over a
+  now, and with it that an issuer is a CA and may sign, how long the path is, the
+  dates, the purpose, that no critical extension is unknown, and that the name
+  constraints of every CA on the path allow the host and the names in the
+  certificate. An address is looked for among the certificate's addresses only,
+  and no longer among its host names. What OpenSSL asks beyond that is in
+  `docs/known-issues.md`. **If a program of yours used these packages over a
   network you do not trust, change the passwords and keys it sent.** Build it
   again with 1.1.2's packages. They are in the repository and not in the
   archives, so a copy in a project has to be replaced. `packages/certchain` took a
@@ -147,16 +150,22 @@ everything under 1.1.1 below as well.
   1.1.0 and 1.1.1 holds valid what a forger signed himself under that name.
 
   **A program that reads these errors may stop compiling**, and we saw no way
-  round it: `TlsError` has eight new variants (`BadChainSignature`, `NotACa`,
+  round it: `TlsError` has nine new variants (`BadChainSignature`, `NotACa`,
   `NoCertSign`, `PathTooLong`, `UnsupportedAlgorithm`,
-  `UnknownCriticalExtension`, `AlgorithmMismatch`, `WrongPurpose`) and
-  `ChainError` five (`NoCertSign`, `UnknownCriticalExtension`,
-  `UnsupportedAlgorithm`, `AlgorithmMismatch`, `LeafUsage`), so a `match` over
+  `UnknownCriticalExtension`, `AlgorithmMismatch`, `WrongPurpose`,
+  `NameNotAllowed`) and `ChainError` six (`NoCertSign`, `UnknownCriticalExtension`,
+  `UnsupportedAlgorithm`, `AlgorithmMismatch`, `LeafUsage`, `NameNotAllowed`), so a `match` over
   them without `_` needs one; and `CertFacts` has four new fields
   (`key_usage_present`, `extended_key_usage`, `unknown_critical`,
-  `algorithms_match`), which a program that builds one has to give. No other
-  type or signature that a caller meets changed in a package since 1.1.1, and none
-  has a new dependency.
+  `algorithms_match`), which a program that builds one has to give. To check every
+  kind of signature, `tlsverify`, `tlsclient`, `https_client` and `http2client` bring
+  six more packages with them: `ecc`, `ecdsa`, `ed25519`, `modarith`, `rfc6979` and
+  `sha1`, and `tlsverify` also `x25519`. A program that uses one of the four and has a
+  package of its own with such a name, or a type named `EcCurve`, `EcPoint`,
+  `EcError`, `EcdsaSignature`, `EcdsaError`, `Ed25519Point`, `Ed25519Error`,
+  `ModField`, `ModError`, `Rfc6979`, `Rfc6979Error` or, with `tlsverify`, `Fe`, has to
+  rename it. No other type or signature that a caller meets changed in a package
+  since 1.1.1, and no other package brings one that it did not.
 - **`packages/zstd` read a damaged file as a good one.** One to three bytes
   after the last frame were passed over, so a file cut to its first three bytes
   decoded to nothing, without an error; so did a skippable frame that says it is
@@ -247,9 +256,9 @@ everything under 1.1.1 below as well.
   - `packages/postgres`: a cut row from the server ended the client.
   - `packages/icmpv6`, `packages/pflog`: a short message or header did.
   - `packages/dnssec`: a name beyond ASCII ended the program or was packed wrong.
-  - `packages/sshcert`: a certificate was held valid whose ECDSA signature had
-    bytes left over inside it or behind it, or a number without the zero that
-    keeps it positive. OpenSSH refuses each of them. The signed text was not
+  - `packages/sshcert`: a certificate was held valid whose CA's signature, Ed25519,
+    RSA or ECDSA, had bytes left over behind it, or an ECDSA one bytes inside it
+    or a number without the zero that keeps it positive. OpenSSH refuses each of them. The signed text was not
     another one: what was lost is that one certificate has one form.
   - `packages/keymap`: a character of more than one byte that a terminal's read
     cut in two ended the program. It is held until the rest comes.

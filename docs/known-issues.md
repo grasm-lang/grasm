@@ -245,7 +245,10 @@ signed by another key   refused           connects   connects   connects
 ```
 
 With 1.1.2's packages the second is refused by all nine: "the signature on localhost
-does not check under its issuer's key". `certchain.ends_at_root` took a certificate
+does not check under its issuer's key". Name constraints, by which
+a CA may issue for some hosts only, were passed over too, and a certificate that
+carried the host name `10.0.0.1` was good for that address; neither is so now.
+`certchain.ends_at_root` took a certificate
 with a root's name for that root, so `certchain.verify_chain` held one valid that the
 forger had signed himself with the root's name as its own, run likewise. What is checked now is in
 docs/self-hosting.md §6.37, and `tlschaindiff`, `tlscontrols` and `tlsdiff` hold it.
@@ -253,7 +256,9 @@ docs/self-hosting.md §6.37, and `tlschaindiff`, `tlscontrols` and `tlsdiff` hol
 with them, whichever way the program is run or built. If one has, over a network
 you do not trust, change the passwords and keys it sent. The new errors are new
 variants of `TlsError` and `ChainError`, and `CertFacts` has four new fields, so a
-`match` without `_` and a program that builds a `CertFacts` stop compiling.
+`match` without `_` and a program that builds a `CertFacts` stop compiling. The
+four packages bring others with them, whose names and types a program cannot have
+as its own; the changelog lists them.
 
 **pycookies wrote a line break into the header it makes -- *closed 2027-01-02
 for 1.1.2, was S1, both commands*.** In 1.1.0, shown with its published binary,
@@ -382,8 +387,8 @@ compare the length of what comes out with what the file should hold.
 
 **Seven more readers took a damaged file for a good one, stopped on it, or
 refused a good one -- *closed 2027-01-02 for 1.1.2, were S1, both commands*.**
-Each was shown in 1.1.0 with its published binary, and holds in 1.1.1, whose
-packages are the same; none is in 1.0.0. They were found by cutting good files at
+Each was shown in 1.1.0 with its published binary, and holds in 1.1.1, where
+these eight packages are the same; none is in 1.0.0. They were found by cutting good files at
 every length, changing single bytes and putting stray ones after them, which the
 gates had not done.
 
@@ -431,7 +436,10 @@ version:** ask for the control characters in any value that comes from outside.
 **Sixty-one more packages stopped on what they read, never came back, took all
 the memory, or gave a wrong answer without a word -- *closed 2027-01-02 for 1.1.2,
 were S1, both commands*.** Each was shown in 1.1.0 with its published binary, and
-holds in 1.1.1, whose packages are the same. Of them 1.0.0 has `postgres`,
+holds in 1.1.1, where they are the same but for `codesig`, whose change there left
+the lines at fault as they were. (The libraries that differ between the two are
+`codesig`, `jqformat`, `lsm`, `perljsonpp`, `perltextwrap`, `sqlitejournal` and
+`toml`.) Of them 1.0.0 has `postgres`,
 `wasmvm` and `x25519`. Each has a test that fails on the code before.
 
 They were found by a sweep: of the 621 packages with a function that reads and can
@@ -486,8 +494,7 @@ not read what comes from a source it does not trust:
 | `matroska`, `jpegmeta`, `symtab`, `chainedfixups`, `elfread`, `ranlibindex`, `debugnames`, `dwarfline`, `codesig`, `cff`, `cmap`, `glyf`, `basetable`, `varstore`, `csreq`, `jks`, `midx`, `xar`, `zipcrypto`, `terminfo`, `tzfile`, `wkt` | a file that is cut, or a place outside it | a panic | read only files you trust |
 
 **gpx does not read the time of a point -- *open, S3, both commands*.** `time` of
-a `GpxPoint` is -1 always. Comments, CDATA and names with a prefix (`gpx:wpt`) are
-not read either. **formdata** does not put together a name that is sent in pieces,
+a `GpxPoint` is -1 always. Names with a prefix (`gpx:wpt`) are not read either. **formdata** does not put together a name that is sent in pieces,
 `filename*0*`; it is as if there were none (S3). **tzrule** takes the year of an
 instant in UTC, so a rule by which summer time lasts all year is an hour out in
 the last or first hours of a year (S3).
@@ -536,6 +543,15 @@ one another need 125 MB at 8,000 deep and 1 GB at 32,000.
 - `symtab` and `elfread` keep each symbol's name as it stands, and the names of a file
   made for it may all lead into one long text: 94 MB and 1.7 s, and 84 MB and 3.2 s,
   for a file of 80 KB, four times that for twice the size.
+- `chainedfixups` keeps each import's name as it stands, in the same way: a small file
+  whose imports all lead into one long name takes the two multiplied.
+- `apng.decode` gives every frame as the whole picture, four bytes a pixel, and takes
+  up to 1,073,741,824 pixels and 1,024 for each byte of the file: 4 GiB, and 4 KiB a
+  byte. A file of 20 KB can ask for all of it, as a recording in which little moves
+  does for 1.4 GB. Its size and the number of its frames stand in `IHDR` and `acTL`.
+- `isobmff.tracks` takes up to 2,097,152 samples of one size and 32 for each byte of the
+  file, at about 190 bytes each: 400 MB for a small file, and 6 KB a byte. An hour
+  of ADPCM sound in a QuickTime file is 158,760,000.
 - `gif.parse` and `gif.render` give every frame as a list of numbers, 24 bytes a
   pixel. The largest file found here, 1.9 MB with 684 frames of 1126 by 671, would need 12 GB.
 
@@ -589,6 +605,9 @@ rare, or refuses or accepts a little too much; none ends the program.
   libjpeg's.
 - `flacdec` reads a file that is cut exactly between two frames, and gives the samples
   that are there, as ffmpeg does; compare their number with what `flacmeta` reads in the file's head.
+- `jpeg` refuses a picture of four components (CMYK), whose fourth was lost before.
+- `bmpread` refuses a run-length picture whose rows end early if it has more
+  than 4,194,304 pixels and 512 for each byte of the file.
 - `tiff` refuses a file without `StripByteCounts`, which libtiff reads by guessing.
   1.1.0 gave wrong pixels for it.
 - `midi` refuses a file whose header counts more tracks than are there.
@@ -597,6 +616,13 @@ rare, or refuses or accepts a little too much; none ends the program.
 - `tlsverify` takes the first root of its store whose name fits and no other, so where a
   store holds two roots of one name and different keys it can refuse a good server. It
   does not ask whether a certificate was revoked, and nor does `tlsclient`.
+- `tlsverify` and `certchain` read the name constraints on host names and addresses. One
+  on another form, a directory name, a mail address or a URI, says nothing of a host: it is
+  passed over, and where the extension is critical the chain is refused.
+- `tlsverify` takes a server's certificate that is itself a CA whose key may only sign
+  certificates, and a handshake signed with RSA PKCS#1 v1.5, which TLS 1.3 forbids there.
+  It refuses a certificate whose key is for key agreement alone. OpenSSL decides each of
+  the three the other way.
 - `codesig.problems` finds none in a signature that lists no page of the file, and
   so covers nothing: look at the number of `code` slots too.
 - `formdata` reads a charset that it does not know as Latin-1, and a name that ends

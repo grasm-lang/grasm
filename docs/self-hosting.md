@@ -16235,6 +16235,11 @@ and bytes after the certificate.
   under the root's name (refused: "the signature on localhost does not
   check under its issuer's key"), and the count of cases asserted.
   `handshakes: 7   as expected: 7   wrong: 0`.
+- Since 2027-01-02 name constraints are read as well (section 6.107), and the
+  gate has 52 chains, 32 of them refused, and 17 controls. OpenSSL agrees but
+  for four: the two above, a critical constraint on a directory name, which
+  nothing here reads, and a wildcard name that reaches a host its CA may not
+  issue for, where OpenSSL holds the name in the certificate alone.
 - Unchanged and still passing: `certdiff` (`certificates: 30 ... forgeries
   accepted: 0`), `httpsdiff` (`requests: 6   as expected: 6`),
   `tlsverify-demo` and `tls-demo` ("every claim held"), each the same
@@ -17484,8 +17489,20 @@ them; docs/known-issues.md has each, and what was left. Two things came of it th
 - `damaged` asks every public function that takes bytes, 1,280 of 426 packages in 386,811 variations, and names the 288 others with a reason; before, it asked one function of each of 343
   packages. Sixteen small files that took all the memory, or had no end, are in it, and each is caught on the packages as they were. Wider, it found `keymap` and `machofat`. It takes 55
   seconds on this machine, with four programs side by side.
-- `scripts/apicheck.py OLD` says what a program could meet when the libraries go from one commit to another: a new dependency, a new type, a type or a signature that changed. From v1.1.1
-  to here it names three, the two error types and `CertFacts` of section 6.37, and no more. It is no gate, since it needs the commit of the last release.
+- `scripts/apicheck.py OLD` says what a program could meet when the libraries go from one commit to another: a package that a library brings with it, a new type, a type or a signature
+  that changed. At first it read no dependency at all, for want of the form that every manifest here has, `[dependencies.NAME]`, and so found none; the third reading below showed it. It
+  follows them all the way down now, and stops with an error if a source imports a package that it did not read from the manifest beside it. It names `codepage`, which `formdata` had
+  gained and has no more. From v1.1.1 to here it names the two error types and `CertFacts` of section 6.37, and the packages that `tlsverify` brings since then to check signatures: six with
+  `tlsclient`, `https_client` and `http2client`, and `x25519` besides for `tlsverify` alone. The changelog has each, and there is nothing else. It is no gate, since it needs the commit of the last
+  release.
+
+**A third reading**, the same day, of the mends that the first two had led to. They held, and it found these:
+
+- `certchain` passed over name constraints that are not marked critical, so a CA that may issue for one domain could do so for any. It reads the ones on host names and addresses now, critical or
+  not, and `tlsverify` holds the host against them too (section 6.37). An asked address that stood in a certificate as a host name was taken, and is not.
+- Two of the line mends changed a good text: `contentline.escape_text` wrote the CR of a line break as it was, where it is a part of `\n`, and `mime.fold_header` added spaces to a value that was folded already.
+- Four limits refused a good file that was read before: `isobmff` a minute of ADPCM sound in a QuickTime file, which counts its frames as samples of one byte; `aiff` the length that SoX writes to a
+  pipe for five channels or more at some widths; `apng` a recording of 140 frames in which little moves; and `plist` a file that names one piece of data many times over.
 
 It is no proof for what was not read. The sweep and the gate find a program that ends, stops or fills the memory; a wrong answer from a good file they do not find.
 

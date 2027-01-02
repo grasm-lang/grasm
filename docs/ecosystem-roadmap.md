@@ -341,8 +341,8 @@ against OpenSSL's own server on every gate run: one RSA, one ECDSA, one
 through a root, and four that must be refused, one of them a certificate a
 forger signed under a trusted root's name. Until 2026-12-17 that one was
 accepted: the chain was built by name and no link's signature was checked
-(docs/self-hosting.md §6.37). `tlschaindiff` now puts 29 chains to the
-same check offline, 19 of which must be refused.
+(docs/self-hosting.md §6.37). `tlschaindiff` now puts 52 chains to the
+same check offline, 32 of which must be refused.
 
 The five pieces it is assembled from, each checked against certificates and
 signatures produced by an outside implementation:
