@@ -217,10 +217,11 @@ pub fn error_of(m: PgMessage) -> PgError {
     PgError{ why: why, code: code }
 }
 
-/// A `RowDescription`.
+/// A `RowDescription`. One that is cut off or holds less than it says has
+/// no columns here; `collect` says so in `error`.
 pub fn columns_of(m: PgMessage) -> [Column] {
     var out: [Column] = []
-    if m.tag != "T" {
+    if m.tag != "T" or not columns_whole(m.body) {
         return out
     }
     let b = m.body.to_list()
@@ -238,13 +239,53 @@ pub fn columns_of(m: PgMessage) -> [Column] {
     out
 }
 
+/// Whether a `RowDescription` holds every column it says it has.
+fn columns_whole(body: bytes) -> bool {
+    let b = body.to_list()
+    if b.len() < 2 {
+        return false
+    }
+    var at = 2
+    for _k in 0..read_be16(b, 0) {
+        // `read_cstring` answers one past the zero, or past the end.
+        at = read_cstring(b, at).1 + 18
+        if at > b.len() {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether a `DataRow` holds every value it says it has.
+fn row_whole(body: bytes) -> bool {
+    let b = body.to_list()
+    if b.len() < 2 {
+        return false
+    }
+    var at = 2
+    for _k in 0..read_be16(b, 0) {
+        if at + 4 > b.len() {
+            return false
+        }
+        let length = read_be32(b, at)
+        at = at + 4 + if length > 0 { length } else { 0 }
+        if at > b.len() {
+            return false
+        }
+    }
+    true
+}
+
 /// A `DataRow`. A length of -1 is SQL NULL, which is *not* the empty string —
 /// a driver that flattens the two has thrown away the difference the database
 /// spent a bit per column keeping.
+///
+/// A row that is cut off or holds less than it says has no values here;
+/// `collect` says so in `error`.
 pub fn row_of(m: PgMessage) -> Row {
     var values: [str] = []
     var nulls: [bool] = []
-    if m.tag != "D" {
+    if m.tag != "D" or not row_whole(m.body) {
         return Row{ values: values, nulls: nulls }
     }
     let b = m.body.to_list()
@@ -278,13 +319,18 @@ pub fn command_tag(m: PgMessage) -> str {
 }
 
 /// Every message of one query's reply, folded into a result.
+///
+/// A row or a description of the columns that the server sent damaged is
+/// an `error`, in the words `libpq` uses for it, and is not among the rows.
 pub fn collect(ms: [PgMessage]) -> Result {
     var columns: [Column] = []
     var rows: [Row] = []
     var tag = ""
     var error = ""
     for m in ms {
-        if m.tag == "T" {
+        if (m.tag == "T" and not columns_whole(m.body)) or (m.tag == "D" and not row_whole(m.body)) {
+            error = "insufficient data in \"{m.tag}\" message"
+        } else if m.tag == "T" {
             columns = columns_of(m)
         } else if m.tag == "D" {
             rows.push(row_of(m))
@@ -445,4 +491,35 @@ pub fn run(conn: i64, sql: str) -> Result ! IoError / {net} {
     // `Z` is ReadyForQuery, which ends every reply.
     let ms = try read_until(conn, ["Z"])
     collect(ms)
+}
+
+fn message(tag: str, body: [i64]) -> PgMessage {
+    return PgMessage{ tag: tag, body: bytes_of(body) }
+}
+
+test "a damaged row or description is an error and not a row" {
+    // One column `n`, an int4; then a row of two values, the second NULL.
+    let columns = [0, 1, 110, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 23, 0, 4, 255, 255, 255, 255, 0, 0]
+    let row = [0, 2, 0, 0, 0, 2, 52, 50, 255, 255, 255, 255]
+    let good = collect([message("T", columns), message("D", row), message("C", [83, 0])])
+    assert_eq("{good.columns.len()} {good.rows.len()} {good.tag} {good.error}", "1 1 S ")
+    assert_eq(good.rows[0].values, ["42", ""])
+    assert_eq(good.rows[0].nulls, [false, true])
+    for n in 0..columns.len() {
+        let r = collect([message("T", columns.slice(0, n)), message("D", row)])
+        assert_eq("{r.columns.len()} {r.rows.len()} {r.error}", "0 1 insufficient data in \"T\" message")
+    }
+    for n in 0..row.len() {
+        let r = collect([message("T", columns), message("D", row.slice(0, n)), message("D", row)])
+        assert_eq("{r.columns.len()} {r.rows.len()} {r.error}", "1 1 insufficient data in \"D\" message")
+    }
+}
+
+test "a length the row does not hold is an error" {
+    for length in [[0, 0, 0, 3], [127, 255, 255, 255], [0, 255, 255, 255]] {
+        let r = collect([message("D", [0, 1] + length + [52, 50])])
+        assert_eq("{r.rows.len()} {r.error}", "0 insufficient data in \"D\" message")
+        assert_eq(row_of(message("D", [0, 1] + length + [52, 50])).values.len(), 0)
+    }
+    assert_eq(columns_of(message("T", [255, 255, 110, 0])).len(), 0)
 }
