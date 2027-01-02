@@ -129,6 +129,33 @@ everything under 1.1.1 below as well.
 
 ### Security
 
+- **`packages/tlsclient`, `https_client` and `http2client` accepted a forged
+  certificate for any host.** `packages/tlsverify`, which checks the server for
+  them, put the certificates together by name and never asked whether one had
+  signed the next, nor whether it may sign any. So anyone between the program
+  and the server could name a trusted root in a certificate of their own, and
+  the connection was opened and called verified. Shown with the packages of
+  1.1.0 and of 1.1.1 on 1.1.0's published macOS binary, natively, in a bundle
+  and under `grasm run`; 1.0.0 has no such package. Each signature is checked
+  now, and with it what OpenSSL asks of a chain: that an issuer is a CA and may
+  sign, how long the path is, the dates, the purpose, and that no critical
+  extension is unknown. **If a program of yours used these packages over a
+  network you do not trust, change the passwords and keys it sent.** Build it
+  again with 1.1.2's packages. `packages/certchain` took a certificate for the
+  root because it had the root's name; `verify_chain` of 1.1.0 and 1.1.1 is open
+  to it too.
+
+  **A program that reads these errors may stop compiling**, and we saw no way
+  round it: `TlsError` has eight new variants (`BadChainSignature`, `NotACa`,
+  `NoCertSign`, `PathTooLong`, `UnsupportedAlgorithm`,
+  `UnknownCriticalExtension`, `AlgorithmMismatch`, `WrongPurpose`) and
+  `ChainError` five (`NoCertSign`, `UnknownCriticalExtension`,
+  `UnsupportedAlgorithm`, `AlgorithmMismatch`, `LeafUsage`), so a `match` over
+  them without `_` needs one; and `CertFacts` has four new fields
+  (`key_usage_present`, `extended_key_usage`, `unknown_critical`,
+  `algorithms_match`), which a program that builds one has to give. No other
+  type or signature that a caller meets changed in a package since 1.1.1, and none
+  has a new dependency.
 - **`packages/zstd` read a damaged file as a good one.** One to three bytes
   after the last frame were passed over, so a file cut to its first three bytes
   decoded to nothing, without an error; so did a skippable frame that says it is
@@ -158,7 +185,11 @@ everything under 1.1.1 below as well.
   and the host as well. Each is one line now, as with Go's `net/http`; the new
   `http.one_line` does it. No call changes. A program that put two headers into
   one value, or folded a long one, sends one line instead: call `with_header` for
-  each. In every published version.
+  each. In every published version. The same is done now by
+  `https_client`, `http2client`, `websocket`, `netdiscovery`, `gopher`, `whois`, `respserver`, `sse`, `mime`,
+  `contentline` (and so `icalendar` and `vcard`) and `mboxfile`; and
+  `formdata.build` writes `%0D`, `%0A` and `%22` in a name, as browsers do. What
+  is left to the caller is in `docs/known-issues.md`.
 - **Seven more readers took a damaged file for a good one, or stopped on it.**
   Each was shown in 1.1.0, and none of these packages is in 1.0.0.
   - `packages/bzip2` read the first stream of a file and passed over the rest, so
@@ -183,11 +214,12 @@ everything under 1.1.1 below as well.
     `decompress_framed` compares the length the frame gives.
   - `packages/apng` gave the frames it found when a file was cut off between two,
     fewer than the file says it has. It holds the count to what is there now.
-- **Fifty-eight more packages stopped on what they read, never came back from it,
-  took all the memory, or gave a wrong answer without a word.** They were found by
+- **Sixty-one more packages stopped on what they read, never came back from it,
+  took all the memory, or gave a wrong answer without a word.** Most were found by
   giving every reader of the packages a small good file cut at every length, with
   stray bytes after it, and with its bytes changed. All are mended, and a gate,
-  `damaged`, does the same over 343 packages from now on. Shown in 1.1.0; in
+  `damaged`, does the same from now on for 1,280 functions of 426 packages, and
+  names the others with a reason. Shown in 1.1.0; in
   1.0.0 are only `postgres`, `wasmvm` and `x25519`. No signature changed. **With
   1.1.0 or 1.1.1**, what each did and what to do is in `docs/known-issues.md`.
 
@@ -200,16 +232,26 @@ everything under 1.1.1 below as well.
   - `packages/tlshandshake`, and so `tlsclient`: an X25519 share shorter than 32
     bytes from the server ended the client. `packages/tlsverify`: so did a
     signature whose lengths run past it, and one written in a form that DER does
-    not have could hold. `packages/x25519`: `shared_secret` gives `None` for a key
+    not have could hold; and it refused a good server whose P-256 key a CA with
+    an RSA or a P-384 key had signed, which is common. `packages/x25519`: `shared_secret` gives `None` for a key
     that is not 32 bytes long.
   - `packages/amqpframe`: a frame or a table that is not all there ended the
     program, and so did tables nested deep enough; more than a hundred deep is
-    refused now. A 64-bit integer was not read, and written wrong.
+    refused now. A 64-bit integer was not read, and written wrong. `split_body`
+    did not end for a largest frame of eight bytes or less, which the server
+    says.
+  - `packages/multipart`: the faults of `formdata` above: a part had its file's
+    name for its own, and a name with `\"` in it was cut. An empty field was
+    left out.
   - `packages/postgres`: a cut row from the server ended the client.
   - `packages/icmpv6`, `packages/pflog`: a short message or header did.
   - `packages/dnssec`: a name beyond ASCII ended the program or was packed wrong.
-  - `packages/sshcert`: a certificate whose signature has a byte too many was
-    held valid.
+  - `packages/sshcert`: a certificate was held valid whose ECDSA signature had
+    bytes left over inside it or behind it, or a number without the zero that
+    keeps it positive. OpenSSH refuses each of them. The signed text was not
+    another one: what was lost is that one certificate has one form.
+  - `packages/keymap`: a character of more than one byte that a terminal's read
+    cut in two ended the program. It is held until the rest comes.
 
   *Wrong answers from good files.*
   - `packages/gitindex`: after `git update-index --split-index` the file holds only
@@ -234,13 +276,22 @@ everything under 1.1.1 below as well.
     minus infinity, minus zero, or one too small for an exponent came out as
     another number.
   - `packages/dwarfaddr`: a name beyond Latin-1 ended the program.
+  - `packages/jpeg`: a picture kept as red, green and blue, as Adobe's programs
+    may write it, was converted as if it were luma and chroma; and one with a
+    byte of filling before a marker was refused.
 
   *Files that are damaged or made to harm.*
   - Cut off, and read as if they were whole: `caffile`, `aiff`, `aufile`, `midi`,
     `gpx`, `jpeg`, `uuencode`, `wasmvm` and `flacmeta`. They refuse it now.
   - Never came back, or took all the memory: `bmpread`, `tiff`, `rpmfile`,
     `wavmeta`, `isobmff`, `dyldinfo`, `dwarfaddr`, `jpeg`, `gpx` and, from ten
-    thousand lists in one another, `bencode`.
+    thousand lists in one another, `bencode`; and where what a file asks for is
+    small in each place and large in all of them together, `isobmff`, `plist`,
+    `apng`, `gif`, `wasmvm`, `cmap`, `cff`, `ion`, `dyldinfo`, `chainedfixups` and
+    `machofat`. 154 bytes of a property list took 2.6 GB. Each has a limit for
+    the whole now, far above any real file we have.
+  - `packages/xzfile` held the limit that a caller gives for each block and not
+    for the file, so 15 KB gave 200,000 bytes where 1,000 were allowed.
   - Ended the program: those, and `matroska`, `jpegmeta`, `symtab`,
     `chainedfixups`, `elfread`, `ranlibindex`, `debugnames`, `dwarfline`, `cff`,
     `cmap`, `glyf`, `basetable`, `varstore`, `codesig`, `csreq`, `jks`, `midx`,

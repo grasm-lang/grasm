@@ -96,12 +96,26 @@ and in 1.1.0 and 1.1.1: `pycookies` wrote a line break into a header;
 `pyurlparse` accepted text beside a bracketed host; `zstd`, `bzip2`, `xzfile`,
 `lzmaalone`, `lz4`, `lz4frame.block_decode` and `apng` read a damaged file as a
 good one; `gif` and `flacdec` stopped on one; `bzip2` lost every stream but the
-first; and `xzfile` refused good files; and fifty-eight more, below, which a sweep with
-damaged files and the gate made of it found. Changed in the same step, no clause
-being broken: `http` and `http_client` write a line break in a header as a space.
+first; and `xzfile` refused good files; and sixty-one more, below, which a sweep with
+damaged files, the gate made of it and two readings found. Changed in the same step, no
+clause being broken: `http`, `http_client` and eleven more write a line break in a
+header or a command as a space. **And on 2026-12-18**, found again when this page was
+read for 1.1.2: `tlsverify` accepted a certificate that nobody in its store had
+signed, in 1.1.0 and 1.1.1 (below, first).
 
-**Open S1 in a package: none.** Open S3: readers without a limit for nesting, or slow on it,
-functions that cannot refuse, and ten that accept a file that is not whole, all below.
+**S1 in a package: none is known to be open, and that is no proof that there is
+none.** What was asked, on 2027-01-02: 603 of the 621 packages that read and can
+refuse were given a small good file cut at every length, with stray bytes after it and
+with its bytes changed, and 1,280 functions of 426 packages that take bytes are
+asked so by a gate. That finds a program that ends, stops or takes all the memory. It
+does not find a wrong answer from a good file, unless the package has a gate that
+compares it with another program, and it uses one or two small files for each.
+Two readings then went through what had been changed, packages for networks,
+cryptography, compression, media, fonts and files, and found more in them than the
+sweep had: some were faults of the mends, others as old as the package. Most of the
+packages have not been read so. Open S3: readers without a limit for nesting, or slow on
+it, functions that cannot refuse, ten that accept a file that is not whole, and
+what the two readings left, all below.
 
 **Closed on 2026-12-23 in the Grasm toolchain** (docs/self-hosting.md §6.42),
 all S1, all `inout` arguments: one lost when a later argument leaves the
@@ -212,6 +226,34 @@ commands*.** Lines that run only inside a `go` task, in the task or in a
 function it calls, are listed as uncovered.
 
 ## Found on 2027-01-02 by comparing the packages with later releases of what they follow
+
+**The TLS client accepted a forged certificate for any host -- *closed 2026-12-18
+for 1.1.2, was S1, both commands*.** In 1.1.0 and 1.1.1; 1.0.0 has neither the
+client nor what checks a chain. `tlsverify.verify` put the server's certificates together with
+`certchain.build_path`, by the name of each issuer, and asked for the dates, the
+host and the server's own signature, and never whether an issuer had signed a
+certificate. `tlsclient.connect` calls it, and `https_client` and `http2client`
+connect with that. On 2027-01-02 a root, a certificate for `localhost` that it signed
+and one that another key signed under the root's name were given to OpenSSL's server,
+and the packages of both releases connected to it on the published 1.1.0 of macOS:
+
+```
+                        openssl verify    tlsclient, https_client, http2client
+                                          native     bundle     grasm run
+signed by the root      OK                connects   connects   connects
+signed by another key   refused           connects   connects   connects
+```
+
+With 1.1.2's packages the second is refused by all nine: "the signature on localhost
+does not check under its issuer's key". `certchain.ends_at_root` took a certificate
+with a root's name for that root, so a program of its own that calls
+`certchain.verify_chain` was open to it as well. What is checked now is in
+docs/self-hosting.md §6.37, and `tlschaindiff`, `tlscontrols` and `tlsdiff` hold it.
+**With 1.1.0 or 1.1.1:** nothing in these packages helps; do not send anything secret
+with them, whichever way the program is run or built. If one has, over a network
+you do not trust, change the passwords and keys it sent. The new errors are new
+variants of `TlsError` and `ChainError`, and `CertFacts` has four new fields, so a
+`match` without `_` and a program that builds a `CertFacts` stop compiling.
 
 **pycookies wrote a line break into the header it makes -- *closed 2027-01-02
 for 1.1.2, was S1, both commands*.** In 1.1.0, shown with its published binary,
@@ -386,7 +428,7 @@ signature changed and no program stops compiling; one that put two headers in
 one value on purpose, or folded a long one, writes one line. **With an earlier
 version:** ask for the control characters in any value that comes from outside.
 
-**Fifty-eight more packages stopped on what they read, never came back, took all
+**Sixty-one more packages stopped on what they read, never came back, took all
 the memory, or gave a wrong answer without a word -- *closed 2027-01-02 for 1.1.2,
 were S1, both commands*.** Each was shown in 1.1.0 with its published binary, and
 holds in 1.1.1, whose packages are the same. Of them 1.0.0 has `postgres`,
@@ -399,10 +441,13 @@ one byte changed in 400 places. What was not reached, for want of a good
 file: of those that read bytes `blowfish`, `cast5`, `ed448`, `gvar`, `idea`,
 `modarith`, `tlsverify` and `x25519`, which the gate reaches; of those that read text `audiodsp`, `awssig`,
 `bitmapindex`, `casefold`, `htmlentities`, `lca`, `log`, `maildir`, `taptest` and
-`uuidnamed`. The gate `damaged` goes over 343 packages that read bytes, every one
-but `pkgbom`, with fewer variations. Neither says that an answer is right, only
+`uuidnamed`. The gate `damaged` goes over 1,280 functions of 426 packages that take bytes, with
+fewer variations, and names the 288 others with a reason. Neither says that an
+answer is right, only
 that one comes; a wrong one was seen where a cut file was accepted or two
-programs were compared. The gate found one that the sweep had passed, `codesig`.
+programs were compared. The gate found three that the sweep had passed, `codesig`,
+`keymap` and `machofat`. What two readings of the changed packages found after that is in
+the table too.
 
 With 1.1.0 or 1.1.1 the caller cannot catch a panic, so it has to ask before, or
 not read what comes from a source it does not trust:
@@ -415,9 +460,17 @@ not read what comes from a source it does not trust:
 | `x25519` | a key that is not 32 bytes long | a panic | ask for the length |
 | `amqpframe`, `postgres` | a frame, a table or a row that is cut | a panic | connect only to servers you trust |
 | `amqpframe` | a 64-bit integer | refused, or written wrong | send 32-bit ones |
+| `amqpframe.split_body` | a largest frame of 8 bytes or less | no end | refuse such a server |
+| `multipart` | `filename` before `name`, a name with `\"` in it, an empty field | a wrong name; the field left out | none |
+| `https_client`, `http2client`, `websocket`, `netdiscovery`, `gopher`, `whois`, `respserver`, `sse`, `mime`, `contentline`, `mboxfile`, `formdata.build` | a line break in a text of the program's | a header, a command or an event of its own | ask for control characters first |
+| `tlsverify` (`tlsclient`) | a P-256 key that a CA with an RSA or a P-384 key signed | refused: a good server | none |
+| `keymap` | a character that a read cut in two | a panic | give it whole characters |
+| `jpeg` | red, green and blue; filling before a marker | wrong colours; refused | none |
+| `xzfile`, `debfile` | many blocks, and a limit | more than the limit | none |
+| `isobmff`, `plist`, `apng`, `gif`, `wasmvm`, `cmap`, `cff`, `ion`, `dyldinfo`, `chainedfixups`, `machofat` | 11 bytes to 50 KB that ask for the same thing many times over | no end, or all the memory | read only files you trust |
 | `icmpv6`, `pflog` | less than its fixed part | a panic | ask for the length |
 | `dnssec` | a name beyond ASCII | a panic, or packed wrong | give the name as punycode |
-| `sshcert` | a signature with an integer of 33 bytes | held valid | check the certificate with OpenSSH as well |
+| `sshcert` | a signature with an integer of 33 bytes, without its zero, or with bytes left over | held valid, for the text that was signed | check the certificate with OpenSSH as well |
 | `gitindex` | a split index | a part of it | refuse one with `link` among its `extensions` |
 | `tiff` | more than 64 strips | black below them | write it with fewer |
 | `gpx` | `<wpt lat="1" lon="2"/>`, or single quotes | a neighbour's name, or 0 and 0 | none |
@@ -480,8 +533,11 @@ one another need 125 MB at 8,000 deep and 1 GB at 32,000.
   as often as the server says in SCRAM. Four thousand million is a number they may
   say, and the program works through them all. `asn1.parse` shows the count in a
   file before; a server has to be one you trust, and PostgreSQL's own says 4,096.
-- `bmpread` needs about 0.75 GB for a run-length picture of 2^26 pixels, the most it
-  takes, and a file of some seventy bytes can say that it is one.
+- `symtab` and `elfread` keep each symbol's name as it stands, and the names of a file
+  made for it may all lead into one long text: 94 MB and 1.7 s, and 84 MB and 3.2 s,
+  for a file of 80 KB, four times that for twice the size.
+- `gif.parse` and `gif.render` give every frame as a list of numbers, 24 bytes a
+  pixel. The largest file found here, 1.9 MB with 684 frames of 1126 by 671, would need 12 GB.
 
 **Functions that cannot refuse -- *open, S3, both commands*.** All but the one
 of `codesig` have no error in their type, which cannot change before 2.0, and they end
@@ -493,8 +549,9 @@ packages, and where it was not so it is mended above.
 - Too short an input: `mpls.decode_entry`, `ospf.lsa_header` and `lsa_checksum`,
   `goquote.decode_rune`, `rustescape.debug_char`, `sdlevent` (`u32_at`, `i32_at`,
   `kind_of`, `decode`), `crc64.from_bytes`, `xzfile.check_kind`, `pcframe`
-  (`from_rgb`, `from_gray`), `suffixarray.lcp_array`, `keymap.decode_all`,
-  `cbor.is_canonical`.
+  (`from_rgb`, `from_gray`), `suffixarray.lcp_array`, `cbor.is_canonical`,
+  `crc32.from_bytes`, `proxyproto.render_ip`, `termios.raw_of`, `krb5kdf.nfold`;
+  and `crc32`, `crc64` and `oggpage.crc` where the table they are given is short.
 - An image whose space for the signature lies past its end:
   `codesig.linker_sign_limit`. `linker_sign` refuses it.
 - A key, a nonce or a block of a wrong size: `aes`, `age.public_of`, `aria`,
@@ -521,6 +578,34 @@ not say that the file is not whole.
   tried.
 - `pcapng` reads an empty file, and one cut between two blocks; `pnm` passes over stray
   bytes after a plain bitmap; `base32` takes a last group of a length that no encoder writes.
+
+**What the two readings of 2027-01-02 left -- *open, S3, both commands*.** Each is
+rare, or refuses or accepts a little too much; none ends the program.
+
+- `jpeg`: a picture whose quantization table is not in the file is decoded with
+  zeros, where djpeg refuses it. Colour that is halved from top to bottom alone
+  (1x2) is repeated and not smoothed as libjpeg does: 3.5 of 255 off on
+  average and 91 at most, on the picture tried. Halved across, or both ways, it is as
+  libjpeg's.
+- `flacdec` reads a file that is cut exactly between two frames, and gives the samples
+  that are there, as ffmpeg does; compare their number with what `flacmeta` reads in the file's head.
+- `tiff` refuses a file without `StripByteCounts`, which libtiff reads by guessing.
+  1.1.0 gave wrong pixels for it.
+- `midi` refuses a file whose header counts more tracks than are there.
+- `tzrule` takes `EST5:` and `/2:` for `EST5` and `/2`, and an offset of eighteen
+  digits, which it computes wrong; no zone has one.
+- `codesig.problems` finds none in a signature that lists no page of the file, and
+  so covers nothing: look at the number of `code` slots too.
+- `formdata` reads a charset that it does not know as Latin-1, and a name that ends
+  in a backslash as Python's `email` does, with the quote taken in.
+- Texts that a program gives and that are written as they are, a line break or a
+  separator in them included: the fields and the message of `syslog`, the command of
+  `stomp`, `robots.render`, `knownhosts.render`, `gitobj.write_commit` (an
+  author with a line break writes a header), `linkheader.render` (a `"` in a title, a
+  `>` in an address), `csp.build` (a `;`), the address and `cnonce` of `digestauth`, a
+  component's name in `icalendar` and `vcard`, and `log.render_text`. Ask for them
+  in what comes from outside. `cors`, `cloudevents`, `oauth2` and `cookiejar` give
+  headers as they were given too, and `http` and its clients clean them.
 
 **The packages that follow another program follow one release of it -- *by
 design*.** "As CPython 3.13 runs it" in a package's header means 3.13.1, the

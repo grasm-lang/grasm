@@ -17471,12 +17471,23 @@ with `lz4frame.block_decode`, and `apng`; and `http` writes a line break in a he
 Python is a later one. Nothing in `crates/`, `compiler/` or `tools/` uses them, so the commands are the same.
 `pycookies`, and `pyurlparse` for that host, follow CPython 3.13.17 and not 3.13.1; their oracles refuse a Python without those checks.
 
-**Fifty-eight more** were changed on the same day, for the same question asked of all of them: does a reader come back from a file that is cut,
-lengthened or changed? docs/known-issues.md has each, with what it did. 621 packages have a function that reads and can refuse, and 603 were swept. The
+**Sixty-one more** were changed on the same day, for the same question asked of all of them: does a reader come back from a file that is cut,
+lengthened or changed? docs/known-issues.md has each, with what it did. 621 packages have a function that reads and can refuse, and 603 were swept. Three of the sixty-one came up later, below. The
 commands are the same again: of these packages the toolchain uses `codesig` alone, for `linker_sign_limit`, which is as it was, and its linker is the same
-bytes before and after. What asks it from now on is a gate, `damaged`, with a small good file
-for each of 343 packages that read bytes, 89,221 variations of them, and three planted faults that it has to catch; `pkgbom`, whose smallest file is 35 KB, is
-the one it names and leaves out. It makes 277 gates. It found one package that the sweep had passed with a larger file, `codesig`, and more places in `jpeg`.
+bytes before and after. What asks it from now on is a gate, `damaged`. It makes 277 gates.
+
+**Two readings of those mends**, on 2027-01-02, found faults in them and beside them: good files refused that were read before (`gpx`, `aiff`, `bmpread`, `midi`), a library that
+had gained a dependency, so that a program with a type of the same name stopped compiling (`formdata`), and, older than the mends, limits that were held for one part of a
+file and not for all of it, texts of a program that wrote a line of their own into a protocol, and bytes left over in an SSH certificate's signature. Thirty-eight packages changed for
+them; docs/known-issues.md has each, and what was left. Two things came of it that stay:
+
+- `damaged` asks every public function that takes bytes, 1,280 of 426 packages in 386,811 variations, and names the 288 others with a reason; before, it asked one function of each of 343
+  packages. Sixteen small files that took all the memory, or had no end, are in it, and each is caught on the packages as they were. Wider, it found `keymap` and `machofat`. It takes 55
+  seconds on this machine, with four programs side by side.
+- `scripts/apicheck.py OLD` says what a program could meet when the libraries go from one commit to another: a new dependency, a new type, a type or a signature that changed. From v1.1.1
+  to here it names three, the two error types and `CertFacts` of section 6.37, and no more. It is no gate, since it needs the commit of the last release.
+
+It is no proof for what was not read. The sweep and the gate find a program that ends, stops or fills the memory; a wrong answer from a good file they do not find.
 
 **Where the gates stand**, on 2026-12-29 at 14:25, of 276: 236 have passed on arm64 macOS, the Rust command for what 1.1.2 ships, stage 2
 for the gates that ask for it, each on the command of this tree or on one shown above, or in the sections before, to say the same. For the last
