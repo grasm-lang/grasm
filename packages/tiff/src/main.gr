@@ -298,7 +298,7 @@ pub fn unpredict(inout row: bytes, width: i64, comps: i64) {
     }
 }
 
-/// One strip, decompressed.
+/// One strip, decompressed: `expect` bytes of it, or fewer if it has fewer.
 fn strip_bytes(
     data: bytes,
     off: i64,
@@ -309,15 +309,15 @@ fn strip_bytes(
     if off + len > data.len() {
         fail(Truncated(off))
     }
-    let raw = data.slice(off, off + len)
     if compression == 1 {
-        return raw
+        return data.slice(off, off + if len < expect { len } else { expect })
     }
+    let raw = data.slice(off, off + len)
     if compression == 32773 {
         return unpackbits(raw, expect)
     }
     if compression == 5 {
-        match lzw.decode(raw, lzw.tiff_options()) {
+        match lzw.decode_at_most(raw, lzw.tiff_options(), expect) {
             Ok(b) -> return b
             Err(_e) -> fail(Unsupported("an LZW strip that did not decode", 5))
         }
@@ -331,7 +331,9 @@ fn strip_bytes(
     fail(Unsupported("compression", compression))
 }
 
-/// The strips of a picture, decompressed, each holding its rows.
+/// The strips of a picture, decompressed, each its rows and no more: many
+/// strips may name the same bytes of the file, and each of them decode to far
+/// more than its rows.
 fn every_strip(data: bytes, offsets: [i64], counts: [i64], compression: i64, stride: i64, rows_per: i64, height: i64) -> [bytes] ! TiffError {
     var out: [bytes] = []
     var row = 0
@@ -345,7 +347,9 @@ fn every_strip(data: bytes, offsets: [i64], counts: [i64], compression: i64, str
         if strip.len() < expect {
             fail(Truncated(offsets[s]))
         }
-        out.push(strip)
+        var rows = bytes_filled(expect, 0)
+        rows.copy_from(0, strip.slice(0, expect))
+        out.push(rows)
         row = row + rows_per
     }
     return out
@@ -818,4 +822,41 @@ test "a picture whose strips do not hold it is refused" {
     for n in 0..two_strips().len() {
         assert_eq(said(two_strips().slice(0, n)), "refused")
     }
+}
+
+test "strips that share their bytes hold their rows and no more" {
+    // 4000 rows of one pixel, each a strip, and each of them the same LZW run
+    // of a hundred bytes.
+    let packed = lzw.encode(bytes_filled(100, 7), lzw.tiff_options())
+    let strips = 4000
+    let table = 8
+    let entries = 9
+    let after = table + 2 + 12 * entries + 4
+    let held = after + 8 * strips
+    var out: [i64] = [73, 73, 42, 0]
+    put32(out, table)
+    put16(out, entries)
+    for e in [(256, 1), (257, strips), (258, 8), (259, 5), (262, 1), (277, 1), (278, 1)] {
+        put16(out, e.0)
+        put16(out, 4)
+        put32(out, 1)
+        put32(out, e.1)
+    }
+    for e in [(273, after), (279, after + 4 * strips)] {
+        put16(out, e.0)
+        put16(out, 4)
+        put32(out, strips)
+        put32(out, e.1)
+    }
+    put32(out, 0)
+    for _i in 0..strips {
+        put32(out, held)
+    }
+    for _i in 0..strips {
+        put32(out, packed.len())
+    }
+    let r: TiffImage ! TiffError = decode(bytes_of(out).concat(packed))
+    let image = r ?? panic("refused")
+    assert_eq(image.height, strips)
+    assert(image.pixels == bytes_filled(strips, 7))
 }

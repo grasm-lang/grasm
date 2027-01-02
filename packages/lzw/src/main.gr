@@ -165,13 +165,21 @@ pub fn width_for(next: i64, options: LzwOptions) -> i64 {
 
 /// Codes back to bytes, for a plain bit stream — TIFF, PDF, GIF.
 pub fn decode(data: bytes, options: LzwOptions) -> bytes ! LzwError {
+    return try decode_at_most(data, options, 9223372036854775807)
+}
+
+/// `decode`, stopped at the code that brings `most` bytes or more.
+///
+/// One code can stand for four thousand bytes, so a few kilobytes of codes
+/// make megabytes, and a caller that knows how much it needs says so.
+pub fn decode_at_most(data: bytes, options: LzwOptions, most: i64) -> bytes ! LzwError {
     var table = starting_table(options)
     var width = options.first_width
     var previous: [i64] = []
     var out: [i64] = []
     var at = 0
     let total = data.len() * 8
-    while at + width <= total {
+    while at + width <= total and out.len() < most {
         let code = read_code(data, at, width, options.msb_first)
         at = at + width
         if code == clear_code() and options.first_free > clear_code() {
@@ -533,4 +541,12 @@ pub fn decode_tiff(data: bytes) -> bytes ! LzwError {
 /// TIFF's and PDF's stream, encoded.
 pub fn encode_tiff(data: bytes) -> bytes {
     return encode(data, tiff_options())
+}
+
+test "decoding stops at the code that brings enough" {
+    let packed = encode_tiff(bytes_filled(10000, 65))
+    assert_eq((decode_tiff(packed) ?? "".to_bytes()).len(), 10000)
+    // Codes of one, two, three and four bytes come to ten.
+    assert_eq((decode_at_most(packed, tiff_options(), 7) ?? "".to_bytes()).len(), 10)
+    assert_eq((decode_at_most(packed, tiff_options(), 0) ?? "x".to_bytes()).len(), 0)
 }
