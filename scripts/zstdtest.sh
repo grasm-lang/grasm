@@ -14,6 +14,11 @@
 # must be refused. The refusals are checked too: a decompressor that guesses
 # is worse than one that stops, because a wrong answer from a decompressor is
 # indistinguishable from a right one until something downstream fails.
+#
+# Then the small fixtures are damaged -- cut at every length, with one to
+# eight stray bytes after them, with skippable frames whole and cut -- and
+# what the package does with each is what the real `zstd -d` does
+# (scripts/lib/zstd_cuts.py).
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -65,4 +70,7 @@ echo "    frames: $ok exact   $refused refused as declared"
 # there was no xxhash here.
 [ -f "$FIX/badsum.zst" ] || { echo "    the checksum fixture is missing"; exit 1; }
 # A manifest that shrank is a gate that stopped checking (F76).
-[ "$ok" -ge 22 ]
+[ "$ok" -ge 22 ] || { echo "    $ok good fixtures, where there were 22"; exit 1; }
+
+command -v zstd >/dev/null || { echo "    no zstd command to hold the damaged files to"; exit 1; }
+python3 scripts/lib/zstd_cuts.py "$work/dec" "$work" "$FIX"

@@ -127,6 +127,15 @@ everything under 1.1.1 below as well.
   deeply". 1.1.0 accepted one of 100,000 terms and overflowed its stack on
   one of 1,000,000 (`docs/self-hosting.md` §6.34).
 
+### Security
+
+- **`packages/zstd` read a damaged file as a good one.** One to three bytes
+  after the last frame were passed over, so a file cut to its first three bytes
+  decoded to nothing, without an error; so did a skippable frame that says it is
+  longer than the file. Both are refused now, and an empty file too, as `zstd -d`
+  does. `packages/debfile` reads packages through it. Shown in 1.1.0; not in
+  1.0.0, which has no such package.
+
 ### Fixed
 
 - **A call in a `test` or a `bench` is held to a type parameter's bound**

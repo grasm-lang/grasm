@@ -1,8 +1,26 @@
 // Decompress a .zst file, for `scripts/zstdtest.sh`.
 import zstd
 
+/// `--each LIST`: every file LIST names, one a line, to that file's name with
+/// `.out`, or the word that it was refused.
+fn each(list: str) / {io} {
+    for path in (read_bytes(list) ?? bytes_of([])).to_str().split("\n").filter(|p| p != "") {
+        print(match zstd.decode(read_bytes(path) ?? bytes_of([])) {
+            Ok(out) -> match write_bytes(path + ".out", out) {
+                Ok(_w) -> "ok"
+                Err(_e) -> "could not write"
+            }
+            Err(_e) -> "refused"
+        })
+    }
+}
+
 fn main() -> () ! ZstdError / {io} {
     let a = args()
+    if a.get(0) == Some("--each") {
+        each(a.get(1) ?? "")
+        return
+    }
     let data = read_bytes(a.get(0) ?? "") ?? bytes_of([])
     let h = try zstd.header(data)
     let out = try zstd.decode(data)
