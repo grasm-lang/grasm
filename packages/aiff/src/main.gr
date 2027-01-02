@@ -32,7 +32,13 @@ fn u16(b: bytes, at: i64) -> i64 {
 
 /// An 80-bit extended float (sign, 15-bit exponent, 64-bit mantissa with
 /// an explicit integer bit) as an f64, exactly when it fits.
+///
+/// Not a number when the ten bytes are not all there; `decode` refuses such a
+/// file before it comes here.
 pub fn extended_to_f64(b: bytes, at: i64) -> f64 {
+    if at < 0 or at + 10 > b.len() {
+        return 9221120237041090560.from_bits()
+    }
     let se = u16(b, at)
     let negative = se >= 32768
     let e = se.bit_and(32767)
@@ -77,6 +83,14 @@ fn signed(v: i64, n: i64) -> i64 {
     return if v >= top { v - 2 * top } else { v }
 }
 
+/// How many frames `held` bytes of sound make up.
+fn frames_held(held: i64, width: i64, channels: i64) -> i64 ! AiffError {
+    if width < 1 or width > 8 or held < 0 {
+        fail(AiffMalformed("samples of {width} bytes in {held} bytes of sound data"))
+    }
+    return held / (width * channels)
+}
+
 pub fn decode(data: bytes) -> AiffAudio ! AiffError {
     if data.len() < 12 or data.slice(0, 4).to_str() != "FORM" {
         fail(AiffMalformed("not an IFF FORM"))
@@ -95,8 +109,11 @@ pub fn decode(data: bytes) -> AiffAudio ! AiffError {
         if id == "COMM" {
             comm = at + 8
         } else if id == "SSND" {
+            if n < 8 or at + 8 + n > data.len() {
+                fail(AiffMalformed("sound data that runs past the end"))
+            }
             ssnd = at + 8
-            ssnd_len = if at + 8 + n > data.len() { data.len() - at - 8 } else { n }
+            ssnd_len = n
         }
         at = at + 8 + n + n % 2
     }
@@ -116,17 +133,19 @@ pub fn decode(data: bytes) -> AiffAudio ! AiffError {
     }
     var samples: [i64] = []
     var floats: [f64] = []
+    if ssnd < 0 and frames > 0 {
+        fail(AiffMalformed("no SSND chunk"))
+    }
     if ssnd < 0 or frames == 0 or channels == 0 {
         return AiffAudio{ channels: channels, frames: frames, bits: bits, rate: rate, compression: compression, samples: [], floats: [] }
     }
-    let offset = u32(data, ssnd)
-    let start = ssnd + 8 + offset
+    let start = ssnd + 8 + u32(data, ssnd)
     let c = compression.to_lower()
     let width = if c == "fl32" { 4 } else if c == "fl64" { 8 } else if c == "ulaw" or c == "alaw" { 1 } else { (bits + 7) / 8 }
     if c != "none" and c != "twos" and c != "sowt" and c != "fl32" and c != "fl64" and c != "ulaw" and c != "alaw" {
         fail(AiffUnsupported("compression " + compression))
     }
-    let avail = (ssnd + ssnd_len - start) / (width * channels)
+    let avail = try frames_held(ssnd + ssnd_len - start, width, channels)
     let n = (if frames < avail { frames } else { avail }) * channels
     for i in 0..n {
         let p = start + i * width
@@ -204,4 +223,30 @@ pub fn encode(channels: i64, rate: f64, bits: i64, little_endian: bool, samples:
         body.push(0)
     }
     return bytes_of("FORM".to_bytes().to_list() + be(body.len(), 4) + body)
+}
+
+fn said(data: bytes) -> str {
+    let r: AiffAudio ! AiffError = decode(data)
+    return match r {
+        Ok(x) -> "{x.samples}"
+        Err(_e) -> "refused"
+    }
+}
+
+test "sound data that is not all there is refused" {
+    let whole = encode(1, 8000.0, 16, false, [1, -2, 300]) ?? bytes_of([])
+    assert_eq(said(whole), "[1, -2, 300]")
+    for n in 0..whole.len() {
+        assert_eq(said(whole.slice(0, n)), "refused")
+    }
+    // The offset of the first sample, past the end of the data.
+    let at = whole.len() - 14
+    for offset in [7, 200, 255] {
+        assert_eq(said(whole.slice(0, at + 3).concat(bytes_of([offset])).concat(whole.slice(at + 4, whole.len()))), "refused")
+    }
+}
+
+test "a rate that is not all there is no number" {
+    assert(extended_to_f64(bytes_of([64, 12]), 0).is_nan())
+    assert_eq(extended_to_f64(bytes_of([64, 11, 250, 0, 0, 0, 0, 0, 0, 0]), 0), 8000.0)
 }

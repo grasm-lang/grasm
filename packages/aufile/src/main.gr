@@ -64,7 +64,11 @@ pub fn decode(data: bytes) -> AuAudio ! AuError {
         fail(AuMalformed("a header that does not fit"))
     }
     let avail = data.len() - offset
-    let len = if size == 4294967295 or size > avail { avail } else { size }
+    // All ones is how a stream says that it does not know its length.
+    if size != 4294967295 and size > avail {
+        fail(AuMalformed("{size} bytes of samples in a file that has {avail}"))
+    }
+    let len = if size == 4294967295 { avail } else { size }
     let n = len / w / channels * channels
     var samples: [i64] = []
     var floats: [f64] = []
@@ -131,4 +135,22 @@ pub fn encode(encoding: i64, rate: i64, channels: i64, annotation: bytes, sample
         out.push(x)
     }
     return bytes_of(out)
+}
+
+fn said(data: bytes) -> str {
+    let r: AuAudio ! AuError = decode(data)
+    return match r {
+        Ok(x) -> "{x.samples}"
+        Err(_e) -> "refused"
+    }
+}
+
+test "samples that are not all there are refused" {
+    let whole = encode(3, 8000, 1, "".to_bytes(), [1, -2, 300]) ?? bytes_of([])
+    assert_eq(said(whole), "[1, -2, 300]")
+    for n in 0..whole.len() {
+        assert_eq(said(whole.slice(0, n)), "refused")
+    }
+    // A stream that does not know its length says so.
+    assert_eq(said(whole.slice(0, 8).concat(bytes_of([255, 255, 255, 255])).concat(whole.slice(12, whole.len()))), "[1, -2, 300]")
 }

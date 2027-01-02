@@ -73,12 +73,20 @@ pub fn decode(data: bytes) -> CafAudio ! CafError {
     while at + 12 <= data.len() {
         let id = data.slice(at, at + 4).to_str()
         var n = u64(data, at + 4)
-        if n < 0 or at + 12 + n > data.len() {
+        // A recording that was never closed may say -1 of its data: as far
+        // as the file goes. Any other length is held against the file.
+        if n == 0 - 1 and id == "data" {
             n = data.len() - at - 12
+        }
+        if n < 0 or n > data.len() - at - 12 {
+            fail(CafMalformed("a chunk " + id + " that runs past the end"))
         }
         if id == "desc" {
             desc = at + 12
         } else if id == "data" {
+            if n < 4 {
+                fail(CafMalformed("a data chunk without its edit count"))
+            }
             audio = at + 12 + 4
             audio_len = n - 4
         } else if id == "info" {
@@ -96,10 +104,13 @@ pub fn decode(data: bytes) -> CafAudio ! CafError {
     let bits = u32(data, desc + 28)
     var samples: [i64] = []
     var floats: [f64] = []
-    if audio < 0 or channels < 1 {
+    if audio < 0 {
+        fail(CafMalformed("no data chunk"))
+    }
+    if channels < 1 {
         return CafAudio{ rate: rate, format: format, flags: flags, channels: channels, bits: bits, info: info, samples: [], floats: [] }
     }
-    let body = data.slice(audio, audio + (if audio_len < 0 { 0 } else { audio_len }))
+    let body = data.slice(audio, audio + audio_len)
     if format == "ima4" {
         samples = imaadpcm.decode_qt(body, channels) ?? fail(CafMalformed("IMA4 packets"))
     } else if format == "lpcm" or format == "ulaw" or format == "alaw" {
@@ -166,4 +177,32 @@ pub fn encode(rate: f64, channels: i64, bits: i64, little_endian: bool, samples:
         out.push(x)
     }
     return bytes_of(out)
+}
+
+fn said(data: bytes) -> str {
+    let r: CafAudio ! CafError = decode(data)
+    return match r {
+        Ok(x) -> "{x.samples}"
+        Err(_e) -> "refused"
+    }
+}
+
+// A good file with other bytes from `at` on.
+fn changed(whole: bytes, at: i64, to: [i64]) -> bytes {
+    return whole.slice(0, at).concat(bytes_of(to)).concat(whole.slice(at + to.len(), whole.len()))
+}
+
+test "a recording cut off anywhere is refused" {
+    let whole = encode(8000.0, 1, 16, true, [1, -2, 300]) ?? bytes_of([])
+    assert_eq(said(whole), "[1, -2, 300]")
+    for n in 0..whole.len() {
+        assert_eq(said(whole.slice(0, n)), "refused")
+    }
+    // The data chunk's length stands eighteen bytes before the end: -1 is for
+    // a recording that was never closed, and no other may pass the end.
+    let at = whole.len() - 18
+    assert_eq(said(changed(whole, at, [255, 255, 255, 255, 255, 255, 255, 255])), "[1, -2, 300]")
+    assert_eq(said(changed(whole, at, [255, 255, 255, 255, 255, 255, 255, 254])), "refused")
+    assert_eq(said(changed(whole, at, [127, 255, 255, 255, 255, 255, 255, 255])), "refused")
+    assert_eq(said(changed(whole, at, [0, 0, 0, 0, 0, 0, 0, 3])), "refused")
 }
