@@ -75,19 +75,79 @@ fn empty_point() -> GpxPoint {
         has_elevation: false, time: 0 - 1, name: "" }
 }
 
-/// The value of an attribute in a tag, or the empty string.
+/// The value of an attribute in a tag, or the empty string. Either kind of
+/// quote may stand around it, and space around the `=`.
 pub fn attribute(tag: str, name: str) -> str {
-    let key = name + "=\""
-    let at = find(tag, key)
-    if at < 0 {
-        return ""
+    var at = find(tag, name)
+    while at >= 0 {
+        let sign = skip_space(tag, at + name.len())
+        let quote = skip_space(tag, sign + 1)
+        let mark = tag.substr(quote, 1)
+        if (at == 0 or is_space(tag.substr(at - 1, 1))) and tag.substr(sign, 1) == "=" and (mark == "\"" or mark == "'") {
+            let stop = find_from(tag, mark, quote + 1)
+            return if stop < 0 { "" } else { unescape(tag.substr(quote + 1, stop - quote - 1)) }
+        }
+        at = find_from(tag, name, at + 1)
     }
-    let from = at + key.len()
-    let stop = find_from(tag, "\"", from)
-    if stop < 0 {
-        return ""
+    return ""
+}
+
+fn is_space(c: str) -> bool {
+    return c == " " or c == "\n" or c == "\t" or c == "\r"
+}
+
+fn skip_space(text: str, at: i64) -> i64 {
+    var i = at
+    while i < text.len() and is_space(text.substr(i, 1)) {
+        i = i + 1
     }
-    return tag.substr(from, stop - from)
+    return i
+}
+
+/// Where the next tag of this name opens, or -1. `<trk` is not `<trkseg`.
+fn open_from(text: str, name: str, at: i64) -> i64 {
+    var i = find_from(text, "<" + name, at)
+    while i >= 0 {
+        let next = text.substr(i + name.len() + 1, 1)
+        if next == ">" or next == "/" or is_space(next) {
+            return i
+        }
+        i = find_from(text, "<" + name, i + 1)
+    }
+    return 0 - 1
+}
+
+/// XML's five names and its numbers for characters, undone. Anything else
+/// behind an `&` stands as it is.
+fn unescape(text: str) -> str {
+    let parts = text.split("&")
+    var out = [parts[0]]
+    for part in parts.slice(1, parts.len()) {
+        let stop = find(part, ";")
+        let c = if stop < 1 { "" } else { character(part.substr(0, stop)) }
+        out.push(if c == "" { "&" + part } else { c + part.substr(stop + 1, part.len() - stop - 1) })
+    }
+    return out.join("")
+}
+
+fn character(name: str) -> str {
+    for (known, c) in [("amp", "&"), ("lt", "<"), ("gt", ">"), ("quot", "\""), ("apos", "'")] {
+        if name == known {
+            return c
+        }
+    }
+    let code = if name.starts_with("#x") {
+        name.substr(2, name.len() - 2).parse_int_base(16) ?? 0
+    } else if name.starts_with("#") {
+        name.substr(1, name.len() - 1).parse_int() ?? 0
+    } else {
+        0
+    }
+    return if code < 1 or code > 1114111 or (code >= 55296 and code < 57344) { "" } else { code.to_char() }
+}
+
+fn escape(text: str) -> str {
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 }
 
 fn find(text: str, needle: str) -> i64 {
@@ -107,8 +167,7 @@ fn find_from(text: str, needle: str, at: i64) -> i64 {
 
 /// The text between an opening and closing tag, or the empty string.
 pub fn element(text: str, name: str) -> str {
-    let open = "<" + name
-    let at = find(text, open)
+    let at = open_from(text, name, 0)
     if at < 0 {
         return ""
     }
@@ -136,14 +195,17 @@ pub fn element(text: str, name: str) -> str {
 /// A file that stops before `</gpx>`, or inside a tag or a list that it
 /// opened, is `Truncated`: what a cut file still holds is not what was
 /// recorded, and `gpxpy` refuses it too.
+///
+/// A latitude, a longitude or an elevation that is not a number is
+/// `BadNumber`, and so is a point without its place.
 pub fn parse(text: str) -> GpxFile ! GpxError {
     if find(text, "<gpx") < 0 {
         fail(NotGpx(head_of(text)))
     }
-    if find(text, "</gpx") < 0 {
+    let header = tag_at(text, find(text, "<gpx"))
+    if find(text, "</gpx") < 0 and not header.ends_with("/>") {
         fail(Truncated(text.len()))
     }
-    let header = tag_at(text, find(text, "<gpx"))
     var out = GpxFile{ version: attribute(header, "version"),
         creator: attribute(header, "creator"), waypoints: [], routes: [],
         tracks: [] }
@@ -171,96 +233,82 @@ fn tag_at(text: str, at: i64) -> str {
     return text.substr(at, stop - at + 1)
 }
 
+/// What stands between a tag and its end, and where to go on from. A tag
+/// that closes itself holds nothing.
+fn held(text: str, tag: str, start: i64) -> (str, i64) ! GpxError {
+    let head = tag_at(text, start)
+    if head == "" {
+        fail(Truncated(start))
+    }
+    let from = start + head.len()
+    if head.ends_with("/>") {
+        return ("", from)
+    }
+    let close = find_from(text, "</" + tag + ">", from)
+    if close < 0 {
+        fail(Truncated(start))
+    }
+    return (text.substr(from, close - from), close + tag.len() + 3)
+}
+
 fn read_points(text: str, tag: str) -> [GpxPoint] ! GpxError {
     var out: [GpxPoint] = []
-    var at = 0
-    while true {
-        let start = find_from(text, "<" + tag + " ", at)
-        if start < 0 {
-            return out
-        }
+    var start = open_from(text, tag, 0)
+    while start >= 0 {
         let head = tag_at(text, start)
-        if head == "" {
-            fail(Truncated(start))
-        }
+        let (body, next) = try held(text, tag, start)
         var point = empty_point()
-        point.latitude = number(attribute(head, "lat"))
-        point.longitude = number(attribute(head, "lon"))
-        let close = find_from(text, "</" + tag + ">", start)
-        var body = ""
-        if close >= 0 {
-            body = text.substr(start, close - start)
-        }
+        point.latitude = try number(attribute(head, "lat"))
+        point.longitude = try number(attribute(head, "lon"))
         let elevation = element(body, "ele")
         if elevation != "" {
-            point.elevation = number(elevation)
+            point.elevation = try number(elevation)
             point.has_elevation = true
         }
-        point.name = element(body, "name")
+        point.name = unescape(element(body, "name"))
         out.push(point)
-        if close < 0 {
-            at = start + head.len()
-        } else {
-            at = close + 1
-        }
+        start = open_from(text, tag, next)
     }
     return out
 }
 
-fn number(text: str) -> f64 {
-    return text.trim().parse_float() ?? 0.0
+fn number(text: str) -> f64 ! GpxError {
+    return text.trim().parse_float() ?? fail(BadNumber(text))
+}
+
+/// A track's or a route's own name, which stands before its first point and
+/// not in one.
+fn name_before(body: str, inner: str) -> str {
+    let stop = open_from(body, inner, 0)
+    return unescape(element(if stop < 0 { body } else { body.substr(0, stop) }, "name"))
 }
 
 fn read_containers(text: str, tag: str, point_tag: str) -> [GpxTrack] ! GpxError {
     var out: [GpxTrack] = []
-    var at = 0
-    while true {
-        let start = find_from(text, "<" + tag + ">", at)
-        if start < 0 {
-            return out
-        }
-        let close = find_from(text, "</" + tag + ">", start)
-        if close < 0 {
-            fail(Truncated(start))
-        }
-        let body = text.substr(start, close - start)
-        out.push(GpxTrack{ name: element(body, "name"),
+    var start = open_from(text, tag, 0)
+    while start >= 0 {
+        let (body, next) = try held(text, tag, start)
+        out.push(GpxTrack{ name: name_before(body, point_tag),
             segments: [try read_points(body, point_tag)] })
-        at = close + 1
+        start = open_from(text, tag, next)
     }
     return out
 }
 
 fn read_track_list(text: str) -> [GpxTrack] ! GpxError {
     var out: [GpxTrack] = []
-    var at = 0
-    while true {
-        let start = find_from(text, "<trk>", at)
-        if start < 0 {
-            return out
-        }
-        let close = find_from(text, "</trk>", start)
-        if close < 0 {
-            fail(Truncated(start))
-        }
-        let body = text.substr(start, close - start)
-        var track = GpxTrack{ name: element(body, "name"), segments: [] }
-        var seg_at = 0
-        while true {
-            let seg_start = find_from(body, "<trkseg>", seg_at)
-            if seg_start < 0 {
-                break
-            }
-            let seg_close = find_from(body, "</trkseg>", seg_start)
-            if seg_close < 0 {
-                fail(Truncated(start + seg_start))
-            }
-            track.segments.push(try read_points(body.substr(seg_start,
-                seg_close - seg_start), "trkpt"))
-            seg_at = seg_close + 1
+    var start = open_from(text, "trk", 0)
+    while start >= 0 {
+        let (body, next) = try held(text, "trk", start)
+        var track = GpxTrack{ name: name_before(body, "trkseg"), segments: [] }
+        var seg = open_from(body, "trkseg", 0)
+        while seg >= 0 {
+            let (points, seg_next) = try held(body, "trkseg", seg)
+            track.segments.push(try read_points(points, "trkpt"))
+            seg = open_from(body, "trkseg", seg_next)
         }
         out.push(track)
-        at = close + 1
+        start = open_from(text, "trk", next)
     }
     return out
 }
@@ -405,15 +453,27 @@ pub fn bounds(track: GpxTrack) -> (f64, f64, f64, f64) {
 /// A track written back out as GPX 1.1.
 pub fn write(file: GpxFile) -> str {
     var out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-    out = out + "<gpx version=\"1.1\" creator=\"" + file.creator +
+    out = out + "<gpx version=\"1.1\" creator=\"" + escape(file.creator) +
     "\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n"
     for point in file.waypoints {
         out = out + write_point("wpt", point, "  ")
     }
+    for route in file.routes {
+        out = out + "  <rte>\n"
+        if route.name != "" {
+            out = out + "    <name>" + escape(route.name) + "</name>\n"
+        }
+        for segment in route.segments {
+            for point in segment {
+                out = out + write_point("rtept", point, "    ")
+            }
+        }
+        out = out + "  </rte>\n"
+    }
     for track in file.tracks {
         out = out + "  <trk>\n"
         if track.name != "" {
-            out = out + "    <name>" + track.name + "</name>\n"
+            out = out + "    <name>" + escape(track.name) + "</name>\n"
         }
         for segment in track.segments {
             out = out + "    <trkseg>\n"
@@ -438,7 +498,7 @@ fn write_point(tag: str, point: GpxPoint, indent: str) -> str {
         out = out + indent + "  <ele>{point.elevation}</ele>\n"
     }
     if point.name != "" {
-        out = out + indent + "  <name>" + point.name + "</name>\n"
+        out = out + indent + "  <name>" + escape(point.name) + "</name>\n"
     }
     return out + indent + "</" + tag + ">\n"
 }
@@ -580,4 +640,42 @@ test "a tag or a list that is never closed is refused" {
         assert_eq(said(text), "cut")
     }
     assert_eq(said("<gpx><trk><trkseg></trkseg></trk></gpx>"), "0 0 1")
+}
+
+fn shown(text: str) -> str {
+    let r: GpxFile ! GpxError = parse(text)
+    return match r {
+        Ok(g) -> (g.waypoints + g.routes.fold([], |all, x| all + x.segments[0])).map(|p| "{p.latitude} {p.longitude} {p.elevation} {p.name}").join("; ") +
+        "|" + (g.routes + g.tracks).map(|x| "{x.name}:{x.segments.len()}").join(" ")
+        Err(e) -> match e {
+            NotGpx(_t) -> "not gpx"
+            BadNumber(t) -> "number [{t}]"
+            Truncated(_at) -> "cut"
+        }
+    }
+}
+
+test "a point that closes itself takes nothing from the next" {
+    assert_eq(shown("<gpx><wpt lat=\"1\" lon=\"2\"/><wpt lat=\"3\" lon=\"4\"><ele>5</ele><name>b</name></wpt></gpx>"), "1.0 2.0 0.0 ; 3.0 4.0 5.0 b|")
+    assert_eq(shown("<gpx><trk><trkseg/><trkseg><trkpt lat='1' lon='2'/></trkseg></trk></gpx>"), "|:2")
+}
+
+test "either quote, any space, and XML's escapes" {
+    assert_eq(shown("<gpx version='1.1'><wpt\n lat = '1.5'\n lon='-2'><name>A &amp; B &#x65e5;&#233; &nosuch; &</name></wpt></gpx>"), "1.5 -2.0 0.0 A & B \u{65e5}\u{e9} &nosuch; &|")
+    assert_eq(attribute("<gpx creator='say \"hi\"' xversion=\"9\" version=\"1.0\">", "creator"), "say \"hi\"")
+    assert_eq(attribute("<gpx xversion=\"9\" version=\"1.0\">", "version"), "1.0")
+}
+
+test "a number that is none is refused" {
+    assert_eq(shown("<gpx><wpt lat=\"x\" lon=\"2\"/></gpx>"), "number [x]")
+    assert_eq(shown("<gpx><wpt lat=\"1\"/></gpx>"), "number []")
+    assert_eq(shown("<gpx><wpt lat=\"1\" lon=\"2\"><ele>1,5</ele></wpt></gpx>"), "number [1,5]")
+}
+
+test "what is written is read back the same" {
+    let text = "<gpx><wpt lat=\"1\" lon=\"2\"/><wpt lat=\"3\" lon=\"4\"><ele>5</ele><name>a &lt;b&gt; &amp; \"c\"</name></wpt>" +
+    "<rte><rtept lat=\"7\" lon=\"8\"><name>first</name></rtept></rte><trk><name>t</name><trkseg></trkseg></trk></gpx>"
+    assert_eq(shown(text), "1.0 2.0 0.0 ; 3.0 4.0 5.0 a <b> & \"c\"; 7.0 8.0 0.0 first|:1 t:1")
+    let r: GpxFile ! GpxError = parse(text)
+    assert_eq(shown(write(r ?? panic("not read"))), shown(text))
 }
