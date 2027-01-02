@@ -19,7 +19,9 @@
 # 51729961003).
 # `grasm-link` is compiler/link built by the Rust command, so its bytes
 # follow compiler/link too, built with the minimum macOS named as the SDK's
-# version (scripts/rustfinal.sh).
+# version (scripts/rustfinal.sh), and the packages it names: both its lines are
+# of 2027-01-02, since packages/codesig says more of a damaged signature. The
+# one of sdk26.5-ld1267 is from run 53324467716, on e32fd427.
 #
 # The two executables, `grasm` and `grasm-link`, are linked, so their bytes
 # also depend on the linker and the SDK (which they name in LC_BUILD_VERSION):
@@ -36,9 +38,9 @@
 aarch64-apple-darwin  a048a6023f13460256779e905824c2ba249252cbe6d75e360ceea9fb4a05e3f7  aarch64-unknown-linux-gnu/libgrasm_rt_abi.a
 aarch64-apple-darwin  1dcd35aeb69363b0607df92ec7dd2ee94a21fe3c1173cee74b09ebeab51eed82  aarch64-unknown-linux-gnu/libgrasm_rt_abi.poison.a
 aarch64-apple-darwin@sdk15.2-ld1115.7.3  fbd5eb7061e31ec641bb3feb76f7ec5cecc7bf3fa024d4da653c4a7978f0c484  grasm
-aarch64-apple-darwin@sdk15.2-ld1115.7.3  972ea8b2dd4b5bec5b1813c55a9e7df90fb09b117295a061a026eb57facd76dd  grasm-link
+aarch64-apple-darwin@sdk15.2-ld1115.7.3  d627a95d7242bb9804e1bc8a11b8647b3b1d4beb8996ed9dc9a1a033cb59135c  grasm-link
 aarch64-apple-darwin@sdk26.5-ld1267  852f288d64c726239ae48a4d9b207a018dbc9fd2c0989c47369c6bfb816632ea  grasm
-aarch64-apple-darwin@sdk26.5-ld1267  5849c2b37f38fc8a32dc33699cc58adf377400bf8a26973eed915d7fc43329d9  grasm-link
+aarch64-apple-darwin@sdk26.5-ld1267  cd30c755ca44e668f8d1d8a1dd1b23edf275d9f8d9eb960450ff03ef4926092d  grasm-link
 aarch64-apple-darwin  4f8c9353966e1c07a4e8a51ee2fbd90ad742053096db5d25b2c6e4d6e90f6c34  grasm_wasm.wasm
 aarch64-apple-darwin  6756ee4b04a85f2d7679dfbad2c7fe84f0f0ff6c76f7126955c88b2941b7237c  libgrasm_rt_abi.a
 aarch64-apple-darwin  04123da80d747f0f05987c43dc1867c6797307aebfe4b1433f69eef87505ea46  libgrasm_rt_abi.poison.a
