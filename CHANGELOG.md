@@ -167,6 +167,8 @@ everything under 1.1.1 below as well.
     refused; what starts no stream is passed over, as `bzip2 -d` does.
   - `packages/gif` panicked on a picture cut off inside an extension, and did not
     come back from a code size that no GIF has. Both are errors now.
+  - `packages/flacdec` panicked on a file cut off inside its metadata, and gave
+    no samples, without an error, for one that holds no frame at all.
 
 ### Fixed
 

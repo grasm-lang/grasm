@@ -143,6 +143,9 @@ fn subframe(inout r: FlacBits, block: i64, bps: i64) -> [i64] ! FlacDecodeError 
         wasted = 1 + (try unary(r))
     }
     let b = bps - wasted
+    if b < 1 {
+        fail(FlacBadFrame(r.pos / 8, "more wasted bits than a sample has"))
+    }
     var s: [i64] = []
     if kind == 0 {
         let v = try read_signed(r, b)
@@ -300,6 +303,7 @@ pub fn decode(data: bytes) -> FlacAudio ! FlacDecodeError {
     var rate = 0
     var channels = 0
     var bits = 0
+    var total = 0
     var last = false
     while not last {
         if at + 4 > data.len() {
@@ -308,11 +312,15 @@ pub fn decode(data: bytes) -> FlacAudio ! FlacDecodeError {
         last = data.at(at) >= 128
         let kind = data.at(at).bit_and(127)
         let len = u24(data, at + 1)
+        if at + 4 + len > data.len() {
+            fail(FlacBadFrame(data.len(), "data ends inside the metadata"))
+        }
         if kind == 0 and len >= 18 {
             let p = at + 4
             rate = data.at(p + 10).shl(12).bit_or(data.at(p + 11).shl(4)).bit_or(data.at(p + 12).ushr(4))
             channels = data.at(p + 12).ushr(1).bit_and(7) + 1
             bits = data.at(p + 12).bit_and(1).shl(4).bit_or(data.at(p + 13).ushr(4)) + 1
+            total = data.at(p + 13).bit_and(15).shl(32).bit_or(u24(data, p + 14).shl(8)).bit_or(data.at(p + 17))
         }
         at = at + 4 + len
     }
@@ -326,5 +334,30 @@ pub fn decode(data: bytes) -> FlacAudio ! FlacDecodeError {
         bits = fb
         frames = frames + 1
     }
+    if frames == 0 and total > 0 {
+        fail(FlacBadFrame(data.len(), "no frame of the {total} samples"))
+    }
     return FlacAudio{ rate: rate, channels: channels, bits: bits, frames: frames, samples: out }
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn sevens() -> bytes {
+    return unhex("664c614380000022006400640000000000dd01f400f0000000c800000000000000000000000000000000fff864080063cd000007a1b4fff864080163" +
+        "d80000075db1")
+}
+
+test "a file cut off is refused, or gives its whole frames" {
+    // STREAMINFO ends at 42, and the second frame starts at 54.
+    for n in 0..sevens().len() {
+        let r: FlacAudio ! FlacDecodeError = decode(sevens().slice(0, n))
+        let got = match r {
+            Ok(a) -> a.samples.len()
+            Err(_e) -> 0 - 1
+        }
+        assert_eq(got, if n == 54 or n == 55 { 100 } else { 0 - 1 })
+    }
+    assert_eq((decode(sevens()) ?? fail("refused")).samples.len(), 200)
 }
