@@ -721,6 +721,17 @@ Go 1.26.12, SBCL 2.6.11, lz4 1.11.1, pip 26.2.2 and the calendars of Node
 - `pytags`: `cp313t` also gives the `abi3t` tags. (between packaging 25.0 and
   26.2.)
 
+*pip 24.3; compared with pip 26.2.2:*
+
+- `pyreqfile`: pip no longer has `--global-option` (gone by 25.3) and has a new
+  `--no-require-hashes` (there by 26.2.2, not in 25.3). A file that names the
+  first is an error there and read here, and the list in an "ambiguous option"
+  message is longer there.
+
+- `pyreqfile`: `--use-feature` has more choices there, a missing constraints
+  file is called one, and `pkg -e ./src` counts as editable. (releases not
+  looked up.)
+
 *ICU 78.1; compared with ICU 77.1, in Node 25.2.1's own build:*
 
 - the calendar packages: an *older* one: eras are named `ERA0` and `ERA1`, and
