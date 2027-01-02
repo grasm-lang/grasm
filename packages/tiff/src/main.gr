@@ -181,6 +181,7 @@ pub fn fields(data: bytes) -> [TiffField] ! TiffError {
     }
     let n = u16_at(data, ifd, little)
     var out: [TiffField] = []
+    var strips: [i64] = []
     var i = 0
     while i < n {
         let e = ifd + 2 + i * 12
@@ -195,8 +196,16 @@ pub fn fields(data: bytes) -> [TiffField] ! TiffError {
             let inline = count * size <= 4
             let base = if inline { e + 8 } else { u32_at(data, e + 8, little) }
             // A count of thousands is a colour map, and nothing here reads
-            // one; the first few values are what every tag below needs.
-            let want = if count > 64 { 64 } else { count }
+            // one: the first few values are what every tag below needs, but
+            // for the two that say where each strip is and how long. Those
+            // are read whole, each once, as far as the file goes.
+            let tag = u16_at(data, e, little)
+            let whole = (tag == tag_strip_offsets() or tag == tag_strip_counts()) and not strips.contains(tag)
+            if whole {
+                strips.push(tag)
+            }
+            let most = if not whole { 64 } else if base < data.len() { (data.len() - base) / size } else { 0 }
+            let want = if count > most { most } else { count }
             var k = 0
             while k < want {
                 let at = base + k * size
@@ -322,7 +331,31 @@ fn strip_bytes(
     fail(Unsupported("compression", compression))
 }
 
+/// The strips of a picture, decompressed, each holding its rows.
+fn every_strip(data: bytes, offsets: [i64], counts: [i64], compression: i64, stride: i64, rows_per: i64, height: i64) -> [bytes] ! TiffError {
+    var out: [bytes] = []
+    var row = 0
+    while row < height {
+        let s = out.len()
+        if s >= offsets.len() or s >= counts.len() {
+            fail(Truncated(data.len()))
+        }
+        let expect = stride * if row + rows_per > height { height - row } else { rows_per }
+        let strip = try strip_bytes(data, offsets[s], counts[s], compression, expect)
+        if strip.len() < expect {
+            fail(Truncated(offsets[s]))
+        }
+        out.push(strip)
+        row = row + rows_per
+    }
+    return out
+}
+
 /// Decode a striped TIFF.
+///
+/// The size in the tags is the file's word, so nothing is made from it until
+/// the strips have been decoded and hold every row of it; a file whose strips
+/// do not is `Truncated`.
 pub fn decode(data: bytes) -> TiffImage ! TiffError {
     let fs = try fields(data)
     let width = tag_or(fs, tag_width(), 0)
@@ -365,33 +398,24 @@ pub fn decode(data: bytes) -> TiffImage ! TiffError {
         rows_per = height
     }
     let stride = width * comps
+    // LZW, the densest of the codecs, makes at most 2730 bytes of one.
+    if height > data.len() * 4096 / stride {
+        fail(Truncated(data.len()))
+    }
+    let strips = try every_strip(data, offsets, counts, compression, stride, rows_per, height)
     var out = bytes_filled(stride * height, 0)
-    var s = 0
-    var row = 0
-    while s < offsets.len() and row < height {
-        let rows = if row + rows_per > height { height - row } else { rows_per }
-        let expect = stride * rows
-        let strip = try strip_bytes(
-            data,
-            offsets.get(s).unwrap_or(0),
-            counts.get(s).unwrap_or(0),
-            compression,
-            expect,
-        )
+    for s in 0..strips.len() {
+        let strip = strips[s]
+        let row = s * rows_per
         var r = 0
-        while r < rows and row + r < height {
-            let from = r * stride
-            if from + stride <= strip.len() {
-                var line = strip.slice(from, from + stride)
-                if predictor == 2 {
-                    unpredict(line, width, comps)
-                }
-                out.copy_from((row + r) * stride, line)
+        while r < rows_per and row + r < height {
+            var line = strip.slice(r * stride, (r + 1) * stride)
+            if predictor == 2 {
+                unpredict(line, width, comps)
             }
+            out.copy_from((row + r) * stride, line)
             r = r + 1
         }
-        row = row + rows
-        s = s + 1
     }
     // Photometric 0 is white-is-zero, so the samples are inverted.
     if photometric == 0 {
@@ -732,5 +756,66 @@ test "what is written reads back through this package too" {
                 }
             }
         }
+    }
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn said(data: bytes) -> str {
+    let r: TiffImage ! TiffError = decode(data)
+    return match r {
+        Ok(img) -> "{img.width}x{img.height} " + img.pixels.to_list().map(|v| "{v}").join(" ")
+        Err(_e) -> "refused"
+    }
+}
+
+fn changed(whole: bytes, at: i64, value: i64) -> bytes {
+    var data = whole
+    for k in 0..4 {
+        data.set(at + k, value.ushr(8 * k).bit_and(255))
+    }
+    return data
+}
+
+fn seventy_strips() -> bytes {
+    return unhex("49492a00da00000001080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6020910171e252c333a41484f565d646b" +
+        "727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8040b1219" +
+        "20272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f9050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2" +
+        "c9d0d7dee5ecf3fa060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad109000001040001000000030000000101040001000000" +
+        "4600000002010300010000000800000003010300010000000100000006010300010000000100000011010400460000004c0100001501030001000000" +
+        "0100000016010400010000000100000017010400460000006402000000000000080000000b0000000e0000001100000014000000170000001a000000" +
+        "1d000000200000002300000026000000290000002c0000002f0000003200000035000000380000003b0000003e000000410000004400000047000000" +
+        "4a0000004d000000500000005300000056000000590000005c0000005f0000006200000065000000680000006b0000006e0000007100000074000000" +
+        "770000007a0000007d000000800000008300000086000000890000008c0000008f0000009200000095000000980000009b0000009e000000a1000000" +
+        "a4000000a7000000aa000000ad000000b0000000b3000000b6000000b9000000bc000000bf000000c2000000c5000000c8000000cb000000ce000000" +
+        "d1000000d4000000d7000000030000000300000003000000030000000300000003000000030000000300000003000000030000000300000003000000" +
+        "030000000300000003000000030000000300000003000000030000000300000003000000030000000300000003000000030000000300000003000000" +
+        "030000000300000003000000030000000300000003000000030000000300000003000000030000000300000003000000030000000300000003000000" +
+        "030000000300000003000000030000000300000003000000030000000300000003000000030000000300000003000000030000000300000003000000" +
+        "03000000030000000300000003000000030000000300000003000000030000000300000003000000030000000300000003000000")
+}
+
+fn two_strips() -> bytes {
+    return unhex("49492a001400000001080f161d242b323940474e09000001040001000000030000000101040001000000040000000201030001000000080000000301" +
+        "030001000000010000000601030001000000010000001101040002000000860000001501030001000000010000001601040001000000020000001701" +
+        "0400020000008e00000000000000080000000e0000000600000006000000")
+}
+
+test "every strip of a picture is read, not the first sixty-four" {
+    let pixels = (0..210).map(|i| "{(i * 7 + 1) % 251}").join(" ")
+    assert_eq(said(seventy_strips()), "3x70 " + pixels)
+}
+
+test "a picture whose strips do not hold it is refused" {
+    assert_eq(said(two_strips()), "3x4 1 8 15 22 29 36 43 50 57 64 71 78")
+    // The width, the height, the length of the second strip, where it is.
+    for change in [(30, 4), (30, 65535), (30, 4294967295), (42, 5), (42, 65535), (42, 4294967295),
+        (146, 5), (146, 4294967295), (138, 145), (138, 4294967295)] {
+        assert_eq(said(changed(two_strips(), change.0, change.1)), "refused")
+    }
+    for n in 0..two_strips().len() {
+        assert_eq(said(two_strips().slice(0, n)), "refused")
     }
 }
