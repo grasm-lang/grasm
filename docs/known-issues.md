@@ -742,6 +742,17 @@ SQLite's `printf`, `sqliteprintf`, follows 3.51.1. An *older* one differs:
 3.50.4 prints `-0.0` for `printf('%#.1f', -1.2343e-05)`, where 3.51.1 and this
 package print `0.0`.
 
+*SQLite 3.51.1; compared with 3.54.1:*
+
+- `sqliteprintf`: a number written as a text has up to 17 digits there, `1.0/3`
+  as `0.33333333333333332`, and 15 here; a format that names no known conversion
+  first, `%.1S`, gives an empty text there and NULL here; `%!.2f` of
+  1234567890123456789 ends in `770.0` there and in `768.0` here; and some last
+  digits are rounded otherwise. (releases not looked up.)
+
+- `sqlitedatetime`: a time in the hour 24, `24:59`, is NULL there and is read
+  here, and `24:00` is `00:00:00` there. (release not looked up.)
+
 Where no entry was found, the difference is shown by running the two releases
 and not explained by a note. For CPython, 3.13.1 itself was not run again: the
 packages were checked against it when they were written, and the differing
