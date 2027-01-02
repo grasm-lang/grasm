@@ -17458,6 +17458,18 @@ in `compiler/s3` one function of 721 differs, `wasm32.link`, by the constant. On
 promise integration, 16 runs of 16 under the two flags ending in the panic; so did `wasmdiff` and `fuzz_wasmmath`. The gate's floors for an
 engine without that integration are this branch's own new depths, less 1%.
 
+**A limit that was too short.** `stagediff` was red on GitHub on 57998f39, on macOS, by its limit of 900 seconds a process and by no difference:
+`front tir` of the files of `compiler/grasm` did not end in time. The front checks those bodies a second time since 7afe7bff: on
+this machine stage 2 was built of its own source in 226 seconds before that and in 373 after, 1.65 times as long, with two other commits between the two that do not touch the
+checker. On the runner four such processes at a time were 1.70 times as slow as here, and one alone 1.20 to 1.27 times. The limit of the front is an hour
+now, and it measures nothing: it stops a hang. A process stopped at its limit or ended by a signal is a failure now, on either side and on both; before, two fronts
+that were stopped alike counted as two that agree. A front that never ends is tried first, on one side, on the other and on both. The gate has not run whole since.
+
+**Three packages** were mended after it, on 2027-01-02: `zstd` accepted a file that was cut, `pycookies` wrote a line break into a header, and `pyurlparse`
+accepted text beside a bracketed host (docs/known-issues.md). They came up in asking why the comparisons with outside programs are red on GitHub, whose
+Python is a later one. Nothing in `crates/`, `compiler/` or `tools/` uses them, so the commands are the same.
+`pycookies`, and `pyurlparse` for that host, follow CPython 3.13.17 and not 3.13.1; their oracles refuse a Python without those checks.
+
 **Where the gates stand**, on 2026-12-29 at 14:25, of 276: 236 have passed on arm64 macOS, the Rust command for what 1.1.2 ships, stage 2
 for the gates that ask for it, each on the command of this tree or on one shown above, or in the sections before, to say the same. For the last
 two such steps, to this tree's toolchain, sections 6.98 and 6.99 show it: one function changed by the first, which only the language server

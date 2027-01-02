@@ -91,6 +91,11 @@ Latent: one, the Rust runtime's region sweep, which no compiled program
 reaches. Excluded from an oracle, not copied: one, Ruby 2.6's `Date` giving
 one day two dates in the reform's gap.
 
+**Closed on 2027-01-02 for 1.1.2**, in three packages and so with both commands,
+all S1 and in 1.1.0 and 1.1.1: `zstd` read a damaged file as a good one,
+`pycookies` wrote a line break into a header, and `pyurlparse` accepted text
+beside a bracketed host.
+
 **Closed on 2026-12-23 in the Grasm toolchain** (docs/self-hosting.md §6.42),
 all S1, all `inout` arguments: one lost when a later argument leaves the
 function, in its native build, `run`, bundles, `test` and playground; one
@@ -198,6 +203,246 @@ interpreter to interpreter at every switch now, as the `ref`s' does.
 **`grasm test --coverage` does not count what a task runs -- *open, S4, both
 commands*.** Lines that run only inside a `go` task, in the task or in a
 function it calls, are listed as uncovered.
+
+## Found on 2027-01-02 by comparing the packages with later releases of what they follow
+
+**pycookies wrote a line break into the header it makes -- *closed 2027-01-02
+for 1.1.2, was S1, both commands*.** In 1.1.0, shown with its published binary,
+and in 1.1.1 by its source; the package was not in 1.0.0. It followed CPython
+3.13.1's `http.cookies`, which did not refuse a control character yet. With
+1.1.0
+
+```
+import http
+import pycookies
+
+fn main() {
+    var c = pycookies.new_cookie()
+    match pycookies.load(c, "sid=1; Path=\"/\\015\\012Set-Cookie: admin=1\"") {
+        Ok(_) -> {
+            var r = http.text("ok")
+            for m in c.morsels {
+                r = http.with_header(r, "Set-Cookie", pycookies.morsel_string(m))
+            }
+            print(http.render(r))
+        }
+        Err(_e) -> print("refused")
+    }
+}
+```
+
+prints a response with a second cookie in it, one the program did not set:
+
+```
+HTTP/1.1 200 OK
+Content-Type: text/plain; charset=utf-8
+Content-Length: 2
+Set-Cookie: sid=1; Path=/
+Set-Cookie: admin=1
+Connection: close
+```
+
+The header that was read holds no control character: `\015\012` is eight
+ordinary characters, which `load` turned into CR and LF. An attribute given to
+`set_attribute` was written as it was, but for `Comment`, and so was a quoted
+value that `load` had read with a CR or LF in it. A value given to `set` was
+escaped, and safe. So a program was open to this if it wrote out cookies read
+from someone else, or put text from outside into an attribute.
+
+It is refused now with CPython's message, "Control characters are not allowed in
+cookies", in `set`, `set_attribute` and `load`, and in `output` for a cookie put
+together by hand, which gives `str ! CookieError` for it. CPython's NEWS lists
+the changes under Security, in 3.13.12 (gh-143919), 3.13.13 (gh-145599,
+CVE-2026-3644) and 3.13.14 (gh-90309); the package follows 3.13.17 here.
+`morsel_string` writes a cookie as it is, as CPython's `OutputString` does.
+
+**With 1.1.0 or 1.1.1:** look at what would be written before writing it, and at
+a text before it becomes an attribute:
+
+```
+fn plain(s: str) -> bool {
+    return s.codes().all(|c| c >= 32 and c != 127)
+}
+
+fn writable(c: SimpleCookie) -> bool {
+    return c.morsels.all(|m| plain(pycookies.morsel_string(m)))
+}
+```
+
+Checking the received header is not enough there, because the octal form passes.
+
+**pyurlparse accepted text beside a bracketed host -- *closed 2027-01-02 for
+1.1.2, was S1, both commands*.** In 1.1.0 and, by its source, in 1.1.1; not in
+1.0.0. It followed CPython 3.13.1's `urllib.parse`, which did not refuse these
+yet:
+
+```
+http://[::1]evil.example/               hostname ::1
+http://evil.example[::1]/               hostname ::1
+http://user@[::1].evil.example:8080/x   hostname ::1, port 8080
+http://[::1]:80@evil.example/           hostname evil.example
+```
+
+None of the first three is a URL by RFC 3986. A program that asks this package
+for the host, to decide whether an address is allowed, and then gives the whole
+text to something else that reads the host differently, decides about another
+host than the one that is asked. The last one was read rightly, `[::1]:80` being
+the user part; CPython refuses it as well. All four are refused now, as by
+CPython since 3.13.2; its NEWS lists the change under Security (gh-105704), and
+the issue names CVE-2025-0938. The package follows 3.13.17 here.
+
+**With 1.1.0 or 1.1.1:** refuse a netloc whose host part has a bracket anywhere
+but around the whole of it:
+
+```
+fn brackets_ok(netloc: str) -> bool {
+    if not netloc.contains("[") {
+        return true
+    }
+    let parts = netloc.split("@")
+    let host = parts[parts.len() - 1]
+    if not host.starts_with("[") {
+        return false
+    }
+    let close = host.index_of("]") ?? 0
+    let rest = host.substr(close + 1, host.len() - close - 1)
+    return rest == "" or rest.starts_with(":")
+}
+```
+
+**zstd read a damaged file as a good one -- *closed 2027-01-02 for 1.1.2, was
+S1, both commands*.** In 1.1.0, shown with its published binary, and in 1.1.1 by
+its source; not in 1.0.0. `decode` stopped asking when fewer than four bytes
+were left, and stepped over a skippable frame by the length it gives, past the
+end of the file:
+
+```
+28 bytes, a good file and three more     decoded, where zstd refuses it
+3 bytes, the start of a good file        decoded to nothing
+10 bytes, a skippable frame said to hold 100 bytes, with 2 there    decoded to nothing
+```
+
+The rest of a file that is cut anywhere else was refused before too. `debfile`
+reads `control.tar.zst` and `data.tar.zst` with it. The gate compared good
+files, and one with a wrong checksum. It cuts them at every length now and puts
+stray bytes after them, and holds each to the real `zstd -d`. An empty file is
+refused as well, as `zstd -d` does; `ZSTD_decompress` of the library takes one
+for nothing at all. **With 1.1.0 or 1.1.1:** nothing in the package tells;
+compare the length of what comes out with what the file should hold.
+
+**packages/http writes a header's name and value as they are given -- *a
+proposal, no clause is broken*.** `with_header(r, name, value)` keeps what it is
+given and `render` writes it, so a CR or LF in a value ends the header there,
+and what follows is a header of its own. So it is in every published version,
+and for `content_type` and for `http_client`'s `request` too. The package
+promises nothing else, and nothing says it. Go's `net/http` writes a space in
+place of each. Done so in `render`, no signature changes and no program stops
+compiling; the one that puts two headers in one value on purpose, or folds a
+long one, would write one line. To refuse it instead, `with_header` would have
+to be able to fail, and every call of it, in `middleware` and `cors` among them,
+would have to say what then. Until that is decided: ask for the control
+characters in any value that comes from outside.
+
+**The packages that follow another program follow one release of it -- *by
+design*.** "As CPython 3.13 runs it" in a package's header means 3.13.1, the
+release its gate names; `pycookies`, and `pyurlparse` for a bracketed host,
+follow 3.13.17, and say so there. A later patch release can answer differently,
+and the gates run against one say so. What was found against CPython 3.13.17,
+Go 1.26.12, SBCL 2.6.11, lz4 1.11.1, pip 26.2.2 and the calendars of Node
+25.2.1, on the gates' own inputs:
+
+*CPython 3.13.1; compared with 3.13.17:*
+
+- `pyhttpheaders`: `join_header_words` quotes more values. A line break in a
+  value is written as it is by both. (3.13.4, gh-130631.)
+
+- `pyrobotparser`: rules are matched after RFC 9309, and `Disallow: *` is kept
+  where ours writes `%2A`. (3.13.8, gh-88375; 3.13.14, gh-138907; others.)
+
+- `pytextwrap`: a blank is not left at the end of a line after a broken word.
+  (3.13.10, gh-139065.)
+
+- `pyfractions`: format `=+z#8,.0f` of 0 gives `+00,000.`, ours `+000000.`.
+  (3.13.6, gh-130664.)
+
+- `pydatetime`: `fromisoformat` keeps the fraction of an offset's second,
+  `+00:00:00.5`; ours drops it. (3.13.15, gh-152079 and gh-152157; 3.13.16,
+  gh-152204.)
+
+- `pyipaddress`: `exploded` and `reverse_pointer` of an address with a scope,
+  `fe80::1%eth0`, answer; ours raise `AddressValueError`. (3.13.16, bpo-44012.)
+
+- `pyipaddress`: an address that is too long is refused with "At most 45
+  characters expected"; ours refuses it in other words. (3.13.4 or 3.13.10;
+  which was not settled.)
+
+- `pystrptime`: `%O` directives, a stray `%`, and the text for a bad directive;
+  an hour padded with a blank, `%H` of ` 7`, which ours refuses. (no entry
+  found.)
+
+- `pystatistics`: `stdev` and `pstdev` of data with an infinity or a NaN say
+  "inf or nan encountered in data"; ours say `'float' object has no attribute
+  'numerator'`. (no entry found.)
+
+- `pyreprlib`: an integer of more than 4,300 digits is described; ours raises
+  `ValueError`. (gh-135487 by the package's own comment; release not found.)
+
+- `pyjson`: a text cut off after `\ud800` is an "Unterminated string"; ours says
+  "Invalid \uXXXX escape". (no entry found.)
+
+- `hangul`: `lookup` takes a Hangul syllable's name in lower case; ours does
+  not. 3.14.0 does not either. (no entry found.)
+
+*Go 1.25 (1.25.5); compared with 1.26.12:*
+
+- `gourl`: `JoinPath` gives the error for `%zz`; ours gives the base. (in
+  1.26.0.)
+
+- `gourl`: `s3://]x[e:f/` is an "invalid IP-literal"; ours calls it an invalid
+  port. (after 1.26.0, by 1.26.3.)
+
+- `gohttpcookie`: an empty value in quotes, `a=""`, keeps its quotes. (in
+  1.26.0.)
+
+- `gopath`: `Rel` gives `../..`, ours `../../.`. (in 1.26.0.)
+
+- `gonetmail`: a comment after an encoded name is refused; ours accepts it.
+  (after 1.26.0, by 1.26.3.)
+
+- `gomime`: an encoded word after a broken one is decoded; ours leaves it.
+  (after 1.26.3, by 1.26.12.)
+
+*SBCL 2.6.8; compared with 2.6.11:*
+
+- lispprint, lispformat: the smallest single float prints as `1.0e-45`; ours
+  `1.4012985e-45`. (2.6.10: how subnormal numbers print.)
+
+*lz4 1.10.0; compared with 1.11.1:*
+
+- `lz4`: a skippable frame that is cut off is an error, and a legacy frame
+  followed by four zero bytes is accepted; ours has it the other way round. (no
+  entry found up to 1.12.1.)
+
+*packaging 24.1; compared with pip 26.2.2:*
+
+- `pytags`: `cp313t` also gives the `abi3t` tags. (between packaging 25.0 and
+  26.2.)
+
+*ICU 78.1; compared with ICU 77.1, in Node 25.2.1's own build:*
+
+- the calendar packages: an *older* one: eras are named `ERA0` and `ERA1`, and
+  some Hebrew days near a new year are one day early. (ours agree with 78.1 and
+  78.3.)
+
+SQLite's `printf`, `sqliteprintf`, follows 3.51.1. An *older* one differs:
+3.50.4 prints `-0.0` for `printf('%#.1f', -1.2343e-05)`, where 3.51.1 and this
+package print `0.0`.
+
+Where no entry was found, the difference is shown by running the two releases
+and not explained by a note. For CPython, 3.13.1 itself was not run again: the
+packages were checked against it when they were written, and the differing
+answers were compared with 3.12.12 and 3.9.6. For Go they were compared with
+1.25.5, and ours differs from it in none of them.
 
 ## Found on 2026-12-27 by asking what is checked of a type not known yet
 
