@@ -239,6 +239,10 @@ pub fn frame_at(data: bytes, index: i64) -> [i64] ! WavMetaError {
 }
 
 /// The samples of one channel, as floats between -1 and 1.
+///
+/// The samples the file holds, which for a recording that was cut off are
+/// fewer than `frame_count`, the number it declares; `is_truncated` says
+/// that it was.
 pub fn channel_samples(data: bytes, channel: i64) -> [f64] {
     let f = format_of(data) ?? WavFormat{ format_code: 0, channels: 0,
         sample_rate: 0, bytes_per_second: 0, block_align: 0,
@@ -252,6 +256,10 @@ pub fn channel_samples(data: bytes, channel: i64) -> [f64] {
     var i = 0
     while i < frames {
         let frame = frame_at(data, i) ?? []
+        // No later frame is there either, and the count is the file's word.
+        if frame.len() == 0 {
+            break
+        }
         if channel < frame.len() {
             out.push(frame[channel].as_f64() / scale)
         }
@@ -264,6 +272,8 @@ pub fn channel_samples(data: bytes, channel: i64) -> [f64] {
 ///
 /// Four-character names — `INAM` for a title, `IART` for an artist — from a
 /// 1991 registry that nobody has extended and every editor drops on save.
+/// A list that says it is longer than the file ends where the file does, and
+/// a value that is not all there is not in the answer.
 pub fn info_tags(data: bytes) -> [(str, str)] {
     var out: [(str, str)] = []
     let all = chunks(data) ?? []
@@ -275,10 +285,14 @@ pub fn info_tags(data: bytes) -> [(str, str)] {
             continue
         }
         var at = c.offset + 4
-        let stop = c.offset + c.length
+        let declared = c.offset + c.length
+        let stop = if declared < data.len() { declared } else { data.len() }
         while at + 8 <= stop {
             let name = tag_at(data, at)
             let length = read32(data, at + 4)
+            if at + 8 + length > data.len() {
+                break
+            }
             var text = data.slice(at + 8, at + 8 + length).to_str()
             // The strings are null-terminated inside their own length.
             let zero = text.index_of("\u{0}") ?? (0 - 1)
@@ -319,4 +333,47 @@ pub fn describe(data: bytes) -> str {
     }
     return "{f.channels} channel {kind}, {f.bits_per_sample}-bit, " +
     "{f.sample_rate} Hz"
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn sound() -> bytes {
+    return unhex("524946462a00000057415645666d74201000000001000100401f0000803e0000020010006461746106000000004000c00000")
+}
+
+fn titled() -> bytes {
+    return unhex("524946464200000057415645666d74201000000001000100401f0000803e0000020010006461746106000000004000c000004c49535410000000494e" +
+        "464f494e414d0300000061620000")
+}
+
+// A file with one of its lengths changed.
+fn changed(whole: bytes, at: i64, value: i64) -> bytes {
+    var data = whole
+    for k in 0..4 {
+        data.set(at + k, value.ushr(8 * k).bit_and(255))
+    }
+    return data
+}
+
+test "a list's values are the ones the file holds, whatever it declares" {
+    assert_eq(info_tags(titled()), [("INAM", "ab")])
+    for length in [100, 4294967295] {
+        assert_eq(info_tags(changed(titled(), 54, length)), [("INAM", "ab")])
+        assert_eq(info_tags(changed(titled(), 66, length)).len(), 0)
+    }
+}
+
+test "a file's samples are the ones it holds, whatever it declares" {
+    assert_eq(channel_samples(sound(), 0), [0.5, -0.5, 0.0])
+    for length in [6, 8, 1000, 4294967295] {
+        assert_eq(channel_samples(changed(sound(), 40, length), 0), [0.5, -0.5, 0.0])
+    }
+    assert_eq(channel_samples(changed(sound(), 40, 4), 0), [0.5, -0.5])
+    for cut in 1..6 {
+        let data = sound().slice(0, sound().len() - cut)
+        assert_eq(channel_samples(data, 0).len(), (6 - cut) / 2)
+        assert(is_truncated(data))
+    }
 }
