@@ -429,7 +429,8 @@ family("nodestringdecoder", "nodestringdecoder", [nodestringdecoder_line() for _
 CK_KEYS = ["a", "sid", "SID", "x-y", "k.1", "$Path", "$Domain", "$Foo", "$Version", "Path", "path", "Secure", "secure", "HttpOnly", "Max-Age", "max-age",
            "Comment", "expires", "SameSite", "a=b", "k,v", "a(b)", "a>b", "a@b", "q?", "{x}", "é", "a b", "", "1", "_"]
 CK_VALUES = ["b", "", "\"quoted\"", "\"a\\\"b\"", "\"\\101\\102\"", "\"\\777\"", "\"a\\\nb\"", "\"open", "x y", "v,w", "a=b", "[1]", "Wed, 09 Jun 2021 10:18:14 GMT",
-             "Wed, 09-Jun-2021 10:18:14 GMT", "Wed, 9 Jun 2021 10:18:14 GMT", "é", "/", "/a b", "\"\"", "\\", "\"\\\\\"", "x;y", "1", "None"]
+             "Wed, 09-Jun-2021 10:18:14 GMT", "Wed, 9 Jun 2021 10:18:14 GMT",
+             "Wednesday, 09 Jun 2021 10:18:14 GMT", "Sunday, 09-Jun-21 10:18:14 GMT", "Sday, 09 Jun 2021 10:18:14 GMT", "é", "/", "/a b", "\"\"", "\\", "\"\\\\\"", "x;y", "1", "None"]
 CK_SEPS = ["; ", ";", " ", "  ", ";  ", "\t", " ; ", "\n", ";;"]
 
 

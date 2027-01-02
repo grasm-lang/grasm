@@ -236,21 +236,28 @@ fn quoted_end(cs: [i64], at: i64) -> i64 {
     return 0 - 1
 }
 
-/// The ends `\w{3},\s[\w\d\s-]{9,11}\s[\d:]{8}\sGMT` can match from `at`,
+/// The ends `(\w{3,6}day|\w{3}),\s[\w\d\s-]{9,11}\s[\d:]{8}\sGMT` can match from `at`,
 /// longest first.
 fn expires_ends(cs: [i64], at: i64) -> [i64] {
     var out: [i64] = []
     let n = cs.len()
-    if at + 5 > n or not (word(cs[at]) and word(cs[at + 1]) and word(cs[at + 2]) and cs[at + 3] == 44 and ws(cs[at + 4])) {
+    // The day of the week, in three letters or whole.
+    var day = 0
+    while day < 9 and at + day < n and word(cs[at + day]) {
+        day = day + 1
+    }
+    let whole = day >= 6 and text(cs.slice(at + day - 3, at + day)) == "day"
+    let from = at + day + 2
+    if day != 3 and not whole or from > n or cs[from - 2] != 44 or not ws(cs[from - 1]) {
         return out
     }
     var run = 0
-    while run < 11 and at + 5 + run < n and (word(cs[at + 5 + run]) or ws(cs[at + 5 + run]) or cs[at + 5 + run] == 45) {
+    while run < 11 and from + run < n and (word(cs[from + run]) or ws(cs[from + run]) or cs[from + run] == 45) {
         run = run + 1
     }
     var k = run
     while k >= 9 {
-        let p = at + 5 + k
+        let p = from + k
         if p + 13 <= n and ws(cs[p]) and cs.slice(p + 1, p + 9).all(|c| (c >= 48 and c <= 57) or c == 58) and ws(cs[p + 9]) and cs[p + 10] == 71 and
         cs[p + 11] == 77 and cs[p + 12] == 84 {
             out.push(p + 13)
@@ -587,5 +594,14 @@ test "no line break leaves a cookie made by hand" {
     for code in 0..160 {
         let c = by_hand("1" + code.to_char(), code.to_char())
         assert(not has_control(morsel_string(c.morsels[0])) and not has_control(output(c)))
+    }
+}
+
+test "a date may name its day whole" {
+    for (day, kept) in [("Wed", true), ("Wednesday", true), ("Sunday", true), ("Xxxxday", true), ("Sday", false), ("Wednes", false), ("Xxxxxxxday", false)] {
+        var c = new_cookie()
+        let r: () ! CookieError = load(c, "a=b; expires=" + day + ", 09 Jun 2021 10:18:14 GMT; Path=/")
+        assert_eq(refusal(r), "accepted")
+        assert_eq(output(c).contains("Jun 2021 10:18:14 GMT"), kept)
     }
 }
