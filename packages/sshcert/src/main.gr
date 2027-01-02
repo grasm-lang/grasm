@@ -463,9 +463,14 @@ pub fn verify(cert: SshCertificate) -> bool ! SshCertError {
             return false
         }
         let digest = crypto_hash.sha256_of(cert.signed)
+        let (r, s) = (fixed32(parts[0]), fixed32(parts[1]))
+        // Thirty-three bytes that do not begin with a zero are a number no
+        // P-256 signature has, and not its first thirty-two bytes.
+        if r.len() != 32 or s.len() != 32 {
+            return false
+        }
         return p256.verify(p256.from_bytes(point.slice(1, 33)),
-            p256.from_bytes(point.slice(33, 65)), p256.from_bytes(digest),
-            p256.from_bytes(fixed32(parts[0])), p256.from_bytes(fixed32(parts[1])))
+            p256.from_bytes(point.slice(33, 65)), p256.from_bytes(digest), p256.from_bytes(r), p256.from_bytes(s))
     }
     let known = ["ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521", "ssh-dss",
         "sk-ecdsa-sha2-nistp256@openssh.com", "sk-ssh-ed25519@openssh.com"]
@@ -485,4 +490,22 @@ pub fn is_current(cert: SshCertificate, now: i64) -> bool {
         9223372036854775807 } else {
         cert.valid_before_high * 4294967296 + cert.valid_before_low }
     return now >= after and now < before
+}
+
+fn holds(line: str) -> str {
+    let r: SshCertificate ! SshCertError = parse(line)
+    return match r {
+        Ok(c) -> match verify(c) {
+            Ok(v) -> "{v}"
+            Err(_e) -> "refused"
+        }
+        Err(_e) -> "unread"
+    }
+}
+
+test "a CA signature with a longer integer that begins with the right one does not hold" {
+    let whole = "ssh-ed25519-cert-v01@openssh.com AAAAIHNzaC1lZDI1NTE5LWNlcnQtdjAxQG9wZW5zc2guY29tAAAAIHhTC+YUS5AsaxaY8zoxbEhLqDD37erzZ2IBHiWvStm+AAAAIAfMvsf/hDo4VaiNdGtoyYVZlt2In0L2blzSY0IgTiUlAAAAAAAAAAAAAAABAAAAAmlkAAAACAAAAAR1c2VyAAAAAGlVgMAAAAAAg6pGQAAAAAAAAACCAAAAFXBlcm1pdC1YMTEtZm9yd2FyZGluZwAAAAAAAAAXcGVybWl0LWFnZW50LWZvcndhcmRpbmcAAAAAAAAAFnBlcm1pdC1wb3J0LWZvcndhcmRpbmcAAAAAAAAACnBlcm1pdC1wdHkAAAAAAAAADnBlcm1pdC11c2VyLXJjAAAAAAAAAAAAAABoAAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBMuZrcubieL6HDgwLqonTOWOtmB98Y/DMD3aw675pbh8iLnxCNEaRWgnFm0UWBP3GD9L6n247uyUAIEjMQlTHiMAAABkAAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAABJAAAAIHadFN2KsgaJhw7JIOmLOpD0/8+/OOoImH8B8GjkxvE4AAAAIQD7cirCcsKXH1ytV0xi5gW08mhFA9Hwwluog3ONqIbfFw=="
+    assert_eq(holds(whole), "true")
+    let longer = "ssh-ed25519-cert-v01@openssh.com AAAAIHNzaC1lZDI1NTE5LWNlcnQtdjAxQG9wZW5zc2guY29tAAAAIHhTC+YUS5AsaxaY8zoxbEhLqDD37erzZ2IBHiWvStm+AAAAIAfMvsf/hDo4VaiNdGtoyYVZlt2In0L2blzSY0IgTiUlAAAAAAAAAAAAAAABAAAAAmlkAAAACAAAAAR1c2VyAAAAAGlVgMAAAAAAg6pGQAAAAAAAAACCAAAAFXBlcm1pdC1YMTEtZm9yd2FyZGluZwAAAAAAAAAXcGVybWl0LWFnZW50LWZvcndhcmRpbmcAAAAAAAAAFnBlcm1pdC1wb3J0LWZvcndhcmRpbmcAAAAAAAAACnBlcm1pdC1wdHkAAAAAAAAADnBlcm1pdC11c2VyLXJjAAAAAAAAAAAAAABoAAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBMuZrcubieL6HDgwLqonTOWOtmB98Y/DMD3aw675pbh8iLnxCNEaRWgnFm0UWBP3GD9L6n247uyUAIEjMQlTHiMAAABlAAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAABKAAAAIXadFN2KsgaJhw7JIOmLOpD0/8+/OOoImH8B8GjkxvE4VQAAACEA+3IqwnLClx9crVdMYuYFtPJoRQPR8MJbqINzjaiG3xc="
+    assert_eq(holds(longer), "false")
 }
