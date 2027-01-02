@@ -1,3 +1,11 @@
+import apng
+import bzip2
+import crc32
+import flacdec
+import gif
+import lz4
+import lz4frame
+import lzmaalone
 import xzfile
 
 fn from_hex(text: str) -> bytes {
@@ -22,7 +30,92 @@ fn to_hex(raw: bytes) -> str {
     return out
 }
 
+/// What the decoder of `format` makes of a file, None where it refuses it.
+/// Samples are 16 bits, and pixels RGBA; a GIF is the indices of its frames.
+fn decoded(format: str, d: bytes) -> Option[bytes] {
+    let most = 100000000
+    return match format {
+        "xz" -> some_of(xzfile.decode(d, most))
+        "bz2" -> match bzip2.decode(d) {
+            Ok(v) -> Some(v)
+            Err(_e) -> None
+        }
+        "lzma" -> match lzmaalone.decode(d, most) {
+            Ok(v) -> Some(v)
+            Err(_e) -> None
+        }
+        "lz4block" -> match lz4.decompress(d, most) {
+            Ok(v) -> Some(v)
+            Err(_e) -> None
+        }
+        "lz4frameblock" -> match lz4frame.block_decode(d) {
+            Ok(v) -> Some(v)
+            Err(_e) -> None
+        }
+        "flac" -> match flacdec.decode(d) {
+            Ok(a) -> Some(samples(a.samples))
+            Err(_e) -> None
+        }
+        "apng" -> match apng.decode(d) {
+            Ok(a) -> Some(joined(a.frames.map(|f| f.pixels)))
+            Err(_e) -> None
+        }
+        "gif" -> match gif.parse(d) {
+            Ok(g) -> Some(joined(g.frames.map(|f| bytes_of(f.pixels))))
+            Err(_e) -> None
+        }
+        _ -> None
+    }
+}
+
+fn some_of(r: bytes ! XzError) -> Option[bytes] {
+    return match r {
+        Ok(v) -> Some(v)
+        Err(_e) -> None
+    }
+}
+
+fn joined(parts: [bytes]) -> bytes {
+    var out: [i64] = []
+    for p in parts {
+        for i in 0..p.len() {
+            out.push(p.at(i))
+        }
+    }
+    return bytes_of(out)
+}
+
+fn samples(xs: [i64]) -> bytes {
+    var out: [i64] = []
+    for x in xs {
+        out.push(x.bit_and(255))
+        out.push(x.shr(8).bit_and(255))
+    }
+    return bytes_of(out)
+}
+
+/// `each LIST`: for every line `format path` of LIST, its path and what comes
+/// out of the file, as a length and a CRC-32, or `refused`. The path comes
+/// first and by itself, so a crash names the file it was on.
+fn each(list: str) / {io} {
+    for line in (read_file(list) ?? "").split("\n") {
+        let f = line.split(" ")
+        if f.len() < 2 {
+            continue
+        }
+        eprint(f[1])
+        print(match decoded(f[0], read_bytes(f[1]) ?? bytes_of([])) {
+            Some(v) -> "{v.len()} {crc32.of(v)}"
+            None -> "refused"
+        })
+    }
+}
+
 fn main() / {io} {
+    if args().len() == 2 and args()[0] == "each" {
+        each(args()[1])
+        return
+    }
     var i = 0
     while i + 1 < args().len() {
         let raw = from_hex(args()[i + 1])

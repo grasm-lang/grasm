@@ -6,3 +6,35 @@ capabilities = ["io"]
 [dependencies.xzfile]
 path = "../xzfile"
 version = "^1.0.0"
+
+[dependencies.apng]
+path = "../apng"
+version = "^1.0.0"
+
+[dependencies.bzip2]
+path = "../bzip2"
+version = "^1.0.0"
+
+[dependencies.crc32]
+path = "../crc32"
+version = "^1.0.0"
+
+[dependencies.flacdec]
+path = "../flacdec"
+version = "^1.0.0"
+
+[dependencies.gif]
+path = "../gif"
+version = "^1.0.0"
+
+[dependencies.lz4]
+path = "../lz4"
+version = "^1.0.0"
+
+[dependencies.lz4frame]
+path = "../lz4frame"
+version = "^1.0.0"
+
+[dependencies.lzmaalone]
+path = "../lzmaalone"
+version = "^1.0.0"

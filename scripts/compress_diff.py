@@ -1,4 +1,6 @@
-"""Deflate, gzip and xz against zlib, gzip and lzma themselves."""
+"""Deflate, gzip and xz against zlib, gzip and lzma themselves; and damaged
+files of xz, bzip2, .lzma, LZ4 blocks, FLAC, APNG and GIF against the tools
+that read them (scripts/lib/damaged.py)."""
 import gzip
 import io
 import lzma
@@ -8,6 +10,7 @@ import random
 import struct
 import subprocess
 import sys
+import tempfile
 import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -196,7 +199,23 @@ for i, (label, _, want) in enumerate(xz_cases):
     if lines[i] != expect:
         note("xz", f"{label}: want {expect[:50]} got {lines[i][:50]}")
 
-total = deflate_cases + len(gz_cases) + len(writes) + len(xz_cases)
+# ---- damaged files of seven formats, from another seed each run.
+sys.path.insert(0, os.path.join(ROOT, "scripts/lib"))
+import damaged  # noqa: E402
+
+seed = int(os.environ.get("SEED") or random.SystemRandom().randrange(1 << 30))
+with tempfile.TemporaryDirectory() as work:
+    harness = os.path.join(work, "xztest")
+    built = subprocess.run([GRASM, "build", os.path.join(ROOT, "packages/xztest/src/main.gr"), "--native", "-o", harness],
+                           capture_output=True, text=True)
+    if built.returncode != 0:
+        print(built.stdout + built.stderr); sys.exit(1)
+    spoilt, wrong = damaged.check(harness, work, seed)
+if wrong:
+    print(f"  damaged files: {wrong} not as the tools have them (SEED={seed})")
+failures += wrong
+
+total = deflate_cases + len(gz_cases) + len(writes) + len(xz_cases) + spoilt
 print(f"cases: {total}   failing: {failures}   "
       f"deflate made {smaller} of {len(payloads)} inputs smaller")
 sys.exit(1 if failures else 0)
