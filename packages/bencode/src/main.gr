@@ -23,78 +23,86 @@ type Bdoc = {
     node: [Bval],
 }
 
-/// `i<digits>e`, with the two canonical-form rules enforced.
-fn parse_int_at(cs: [str], at: i64, inout doc: Bdoc) -> (i64, i64) ! BencodeError {
-    var j = at + 1
-    var text = ""
-    while j < cs.len() and cs[j] != "e" {
-        text = text + cs[j]
+/// The number between `at` and the next `stop`, and where that stands.
+fn number_at(b: bytes, at: i64, stop: i64) -> (str, i64) ! BencodeError {
+    var j = at
+    while j < b.len() and b.at(j) != stop {
+        // Digits, and a sign in front of them.
+        if (b.at(j) < 48 or b.at(j) > 57) and not (b.at(j) == 45 and j == at) {
+            fail(Unexpected(j))
+        }
         j = j + 1
     }
-    if j >= cs.len() {
+    if j >= b.len() {
         fail(Truncated)
     }
-    if text.len() > 1 and text.substr(0, 1) == "0" {
+    return (b.slice(at, j).to_str(), j)
+}
+
+/// `i<digits>e`, with the two canonical-form rules enforced. A number that
+/// does not fit 64 bits is refused.
+fn parse_int_at(b: bytes, at: i64, inout doc: Bdoc) -> (i64, i64) ! BencodeError {
+    let (text, j) = try number_at(b, at + 1, 101)
+    if text.len() > 1 and text.starts_with("0") {
         fail(NotCanonical("leading zero in i{text}e"))
     }
-    if text == "-0" {
-        fail(NotCanonical("negative zero"))
+    if text.starts_with("-0") {
+        fail(NotCanonical(if text == "-0" { "negative zero" } else { "leading zero in i{text}e" }))
     }
-    doc.node.push(BInt(text.parse_int() ?? 0))
+    doc.node.push(BInt(text.parse_int() ?? fail(Unexpected(at + 1))))
     return (doc.node.len() - 1, j + 1)
 }
 
-/// `<length>:<bytes>`.
-fn parse_str_at(src: str, cs: [str], at: i64, inout doc: Bdoc) -> (i64, i64) ! BencodeError {
-    var j = at
-    var digits = ""
-    while j < cs.len() and cs[j] != ":" {
-        digits = digits + cs[j]
-        j = j + 1
+/// `<length>:<bytes>`. The length counts bytes, not characters; one that
+/// ends inside a character is refused, since a `str` cannot hold the half.
+fn parse_str_at(b: bytes, at: i64, inout doc: Bdoc) -> (i64, i64) ! BencodeError {
+    let (digits, j) = try number_at(b, at, 58)
+    if digits.len() > 1 and digits.starts_with("0") {
+        fail(NotCanonical("leading zero in the length {digits}"))
     }
-    if j >= cs.len() {
+    let n = digits.parse_int() ?? fail(Truncated)
+    if n > b.len() - j - 1 {
         fail(Truncated)
     }
-    let n = digits.parse_int() ?? 0
-    if j + 1 + n > cs.len() {
-        fail(Truncated)
+    let end = j + 1 + n
+    if end < b.len() and b.at(end).bit_and(192) == 128 {
+        fail(Unexpected(end))
     }
-    doc.node.push(BStr(src.substr(j + 1, n)))
-    return (doc.node.len() - 1, j + 1 + n)
+    doc.node.push(BStr(b.slice(j + 1, end).to_str()))
+    return (doc.node.len() - 1, end)
 }
 
-fn parse_at(src: str, at: i64, inout doc: Bdoc) -> (i64, i64) ! BencodeError {
-    let cs = src.chars()
-    if at >= cs.len() {
+fn parse_at(b: bytes, at: i64, inout doc: Bdoc) -> (i64, i64) ! BencodeError {
+    if at >= b.len() {
         fail(Truncated)
     }
-    let c = cs[at]
-    if c == "i" {
-        return try parse_int_at(cs, at, doc)
+    let c = b.at(at)
+    if c == 105 {
+        return try parse_int_at(b, at, doc)
     }
-    if c >= "0" and c <= "9" {
-        return try parse_str_at(src, cs, at, doc)
+    if c >= 48 and c <= 57 {
+        return try parse_str_at(b, at, doc)
     }
-    if c == "l" {
+    if c == 108 {
         var items: [i64] = []
         var j = at + 1
-        while j < cs.len() and cs[j] != "e" {
-            let (child, next) = try parse_at(src, j, doc)
+        while j < b.len() and b.at(j) != 101 {
+            let (child, next) = try parse_at(b, j, doc)
             items.push(child)
             j = next
         }
-        if j >= cs.len() {
+        if j >= b.len() {
             fail(Truncated)
         }
         doc.node.push(BList(items))
         return (doc.node.len() - 1, j + 1)
     }
-    if c == "d" {
+    if c == 100 {
         var keys: [str] = []
         var values: [i64] = []
         var j = at + 1
-        while j < cs.len() and cs[j] != "e" {
-            let (kid, knext) = try parse_at(src, j, doc)
+        while j < b.len() and b.at(j) != 101 {
+            let (kid, knext) = try parse_at(b, j, doc)
             match doc.node[kid] {
                 BStr(k) -> {
                     // Canonical form: keys ascend. A document with keys out of
@@ -106,11 +114,11 @@ fn parse_at(src: str, at: i64, inout doc: Bdoc) -> (i64, i64) ! BencodeError {
                 }
                 _ -> fail(Unexpected(j))
             }
-            let (vid, vnext) = try parse_at(src, knext, doc)
+            let (vid, vnext) = try parse_at(b, knext, doc)
             values.push(vid)
             j = vnext
         }
-        if j >= cs.len() {
+        if j >= b.len() {
             fail(Truncated)
         }
         doc.node.push(BDict(keys, values))
@@ -121,8 +129,9 @@ fn parse_at(src: str, at: i64, inout doc: Bdoc) -> (i64, i64) ! BencodeError {
 
 pub fn parse(src: str) -> Bdoc ! BencodeError {
     var doc = Bdoc{ node: [] }
-    let (_root, end) = try parse_at(src, 0, doc)
-    if end != src.len() {
+    let b = src.to_bytes()
+    let (_root, end) = try parse_at(b, 0, doc)
+    if end != b.len() {
         fail(Unexpected(end))
     }
     return doc
@@ -140,7 +149,7 @@ pub fn node_at(d: Bdoc, i: i64) -> Bval {
 pub fn encode(d: Bdoc, at: i64) -> str {
     match d.node[at] {
         BInt(n) -> return "i{n}e"
-        BStr(s) -> return "{s.len()}:{s}"
+        BStr(s) -> return "{s.to_bytes().len()}:{s}"
         BList(items) -> {
             var out = "l"
             for i in items {
@@ -151,9 +160,41 @@ pub fn encode(d: Bdoc, at: i64) -> str {
         BDict(keys, values) -> {
             var out = "d"
             for k in 0..keys.len() {
-                out = out + "{keys[k].len()}:{keys[k]}" + encode(d, values[k])
+                out = out + "{keys[k].to_bytes().len()}:{keys[k]}" + encode(d, values[k])
             }
             return out + "e"
         }
     }
+}
+
+fn again(text: str) -> str {
+    let r: Bdoc ! BencodeError = parse(text)
+    return match r {
+        Ok(d) -> encode(d, root(d))
+        Err(_e) -> "refused"
+    }
+}
+
+test "a length counts bytes" {
+    for text in ["2:\u{e9}", "l3:\u{65e5}1:ae", "d2:\u{e9}i1e3:\u{65e5}0:e", "4:\u{1f600}"] {
+        assert_eq(again(text), text)
+    }
+    for text in ["1:\u{e9}", "3:\u{e9}", "l2:\u{65e5}e"] {
+        assert_eq(again(text), "refused")
+    }
+}
+
+test "what is no number is refused" {
+    for text in ["iabce", "ie", "i-e", "i--1e", "i1-e", "i+1e", "i 1e", "i-01e", "i9223372036854775808e", "01:a", "1-:a", "99999999999999999999:a", "9223372036854775807:a"] {
+        assert_eq(again(text), "refused")
+    }
+    for text in ["i0e", "i-1e", "i9223372036854775807e", "i-9223372036854775808e", "0:"] {
+        assert_eq(again(text), text)
+    }
+}
+
+test "the text is not copied for each list" {
+    // A copy for each of them is the square of the length.
+    let text = "l".repeat(3000) + "e".repeat(3000)
+    assert_eq(again(text), text)
 }
