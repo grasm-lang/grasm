@@ -218,7 +218,7 @@ type PlistTrailer = {
 }
 
 fn read_be(raw: bytes, at: i64, width: i64) -> i64 ! PlistError {
-    if at + width > raw.len() {
+    if at < 0 or width > raw.len() - at {
         fail(PlistTruncated(at))
     }
     var value = 0
@@ -252,18 +252,31 @@ pub fn parse_binary(raw: bytes) -> ref PlistValue ! PlistError {
     return try read_object(raw, offsets, trailer, trailer.top_object, 0)
 }
 
+/// How many bytes an integer takes: a power of two, sixteen at the most.
+fn int_width(marker: i64, at: i64) -> i64 ! PlistError {
+    let power = marker.bit_and(15)
+    if power > 4 {
+        fail(PlistBadMarker(marker, at))
+    }
+    return 1.shl(power)
+}
+
 /// The length a marker carries: the low nibble, or a following integer object
 /// when the nibble is `0xF`.
 fn marker_length(raw: bytes, at: i64, low: i64) -> (i64, i64) ! PlistError {
     if low != 15 {
         return (low, at + 1)
     }
-    let next = raw.at(at + 1)
+    let next = try read_be(raw, at + 1, 1)
     if next.ushr(4) != 1 {
         fail(PlistBadMarker(next, at + 1))
     }
-    let width = (2).shl(next.bit_and(15)) / 2
-    return (try read_be(raw, at + 2, width), at + 2 + width)
+    let width = try int_width(next, at + 1)
+    let count = try read_be(raw, at + 2, width)
+    if count < 0 {
+        fail(PlistTruncated(at))
+    }
+    return (count, at + 2 + width)
 }
 
 fn read_object(raw: bytes, offsets: [i64], trailer: PlistTrailer, index: i64,
@@ -275,10 +288,7 @@ fn read_object(raw: bytes, offsets: [i64], trailer: PlistTrailer, index: i64,
         fail(PlistBadReference(index, offsets.len()))
     }
     let at = offsets[index]
-    if at >= raw.len() {
-        fail(PlistTruncated(at))
-    }
-    let marker = raw.at(at)
+    let marker = try read_be(raw, at, 1)
     let high = marker.ushr(4)
     let low = marker.bit_and(15)
     if high == 0 {
@@ -291,7 +301,7 @@ fn read_object(raw: bytes, offsets: [i64], trailer: PlistTrailer, index: i64,
         fail(PlistBadMarker(marker, at))
     }
     if high == 1 {
-        let width = (2).shl(low) / 2
+        let width = try int_width(marker, at)
         var value = try read_be(raw, at + 1, width)
         // Only the eight-byte form is signed; the shorter ones never are.
         if width == 8 and value < 0 {
@@ -318,13 +328,13 @@ fn read_sized(raw: bytes, offsets: [i64], trailer: PlistTrailer, at: i64,
     let count = sized.0
     let body = sized.1
     if high == 4 {
-        if body + count > raw.len() {
+        if count > raw.len() - body {
             fail(PlistTruncated(body))
         }
         return ref(PlistData(raw.slice(body, body + count)))
     }
     if high == 5 {
-        if body + count > raw.len() {
+        if count > raw.len() - body {
             fail(PlistTruncated(body))
         }
         return ref(PlistStr(raw.slice(body, body + count).to_str()))
@@ -374,14 +384,13 @@ fn f32_from_bits(bits: i64) -> f64 {
     let sign = bits.ushr(31).bit_and(1)
     let exponent = bits.ushr(23).bit_and(255)
     let mantissa = bits.bit_and(8388607)
-    if exponent == 0 and mantissa == 0 {
-        if sign == 1 {
-            return (0 - 9223372036854775807 - 1).from_bits()
-        }
-        return 0.0
+    if exponent == 0 {
+        // Zero, whose sign counts, and the numbers too small for an exponent.
+        let small = mantissa.as_f64() * 0.000000000000000000000000000000000000000000001401298464324817
+        return if sign == 1 { small * -1.0 } else { small }
     }
     if exponent == 255 {
-        return (sign.shl(63).bit_or(2047).shl(52).bit_or(
+        return (sign.shl(63).bit_or(2047.shl(52)).bit_or(
             mantissa.shl(29))).from_bits()
     }
     let wide = sign.shl(63).bit_or((exponent - 127 + 1023).shl(52)).bit_or(
@@ -390,7 +399,7 @@ fn f32_from_bits(bits: i64) -> f64 {
 }
 
 fn utf16_be(raw: bytes, at: i64, units: i64) -> str ! PlistError {
-    if at + units * 2 > raw.len() {
+    if units > (raw.len() - at) / 2 {
         fail(PlistTruncated(at))
     }
     var out = ""
@@ -400,8 +409,14 @@ fn utf16_be(raw: bytes, at: i64, units: i64) -> str ! PlistError {
         if unit >= 55296 and unit <= 56319 and i + 1 < units {
             let low = raw.at(at + i * 2 + 2).shl(8).bit_or(
                 raw.at(at + i * 2 + 3))
+            if low < 56320 or low > 57343 {
+                fail(PlistBadMarker(unit, at + i * 2))
+            }
             out = out + (65536 + (unit - 55296) * 1024 + (low - 56320)).to_char()
             i = i + 2
+        } else if unit >= 55296 and unit <= 57343 {
+            // Half a pair stands for no character.
+            fail(PlistBadMarker(unit, at + i * 2))
         } else {
             out = out + unit.to_char()
             i = i + 1
@@ -886,4 +901,52 @@ pub fn iso_of(seconds: f64) -> str {
     let civil = civil_from_days(days)
     return "{civil.0}-{two(civil.1)}-{two(civil.2)}T{two(rest / 3600)}:" +
     "{two(rest % 3600 / 60)}:{two(rest % 60)}Z"
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn binary() -> bytes {
+    return unhex("62706c6973743030d101025161a2030410016100e9080b0d10120000000000000101000000000000000500000000000000000000000000000015")
+}
+
+fn said(data: bytes) -> str {
+    let r: ref PlistValue ! PlistError = parse_binary(data)
+    return match r {
+        Ok(x) -> "{render_xml(x).len()}"
+        Err(_e) -> "refused"
+    }
+}
+
+fn changed(whole: bytes, at: i64, to: [i64]) -> bytes {
+    return whole.slice(0, at).concat(bytes_of(to)).concat(whole.slice(at + to.len(), whole.len()))
+}
+
+test "a place outside the file is refused" {
+    assert(said(binary()) != "refused")
+    // The trailer's counts and places, each with its sign bit set or far too large.
+    for at in [34, 42, 50] {
+        for high in [1, 127, 128, 145, 255] {
+            assert_eq(said(changed(binary(), at, [high])), "refused")
+        }
+    }
+    for at in 8..binary().len() {
+        for value in [31, 79, 95, 111, 175, 223, 255] {
+            let _answer = said(changed(binary(), at, [value]))
+        }
+    }
+}
+
+test "half a surrogate pair is refused" {
+    assert_eq(said(changed(binary(), 19, [216, 61])), "refused")
+    assert_eq(said(changed(binary(), 19, [222, 0])), "refused")
+}
+
+test "a 32-bit float keeps its sign" {
+    assert_eq(f32_from_bits(4286578688).to_bits(), -4503599627370496)
+    assert_eq(f32_from_bits(2139095040).to_bits(), 9218868437227405312)
+    assert_eq(f32_from_bits(2147483648).to_bits(), -9223372036854775807 - 1)
+    assert_eq(f32_from_bits(1), 0.000000000000000000000000000000000000000000001401298464324817)
+    assert_eq(f32_from_bits(3212836864), -1.0)
 }

@@ -81,7 +81,7 @@ pub fn version_marker() -> bytes {
 }
 
 fn need(inout reader: IonReader, count: i64) -> bool ! IonError {
-    if reader.at + count > reader.data.len() {
+    if count < 0 or count > reader.data.len() - reader.at {
         fail(TruncatedAt(reader.at))
     }
     return true
@@ -144,6 +144,10 @@ pub fn read_var_int(inout reader: IonReader) -> i64 ! IonError {
 /// A big-endian unsigned integer of a given width.
 fn read_uint(inout reader: IonReader, width: i64) -> i64 ! IonError {
     try need(reader, width)
+    // More than 64 bits would lose the upper ones.
+    if width > 8 {
+        fail(Overlong(reader.at))
+    }
     var value = 0
     var i = 0
     while i < width {
@@ -162,38 +166,9 @@ fn read_length(inout reader: IonReader, low: i64) -> i64 ! IonError {
     return low
 }
 
+/// Text; what is not UTF-8 in it becomes U+FFFD.
 fn read_text(inout reader: IonReader, length: i64) -> str ! IonError {
-    try need(reader, length)
-    var out = ""
-    var i = reader.at
-    let stop = reader.at + length
-    while i < stop {
-        let first = reader.data.at(i)
-        if first < 128 {
-            out = out + first.to_char()
-            i = i + 1
-        } else if first >= 192 and first < 224 and i + 1 < stop {
-            out = out + ((first - 192) * 64 +
-                (reader.data.at(i + 1) - 128)).to_char()
-            i = i + 2
-        } else if first >= 224 and first < 240 and i + 2 < stop {
-            out = out + ((first - 224) * 4096 +
-                (reader.data.at(i + 1) - 128) * 64 +
-                (reader.data.at(i + 2) - 128)).to_char()
-            i = i + 3
-        } else if first >= 240 and i + 3 < stop {
-            out = out + ((first - 240) * 262144 +
-                (reader.data.at(i + 1) - 128) * 4096 +
-                (reader.data.at(i + 2) - 128) * 64 +
-                (reader.data.at(i + 3) - 128)).to_char()
-            i = i + 4
-        } else {
-            out = out + "\u{fffd}"
-            i = i + 1
-        }
-    }
-    reader.at = stop
-    return out
+    return (try read_octets(reader, length)).to_str()
 }
 
 fn read_octets(inout reader: IonReader, length: i64) -> bytes ! IonError {
@@ -260,29 +235,8 @@ fn read_value(inout reader: IonReader,
         }
         return IonBool(low == 1)
     }
-    if high == 2 or high == 3 {
-        if low == 15 {
-            return IonNull
-        }
-        let length = try read_length(reader, low)
-        let magnitude = try read_uint(reader, length)
-        if high == 3 {
-            return IonInt(0 - magnitude)
-        }
-        return IonInt(magnitude)
-    }
-    if high == 4 {
-        if low == 15 {
-            return IonNull
-        }
-        if low == 0 {
-            return IonFloat(0.0)
-        }
-        let bits = try read_uint(reader, low)
-        if low == 4 {
-            return IonFloat(widen(bits))
-        }
-        return IonFloat(bits.from_bits())
+    if high >= 2 and high <= 4 {
+        return try read_number(reader, high, low)
     }
     if high == 5 {
         if low == 15 {
@@ -326,6 +280,36 @@ fn read_value(inout reader: IonReader,
     fail(UnknownType(high, reader.at - 1))
 }
 
+/// An integer or a float.
+fn read_number(inout reader: IonReader, high: i64, low: i64) -> IonValue ! IonError {
+    if low == 15 {
+        return IonNull
+    }
+    if high != 4 {
+        let length = try read_length(reader, low)
+        let magnitude = try read_uint(reader, length)
+        // The one number with the top bit set that fits is the lowest.
+        if magnitude < 0 and (high == 2 or 0 - magnitude != magnitude) {
+            fail(Overlong(reader.at))
+        }
+        if high == 3 {
+            return IonInt(0 - magnitude)
+        }
+        return IonInt(magnitude)
+    }
+    if low == 0 {
+        return IonFloat(0.0)
+    }
+    if low != 4 and low != 8 {
+        fail(UnknownType(high, reader.at - 1))
+    }
+    let bits = try read_uint(reader, low)
+    if low == 4 {
+        return IonFloat(widen(bits))
+    }
+    return IonFloat(bits.from_bits())
+}
+
 /// The four types that are a length followed by that many bytes.
 fn read_sized(inout reader: IonReader, high: i64,
     low: i64) -> IonValue ! IonError {
@@ -347,11 +331,10 @@ fn widen(bits: i64) -> f64 {
     let sign = bits.ushr(31).bit_and(1)
     let exponent = bits.ushr(23).bit_and(255)
     let mantissa = bits.bit_and(8388607)
-    if exponent == 0 and mantissa == 0 {
-        if sign == 1 {
-            return 0.0 - 0.0
-        }
-        return 0.0
+    if exponent == 0 {
+        // Zero, whose sign counts, and the numbers too small for an exponent.
+        let small = mantissa.as_f64() * 0.000000000000000000000000000000000000000000001401298464324817
+        return if sign == 1 { small * -1.0 } else { small }
     }
     if exponent == 255 {
         return (sign.shl(63) + 2047.shl(52) + mantissa.shl(29)).from_bits()
@@ -384,6 +367,9 @@ fn read_decimal(inout reader: IonReader,
     // bit — which means a coefficient of zero can be written as a negative
     // zero, and Ion keeps the distinction.
     try need(reader, remaining)
+    if remaining > 8 {
+        fail(Overlong(reader.at))
+    }
     let first = reader.data.at(reader.at)
     var magnitude = first.bit_and(127)
     var i = 1
@@ -573,4 +559,39 @@ pub fn decimal_as_float(coefficient: i64, exponent: i64) -> f64 {
         }
     }
     return value
+}
+
+fn said(body: [i64]) -> str {
+    let r: [IonValue] ! IonError = decode(version_marker().concat(bytes_of(body)))
+    return match r {
+        Ok(x) -> x.map(|v| match v {
+            IonInt(n) -> "{n}"
+            IonFloat(f) -> "{f.to_bits()}"
+            IonString(s) -> s
+            _ -> "other"
+        }).join(" ")
+        Err(_e) -> "refused"
+    }
+}
+
+test "text that is no UTF-8 does not end the program" {
+    assert_eq(said([131, 97, 195, 169]), "a\u{e9}")
+    assert(said([132, 247, 191, 191, 191]).contains("\u{fffd}"))
+    assert(said([131, 237, 160, 128]).contains("\u{fffd}"))
+}
+
+test "a number that does not fit 64 bits is refused" {
+    assert_eq(said([40, 127, 255, 255, 255, 255, 255, 255, 255]), "9223372036854775807")
+    assert_eq(said([56, 128, 0, 0, 0, 0, 0, 0, 0]), "-9223372036854775808")
+    for body in [[40, 128, 0, 0, 0, 0, 0, 0, 0], [56, 128, 0, 0, 0, 0, 0, 0, 1], [41, 1, 0, 0, 0, 0, 0, 0, 0, 0]] {
+        assert_eq(said(body), "refused")
+    }
+    // A decimal of nine bytes behind its exponent.
+    assert_eq(said([90, 128, 1, 0, 0, 0, 0, 0, 0, 0, 0]), "refused")
+}
+
+test "the smallest floats and the sign of zero are kept" {
+    assert_eq(said([68, 128, 0, 0, 0]), "{-9223372036854775807 - 1}")
+    assert_eq(widen(1), 0.000000000000000000000000000000000000000000001401298464324817)
+    assert_eq(said([66, 1, 2]), "refused")
 }
