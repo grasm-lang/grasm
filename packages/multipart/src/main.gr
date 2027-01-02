@@ -22,14 +22,9 @@ type MultipartError =
 
 /// The boundary from a `Content-Type: multipart/form-data; boundary=...`.
 pub fn boundary_of(content_type: str) -> Option[str] {
-    for piece in content_type.split(";") {
-        let p = piece.trim()
-        if p.to_lower().starts_with("boundary=") {
-            var v = p.substr(9, p.len() - 9).trim()
-            if v.len() >= 2 and v.starts_with("\"") and v.ends_with("\"") {
-                v = v.substr(1, v.len() - 2)
-            }
-            return Some(v)
+    for (key, value) in parameters(content_type) {
+        if key == "boundary" {
+            return Some(value)
         }
     }
     return None
@@ -69,39 +64,178 @@ fn delimiter_offsets(body: bytes, boundary: str) -> [i64] {
 fn header_block(body: bytes, from: i64) -> (str, i64) {
     // Headers end at a blank line: CRLF CRLF or LF LF.
     var i = from
-    var text = ""
+    // Bytes, since a name beyond ASCII takes two of them or more.
+    var text: [i64] = []
     while i < body.len() {
         if body.at(i) == 10 {
             let next_is_blank = i + 1 < body.len() and body.at(i + 1) == 10
             let next_is_crlf = i + 2 < body.len() and body.at(i + 1) == 13 and
             body.at(i + 2) == 10
             if next_is_blank {
-                return (text, i + 2)
+                return (bytes_of(text).to_str(), i + 2)
             }
             if next_is_crlf {
-                return (text, i + 3)
+                return (bytes_of(text).to_str(), i + 3)
             }
         }
         if body.at(i) != 13 {
-            text = text + bytes_of([body.at(i)]).to_str()
+            text.push(body.at(i))
         }
         i = i + 1
     }
-    return (text, body.len())
+    return (bytes_of(text).to_str(), body.len())
 }
 
-fn quoted_value(header: str, key: str) -> str {
-    match header.index_of(key + "=\"") {
-        None -> return ""
-        Some(at) -> {
-            let from = at + key.len() + 2
-            let rest = header.substr(from, header.len() - from)
-            match rest.index_of("\"") {
-                None -> return ""
-                Some(end) -> return rest.substr(0, end)
+/// The `name` or `filename` of a part, from its Content-Disposition alone: the
+/// names of parameters in any case and order, `\"` and `\\` in a quoted value
+/// undone, and RFC 5987's `filename*` before the plain one.
+fn disposition(headers: str, name: str) -> str {
+    for line in headers.split("\n") {
+        if line.to_lower().starts_with("content-disposition:") {
+            return parameter(after(line, 20), name)
+        }
+    }
+    return ""
+}
+
+fn parameter(header: str, name: str) -> str {
+    var plain = ""
+    for (key, value) in parameters(header) {
+        if key == name + "*" {
+            return decode_extended(value)
+        }
+        if key == name and plain == "" {
+            plain = value
+        }
+    }
+    return plain
+}
+
+/// Every `name=value` of a header after its first word, the names in lower
+/// case and the quotes undone.
+fn parameters(header: str) -> [(str, str)] {
+    var out: [(str, str)] = []
+    for piece in pieces(header) {
+        let at = piece.index_of("=") ?? 0
+        if at > 0 {
+            out.push((piece.substr(0, at).trim().to_lower(), unquote(after(piece, at + 1).trim())))
+        }
+    }
+    return out
+}
+
+/// A header cut at each semicolon that is not inside quotes.
+fn pieces(header: str) -> [str] {
+    var out: [str] = []
+    var piece: [str] = []
+    var quoted = false
+    var escaped = false
+    for c in header.codes() {
+        if c == 59 and not quoted {
+            out.push(piece.join(""))
+            piece = []
+            continue
+        }
+        if c == 34 and not escaped {
+            quoted = not quoted
+        }
+        escaped = quoted and c == 92 and not escaped
+        piece.push(c.to_char())
+    }
+    out.push(piece.join(""))
+    return out
+}
+
+fn unquote(value: str) -> str {
+    if value.len() < 2 or not value.starts_with("\"") or not value.ends_with("\"") {
+        return if value == "\"" { "" } else { value }
+    }
+    return value.substr(1, value.len() - 2).replace("\\\\", "\\").replace("\\\"", "\"")
+}
+
+fn after(text: str, at: i64) -> str {
+    if at >= text.len() {
+        return ""
+    }
+    return text.substr(at, text.len() - at)
+}
+
+fn decode_extended(text: str) -> str {
+    // `UTF-8''name%20here`: a charset, a language, and percent-encoding.
+    let parts = text.split("'")
+    if parts.len() < 3 {
+        return percent_decode(text)
+    }
+    let value = after(text, parts[0].len() + parts[1].len() + 2)
+    let charset = parts[0].trim().to_lower()
+    if charset == "" or charset == "utf-8" or charset == "utf8" {
+        return percent_decode(value)
+    }
+    let ascii = charset == "us-ascii" or charset == "ascii"
+    var out: [str] = []
+    for (c, escape) in escapes(value) {
+        out.push(if not escape or c < 128 { c.to_char() } else if ascii { "\u{fffd}" } else { high_character(charset, c).to_char() })
+    }
+    return out.join("")
+}
+
+/// What a byte from 128 up stands for in a charset, which is the byte's own
+/// number but where windows-1252 and ISO-8859-15 put something else.
+fn high_character(charset: str, byte: i64) -> i64 {
+    let name = charset.replace("-", "").replace("_", "")
+    if (name == "windows1252" or name == "cp1252") and byte < 160 {
+        // U+FFFD for the five bytes that it leaves undefined.
+        return [8364, 65533, 8218, 402, 8222, 8230, 8224, 8225, 710, 8240, 352, 8249, 338, 65533, 381, 65533,
+            65533, 8216, 8217, 8220, 8221, 8226, 8211, 8212, 732, 8482, 353, 8250, 339, 65533, 382, 376][byte - 128]
+    }
+    if name == "iso885915" or name == "latin9" {
+        for (at, character) in [(164, 8364), (166, 352), (168, 353), (180, 381), (184, 382), (188, 338), (189, 339), (190, 376)] {
+            if byte == at {
+                return character
             }
         }
     }
+    return byte
+}
+
+/// The characters of a text, each `%` and its two hex digits as the byte they
+/// stand for, and whether it was one.
+fn escapes(text: str) -> [(i64, bool)] {
+    let cs = text.codes()
+    var out: [(i64, bool)] = []
+    var i = 0
+    while i < cs.len() {
+        let high = if cs[i] == 37 and i + 2 < cs.len() { hex_digit(cs[i + 1]) } else { -1 }
+        let low = if high >= 0 { hex_digit(cs[i + 2]) } else { -1 }
+        out.push(if low >= 0 { (high * 16 + low, true) } else { (cs[i], false) })
+        i = i + (if low >= 0 { 3 } else { 1 })
+    }
+    return out
+}
+
+/// Percent-encoding undone.
+///
+/// The escapes are bytes of UTF-8, and so is the rest: a client that sends
+/// `日.txt` with the character written out, which RFC 5987 does not allow
+/// and real ones do, gets its name back as it wrote it. A `%` that no two hex
+/// digits follow stands as it is, as Python's `email` leaves it.
+fn percent_decode(text: str) -> str {
+    var out: [i64] = []
+    for (c, escape) in escapes(text) {
+        if escape or c < 128 {
+            out.push(c)
+        } else {
+            for b in c.to_char().to_bytes().to_list() {
+                out.push(b)
+            }
+        }
+    }
+    return bytes_of(out).to_str()
+}
+
+/// A hex digit's value, or -1.
+fn hex_digit(c: i64) -> i64 {
+    return if c >= 48 and c <= 57 { c - 48 } else if c >= 65 and c <= 70 { c - 55 } else if c >= 97 and c <= 102 { c - 87 } else { -1 }
 }
 
 pub fn parse(body: bytes, boundary: str) -> [Part] ! MultipartError {
@@ -115,7 +249,7 @@ pub fn parse(body: bytes, boundary: str) -> [Part] ! MultipartError {
     var out: [Part] = []
     var done = false
     for k in 0..(marks.len() - 1) {
-        let start = marks[k] + boundary.len() + 2
+        let start = marks[k] + boundary.byte_len() + 2
         // A final delimiter is followed by `--`; nothing after it is a part.
         if start + 1 < body.len() and body.at(start) == 45 and body.at(start + 1) == 45 {
             done = true
@@ -130,14 +264,15 @@ pub fn parse(body: bytes, boundary: str) -> [Part] ! MultipartError {
             if end >= 1 and body.at(end - 1) == 13 {
                 end = end - 1
             }
-            if end > body_at {
+            // A field left empty is a part too.
+            if end >= body_at {
                 var content: [i64] = []
                 for i in body_at..end {
                     content.push(body.at(i))
                 }
                 out.push(Part{
-                    name: quoted_value(headers, "name"),
-                    filename: quoted_value(headers, "filename"),
+                    name: disposition(headers, "name"),
+                    filename: disposition(headers, "filename"),
                     content_type: content_type_of(headers),
                     body: bytes_of(content),
                 })
@@ -176,4 +311,31 @@ pub fn files(parts: [Part]) -> [Part] {
         }
     }
     return out
+}
+
+fn told(head: str) -> str {
+    let r: [Part] ! MultipartError = parse(("--B\r\n" + head + "\r\n\r\nhi\r\n--B--\r\n").to_bytes(), "B")
+    return match r {
+        Ok(parts) -> parts.map(|p| p.name + "|" + p.filename + "|" + p.body.to_str()).join(" ")
+        Err(_e) -> "refused"
+    }
+}
+
+test "a part is named by its disposition and nothing else" {
+    for (head, want) in [("form-data; filename=\"evil.txt\"; name=\"f\"", "f|evil.txt|hi"), ("form-data; name=\"a\\\"b\"; filename=\"C:\\dir\\f\"", "a\"b|C:\\dir\\f|hi"),
+        ("form-data; name=\"f\"; filename*=UTF-8''%E6%97%A5.txt", "f|日.txt|hi"), ("form-data; name=f; filename=\"a;b\"", "f|a;b|hi"),
+        ("form-data; name=\"日\"; filename=\"\u{e9}.txt\"", "日|\u{e9}.txt|hi"), ("form-data; NAME=\"f\"", "f||hi")] {
+        assert_eq(told("Content-Disposition: " + head), want)
+    }
+    assert_eq(told("X-Other: name=\"x\"\r\ncontent-disposition: form-data; name=\"f\""), "f||hi")
+    assert_eq(told("Content-Type: text/plain; name=\"x\""), "||hi")
+}
+
+test "a boundary is measured in bytes, and an empty field is a part" {
+    let part = "\r\nContent-Disposition: form-data; name=\"f\"\r\n\r\n\r\n--\u{e9}\u{65e5}"
+    let parts: [Part] ! MultipartError = parse(("--\u{e9}\u{65e5}" + part + part + "--").to_bytes(), "\u{e9}\u{65e5}")
+    assert_eq((parts ?? []).map(|p| p.name + "{p.body.len()}").join(" "), "f0 f0")
+    assert_eq(boundary_of("multipart/form-data; charset=x; Boundary=\"a;b c\"") ?? "none", "a;b c")
+    assert_eq(boundary_of("multipart/form-data; boundary=abc") ?? "none", "abc")
+    assert_eq(boundary_of("multipart/form-data") ?? "none", "none")
 }
