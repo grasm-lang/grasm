@@ -183,7 +183,7 @@ fn power256(n: i64) -> i64 {
 
 /// The whole thing, decoded. Everything before `begin` and after `end` is
 /// ignored, which is how a file inside a mail message is read. Without an
-/// `end` it was cut off, and is refused, as Python's `uu` does.
+/// `end` it was cut off, and is refused, as `uudecode` does.
 pub fn decode(text: str) -> bytes ! UuencodeError {
     var out: [i64] = []
     var started = false

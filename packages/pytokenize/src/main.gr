@@ -47,6 +47,9 @@ type PyCursor = {
     column: i64,
     indents: [i64],
     depth: i64,
+    /// Open brackets, a replacement's `{` among them, and open f-strings.
+    level: i64,
+    fstrings: i64,
     /// Whether the last line ended inside a continuation.
     continued: bool,
     out: [SourceToken],
@@ -313,6 +316,11 @@ fn emit_one(inout c: PyCursor, line: str, i: i64) -> i64 ! TokenizeError {
     if matched == "" {
         fail(BadCharacter(c.at + 1, i, ch))
     }
+    if matched == "(" or matched == "[" or matched == "\{" {
+        try open_bracket(c, i)
+    } else if matched == ")" or matched == "]" or matched == "\}" {
+        close_bracket(c)
+    }
     push(c, "OP", matched, c.at + 1, i, c.at + 1, i + matched.len())
     return i + matched.len()
 }
@@ -327,9 +335,22 @@ fn flush_middle(inout c: PyCursor, text: str, from_line: i64, from_col: i64,
 
 /// One `{...}` inside an f-string: the expression, an optional `!r`, an
 /// optional `:spec`, and the closing brace. Answers the column after it.
+/// One bracket more. Python opens 200 and no more.
+fn open_bracket(inout c: PyCursor, column: i64) ! TokenizeError {
+    if c.level >= 200 {
+        fail(BadCharacter(c.at + 1, column, "too many nested parentheses"))
+    }
+    c.level = c.level + 1
+}
+
+fn close_bracket(inout c: PyCursor) {
+    c.level = if c.level > 0 { c.level - 1 } else { 0 }
+}
+
 fn read_replacement(inout c: PyCursor, line: str, from: i64) -> i64 ! TokenizeError {
     let chars = line.chars()
     var i = from
+    try open_bracket(c, i)
     push(c, "OP", "\{", c.at + 1, i, c.at + 1, i + 1)
     i = i + 1
     var depth = 0
@@ -370,6 +391,7 @@ fn read_replacement(inout c: PyCursor, line: str, from: i64) -> i64 ! TokenizeEr
             if chars[i] == "\{" {
                 flush_middle(c, spec, c.at, spec_from, c.at, i)
                 spec = ""
+                try open_bracket(c, i)
                 push(c, "OP", "\{", c.at + 1, i, c.at + 1, i + 1)
                 i = i + 1
                 while i < chars.len() and chars[i] != "\}" {
@@ -380,6 +402,7 @@ fn read_replacement(inout c: PyCursor, line: str, from: i64) -> i64 ! TokenizeEr
                     i = try emit_one(c, line, i)
                 }
                 if i < chars.len() {
+                    close_bracket(c)
                     push(c, "OP", "\}", c.at + 1, i, c.at + 1, i + 1)
                     i = i + 1
                 }
@@ -397,6 +420,7 @@ fn read_replacement(inout c: PyCursor, line: str, from: i64) -> i64 ! TokenizeEr
         }
     }
     if i < chars.len() and chars[i] == "\}" {
+        close_bracket(c)
         push(c, "OP", "\}", c.at + 1, i, c.at + 1, i + 1)
         i = i + 1
     }
@@ -413,6 +437,11 @@ fn read_replacement(inout c: PyCursor, line: str, from: i64) -> i64 ! TokenizeEr
 // and not three operators.
 fn read_fstring(inout c: PyCursor, from: i64) -> i64 ! TokenizeError {
     let first = c.lines[c.at]
+    // Python has 149 open in one another and no more.
+    if c.fstrings >= 149 {
+        fail(BadCharacter(c.at + 1, from, "too many nested f-strings"))
+    }
+    c.fstrings = c.fstrings + 1
     let skip = prefix_length(first, from)
     var i = from + skip
     let opening = first.chars()
@@ -452,6 +481,7 @@ fn read_fstring(inout c: PyCursor, from: i64) -> i64 ! TokenizeError {
             flush_middle(c, text, run_line, run_from, c.at, i)
             push(c, "FSTRING_END", line.substr(i, fence), c.at + 1, i,
                 c.at + 1, i + fence)
+            c.fstrings = c.fstrings - 1
             return i + fence
         }
         // A doubled brace is one character, and it *ends the run it is in*:
@@ -511,6 +541,10 @@ fn open_line(inout c: PyCursor, line: str) -> i64 ! TokenizeError {
     let width = found.0
     let i = found.1
     if width > c.indents[c.indents.len() - 1] {
+        // Python's stack holds 100, the first of them no indentation.
+        if c.indents.len() >= 100 {
+            fail(BadCharacter(c.at + 1, 0, "too many levels of indentation"))
+        }
         c.indents.push(width)
         push(c, "INDENT", line.substr(0, i), c.at + 1, 0, c.at + 1, i)
         return i
@@ -617,7 +651,7 @@ pub fn tokenize(source: str) -> [SourceToken] ! TokenizeError {
         lines = lines.slice(0, lines.len() - 1)
     }
     var c = PyCursor{ lines: lines, at: 0, column: 0, indents: [0], depth: 0,
-        continued: false, out: [] }
+        level: 0, fstrings: 0, continued: false, out: [] }
     var joined = false
     // Where to carry on when a string ran across lines: the scan has to
     // resume in the *middle* of the line the string ended on, with no
@@ -678,8 +712,41 @@ pub fn message_of(e: TokenizeError) -> str {
             return "line {line}: this indentation matches no outer block"
         }
         BadCharacter(line, column, what) -> {
+            if what.starts_with("too many ") {
+                return "line {line}, column {column}: " + what
+            }
             return "line {line}, column {column}: `" + what +
             "` is not Python"
         }
     }
+}
+
+fn said(text: str) -> str {
+    let r: [SourceToken] ! TokenizeError = tokenize(text)
+    return match r {
+        Ok(x) -> "{x.len()}"
+        Err(_e) -> "refused"
+    }
+}
+
+fn nested(open: str, middle: str, close: str, n: i64) -> str {
+    return open.repeat(n) + middle + close.repeat(n) + "\n"
+}
+
+test "nesting ends where Python's does" {
+    // Python 3.13 takes the first of each pair and refuses the second.
+    assert(said(nested("f\"\{", "1", "\}\"", 149)) != "refused")
+    assert_eq(said(nested("f\"\{", "1", "\}\"", 150)), "refused")
+    assert(said(nested("(", "1", ")", 200)) != "refused")
+    assert_eq(said(nested("(", "1", ")", 201)), "refused")
+    assert(said("f\"\{" + nested("[", "1", "]", 199).trim() + "\}\"\n") != "refused")
+    assert_eq(said("f\"\{" + nested("[", "1", "]", 200).trim() + "\}\"\n"), "refused")
+    var text = ""
+    for i in 0..99 {
+        text = text + " ".repeat(i) + "if 1:\n"
+    }
+    assert(said(text + " ".repeat(99) + "x\n") != "refused")
+    assert_eq(said(text + " ".repeat(99) + "if 1:\n" + " ".repeat(100) + "x\n"), "refused")
+    // What is closed again does not count.
+    assert(said(nested("(", "", ")", 1).trim().repeat(500) + "\n") != "refused")
 }
