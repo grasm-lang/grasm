@@ -251,6 +251,22 @@ fn hex_of(c: str) -> i64 {
     return 0 - 1
 }
 
+/// The four hex digits after the `\u` at `i`.
+fn unit_at(s: str, i: i64) -> i64 ! PropError {
+    if i + 6 > s.len() {
+        fail(PropTruncatedEscape(i))
+    }
+    var value = 0
+    for k in 0..4 {
+        let digit = hex_of(s.substr(i + 2 + k, 1))
+        if digit < 0 {
+            fail(PropBadUnicode(i, s.substr(i, 6)))
+        }
+        value = value * 16 + digit
+    }
+    return value
+}
+
 /// Undo the escapes.
 ///
 /// An unknown escape is the character itself, which is what Java does — `\q`
@@ -271,16 +287,17 @@ pub fn unescape(s: str) -> str ! PropError {
         }
         let next = s.substr(i + 1, 1)
         if next == "u" {
-            if i + 6 > s.len() {
-                fail(PropTruncatedEscape(i))
-            }
-            var value = 0
-            for k in 0..4 {
-                let digit = hex_of(s.substr(i + 2 + k, 1))
-                if digit < 0 {
-                    fail(PropBadUnicode(i, s.substr(i, 6)))
+            var value = try unit_at(s, i)
+            // Java writes a character beyond U+FFFF as two of these.
+            if value >= 55296 and value <= 56319 and s.substr(i + 6, 2) == "\\u" {
+                let low = try unit_at(s, i + 6)
+                if low >= 56320 and low <= 57343 {
+                    value = 65536 + (value - 55296) * 1024 + low - 56320
+                    i = i + 6
                 }
-                value = value * 16 + digit
+            }
+            if value >= 55296 and value <= 57343 {
+                fail(PropBadUnicode(i, s.substr(i, 6)))
             }
             out = out + value.to_char()
             i = i + 6
@@ -463,4 +480,20 @@ pub fn fits_latin1(p: Props) -> bool {
         }
     }
     return true
+}
+
+fn said(text: str) -> str {
+    let r: str ! PropError = unescape(text)
+    return match r {
+        Ok(x) -> x
+        Err(_e) -> "refused"
+    }
+}
+
+test "a character beyond U+FFFF is two escapes" {
+    assert_eq(said("a\\uD83D\\uDE00b"), "a\u{1f600}b")
+    assert_eq(said("\\ud83d\\ude00\\u00e9"), "\u{1f600}\u{e9}")
+    for half in ["\\uD83D", "\\uDE00", "\\uD83Dx", "\\uD83D\\u0041", "\\uD83D\\uD83D", "\\uD83D\\n", "\\uD83D\\u12"] {
+        assert_eq(said(half), "refused")
+    }
 }

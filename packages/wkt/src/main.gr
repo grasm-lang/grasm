@@ -131,7 +131,7 @@ pub fn parse(text: str) -> Geometry ! WktError {
         }
     }
     if kind == "" {
-        fail(UnknownType(body.words()[0]))
+        fail(UnknownType(body.words().first() ?? ""))
     }
     let rest = body.substr(kind.len(), body.len() - kind.len()).trim()
     if rest.to_upper() == "EMPTY" {
@@ -390,5 +390,18 @@ pub fn contains(g: Geometry, p: GeoPoint) -> bool {
             return false
         }
         _ -> return false
+    }
+}
+
+test "nothing at all is refused" {
+    for text in ["", " ", "\n\t"] {
+        let r: Geometry ! WktError = parse(text)
+        assert_eq(match r {
+            Ok(_g) -> "read"
+            Err(e) -> match e {
+                UnknownType(name) -> "[{name}]"
+                _ -> "other"
+            }
+        }, "[]")
     }
 }

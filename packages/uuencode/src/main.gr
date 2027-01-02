@@ -53,8 +53,11 @@ fn digit(value: i64) -> str {
     return bytes_of([value % 64 + 32]).to_str()
 }
 
-fn value_of(character: str) -> i64 {
+fn value_of(character: str) -> i64 ! UuencodeError {
     let code = character.code_at(0)
+    if code < 32 or code > 96 {
+        fail(BadCharacter(character, 0))
+    }
     if code == 96 {
         return 0
     }
@@ -140,7 +143,7 @@ pub fn decode_line(line: str) -> bytes ! UuencodeError {
     if line.len() == 0 {
         return bytes_of([])
     }
-    let wanted = value_of(line.substr(0, 1))
+    let wanted = try value_of(line.substr(0, 1))
     var out: [i64] = []
     var at = 1
     while at < line.len() and out.len() < wanted {
@@ -149,7 +152,7 @@ pub fn decode_line(line: str) -> bytes ! UuencodeError {
         while i < 4 {
             var value = 0
             if at + i < line.len() {
-                value = value_of(line.substr(at + i, 1))
+                value = try value_of(line.substr(at + i, 1))
             }
             group = group * 64 + value
             i = i + 1
@@ -179,7 +182,8 @@ fn power256(n: i64) -> i64 {
 }
 
 /// The whole thing, decoded. Everything before `begin` and after `end` is
-/// ignored, which is how a file inside a mail message is read.
+/// ignored, which is how a file inside a mail message is read. Without an
+/// `end` it was cut off, and is refused, as Python's `uu` does.
 pub fn decode(text: str) -> bytes ! UuencodeError {
     var out: [i64] = []
     var started = false
@@ -197,7 +201,7 @@ pub fn decode(text: str) -> bytes ! UuencodeError {
         if line == "end" {
             return bytes_of(out)
         }
-        if line.len() == 0 or value_of(line.substr(0, 1)) == 0 {
+        if line.len() == 0 or (try value_of(line.substr(0, 1))) == 0 {
             continue
         }
         for byte in (try decode_line(line)).to_list() {
@@ -207,5 +211,26 @@ pub fn decode(text: str) -> bytes ! UuencodeError {
     if not started {
         fail(NoBegin())
     }
-    return bytes_of(out)
+    fail(BadLength(0))
+}
+
+fn said(text: str) -> str {
+    let r: bytes ! UuencodeError = decode(text)
+    return match r {
+        Ok(x) -> x.to_str()
+        Err(_e) -> "refused"
+    }
+}
+
+test "a character that is none of the sixty-four is refused" {
+    assert_eq(said("begin 644 a\n#8V%T\n`\nend\n"), "cat")
+    for bad in ["#8V%\u{1}", "#8V%a", "#8V%\u{e9}", "#8V%~", "\u{1}8V%T"] {
+        assert_eq(said("begin 644 a\n" + bad + "\n`\nend\n"), "refused")
+    }
+}
+
+test "a file without its end is refused" {
+    for text in ["begin 644 a\n#8V%T\n`\n", "begin 644 a\n#8V%T\n", "begin 644 a\n"] {
+        assert_eq(said(text), "refused")
+    }
 }
