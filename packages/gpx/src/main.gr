@@ -150,6 +150,74 @@ fn escape(text: str) -> str {
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 }
 
+/// Where the end tag of this name begins, and where it stops: white space may
+/// stand before its `>`. (-1, -1) if there is none.
+fn close_from(text: str, name: str, at: i64) -> (i64, i64) {
+    var i = find_from(text, "</" + name, at)
+    while i >= 0 {
+        let stop = skip_space(text, i + name.len() + 2)
+        if text.substr(stop, 1) == ">" {
+            return (i, stop + 1)
+        }
+        i = find_from(text, "</" + name, i + 1)
+    }
+    return (0 - 1, 0 - 1)
+}
+
+/// Where a tag's own `>` is, or -1: one inside quotes is part of a value.
+fn tag_end(text: str, at: i64) -> i64 {
+    var quote = ""
+    for i in at..text.len() {
+        let c = text.substr(i, 1)
+        if quote != "" {
+            quote = if c == quote { "" } else { quote }
+        } else if c == "\"" or c == "'" {
+            quote = c
+        } else if c == ">" {
+            return i
+        }
+    }
+    return 0 - 1
+}
+
+/// A document without its comments and processing instructions, and with every
+/// CDATA section as the text it stands for. What looks like a tag in one of
+/// them is none.
+fn plain(text: str) -> str ! GpxError {
+    let parts = text.split("<")
+    var out = [parts[0]]
+    var end = ""
+    for part in parts.slice(1, parts.len()) {
+        var rest = part
+        if end == "" {
+            for (open, close) in [("!--", "-->"), ("![CDATA[", "]]>"), ("?", "?>")] {
+                if end == "" and part.starts_with(open) {
+                    end = close
+                    rest = part.substr(open.len(), part.len() - open.len())
+                }
+            }
+            if end == "" {
+                out.push("<" + part)
+                continue
+            }
+        } else if end == "]]>" {
+            out.push("&lt;")
+        }
+        let stop = find(rest, end)
+        if end == "]]>" {
+            out.push(escape(if stop < 0 { rest } else { rest.substr(0, stop) }))
+        }
+        if stop >= 0 {
+            out.push(rest.substr(stop + end.len(), rest.len() - stop - end.len()))
+            end = ""
+        }
+    }
+    if end != "" {
+        fail(Truncated(text.len()))
+    }
+    return out.join("")
+}
+
 fn find(text: str, needle: str) -> i64 {
     return find_from(text, needle, 0)
 }
@@ -171,7 +239,7 @@ pub fn element(text: str, name: str) -> str {
     if at < 0 {
         return ""
     }
-    let head = find_from(text, ">", at)
+    let head = tag_end(text, at)
     if head < 0 {
         return ""
     }
@@ -179,7 +247,7 @@ pub fn element(text: str, name: str) -> str {
     if head > at and text.substr(head - 1, 1) == "/" {
         return ""
     }
-    let close = find_from(text, "</" + name + ">", head)
+    let (close, _next) = close_from(text, name, head)
     if close < 0 {
         return ""
     }
@@ -197,8 +265,14 @@ pub fn element(text: str, name: str) -> str {
 /// recorded, and `gpxpy` refuses it too.
 ///
 /// A latitude, a longitude or an elevation that is not a number is
-/// `BadNumber`, and so is a point without its place.
+/// `BadNumber`, and so is a point without its place. An elevation with
+/// nothing in it is none. Comments are passed over, and a CDATA section is the
+/// text in it.
 pub fn parse(text: str) -> GpxFile ! GpxError {
+    return try read_document(try plain(text))
+}
+
+fn read_document(text: str) -> GpxFile ! GpxError {
     if find(text, "<gpx") < 0 {
         fail(NotGpx(head_of(text)))
     }
@@ -226,7 +300,7 @@ fn tag_at(text: str, at: i64) -> str {
     if at < 0 {
         return ""
     }
-    let stop = find_from(text, ">", at)
+    let stop = tag_end(text, at)
     if stop < 0 {
         return ""
     }
@@ -244,11 +318,11 @@ fn held(text: str, tag: str, start: i64) -> (str, i64) ! GpxError {
     if head.ends_with("/>") {
         return ("", from)
     }
-    let close = find_from(text, "</" + tag + ">", from)
+    let (close, next) = close_from(text, tag, from)
     if close < 0 {
         fail(Truncated(start))
     }
-    return (text.substr(from, close - from), close + tag.len() + 3)
+    return (text.substr(from, close - from), next)
 }
 
 fn read_points(text: str, tag: str) -> [GpxPoint] ! GpxError {
@@ -260,7 +334,7 @@ fn read_points(text: str, tag: str) -> [GpxPoint] ! GpxError {
         var point = empty_point()
         point.latitude = try number(attribute(head, "lat"))
         point.longitude = try number(attribute(head, "lon"))
-        let elevation = element(body, "ele")
+        let elevation = element(body, "ele").trim()
         if elevation != "" {
             point.elevation = try number(elevation)
             point.has_elevation = true
@@ -678,4 +752,32 @@ test "what is written is read back the same" {
     assert_eq(shown(text), "1.0 2.0 0.0 ; 3.0 4.0 5.0 a <b> & \"c\"; 7.0 8.0 0.0 first|:1 t:1")
     let r: GpxFile ! GpxError = parse(text)
     assert_eq(shown(write(r ?? panic("not read"))), shown(text))
+}
+
+fn told(body: str) -> str {
+    let r: GpxFile ! GpxError = parse("<?xml version=\"1.0\"?><!-- made from <wpt> and <trk> elements --><gpx creator=\"a>b\" version=\"1.1\">" + body + "</gpx\n>")
+    return match r {
+        Ok(g) -> g.version + g.creator + " " + g.waypoints.map(|p| "{p.latitude} {p.longitude} {p.has_elevation} {p.name}").join(",") + " {g.routes.len()} {g.tracks.len()}"
+        Err(e) -> match e {
+            NotGpx(_t) -> "not gpx"
+            BadNumber(t) -> "number " + t
+            Truncated(_at) -> "truncated"
+        }
+    }
+}
+
+test "a comment, a CDATA section and an end tag with space in it are XML too" {
+    let point = "<wpt lat=\"1.5\" lon=\"2.5\"><name>a</name></wpt>"
+    let read = "1.1a>b 1.5 2.5 false a 0 0"
+    assert_eq(told(point), read)
+    assert_eq(told(point + "<!-- <trk> follows -->"), read)
+    assert_eq(told("<!-- <![CDATA[ -->" + point + "<!---->"), read)
+    assert_eq(told("<?maker <wpt> ?>" + point), read)
+    assert_eq(told(point.replace("</wpt>", "</wpt >").replace("</name>", "</name\r\n>")), read)
+    assert_eq(told("<wpt lat=\"1.5\" lon=\"2.5\"><!-- <ele>x</ele> --><ele> </ele><name>a</name></wpt>"), read)
+    assert_eq(told(point.replace("a<", "<![CDATA[A & <B> &amp; <!-- C -->]]><")), "1.1a>b 1.5 2.5 false A & <B> &amp; <!-- C --> 0 0")
+    assert_eq(told(point + "<trk><name>t</name><trkseg></trkseg ></trk\n>"), "1.1a>b 1.5 2.5 false a 0 1")
+    assert_eq(told(point + "<!-- never ends"), "truncated")
+    assert_eq(told(point + "<wpt lat=\"1\" lon=\"2\"></wpts>"), "truncated")
+    assert_eq(told("<wpt lat=\" \" lon=\"2\"/>"), "number  ")
 }
