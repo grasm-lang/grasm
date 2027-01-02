@@ -234,10 +234,10 @@ pub fn unescape_text(value: str) -> str {
     return out
 }
 
-/// Put the escapes back.
+/// Put the escapes back. A line break is `\n`, in whichever form it came.
 pub fn escape_text(value: str) -> str {
     var out = ""
-    for character in value.chars() {
+    for character in value.replace("\r\n", "\n").replace("\r", "\n").chars() {
         if character == "\n" {
             out = out + "\\n"
         } else if character == "\\" or character == "," or
@@ -317,4 +317,8 @@ test "a content line is one line" {
     let param = LineParam{ name: "CN", values: ["x\r\ny"] }
     let line = ContentLine{ name: "SUMMARY", params: [param], value: "a\r\nATTACH:b" }
     assert_eq(render(line), "SUMMARY;CN=x  y:a  ATTACH:b")
+}
+
+test "a line break of any form is escaped" {
+    assert_eq(escape_text("a\r\nb\rc\nd;e"), "a\\nb\\nc\\nd\\;e")
 }

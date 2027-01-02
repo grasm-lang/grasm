@@ -211,12 +211,14 @@ fn one_line(text: str) -> str {
 /// anywhere else changes the value.
 ///
 /// A CR or LF in the name or the value is written as a space, so neither can
-/// add a header.
+/// add a header. A value that is folded already is unfolded first: the line
+/// break goes, and the space or tab after it stays.
 pub fn fold_header(name: str, value: str) -> str {
     var out = "{one_line(name)}: "
     var column = out.len()
     var first = true
-    for word in one_line(value).split(" ") {
+    let flat = value.replace("\r\n ", " ").replace("\r\n\t", "\t")
+    for word in one_line(flat).split(" ") {
         if not first and column + word.len() + 1 > 78 {
             out = out + "\r\n "
             column = 1
@@ -250,4 +252,12 @@ pub fn unfold_header(text: str) -> str {
 
 test "a folded header is one header" {
     assert_eq(fold_header("Subject", "a\r\nBcc: b@example.org"), "Subject: a  Bcc: b@example.org")
+}
+
+test "a folded value is folded again as it was" {
+    let value = "word ".repeat(40) + "end"
+    let once = fold_header("Subject", value)
+    assert(once.contains("\r\n word"))
+    assert_eq(fold_header("Subject", once.substr(9, once.len() - 9)), once)
+    assert_eq(fold_header("To", "a,\r\n\tb"), "To: a,\tb")
 }
