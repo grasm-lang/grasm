@@ -167,15 +167,24 @@ pub fn header(data: bytes) -> ElfHeader ! ElfError {
         name_section: try number_at(data, tail + 14, 2, big_endian) }
 }
 
-/// A NUL-terminated name out of a string table.
+/// A NUL-terminated name out of a string table: empty when its place is not
+/// in the data, which `sections` and `symbols` refuse as `Truncated`.
 pub fn name_at(data: bytes, table_offset: i64, at: i64) -> str {
     var out: [i64] = []
     var i = table_offset + at
+    if i < 0 {
+        return ""
+    }
     while i < data.len() and data.at(i) != 0 {
         out.push(data.at(i))
         i = i + 1
     }
     return bytes_of(out).to_str()
+}
+
+fn name_in(data: bytes, table_offset: i64, at: i64) -> str ! ElfError {
+    try byte_at(data, table_offset + at)
+    return name_at(data, table_offset, at)
 }
 
 fn section_headers(data: bytes, head: ElfHeader) -> [ElfSection] ! ElfError {
@@ -214,13 +223,14 @@ fn section_headers(data: bytes, head: ElfHeader) -> [ElfSection] ! ElfError {
 pub fn sections(data: bytes) -> [ElfSection] ! ElfError {
     let head = try header(data)
     var out = try section_headers(data, head)
-    if head.name_section >= out.len() {
+    // No names at all is section 0; every file with names has their table.
+    if head.name_section == 0 or head.name_section >= out.len() {
         return out
     }
     let table = out[head.name_section].offset
     var i = 0
     while i < out.len() {
-        out[i].name = name_at(data, table, out[i].name_offset)
+        out[i].name = try name_in(data, table, out[i].name_offset)
         i = i + 1
     }
     return out
@@ -322,7 +332,7 @@ pub fn symbols(data: bytes, table: str) -> [ElfSymbol] ! ElfError {
             info = try byte_at(data, base + 12)
             section = try number_at(data, base + 14, 2, head.big_endian)
         }
-        out.push(ElfSymbol{ name: name_at(data, names, name_offset),
+        out.push(ElfSymbol{ name: try name_in(data, names, name_offset),
             value: value, size: size, binding: info / 16, kind: info % 16,
             section: section })
         i = i + 1
@@ -367,7 +377,7 @@ pub fn needed_libraries(data: bytes) -> [str] ! ElfError {
     }
     for entry in try dynamic(data) {
         if entry.0 == 1 {
-            out.push(name_at(data, list[at].offset, entry.1))
+            out.push(try name_in(data, list[at].offset, entry.1))
         }
     }
     return out
@@ -382,7 +392,7 @@ pub fn soname(data: bytes) -> str ! ElfError {
     }
     for entry in try dynamic(data) {
         if entry.0 == 14 {
-            return name_at(data, list[at].offset, entry.1)
+            return try name_in(data, list[at].offset, entry.1)
         }
     }
     return ""
@@ -466,4 +476,37 @@ pub fn file_type_name(file_type: i64) -> str {
         return "core"
     }
     return "unknown"
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn object() -> bytes {
+    return unhex("7f454c4602010100000000000000000001003e0001000000000000000000000000000000000000005000000000000000000000004000000000004000" +
+        "02000100002e736873747274616200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000" +
+        "00000000000000000000000000000000000000000000000001000000030000000000000000000000000000000000000040000000000000000b000000" +
+        "00000000000000000000000001000000000000000000000000000000")
+}
+
+fn said(data: bytes) -> str {
+    let r: [ElfSection] ! ElfError = sections(data)
+    return match r {
+        Ok(x) -> x.map(|s| s.name).join("|")
+        Err(_e) -> "refused"
+    }
+}
+
+fn changed(whole: bytes, at: i64, to: [i64]) -> bytes {
+    return whole.slice(0, at).concat(bytes_of(to)).concat(whole.slice(at + to.len(), whole.len()))
+}
+
+test "section names outside the file are refused" {
+    assert_eq(said(object()), "|.shstrtab")
+    let at = 168
+    for high in [1, 127, 128, 203, 255] {
+        assert_eq(said(changed(object(), at + 7, [high])), "refused")
+    }
+    assert_eq(said(changed(object(), at + 1, [255])), "refused")
+    assert_eq(name_at(object(), -9000, 3), "")
 }

@@ -50,7 +50,7 @@ type FixupError =
     | ChainFormat(format: i64)
 
 fn le(d: bytes, at: i64, n: i64) -> i64 ! FixupError {
-    if at < 0 or at + n > d.len() {
+    if at < 0 or n > d.len() - at {
         fail(ChainMalformed("a read past the end at {at}"))
     }
     var v = 0
@@ -60,7 +60,10 @@ fn le(d: bytes, at: i64, n: i64) -> i64 ! FixupError {
     return v
 }
 
-fn cstr(d: bytes, at: i64) -> str {
+fn cstr(d: bytes, at: i64) -> str ! FixupError {
+    if at < 0 or at >= d.len() {
+        fail(ChainMalformed("a name past the end at {at}"))
+    }
     var e = at
     while e < d.len() and d.at(e) != 0 {
         e = e + 1
@@ -73,6 +76,14 @@ fn signed(v: i64, bits: i64) -> i64 {
     return if v.bit_and(top) != 0 { v - 2 * top } else { v }
 }
 
+/// A name in its field of sixteen bytes, which a longer one fills.
+fn field(d: bytes, at: i64) -> str ! FixupError {
+    if at + 16 > d.len() {
+        fail(ChainMalformed("a name past the end at {at}"))
+    }
+    return try cstr(d.slice(at, at + 16).concat(bytes_of([0])), 0)
+}
+
 /// The 64-bit segments of an image, in load-command order, with their
 /// sections as (name, address, size).
 pub fn segments_of(image: bytes, at: i64) -> [MachSeg] ! FixupError {
@@ -83,9 +94,9 @@ pub fn segments_of(image: bytes, at: i64) -> [MachSeg] ! FixupError {
             let n = try le(image, c.at + 64, 4)
             for k in 0..n {
                 let s = c.at + 72 + 80 * k
-                secs.push((cstr(image.slice(s, s + 16), 0), try le(image, s + 32, 8), try le(image, s + 40, 8)))
+                secs.push((try field(image, s), try le(image, s + 32, 8), try le(image, s + 40, 8)))
             }
-            out.push(MachSeg{ name: cstr(image.slice(c.at + 8, c.at + 24), 0), vmaddr: try le(image, c.at + 24, 8), fileoff: try le(image, c.at + 40, 8),
+            out.push(MachSeg{ name: try field(image, c.at + 8), vmaddr: try le(image, c.at + 24, 8), fileoff: try le(image, c.at + 40, 8),
                 sections: secs })
         }
     }
@@ -113,13 +124,13 @@ fn imports(p: bytes, format: i64, at: i64, count: i64, symbols: i64) -> [ChainIm
             let w = if format == 1 { 4 } else { 8 }
             let v = try le(p, at + i * w, 4)
             let ord = v.bit_and(255)
-            out.push(ChainImport{ ordinal: if ord > 240 { ord - 256 } else { ord }, weak: v.ushr(8).bit_and(1) == 1, name: cstr(p, symbols + v.ushr(9)),
+            out.push(ChainImport{ ordinal: if ord > 240 { ord - 256 } else { ord }, weak: v.ushr(8).bit_and(1) == 1, name: try cstr(p, symbols + v.ushr(9)),
                 addend: if format == 2 { signed(try le(p, at + i * w + 4, 4), 32) } else { 0 } })
         } else if format == 3 {
             let v = try le(p, at + i * 16, 8)
             let ord = v.bit_and(65535)
             out.push(ChainImport{ ordinal: if ord > 65520 { ord - 65536 } else { ord }, weak: v.ushr(16).bit_and(1) == 1,
-                name: cstr(p, symbols + v.ushr(32)), addend: try le(p, at + i * 16 + 8, 8) })
+                name: try cstr(p, symbols + v.ushr(32)), addend: try le(p, at + i * 16 + 8, 8) })
         } else {
             fail(ChainMalformed("imports format {format}"))
         }
@@ -252,7 +263,7 @@ pub fn library_names(image: bytes, at: i64) -> [str] ! FixupError {
     var out: [str] = []
     for c in machoread.commands(image, at) ?? fail(ChainMalformed("bad load commands")) {
         if c.kind == 12 or c.kind == 2147483672 or c.kind == 2147483679 or c.kind == 2147483683 or c.kind == 32 {
-            let path = cstr(image, c.at + (try le(image, c.at + 8, 4)))
+            let path = try cstr(image, c.at + (try le(image, c.at + 8, 4)))
             let parts = path.split("/")
             out.push(parts[parts.len() - 1].split(".")[0])
         }
@@ -315,4 +326,48 @@ pub fn describe(image: bytes, at: i64) -> [str] ! FixupError {
         out.push(pad(seg.name, 15) + " " + pad(sect, 16) + " 0x" + hex(f.address, 8) + " " + " ".repeat(13 - kind.len()) + kind + "  " + target)
     }
     return out
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn image() -> bytes {
+    return unhex("cffaedfe0c000001000000000100000002000000c000000000000000000000000c00000028000000180000000000000000000000000000002f752f6c" +
+        "69627a2e312e64796c69620019000000980000005f5f5445585400000000000000000000000000000000000000000000000000000000000000000000" +
+        "0000000000000000070000000700000001000000000000005f5f74657874000000000000000000005f5f544558540000000000000000000000000000" +
+        "0000000004000000000000000000000000000000000000000000000000000000000000000000000000000000")
+}
+
+fn said(data: bytes) -> str {
+    let r: [str] ! FixupError = library_names(data, 0)
+    return match r {
+        Ok(x) -> x.join(" ")
+        Err(_e) -> "refused"
+    }
+}
+
+fn segments(data: bytes) -> str {
+    let r: [MachSeg] ! FixupError = segments_of(data, 0)
+    return match r {
+        Ok(x) -> x.map(|s| s.name + ":" + s.sections.map(|c| c.0).join(",")).join(" ")
+        Err(_e) -> "refused"
+    }
+}
+
+fn changed(whole: bytes, at: i64, to: [i64]) -> bytes {
+    return whole.slice(0, at).concat(bytes_of(to)).concat(whole.slice(at + to.len(), whole.len()))
+}
+
+test "a name outside the file is refused" {
+    assert_eq(said(image()), "libz")
+    assert_eq(segments(image()), "__TEXT:__text")
+    for high in [1, 45, 255] {
+        assert_eq(said(changed(image(), 32 + 11, [high])), "refused")
+    }
+    for n in 0..image().len() {
+        assert_eq(segments(image().slice(0, n)), "refused")
+    }
+    // Two sections where the file holds one.
+    assert_eq(segments(changed(image(), 32 + 40 + 64, [2])), "refused")
 }

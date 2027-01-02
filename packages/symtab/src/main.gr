@@ -30,7 +30,7 @@ type SymtabError =
     | SymMalformed(why: str)
 
 fn word(d: bytes, at: i64, n: i64, big: bool) -> i64 ! SymtabError {
-    if at < 0 or at + n > d.len() {
+    if at < 0 or n > d.len() - at {
         fail(SymMalformed("a read past the end"))
     }
     var v = 0
@@ -41,9 +41,12 @@ fn word(d: bytes, at: i64, n: i64, big: bool) -> i64 ! SymtabError {
     return v
 }
 
-fn cstr(d: bytes, from: i64, limit: i64) -> str {
+fn cstr(d: bytes, from: i64, limit: i64) -> str ! SymtabError {
+    if from < 0 or from > limit or limit > d.len() {
+        fail(SymMalformed("a name past the end"))
+    }
     var e = from
-    while e < limit and e < d.len() and d.at(e) != 0 {
+    while e < limit and d.at(e) != 0 {
         e = e + 1
     }
     return d.slice(from, e).to_str()
@@ -59,7 +62,7 @@ pub fn sections(d: bytes, at: i64) -> [MachSection] ! SymtabError {
             let nsects = try word(d, c.at + (if wide { 64 } else { 48 }), 4, h.big_endian)
             var p = c.at + (if wide { 72 } else { 56 })
             for _k in 0..nsects {
-                out.push(MachSection{ segment: cstr(d, p + 16, p + 32), name: cstr(d, p, p + 16) })
+                out.push(MachSection{ segment: try cstr(d, p + 16, p + 32), name: (try cstr(d, p, p + 16)) })
                 p = p + (if wide { 80 } else { 68 })
             }
         }
@@ -83,7 +86,7 @@ pub fn symbols(d: bytes, at: i64) -> [MachSymbol] ! SymtabError {
         for k in 0..nsyms {
             let p = symoff + k * size
             let strx = try word(d, p, 4, h.big_endian)
-            out.push(MachSymbol{ name: if strx > 0 and strx < strsize { cstr(d, stroff + strx, stroff + strsize) } else { "" },
+            out.push(MachSymbol{ name: if strx > 0 and strx < strsize { (try cstr(d, stroff + strx, stroff + strsize)) } else { "" },
                 kind: try word(d, p + 4, 1, h.big_endian), section: try word(d, p + 5, 1, h.big_endian), desc: try word(d, p + 6, 2, h.big_endian),
                 value: try word(d, p + 8, if h.is_64 { 8 } else { 4 }, h.big_endian) })
         }
@@ -164,4 +167,32 @@ pub fn nm_line(s: MachSymbol, secs: [MachSection], is_64: bool) -> str {
     }
     let undefined = letter == "U" or letter == "u"
     return (if undefined { " ".repeat(width) } else { hex_pad(s.value, width) }) + " " + letter + " " + s.name
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn object() -> bytes {
+    return unhex("cffaedfe0c000001000000000100000002000000b0000000000000000000000019000000980000000000000000000000000000000000000000000000" +
+        "00000000000000000000000000000000000000000000000000000000070000000700000001000000000000005f5f7465787400000000000000000000" +
+        "5f5f54455854000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000000000000" +
+        "000000000200000018000000d000000001000000e000000004000000010000000f0100000000000000000000005f6100")
+}
+
+fn said(data: bytes) -> str {
+    let r: [MachSymbol] ! SymtabError = symbols(data, 0)
+    return match r {
+        Ok(x) -> x.map(|s| s.name).join(" ")
+        Err(_e) -> "refused"
+    }
+}
+
+test "an object cut off anywhere is refused" {
+    assert_eq(said(object()), "_a")
+    for n in 0..object().len() {
+        assert_eq(said(object().slice(0, n)), "refused")
+        let r: [MachSection] ! SymtabError = sections(object().slice(0, n), 0)
+        assert((r ?? []).len() <= 1)
+    }
 }

@@ -21,7 +21,7 @@ type DwarfAddrError =
     | DwarfAddrMalformed(why: str)
 
 fn le(d: bytes, at: i64, n: i64) -> i64 ! DwarfAddrError {
-    if at < 0 or at + n > d.len() {
+    if at < 0 or n > d.len() - at {
         fail(DwarfAddrMalformed("a read past the end at {at}"))
     }
     var v = 0
@@ -39,13 +39,22 @@ fn unit_length(d: bytes, at: i64) -> (i64, bool, i64) ! DwarfAddrError {
     return (l, false, at + 4)
 }
 
+/// Where a contribution ends: after its four bytes of header at least, and
+/// not past the section.
+fn end_of(d: bytes, body: i64, len: i64) -> i64 ! DwarfAddrError {
+    if len < 4 or len > d.len() - body {
+        fail(DwarfAddrMalformed("a length of {len} at {body}"))
+    }
+    return body + len
+}
+
 /// Every `.debug_addr` contribution.
 pub fn addr_tables(d: bytes) -> [AddrTable] ! DwarfAddrError {
     var out: [AddrTable] = []
     var at = 0
     while at < d.len() {
         let (len, wide, body) = try unit_length(d, at)
-        let end = body + len
+        let end = try end_of(d, body, len)
         let size = try le(d, body + 2, 1)
         if size != 4 and size != 8 {
             fail(DwarfAddrMalformed("an address size of {size}"))
@@ -69,7 +78,7 @@ pub fn str_offset_tables(d: bytes) -> [StrOffsetTable] ! DwarfAddrError {
     var at = 0
     while at < d.len() {
         let (len, wide, body) = try unit_length(d, at)
-        let end = body + len
+        let end = try end_of(d, body, len)
         let w = if wide { 8 } else { 4 }
         var offs: [(i64, i64)] = []
         var p = body + 4
@@ -109,7 +118,7 @@ pub fn describe_addr(ts: [AddrTable]) -> [str] {
 fn quoted(s: str) -> str {
     var out = "\""
     for c in s.codes() {
-        out = out + if c == 34 { "\\\"" } else if c == 92 { "\\\\" } else if c == 10 { "\\n" } else if c == 9 { "\\t" } else { bytes_of([c]).to_str() }
+        out = out + if c == 34 { "\\\"" } else if c == 92 { "\\\\" } else if c == 10 { "\\n" } else if c == 9 { "\\t" } else { c.to_char() }
     }
     return out + "\""
 }
@@ -139,4 +148,45 @@ pub fn describe_image(image: bytes) -> [str] ! DwarfAddrError {
     let offs = dwarfline.section(image, "__DWARF", "__debug_str_offs") ?? fail(DwarfAddrMalformed("sections"))
     let strs = dwarfline.section(image, "__DWARF", "__debug_str") ?? fail(DwarfAddrMalformed("sections"))
     return describe_addr(try addr_tables(addr)) + describe_str_offsets(try str_offset_tables(offs), strs)
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn offsets() -> bytes {
+    return unhex("080000000500000000000000")
+}
+
+fn said(data: bytes) -> str {
+    let r: [StrOffsetTable] ! DwarfAddrError = str_offset_tables(data)
+    return match r {
+        Ok(x) -> describe_str_offsets(x, "caf\u{e9}\u{65e5}\u{0}".to_bytes()).join("/")
+        Err(_e) -> "refused"
+    }
+}
+
+fn tables(data: bytes) -> str {
+    let r: [AddrTable] ! DwarfAddrError = addr_tables(data)
+    return match r {
+        Ok(x) -> "{x.len()}"
+        Err(_e) -> "refused"
+    }
+}
+
+test "a name beyond Latin-1 is printed as it is" {
+    assert(said(offsets()).ends_with("\"caf\u{e9}\u{65e5}\""))
+}
+
+test "a length that leads back or past the end is refused" {
+    for n in 1..offsets().len() {
+        assert_eq(said(offsets().slice(0, n)), "refused")
+    }
+    // The 64-bit form, with lengths of -12, which is where it began, and of 3.
+    for low in [244, 3] {
+        let high = if low == 244 { 255 } else { 0 }
+        let d = bytes_of([255, 255, 255, 255, low, high, high, high, high, high, high, high, 5, 0, 8, 0, 0, 0, 0, 0])
+        assert_eq(said(d), "refused")
+        assert_eq(tables(d), "refused")
+    }
 }

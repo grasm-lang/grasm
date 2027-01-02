@@ -129,11 +129,14 @@ pub fn section(image: bytes, segment: str, name: str) -> bytes ! DwarfError {
             let n = try u(cur, 4)
             for k in 0..n {
                 let s = c.at + 72 + 80 * k
+                if s + 80 > image.len() {
+                    fail(DwarfMalformed(s, "a section header past the end of the file"))
+                }
                 if cstr_at(image.slice(s, s + 16), 0) == name and cstr_at(image.slice(s + 16, s + 32), 0) == segment {
                     var r = DwCursor{ d: image, at: s + 40 }
                     let size = try u(r, 8)
                     let off = try u(r, 4)
-                    if off + size > image.len() {
+                    if size < 0 or size > image.len() - off {
                         fail(DwarfMalformed(s, "a section past the end of the file"))
                     }
                     return image.slice(off, off + size)
@@ -404,4 +407,39 @@ pub fn row_text(r: LineRow) -> str {
     }
     return "0x" + a + " " + pad("{r.line}", 6) + " " + pad("{r.column}", 6) + " " + pad("{r.file}", 6) + " " + pad("{r.isa}", 3) + " " +
     pad("{r.discriminator}", 13) + " " + pad("{r.op_index}", 7) + " " + flags
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn object() -> bytes {
+    return unhex("cffaedfe0c00000100000000010000000100000098000000000000000000000019000000980000000000000000000000000000000000000000000000" +
+        "00000000040000000000000000000000000000000400000000000000070000000700000001000000000000005f5f7465787400000000000000000000" +
+        "5f5f544558540000000000000000000000000000000000000400000000000000b8000000000000000000000000000000000000000000000000000000" +
+        "00000000636f6465")
+}
+
+fn said(data: bytes) -> str {
+    let r: bytes ! DwarfError = section(data, "__TEXT", "__text")
+    return match r {
+        Ok(x) -> "{x.len()}"
+        Err(_e) -> "refused"
+    }
+}
+
+fn changed(whole: bytes, at: i64, to: [i64]) -> bytes {
+    return whole.slice(0, at).concat(bytes_of(to)).concat(whole.slice(at + to.len(), whole.len()))
+}
+
+test "a section that is not all there is refused" {
+    assert_eq(said(object()), "4")
+    for n in 0..object().len() {
+        assert_eq(said(object().slice(0, n)), "refused")
+    }
+    // More sections than there are headers, looked through for one that is none of them.
+    let r: bytes ! DwarfError = section(changed(object(), 96, [9]).slice(0, 184), "__TEXT", "__none")
+    assert((r ?? "refused".to_bytes()).len() == 7)
+    // A size whose sign bit is set.
+    assert_eq(said(changed(object(), 104 + 40, [255, 255, 255, 255, 255, 255, 255, 255])), "refused")
 }

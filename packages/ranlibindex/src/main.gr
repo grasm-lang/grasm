@@ -29,13 +29,20 @@ fn le32(d: bytes, at: i64) -> i64 ! RanlibError {
 
 /// A member's header at `at`: (name, where its data starts, data size).
 pub fn member_at(d: bytes, at: i64) -> (str, i64, i64) ! RanlibError {
-    if at + 60 > d.len() {
+    if at < 0 or at + 60 > d.len() {
         fail(RanlibMalformed("a member header past the end"))
     }
     let raw = d.slice(at, at + 16).to_str().trim()
     let size = d.slice(at + 48, at + 58).to_str().trim().parse_int() ?? fail(RanlibMalformed("a member size"))
+    if size < 0 or size > d.len() - at - 60 {
+        fail(RanlibMalformed("a member past the end"))
+    }
     if raw.starts_with("#1/") {
-        let n = raw.substr(3, raw.len() - 3).parse_int() ?? 0
+        // The name stands before the data, and counts towards the size.
+        let n = raw.substr(3, raw.len() - 3).parse_int() ?? -1
+        if n < 0 or n > size {
+            fail(RanlibMalformed("a name that is longer than its member"))
+        }
         var e = at + 60
         while e < at + 60 + n and d.at(e) != 0 {
             e = e + 1
@@ -51,17 +58,24 @@ pub fn member_name(d: bytes, at: i64) -> str ! RanlibError {
 
 /// The archive's index, in index order.
 pub fn index(d: bytes) -> [RanlibEntry] ! RanlibError {
-    let (name, data, _size) = try member_at(d, 8)
+    let (name, data, size) = try member_at(d, 8)
     if not name.starts_with("__.SYMDEF") {
         fail(RanlibMalformed("no symbol index"))
     }
     let n = try le32(d, data)
     let strings = data + 8 + n
+    let end = data + size
+    if strings > end {
+        fail(RanlibMalformed("an index longer than its member"))
+    }
     var out: [RanlibEntry] = []
     for i in 0..(n / 8) {
         let strx = try le32(d, data + 4 + 8 * i)
         var e = strings + strx
-        while e < d.len() and d.at(e) != 0 {
+        if e >= end {
+            fail(RanlibMalformed("a name past the end of the index"))
+        }
+        while e < end and d.at(e) != 0 {
             e = e + 1
         }
         out.push(RanlibEntry{ symbol: d.slice(strings + strx, e).to_str(), offset: try le32(d, data + 8 + 8 * i) })
@@ -135,4 +149,52 @@ pub fn payload(members: [(i64, bytes)]) -> bytes ! RanlibError {
     }
     put32(out, strtab.len())
     return bytes_of(out + strtab)
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn archive() -> bytes {
+    return unhex("213c617263683e0a23312f32302020202020202020202020302020202020202020202020302020202020302020202020313030363434202034302020" +
+        "202020202020600a5f5f2e53594d44454620534f5254454400000000080000000000000060000000040000005f616200")
+}
+
+fn said(data: bytes) -> str {
+    let r: [RanlibEntry] ! RanlibError = index(data)
+    return match r {
+        Ok(x) -> x.map(|e| e.symbol + "@{e.offset}").join(" ")
+        Err(_e) -> "refused"
+    }
+}
+
+fn names(data: bytes) -> str {
+    let r: [str] ! RanlibError = defined(data)
+    return match r {
+        Ok(x) -> x.join(" ")
+        Err(_e) -> "refused"
+    }
+}
+
+fn changed(whole: bytes, at: i64, to: [i64]) -> bytes {
+    return whole.slice(0, at).concat(bytes_of(to)).concat(whole.slice(at + to.len(), whole.len()))
+}
+
+test "an archive cut inside its index is refused" {
+    assert_eq(said(archive()), "_ab@96")
+    for n in 0..archive().len() {
+        assert_eq(said(archive().slice(0, n)), "refused")
+        let r: str ! RanlibError = member_name(archive().slice(0, n), 8)
+        assert((r ?? "refused") == "refused")
+    }
+}
+
+test "lengths that do not fit are refused" {
+    // The member's size, its name's, the index's, and where a name begins.
+    assert_eq(said(changed(archive(), 8 + 48, "999".to_bytes().to_list())), "refused")
+    assert_eq(said(changed(archive(), 8 + 48, "-1".to_bytes().to_list())), "refused")
+    assert_eq(said(changed(archive(), 11, "99".to_bytes().to_list())), "refused")
+    assert_eq(said(changed(archive(), 11, "xx".to_bytes().to_list())), "refused")
+    assert_eq(said(changed(archive(), 88, [200])), "refused")
+    assert_eq(said(changed(archive(), 92, [4])), "refused")
 }

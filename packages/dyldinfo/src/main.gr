@@ -24,7 +24,7 @@ type DyldInfoError =
     | DyldInfoMissing()
 
 fn le(d: bytes, at: i64, n: i64) -> i64 ! DyldInfoError {
-    if at < 0 or at + n > d.len() {
+    if at < 0 or n > d.len() - at {
         fail(DyldInfoMalformed("a read past the end at {at}"))
     }
     var v = 0
@@ -148,7 +148,7 @@ fn rebases(image: bytes, at: i64, d: bytes, segs: [MachSeg], inout out: [DyldFix
         } else {
             fail(DyldInfoMalformed("a rebase opcode {op}"))
         }
-        for _k in 0..times {
+        for _k in 0..(try run_of(times, image)) {
             let a = try address(segs, st)
             out.push(DyldFixup{ kind: "rebase", address: a, ordinal: 0, symbol: "", addend: 0, weak_import: false, target: try pointer_at(image, at, segs, a),
                 bind_type: 1 })
@@ -157,7 +157,7 @@ fn rebases(image: bytes, at: i64, d: bytes, segs: [MachSeg], inout out: [DyldFix
     }
 }
 
-fn binds(d: bytes, kind: str, segs: [MachSeg], inout out: [DyldFixup]) -> () ! DyldInfoError {
+fn binds(image: bytes, d: bytes, kind: str, segs: [MachSeg], inout out: [DyldFixup]) -> () ! DyldInfoError {
     var st = DyldState{ seg: 0, offset: 0, ordinal: 0, symbol: "", flags: 0, addend: 0 }
     var bind_type = 1
     var p = 0
@@ -225,12 +225,21 @@ fn binds(d: bytes, kind: str, segs: [MachSeg], inout out: [DyldFixup]) -> () ! D
         } else {
             fail(DyldInfoMalformed("a bind opcode {op}"))
         }
-        for _k in 0..times {
+        for _k in 0..(try run_of(times, image)) {
             out.push(DyldFixup{ kind: kind, address: try address(segs, st), ordinal: st.ordinal, symbol: st.symbol, addend: st.addend,
                 weak_import: st.flags.bit_and(1) != 0, target: 0, bind_type: bind_type })
             st.offset = st.offset + 8 + skip
         }
     }
+}
+
+/// A run of fixups, whose length is the file's word. Each is for a pointer of
+/// eight bytes, so more than the file holds are not there.
+fn run_of(times: i64, image: bytes) -> i64 ! DyldInfoError {
+    if times < 0 or times > image.len() / 8 {
+        fail(DyldInfoMalformed("a run of {times} fixups"))
+    }
+    return times
 }
 
 /// The LC_DYLD_INFO ranges: rebase, bind, weak bind, lazy bind.
@@ -263,8 +272,8 @@ pub fn fixups(image: bytes, at: i64) -> [DyldFixup] ! DyldInfoError {
     let rs = try ranges(image, at)
     let segs = chainedfixups.segments_of(image, at) ?? fail(DyldInfoMalformed("segments"))
     var out: [DyldFixup] = []
-    try binds(try stream(image, at, rs[1]), "bind", segs, out)
-    try binds(try stream(image, at, rs[3]), "lazy-bind", segs, out)
+    try binds(image, try stream(image, at, rs[1]), "bind", segs, out)
+    try binds(image, try stream(image, at, rs[3]), "lazy-bind", segs, out)
     try rebases(image, at, try stream(image, at, rs[0]), segs, out)
     return out
 }
@@ -276,7 +285,7 @@ pub fn weak_binds(image: bytes, at: i64) -> [DyldFixup] ! DyldInfoError {
     let rs = try ranges(image, at)
     let segs = chainedfixups.segments_of(image, at) ?? fail(DyldInfoMalformed("segments"))
     var out: [DyldFixup] = []
-    try binds(try stream(image, at, rs[2]), "weak-bind", segs, out)
+    try binds(image, try stream(image, at, rs[2]), "weak-bind", segs, out)
     return out
 }
 
@@ -297,7 +306,7 @@ fn pad(s: str, n: i64) -> str {
 
 /// The segment and section an address lies in.
 fn place(segs: [MachSeg], address: i64) -> (str, str) {
-    var seg = segs[0]
+    var seg = MachSeg{ name: "", vmaddr: 0, fileoff: 0, sections: [] }
     for s in segs {
         if address >= s.vmaddr {
             seg = s
@@ -345,4 +354,33 @@ pub fn describe_weak(image: bytes, at: i64) -> [str] ! DyldInfoError {
         out.push(pad(seg_name, 8) + " " + pad(sect, 18) + " 0x" + hex(f.address, 8) + " " + pad(kind, 8) + " " + addend + "   " + f.symbol)
     }
     return out
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn image() -> bytes {
+    return unhex("cffaedfe0c00000100000000020000000200000078000000000000000000000019000000480000005f5f444154410000000000000000000000100000" +
+        "00000000a8000000000000000000000000000000a8000000000000000700000007000000000000000000000022000080300000009800000004000000" +
+        "000000000000000000000000000000000000000000000000000000000000000020005300000000000000000000000000")
+}
+
+fn endless() -> bytes {
+    return unhex("cffaedfe0c00000100000000020000000200000078000000000000000000000019000000480000005f5f444154410000000000000000000000100000" +
+        "00000000a8000000000000000000000000000000a8000000000000000700000007000000000000000000000022000080300000009800000009000000" +
+        "0000000000000000000000000000000000000000000000000000000000000000200060ffffffffff7f00000000000000")
+}
+
+fn said(data: bytes) -> str {
+    let r: [DyldFixup] ! DyldInfoError = fixups(data, 0)
+    return match r {
+        Ok(x) -> "{x.len()}"
+        Err(_e) -> "refused"
+    }
+}
+
+test "a run of more fixups than the file holds is refused" {
+    assert_eq(said(image()), "3")
+    assert_eq(said(endless()), "refused")
 }

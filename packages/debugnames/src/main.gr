@@ -46,7 +46,7 @@ type DebugNamesError =
 type NamesCursor = { d: bytes, at: i64 }
 
 fn le(inout c: NamesCursor, n: i64) -> i64 ! DebugNamesError {
-    if c.at + n > c.d.len() {
+    if c.at < 0 or n > c.d.len() - c.at {
         fail(DebugNamesMalformed("a read past the end at {c.at}"))
     }
     var v = 0
@@ -138,6 +138,9 @@ fn index_at(d: bytes, at: i64) -> (NameIndex, i64) ! DebugNamesError {
     var c = NamesCursor{ d: d, at: at }
     let length = try le(c, 4)
     let end = at + 4 + length
+    if end > d.len() {
+        fail(DebugNamesMalformed("an index of {length} bytes past the end"))
+    }
     let version = try le(c, 2)
     try le(c, 2)
     let ncu = try le(c, 4)
@@ -147,6 +150,9 @@ fn index_at(d: bytes, at: i64) -> (NameIndex, i64) ! DebugNamesError {
     let nnames = try le(c, 4)
     let asize = try le(c, 4)
     let augsize = try le(c, 4)
+    if augsize > end - c.at {
+        fail(DebugNamesMalformed("an augmentation of {augsize} bytes"))
+    }
     let aug = d.slice(c.at, c.at + augsize).to_str()
     c.at = c.at + (augsize + 3) / 4 * 4
     var cus: [i64] = []
@@ -337,4 +343,33 @@ pub fn describe_image(image: bytes) -> [str] ! DebugNamesError {
     let names = dwarfline.section(image, "__DWARF", "__debug_names") ?? fail(DebugNamesMalformed("sections"))
     let strs = dwarfline.section(image, "__DWARF", "__debug_str") ?? fail(DebugNamesMalformed("sections"))
     return describe(try indexes(names), strs)
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn section() -> bytes {
+    return unhex("2d00000005000000010000000000000000000000000000000000000001000000080000004c4c564d303730300000000000")
+}
+
+fn said(data: bytes) -> str {
+    let r: [NameIndex] ! DebugNamesError = indexes(data)
+    return match r {
+        Ok(x) -> x.map(|i| i.augmentation).join(" ")
+        Err(_e) -> "refused"
+    }
+}
+
+fn changed(whole: bytes, at: i64, to: [i64]) -> bytes {
+    return whole.slice(0, at).concat(bytes_of(to)).concat(whole.slice(at + to.len(), whole.len()))
+}
+
+test "an index that is not all there is refused" {
+    assert_eq(said(section()), "LLVM0700")
+    for n in 1..section().len() {
+        assert_eq(said(section().slice(0, n)), "refused")
+    }
+    assert_eq(said(changed(section(), 32, [200])), "refused")
+    assert_eq(said(changed(section(), 35, [255])), "refused")
 }
