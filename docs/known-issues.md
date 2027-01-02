@@ -246,8 +246,8 @@ signed by another key   refused           connects   connects   connects
 
 With 1.1.2's packages the second is refused by all nine: "the signature on localhost
 does not check under its issuer's key". `certchain.ends_at_root` took a certificate
-with a root's name for that root, so a program of its own that calls
-`certchain.verify_chain` was open to it as well. What is checked now is in
+with a root's name for that root, so `certchain.verify_chain` held one valid that the
+forger had signed himself with the root's name as its own, run likewise. What is checked now is in
 docs/self-hosting.md §6.37, and `tlschaindiff`, `tlscontrols` and `tlsdiff` hold it.
 **With 1.1.0 or 1.1.1:** nothing in these packages helps; do not send anything secret
 with them, whichever way the program is run or built. If one has, over a network
@@ -594,6 +594,9 @@ rare, or refuses or accepts a little too much; none ends the program.
 - `midi` refuses a file whose header counts more tracks than are there.
 - `tzrule` takes `EST5:` and `/2:` for `EST5` and `/2`, and an offset of eighteen
   digits, which it computes wrong; no zone has one.
+- `tlsverify` takes the first root of its store whose name fits and no other, so where a
+  store holds two roots of one name and different keys it can refuse a good server. It
+  does not ask whether a certificate was revoked, and nor does `tlsclient`.
 - `codesig.problems` finds none in a signature that lists no page of the file, and
   so covers nothing: look at the number of `code` slots too.
 - `formdata` reads a charset that it does not know as Latin-1, and a name that ends

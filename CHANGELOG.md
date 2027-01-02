@@ -141,9 +141,10 @@ everything under 1.1.1 below as well.
   sign, how long the path is, the dates, the purpose, and that no critical
   extension is unknown. **If a program of yours used these packages over a
   network you do not trust, change the passwords and keys it sent.** Build it
-  again with 1.1.2's packages. `packages/certchain` took a certificate for the
-  root because it had the root's name; `verify_chain` of 1.1.0 and 1.1.1 is open
-  to it too.
+  again with 1.1.2's packages. They are in the repository and not in the
+  archives, so a copy in a project has to be replaced. `packages/certchain` took a
+  certificate for the root because it had the root's name, so `verify_chain` of
+  1.1.0 and 1.1.1 holds valid what a forger signed himself under that name.
 
   **A program that reads these errors may stop compiling**, and we saw no way
   round it: `TlsError` has eight new variants (`BadChainSignature`, `NotACa`,
