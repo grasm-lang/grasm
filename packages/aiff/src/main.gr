@@ -83,14 +83,49 @@ fn signed(v: i64, n: i64) -> i64 {
     return if v >= top { v - 2 * top } else { v }
 }
 
-/// How many frames `held` bytes of sound make up.
-fn frames_held(held: i64, width: i64, channels: i64) -> i64 ! AiffError {
-    if width < 1 or width > 8 or held < 0 {
-        fail(AiffMalformed("samples of {width} bytes in {held} bytes of sound data"))
-    }
-    return held / (width * channels)
+/// The least length of a sound chunk that stands for "not known". A program
+/// that writes to a pipe cannot go back to fill the length in: SoX writes
+/// 0x7F000008 and a count of frames that comes to 0x7F000000 bytes, others
+/// 0xFFFFFFFF.
+fn unknown_length() -> i64 {
+    return 2130706432
 }
 
+/// How much of a sound chunk's `n` bytes the file holds from `from` on, and
+/// whether `n` stands for "not known".
+fn sound_held(n: i64, from: i64, size: i64) -> (i64, bool) ! AiffError {
+    if n <= size - from and (n == 0 or n >= 8) {
+        return (n, false)
+    }
+    if n < unknown_length() {
+        fail(AiffMalformed("sound data that runs past the end"))
+    }
+    return (size - from, true)
+}
+
+/// Where the samples of a sound chunk of `held` bytes at `ssnd` begin, and how
+/// many frames of them there are to read.
+fn frames_held(data: bytes, ssnd: i64, held: (i64, bool), frames: i64, width: i64, channels: i64) -> (i64, i64) ! AiffError {
+    if held.0 < 8 {
+        fail(AiffMalformed("sound data that runs past the end"))
+    }
+    let offset = u32(data, ssnd)
+    let sound = held.0 - 8 - offset
+    if width < 1 or width > 8 or sound < 0 {
+        fail(AiffMalformed("samples of {width} bytes in {sound} bytes of sound data"))
+    }
+    let there = sound / (width * channels)
+    if held.1 and frames > there and (frames + 1) * channels * width <= unknown_length() {
+        fail(AiffMalformed("sound data that runs past the end"))
+    }
+    return (ssnd + 8 + offset, if frames < there { frames } else { there })
+}
+
+/// The sound of a file.
+///
+/// Sound data that the file does not hold in full is refused. Where the
+/// chunk's length says that it was not known, what is there is the sound, but
+/// not if the count of frames is a real one and asks for more.
 pub fn decode(data: bytes) -> AiffAudio ! AiffError {
     if data.len() < 12 or data.slice(0, 4).to_str() != "FORM" {
         fail(AiffMalformed("not an IFF FORM"))
@@ -102,18 +137,15 @@ pub fn decode(data: bytes) -> AiffAudio ! AiffError {
     var at = 12
     var comm = 0 - 1
     var ssnd = 0 - 1
-    var ssnd_len = 0
+    var held = (0, false)
     while at + 8 <= data.len() {
         let id = data.slice(at, at + 4).to_str()
         let n = u32(data, at + 4)
         if id == "COMM" {
             comm = at + 8
         } else if id == "SSND" {
-            if n < 8 or at + 8 + n > data.len() {
-                fail(AiffMalformed("sound data that runs past the end"))
-            }
             ssnd = at + 8
-            ssnd_len = n
+            held = try sound_held(n, ssnd, data.len())
         }
         at = at + 8 + n + n % 2
     }
@@ -139,14 +171,13 @@ pub fn decode(data: bytes) -> AiffAudio ! AiffError {
     if ssnd < 0 or frames == 0 or channels == 0 {
         return AiffAudio{ channels: channels, frames: frames, bits: bits, rate: rate, compression: compression, samples: [], floats: [] }
     }
-    let start = ssnd + 8 + u32(data, ssnd)
     let c = compression.to_lower()
     let width = if c == "fl32" { 4 } else if c == "fl64" { 8 } else if c == "ulaw" or c == "alaw" { 1 } else { (bits + 7) / 8 }
     if c != "none" and c != "twos" and c != "sowt" and c != "fl32" and c != "fl64" and c != "ulaw" and c != "alaw" {
         fail(AiffUnsupported("compression " + compression))
     }
-    let avail = try frames_held(ssnd + ssnd_len - start, width, channels)
-    let n = (if frames < avail { frames } else { avail }) * channels
+    let (start, there) = try frames_held(data, ssnd, held, frames, width, channels)
+    let n = there * channels
     for i in 0..n {
         let p = start + i * width
         var v = 0
@@ -249,4 +280,23 @@ test "sound data that is not all there is refused" {
 test "a rate that is not all there is no number" {
     assert(extended_to_f64(bytes_of([64, 12]), 0).is_nan())
     assert_eq(extended_to_f64(bytes_of([64, 11, 250, 0, 0, 0, 0, 0, 0, 0]), 0), 8000.0)
+}
+
+/// Three frames, and a file that gives these for the count of them and for
+/// the sound chunk's length.
+fn with_lengths(frames: i64, length: i64) -> bytes {
+    let whole = (encode(1, 8000, 16, false, [1, 2, 3]) ?? bytes_of([])).to_list()
+    return bytes_of(whole.slice(0, 22) + be(frames, 4) + whole.slice(26, 42) + be(length, 4) + whole.slice(46, whole.len()))
+}
+
+test "sound written to a pipe is read to the end of the file" {
+    assert_eq(said(with_lengths(3, 14)), "[1, 2, 3]")
+    // SoX's.
+    assert_eq(said(with_lengths(1065353216, 2130706440)), "[1, 2, 3]")
+    assert_eq(said(with_lengths(3, 4294967295)), "[1, 2, 3]")
+    assert_eq(said(with_lengths(4, 4294967295)), "refused")
+    assert_eq(said(with_lengths(8000, 2130706440)), "refused")
+    assert_eq(said(with_lengths(0, 0)), "[]")
+    assert_eq(said(with_lengths(3, 0)), "refused")
+    assert_eq(said(with_lengths(3, 100)), "refused")
 }
