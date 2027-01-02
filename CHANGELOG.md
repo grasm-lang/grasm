@@ -177,6 +177,10 @@ everything under 1.1.1 below as well.
     through it. The new `lzma_decode_from` says where a stream ended.
   - `packages/lzmaalone` passed over whatever follows the stream. What starts as
     another header would is refused now, as `xz` refuses it; Python does unless it is a whole file.
+  - `packages/lz4` and `block_decode` of `packages/lz4frame` took a block that
+    was cut off after a match, and gave what came before. A block ends with five
+    literals at least, and `liblz4` holds it to that; so do they now.
+    `decompress_framed` compares the length the frame gives.
 
 ### Fixed
 

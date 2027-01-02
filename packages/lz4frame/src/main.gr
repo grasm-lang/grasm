@@ -54,10 +54,12 @@ fn put32(inout out: [i64], v: i64) {
 
 /// One compressed block, decoded onto the end of `out`. Matches may reach
 /// back into what `out` already holds -- the previous blocks of a linked
-/// frame -- but no further than 64 KB.
+/// frame -- but no further than 64 KB. After a match a block ends with five
+/// literals or more; one that ends sooner was cut off.
 pub fn block_decode_into(src: bytes, inout out: [i64], window_start: i64) -> () ! Lz4FrameError {
     var i = 0
     let n = src.len()
+    let before = out.len()
     if n == 0 {
         fail(BadSequence)
     }
@@ -87,6 +89,9 @@ pub fn block_decode_into(src: bytes, inout out: [i64], window_start: i64) -> () 
         }
         i = i + lit
         if i == n {
+            if lit < 5 and out.len() - before > lit {
+                fail(Truncated)
+            }
             return ()
         }
         if i + 2 > n {
@@ -406,4 +411,24 @@ pub fn encode(data: bytes, o: Lz4Options) -> bytes {
         put32(out, xxhash.xxh32(data, 0))
     }
     return bytes_of(out)
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn says(d: bytes) -> str {
+    let r: bytes ! Lz4FrameError = block_decode(d)
+    return match r {
+        Ok(v) -> v.to_str()
+        Err(_e) -> "refused"
+    }
+}
+
+test "a block ends with five literals, or is literals only" {
+    assert_eq(says(unhex("4061626364")), "abcd")
+    assert_eq(says(unhex("40616263640400")), "refused")
+    assert_eq(says(unhex("4061626364040000")), "refused")
+    assert_eq(says(unhex("406162636404004061626364")), "refused")
+    assert_eq(says(unhex("40616263640400506162636465")), "abcdabcdabcde")
 }

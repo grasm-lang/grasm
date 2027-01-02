@@ -167,10 +167,18 @@ fn read_length(data: bytes, inout at: i64, nibble: i64) -> i64 ! Lz4Error {
 
 /// Decompress a block. `limit` bounds the output, because the length is not
 /// in the block and an attacker chooses the input.
+///
+/// The last five bytes of what a block holds are literals, or all of them
+/// where there are fewer: one that ends after a match, or after fewer
+/// literals, was cut off, and so was one that holds nothing. They are refused
+/// as `LZ4_decompress_safe` refuses them.
 pub fn decompress(data: bytes, limit: i64) -> bytes ! Lz4Error {
     var out: [i64] = []
     var at = 0
-    while at < data.len() {
+    while true {
+        if at >= data.len() {
+            fail(Truncated(at))
+        }
         let token = data.at(at)
         at = at + 1
         let literals = try read_length(data, at, token.ushr(4))
@@ -186,6 +194,9 @@ pub fn decompress(data: bytes, limit: i64) -> bytes ! Lz4Error {
         at = at + literals
         if at >= data.len() {
             // The last sequence has no match, which is how a block ends.
+            if literals < 5 and out.len() > literals {
+                fail(Truncated(at))
+            }
             break
         }
         if at + 2 > data.len() {
@@ -253,7 +264,13 @@ pub fn decompress_framed(data: bytes) -> bytes ! Lz4Error {
     for i in 0..4 {
         size = size.bit_or(data.at(i).shl(i * 8))
     }
-    return try decompress(data.slice(4, 4 + data.len() - 4), size)
+    let out = try decompress(data.slice(4, 4 + data.len() - 4), size)
+    // A block cut after some literals is a whole block by itself, and only
+    // the length in front tells.
+    if out.len() != size {
+        fail(Truncated(data.len()))
+    }
+    return out
 }
 
 pub fn framed_size(data: bytes) -> i64 {
@@ -265,4 +282,42 @@ pub fn framed_size(data: bytes) -> i64 {
         size = size.bit_or(data.at(i).shl(i * 8))
     }
     return size
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn says(d: bytes) -> str {
+    let r: bytes ! Lz4Error = decompress(d, 1000)
+    return match r {
+        Ok(v) -> v.to_str()
+        Err(_e) -> "refused"
+    }
+}
+
+test "a block cut off after a match is refused" {
+    let text = "the quick brown fox jumps over the quick brown fox again and again"
+    let block = compress(text.to_bytes())
+    assert_eq(says(block), text)
+    assert_eq(says(bytes_of([0])), "")
+    assert_eq(says(unhex("40616263")), "refused")
+    assert_eq(says(unhex("4061626364")), "abcd")
+    // Four literals and a match of four; then no literals, four and five.
+    assert_eq(says(unhex("40616263640400")), "refused")
+    assert_eq(says(unhex("4061626364040000")), "refused")
+    assert_eq(says(unhex("406162636404004061626364")), "refused")
+    assert_eq(says(unhex("40616263640400506162636465")), "abcdabcdabcde")
+    assert_eq(says(bytes_of([])), "refused")
+}
+
+test "a framed block holds what its length says" {
+    let framed = compress_framed("the quick brown fox jumps over the quick brown fox again and again".to_bytes())
+    for n in 0..framed.len() {
+        let r: bytes ! Lz4Error = decompress_framed(framed.slice(0, n))
+        assert(match r {
+            Ok(_) -> false
+            Err(_e) -> true
+        })
+    }
 }
