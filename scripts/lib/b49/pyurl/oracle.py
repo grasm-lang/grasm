@@ -3,6 +3,11 @@ input line is an operation with hex arguments; each answer is one line."""
 import sys
 import urllib.parse as up
 
+# The package follows CPython 3.13.17 in what may stand beside a bracketed
+# host; before 3.13.2 (gh-105704) nothing asked. An older Python is no oracle.
+if not hasattr(up, "_check_bracketed_netloc"):
+    sys.exit("pyurlparse follows a CPython that checks a bracketed netloc (3.13.2 and later), and this is " + sys.version.split()[0])
+
 
 def unhex(h):
     return "" if h == "-" else bytes.fromhex(h).decode("utf-8")

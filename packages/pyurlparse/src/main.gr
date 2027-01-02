@@ -1,5 +1,6 @@
 // Python's `urllib.parse`, as Python 3.13 splits, joins, quotes and
-// unquotes, errors included.
+// unquotes, errors included: CPython 3.13.1, and for a bracketed host
+// CPython 3.13.17.
 //
 // Python's URL functions are not RFC 3986 and say so: they keep
 // compatibility with RFC 1808 and 2396 where code depends on it. A Python
@@ -16,7 +17,10 @@
 //     for schemes in `uses_relative`, and returns the reference untouched
 //     otherwise.
 //   - A bracketed host is checked with `ipaddress` (or as an IPvFuture
-//     literal), and a netloc whose NFKC form introduces `/?#@:` is
+//     literal, `v` or `V`), and nothing may stand beside the brackets but
+//     the user part before and a port after: `[::1]evil.example` is
+//     refused, which 3.13.1 took for the host `::1`. That check is 3.13.2's
+//     (gh-105704, CVE-2025-0938). A netloc whose NFKC form introduces `/?#@:` is
 //     refused, Python's defence against `℀`-style confusables.
 //   - `unquote` decodes only ASCII runs, each on its own, with UTF-8 and
 //     U+FFFD for what does not decode; `quote` keeps `_.-~` and whatever
@@ -222,7 +226,7 @@ fn char_len(s: str) -> i64 {
 }
 
 fn check_bracketed_host(h: str) ! PyUrlError {
-    if h.starts_with("v") {
+    if h.starts_with("v") or h.starts_with("V") {
         let cs = h.codes()
         var i = 1
         while i < cs.len() and ((cs[i] >= 48 and cs[i] <= 57) or (cs[i] >= 97 and cs[i] <= 102) or (cs[i] >= 65 and cs[i] <= 70)) {
@@ -239,6 +243,32 @@ fn check_bracketed_host(h: str) ! PyUrlError {
     if not ipv6_ok(h) {
         fail(PyValueError(py_repr(h) + " does not appear to be an IPv4 or IPv6 address"))
     }
+}
+
+/// `_check_bracketed_netloc`, for a netloc with both brackets in it. It
+/// splits as `hostname` and `port` do.
+fn check_bracketed_netloc(netloc: str) ! PyUrlError {
+    let host_port = slice_text(netloc, rfind(netloc, "@") + 1, char_len(netloc))
+    let open = find_from(host_port, "[", 0)
+    if open < 0 {
+        // The brackets are in the user part, and the host is no address.
+        let colon = find_from(host_port, ":", 0)
+        try check_bracketed_host(if colon < 0 { host_port } else { slice_text(host_port, 0, colon) })
+        return
+    }
+    if open > 0 {
+        fail(PyValueError("Invalid IPv6 URL"))
+    }
+    let close = find_from(host_port, "]", 0)
+    if close < 0 {
+        try check_bracketed_host(slice_text(host_port, 1, char_len(host_port)))
+        return
+    }
+    let after = slice_text(host_port, close + 1, char_len(host_port))
+    if after != "" and not after.starts_with(":") {
+        fail(PyValueError("Invalid IPv6 URL"))
+    }
+    try check_bracketed_host(slice_text(host_port, 1, close))
 }
 
 fn check_netloc(netloc: str) ! PyUrlError {
@@ -299,9 +329,7 @@ pub fn urlsplit(url0: str, default_scheme: str, allow_fragments: bool) -> PySpli
             fail(PyValueError("Invalid IPv6 URL"))
         }
         if netloc.contains("[") and netloc.contains("]") {
-            let after = slice_text(netloc, find_from(netloc, "[", 0) + 1, char_len(netloc))
-            let close = find_from(after, "]", 0)
-            try check_bracketed_host(if close < 0 { after } else { slice_text(after, 0, close) })
+            try check_bracketed_netloc(netloc)
         }
     }
     if allow_fragments and url.contains("#") {
@@ -807,4 +835,31 @@ fn unprintable_ranges() -> [i64] {
         173792, 173823, 177978, 177983, 178206, 178207, 183970, 183983, 191457, 191471, 192094, 194559,
         195102, 196607, 201547, 201551, 205744, 917759, 918000, 1114111
     ]
+}
+
+fn split_says(url: str) -> str {
+    return match urlsplit(url, "", true) {
+        Ok(s) -> (hostname(s.netloc) ?? "no host")
+        Err(e) -> match e {
+            PyValueError(t) -> t
+        }
+    }
+}
+
+test "nothing but a user part and a port stands beside a bracketed host" {
+    for good in ["http://[::1]/", "http://[::1]:80/", "http://[::1]:/", "http://u:p@[::1]:80/", "http://u@v@[::1]/"] {
+        assert_eq(split_says(good), "::1")
+    }
+    for bad in ["http://[::1]evil.example/", "http://evil.example[::1]/", "http://user@[::1].evil.example:8080/x", "http://[::1][::2]/", "http://[::1]80/"] {
+        assert_eq(split_says(bad), "Invalid IPv6 URL")
+    }
+    // Brackets in the user part leave a host that is no address.
+    assert_eq(split_says("http://[::1]:80@evil.example/"), "'evil.example' does not appear to be an IPv4 or IPv6 address")
+    assert_eq(split_says("http://[::1]@127.0.0.1:80/"), "An IPv4 address cannot be in brackets")
+}
+
+test "an IPvFuture literal starts with either v" {
+    assert_eq(split_says("http://[v1.x]/"), "v1.x")
+    assert_eq(split_says("http://[V1.x]/"), "v1.x")
+    assert_eq(split_says("http://[Vg.x]/"), "IPvFuture address is invalid")
 }

@@ -145,6 +145,12 @@ everything under 1.1.1 below as well.
   which it used to escape, and **`output` gives `str ! CookieError`**, for a cookie
   put together by hand: write `try pycookies.output(c)`, or say what to do with
   `??` or `match`. Shown in 1.1.0; not in 1.0.0.
+- **`packages/pyurlparse` accepted text beside a bracketed host**:
+  `http://[::1]evil.example/` had the host `::1`. A program that checks the host
+  and then hands the whole text on could be led to another one. Such a URL is
+  refused now with "Invalid IPv6 URL", as CPython does since 3.13.2 (gh-105704,
+  CVE-2025-0938); and `[V1.x]` is read as `[v1.x]` is. Shown in 1.1.0; not in
+  1.0.0.
 
 ### Fixed
 

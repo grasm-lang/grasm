@@ -13,7 +13,8 @@
 - mime against Go 1.25: ParseMediaType and FormatMediaType, RFC 2231
   continuations included, and the WordEncoder and WordDecoder with
   DecodeHeader.
-- urllib.parse against Python 3.13: urlsplit, urlparse, urlunsplit,
+- urllib.parse against Python 3.13 (3.13.2 or later, whose check of a
+  bracketed host the package follows): urlsplit, urlparse, urlunsplit,
   urlunparse, urljoin, urldefrag, the result properties, the quote and
   unquote family, parse_qsl, parse_qs and urlencode, ValueError texts
   included. Python's printable table is regenerated and compared first.
@@ -76,9 +77,10 @@ def go_tool(name, src):
 
 
 def family(name, op, lines, oracle_argv, chunk=500):
-    want = subprocess.run(oracle_argv, input="\n".join(lines) + "\n", capture_output=True, text=True).stdout.splitlines()
+    asked = subprocess.run(oracle_argv, input="\n".join(lines) + "\n", capture_output=True, text=True)
+    want = asked.stdout.splitlines()
     if len(want) != len(lines):
-        print(f"{name}: the oracle answered {len(want)} of {len(lines)}"); sys.exit(1)
+        print(f"{name}: the oracle answered {len(want)} of {len(lines)}: {asked.stderr[-400:]}"); sys.exit(1)
     for k in range(0, len(lines), chunk):
         cases.append((name, op, case_file("\n".join(lines[k:k + chunk]) + "\n"), want[k:k + chunk]))
 
@@ -351,6 +353,8 @@ if want_table not in open(os.path.join(PKG, "pyurlparse/src/main.gr")).read():
 PY_HOSTS = ["example.com", "EXAMPLE.Com", "h:80", "h:", "h:x", "h:0080", "h:99999", "h:\u0661", "u:p@h", "u@h:1", "a@b@h", "@h", ":@h", "[::1]", "[::1]:8",
             "[::1", "::1]", "[1.2.3.4]", "[::ffff:1.2.3.4]", "[fe80::1%eth0]", "[fe80::1%]", "[v1.x]", "[v.x]", "[vg.x]", "[v1.]", "[x]", "[1::2::3]",
             "[12345::]", "[::]:1", "h\u00e9", "H\u00c9", "\u2100h", "a\u2100b", "h\uff03x", "\uff20h", "h\u00a0", "h\x7f", "h\u0130", "",
+            "[::1]evil.example", "evil.example[::1]", "u@[::1].h:80", "[::1]:80@h", "u[@[::1]", "[::1][::2]", "[::1]80", "[::1]]", "[[::1]", "]h[::1]", "u:p@[::1]:80",
+            "a[b]@h", "a[b]@1.2.3.4:5", "a[b]@[::1]", "[V1.x]", "[V1.x]:1", "[Vg.x]", "a[b]@v1.x", "a[b]@V1.x:1",
             "[::1%25eth0]", "[1:2:3:4:5:6:7:8]", "[1:2:3:4:5:6:7:8:9]", "[::1.2.3.4]", "[1:2:3:4:5:6:1.2.3.4]", "[01.2.3.4]"]
 
 
