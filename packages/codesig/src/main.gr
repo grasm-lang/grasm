@@ -74,7 +74,10 @@ fn le(d: bytes, at: i64, n: i64, big: bool) -> i64 ! CodesigError {
     return v
 }
 
-fn cstr(d: bytes, at: i64) -> str {
+fn cstr(d: bytes, at: i64) -> str ! CodesigError {
+    if at < 0 or at > d.len() {
+        fail(CsMalformed("a name past the end at {at}"))
+    }
     var e = at
     while e < d.len() and d.at(e) != 0 {
         e = e + 1
@@ -88,6 +91,9 @@ fn directory(slot: i64, cd: bytes) -> CsDirectory ! CodesigError {
     let nspecial = try be(cd, 24, 4)
     let ncode = try be(cd, 28, 4)
     let size = try be(cd, 36, 1)
+    if size == 0 or nspecial * size > hash_off {
+        fail(CsMalformed("special slots before the start of the directory"))
+    }
     var special: [bytes] = []
     for k in 1..(nspecial + 1) {
         special.push(cd.slice(hash_off - k * size, hash_off - k * size + size))
@@ -102,9 +108,13 @@ fn directory(slot: i64, cd: bytes) -> CsDirectory ! CodesigError {
     let team_off = if version >= 131584 { try be(cd, 48, 4) } else { 0 }
     let limit64 = if version >= 131840 { try be(cd, 56, 8) } else { 0 }
     let wide = version >= 132096
+    let page_log = try be(cd, 39, 1)
+    if limit64 < 0 or page_log > 31 {
+        fail(CsMalformed("a code limit or a page size that is none"))
+    }
     return CsDirectory{ slot: slot, version: version, flags: try be(cd, 12, 4), hash_type: try be(cd, 37, 1), hash_size: size,
-        page_log: try be(cd, 39, 1), platform: try be(cd, 38, 1), identifier: cstr(cd, try be(cd, 20, 4)),
-        team: if team_off > 0 { cstr(cd, team_off) } else { "" }, code_limit: if limit64 > 0 { limit64 } else { try be(cd, 32, 4) },
+        page_log: page_log, platform: try be(cd, 38, 1), identifier: try cstr(cd, try be(cd, 20, 4)),
+        team: if team_off > 0 { try cstr(cd, team_off) } else { "" }, code_limit: if limit64 > 0 { limit64 } else { try be(cd, 32, 4) },
         special: special, code: code, exec_base: if wide { try be(cd, 64, 8) } else { 0 }, exec_limit: if wide { try be(cd, 72, 8) } else { 0 },
         exec_flags: if wide { try be(cd, 80, 8) } else { 0 }, raw: cd }
 }
@@ -239,6 +249,12 @@ fn blob_in(sig: CsSignature, slot: i64) -> Option[bytes] {
     return None
 }
 
+/// Whether `want` is the digest of these bytes, or the start of it.
+fn holds(kind: i64, data: bytes, want: bytes) -> bool {
+    let h = digest(kind, data)
+    return want.len() <= h.len() and h.slice(0, want.len()) == want
+}
+
 /// Every hash that no longer holds: "page N" for code, "slot -K" for a
 /// special slot whose blob is in the signature.
 pub fn problems(image: bytes, at: i64) -> [str] ! CodesigError {
@@ -249,7 +265,7 @@ pub fn problems(image: bytes, at: i64) -> [str] ! CodesigError {
         for k in 0..d.code.len() {
             let from = at + k * page
             let to = if k * page + page > d.code_limit { at + d.code_limit } else { from + page }
-            if to > image.len() or digest(d.hash_type, image.slice(from, to)).slice(0, d.hash_size) != d.code[k] {
+            if from > to or to > image.len() or not holds(d.hash_type, image.slice(from, to), d.code[k]) {
                 out.push(hash_name(d.hash_type) + " page {k}")
             }
         }
@@ -257,7 +273,7 @@ pub fn problems(image: bytes, at: i64) -> [str] ! CodesigError {
             if k <= d.special.len() {
                 match blob_in(sig, k) {
                     Some(b) -> {
-                        if digest(d.hash_type, b).slice(0, d.hash_size) != d.special[k - 1] {
+                        if not holds(d.hash_type, b, d.special[k - 1]) {
                             out.push(hash_name(d.hash_type) + " slot -{k}")
                         }
                     }
@@ -284,7 +300,10 @@ fn text_size(image: bytes) -> i64 ! CodesigError {
             let n = try le(image, c.at + 64, 4, h.big_endian)
             for k in 0..n {
                 let s = c.at + 72 + 80 * k
-                if cstr(image.slice(s, s + 16), 0) == "__text" and cstr(image.slice(s + 16, s + 32), 0) == "__TEXT" {
+                if s + 80 > image.len() {
+                    fail(CsMalformed("a section past the end at {s}"))
+                }
+                if (try cstr(image.slice(s, s + 16), 0)) == "__text" and (try cstr(image.slice(s + 16, s + 32), 0)) == "__TEXT" {
                     return try le(image, s + 40, 8, h.big_endian)
                 }
             }
@@ -304,6 +323,9 @@ pub fn linker_sign(image: bytes, identifier: str) -> bytes ! CodesigError {
 /// of the whole `__TEXT` segment there where ld-prime writes `__text`'s.
 pub fn linker_sign_limit(image: bytes, identifier: str, exec_limit: i64) -> bytes ! CodesigError {
     let (off, size) = try location(image, 0)
+    if off + size > image.len() {
+        fail(CsMalformed("a signature past the end of the file"))
+    }
     let h = machoread.header(image, 0) ?? fail(CsMalformed("not a Mach-O image"))
     let ident = identifier.to_bytes().to_list()
     let pages = (off + 4095) / 4096
@@ -337,4 +359,56 @@ pub fn linker_sign_limit(image: bytes, identifier: str, exec_limit: i64) -> byte
         out.push(b)
     }
     return bytes_of(out)
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn image() -> bytes {
+    return unhex("cffaedfe0c0000010000000002000000010000001000000000000000000000001d000000100000003000000062000000fade0cc00000006200000001" +
+        "0000000000000014fade0c020000004e00020001000000020000002e0000002c00000000000000010000000020020000000000006100000000000000" +
+        "0000000000000000000000000000000000000000000000000000")
+}
+
+fn said(data: bytes) -> str {
+    let r: CsSignature ! CodesigError = signature(data, 0)
+    return match r {
+        Ok(x) -> x.directories[0].identifier + " {x.directories[0].code.len()}"
+        Err(_e) -> "refused"
+    }
+}
+
+fn wrong(data: bytes) -> str {
+    let r: [str] ! CodesigError = problems(data, 0)
+    return match r {
+        Ok(x) -> x.join("/")
+        Err(_e) -> "refused"
+    }
+}
+
+fn changed(whole: bytes, at: i64, to: [i64]) -> bytes {
+    return whole.slice(0, at).concat(bytes_of(to)).concat(whole.slice(at + to.len(), whole.len()))
+}
+
+test "a directory whose numbers lead out of it is refused" {
+    assert_eq(said(image()), "a 1")
+    assert_eq(wrong(image()), "sha256 page 0")
+    for n in 0..image().len() {
+        assert_eq(said(image().slice(0, n)), "refused")
+    }
+    // Where the hashes and the name are, and how many hashes there are of either kind.
+    for field in [16, 20, 24, 28] {
+        for (at, high) in [(0, 1), (0, 255), (2, 1), (3, 200)] {
+            assert_eq(said(changed(image(), 68 + field + at, [high])), "refused")
+        }
+    }
+    // Hashes of no length, and pages of 2^200 bytes.
+    assert_eq(said(changed(image(), 68 + 36, [0])), "refused")
+    assert_eq(said(changed(image(), 68 + 39, [200])), "refused")
+}
+
+test "a hash longer than its kind has does not hold" {
+    // Said to be SHA-1, which has 20 bytes and not 32.
+    assert_eq(wrong(changed(image(), 68 + 37, [1])), "sha1 page 0")
 }
