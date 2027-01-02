@@ -23,6 +23,8 @@
 #   mismatch-ignored    the signed and unsigned algorithms may differ
 #   root-by-name    the trust store is matched by subject, not by the bytes
 #   purpose-ignored the extended key usage is not read
+#   constraints-ignored  a CA's name constraints are not read
+#   host-unheld     the host asked for is not held against them
 #   case-dropped    the not-CA cases are taken out of expect.txt: the gate's
 #                   own counts must notice that a refusal is no longer asked
 set -uo pipefail
@@ -145,6 +147,12 @@ control root-by-name '^  copied-root: wanted UntrustedChain' "$CC" \
 control purpose-ignored '^  client-only: wanted WrongPurpose' "$TV" \
     'if not certchain.allows_purpose(path[j], certchain.SERVER_AUTH) {' \
     'if false {'
+control constraints-ignored '^  permitted-beside: wanted NameNotAllowed' "$CC" \
+    '    if value.len() == 0 {' \
+    '    if true {'
+control host-unheld '^  excluded-in-wildcard: wanted NameNotAllowed' "$TV" \
+    'match certchain.check_host(path, host) {' \
+    'match certchain.check_host([], host) {'
 
 # The gate's own counts: with the two not-CA cases gone, every line left
 # still passes, so only the derived checks can fail it.
@@ -156,4 +164,4 @@ judge case-dropped '^  no chain was refused with NotACa' env TLSCHAIN_FIX="$WORK
 
 echo "controls: $ran   caught: $caught   missed: $missed"
 for m in "${MISSED[@]:-}"; do [ -n "$m" ] && echo "  $m"; done
-[ "$ran" -eq 15 ] && [ "$caught" -eq "$ran" ] && [ "$missed" -eq 0 ]
+[ "$ran" -eq 17 ] && [ "$caught" -eq "$ran" ] && [ "$missed" -eq 0 ]

@@ -21,7 +21,9 @@ the OpenSSL version; this script needs `openssl` 3.2 or later for
 `nonce-type:1`.
 """
 import hashlib
+import ipaddress
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -134,6 +136,19 @@ def alt_names(*hosts):
     return ext("2.5.29.17", False, seq(*[tlv(0x82, h.encode()) for h in hosts]))
 
 
+def address(text):
+    """An iPAddress name, or with a mask after a slash a constraint on them."""
+    return tlv(0x87, b"".join(ipaddress.ip_address(part).packed for part in text.split("/")))
+
+
+def name_constraints(critical, permitted=(), excluded=()):
+    def subtree(n):
+        return seq(tlv(0x82, n.encode()) if isinstance(n, str) else n)
+    lists = [tlv(tag, b"".join(map(subtree, names)))
+             for tag, names in ((0xA0, permitted), (0xA1, excluded)) if names]
+    return ext("2.5.29.30", critical, seq(*lists))
+
+
 def purposes(*oids):
     return ext("2.5.29.37", False, seq(*[oid(o) for o in oids]))
 
@@ -149,9 +164,9 @@ def ca_exts(pathlen=None, usage=KEY_CERT_SIGN | CRL_SIGN):
     return out
 
 
-def leaf_exts(host, eku=(SERVER_AUTH,)):
+def leaf_exts(host, eku=(SERVER_AUTH,), names=None):
     out = [basic_constraints(False), key_usage(DIGITAL_SIGNATURE | KEY_ENCIPHERMENT),
-           alt_names(host)]
+           ext("2.5.29.17", False, seq(names)) if names else alt_names(host)]
     if eku:
         out.append(purposes(*eku))
     return out
@@ -448,6 +463,56 @@ def main():
          "rsa-int", leaf_exts("keytype.chain.test"), scheme=("pkcs1", "sha256"))
     make("client-leaf", "client.chain.test", "Grasm Chain RSA Intermediate", "rsa-leaf",
          "rsa-int", leaf_exts("client.chain.test", eku=(CLIENT_AUTH,)))
+    # Name constraints. Each CA is P-256, to keep the files small, and so is
+    # each leaf; `limited` writes one CA and one leaf below it.
+    def limited(file, cn, leaf_name, critical, permitted=(), excluded=()):
+        if file + "-int" not in certs:
+            make(file + "-int", cn, "Grasm Chain P-256 Root", "p256-int", "p256-root",
+                 ca_exts(0) + [name_constraints(critical, permitted, excluded)])
+        is_name = isinstance(leaf_name, str)
+        return lambda leaf: make(leaf, "leaf " + leaf, cn, "p256-leaf", "p256-int",
+                                 leaf_exts(leaf_name) if is_name else leaf_exts("", names=leaf_name))
+
+    only = ("only", "Grasm Chain Permitted CA")
+    limited(*only, "a.only.test", False, ["only.test"])("only-below")
+    limited(*only, "only.test", False)("only-itself")
+    limited(*only, "notonly.test", False)("only-beside")
+    limited(*only, "*.only.test", False)("only-wildcard")
+    limited("onlyc", "Grasm Chain Critical Permitted CA", "b.other.test", True,
+            ["only.test"])("onlyc-beside")
+    limited("onlyc", "Grasm Chain Critical Permitted CA", "a.only.test", True)("onlyc-below")
+    barred = ("barred", "Grasm Chain Excluded CA")
+    limited(*barred, "a.BAD.test", False, (), ["bad.test", "secret.good.test"])("barred-below")
+    limited(*barred, "a.good.test", False)("barred-beside")
+    limited(*barred, "*.good.test", False)("barred-wildcard")
+    limited("barredc", "Grasm Chain Critical Excluded CA", "bad.test", True, (),
+            ["bad.test"])("barredc-itself")
+    dotted = ("dotted", "Grasm Chain Dotted CA")
+    limited(*dotted, "a.dot.test", False, [".dot.test"])("dotted-below")
+    limited(*dotted, "dot.test", False)("dotted-itself")
+    nets = ("nets", "Grasm Chain Network CA")
+    limited(*nets, address("10.1.2.3"), True, [address("10.0.0.0/255.0.0.0")],
+            [address("10.9.0.0/255.255.0.0")])("nets-inside")
+    limited(*nets, address("10.9.2.3"), True)("nets-barred")
+    limited(*nets, address("192.0.2.1"), True)("nets-outside")
+    limited(*nets, address("2001:db8::1"), True)("nets-six")
+    # A dNSName that is written as an address is no address.
+    limited(*nets, "10.1.2.3", True)("nets-as-name")
+    # Two constrained CAs, the upper one allowing less than the lower.
+    make("upper-int", "Grasm Chain Upper Limited CA", "Grasm Chain P-256 Root", "p256-int",
+         "p256-root", ca_exts(1) + [name_constraints(False, ["in.test"])])
+    make("lower-int", "Grasm Chain Lower Limited CA", "Grasm Chain Upper Limited CA",
+         "p256-attacker", "p256-int",
+         ca_exts(0) + [name_constraints(False, ["in.test", "out.test"], ["x.in.test"])])
+    for leaf, host in (("limits-both", "a.in.test"), ("limits-upper", "a.out.test"),
+                       ("limits-lower", "x.in.test")):
+        make(leaf, "leaf " + leaf, "Grasm Chain Lower Limited CA", "p256-leaf",
+             "p256-attacker", leaf_exts(host))
+    # A form that says nothing of a host: a directory name, critical or not.
+    directory = tlv(0xA4, name("Grasm Chain Elsewhere"))
+    limited("dirname", "Grasm Chain Directory CA", "dir.test", False, (), [directory])("dirname-leaf")
+    limited("dirnamec", "Grasm Chain Critical Directory CA", "dir.test", True, (),
+            [directory])("dirnamec-leaf")
     # A self-signed certificate copying the root's name and serial number --
     # which a check by subject and serial took for the root.
     root_serial = serials["rsa-root"]
@@ -518,6 +583,45 @@ def main():
          "WrongHost", "other.chain.test", ""),
     ]
 
+    def under(case, host, leaf, cas, offender=None, named=None, note=""):
+        kind = ("NameNotAllowed", s(offender) + "|" + (named or host)) if offender else ("ok", str(2 + len(cas)))
+        cases.append((case, host, [leaf] + cas, ["p256-root"], *kind, note))
+
+    allowed, excluding = "Grasm Chain Permitted CA", "Grasm Chain Excluded CA"
+    under("permitted-below", "a.only.test", "only-below", ["only-int"])
+    under("permitted-itself", "only.test", "only-itself", ["only-int"])
+    under("permitted-beside", "notonly.test", "only-beside", ["only-int"], allowed)
+    under("permitted-wildcard", "b.only.test", "only-wildcard", ["only-int"])
+    under("permitted-critical", "a.only.test", "onlyc-below", ["onlyc-int"])
+    under("permitted-critical-beside", "b.other.test", "onlyc-beside", ["onlyc-int"],
+          "Grasm Chain Critical Permitted CA")
+    under("excluded-below", "a.bad.test", "barred-below", ["barred-int"], excluding, "a.BAD.test")
+    under("excluded-beside", "a.good.test", "barred-beside", ["barred-int"])
+    under("excluded-critical", "bad.test", "barredc-itself", ["barredc-int"],
+          "Grasm Chain Critical Excluded CA")
+    under("excluded-beside-wildcard", "a.good.test", "barred-wildcard", ["barred-int"])
+    # OpenSSL holds the names in the certificate alone, so that a wildcard
+    # gives the one host the CA may not issue for. Here the host is held too.
+    under("excluded-in-wildcard", "secret.good.test", "barred-wildcard", ["barred-int"],
+          excluding, note="policy")
+    under("dotted-below", "a.dot.test", "dotted-below", ["dotted-int"])
+    under("dotted-itself", "dot.test", "dotted-itself", ["dotted-int"], "Grasm Chain Dotted CA")
+    under("network-inside", "10.1.2.3", "nets-inside", ["nets-int"])
+    under("network-excluded", "10.9.2.3", "nets-barred", ["nets-int"], "Grasm Chain Network CA")
+    under("network-outside", "192.0.2.1", "nets-outside", ["nets-int"], "Grasm Chain Network CA")
+    under("network-other-version", "2001:db8:0:0:0:0:0:1", "nets-six", ["nets-int"],
+          "Grasm Chain Network CA")
+    cases.append(("address-as-name", "10.1.2.3", ["nets-as-name", "nets-int"], ["p256-root"],
+                  "WrongHost", "10.1.2.3", ""))
+    two = ["lower-int", "upper-int"]
+    under("two-constrained", "a.in.test", "limits-both", two)
+    under("two-constrained-upper", "a.out.test", "limits-upper", two, "Grasm Chain Upper Limited CA")
+    under("two-constrained-lower", "x.in.test", "limits-lower", two, "Grasm Chain Lower Limited CA")
+    under("directory-name", "dir.test", "dirname-leaf", ["dirname-int"])
+    cases.append(("directory-name-critical", "dir.test", ["dirnamec-leaf", "dirnamec-int"],
+                  ["p256-root"], "UnknownCriticalExtension",
+                  s("Grasm Chain Critical Directory CA") + "|2.5.29.30", "policy"))
+
     disagreed = []
     lines = []
     for name_, host, chain, roots, want, detail, note in cases:
@@ -568,7 +672,8 @@ def oracle(work, host, chain, roots):
                 f.write(run(["openssl", "x509", "-inform", "DER", "-in", c + ".der"]))
         return out
     args = ["openssl", "verify", "-attime", str(NOW), "-purpose", "sslserver",
-            "-verify_hostname", host, "-CAfile", pem(roots, os.path.join(work, "roots.pem"))]
+            "-verify_ip" if re.fullmatch(r"[0-9.]+|[0-9a-f:]+:[0-9a-f:]+", host) else "-verify_hostname",
+            host, "-CAfile", pem(roots, os.path.join(work, "roots.pem"))]
     if len(chain) > 1:
         args += ["-untrusted", pem(chain[1:], os.path.join(work, "pool.pem"))]
     args.append(pem(chain[:1], os.path.join(work, "leaf.pem")))

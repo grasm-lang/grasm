@@ -79,6 +79,9 @@ type TlsError =
     /// A certificate whose key usage or extended key usage is not for a
     /// TLS server.
     | WrongPurpose(subject: str)
+    /// A name, or the host asked for, that the name constraints of the CA
+    /// `subject` do not allow.
+    | NameNotAllowed(subject: str, name: str)
 
 /// What a verification decided, and why.
 type TlsSession = {
@@ -415,11 +418,14 @@ pub fn verify_certificates(chain: [bytes], roots: [bytes], host: str,
         }
         j = j + 1
     }
-    // 2. the name.
-    if not hostmatch.matches_any(leaf.dns_names, host) {
-        if not hostmatch.matches_any(leaf.ip_names, host) {
-            fail(WrongHost(host))
-        }
+    // 2. the name: an address among the leaf's addresses, a name among its
+    // names, and either allowed by every CA above it.
+    if not (hostmatch.verify(leaf.dns_names, leaf.ip_names, "", host) ?? false) {
+        fail(WrongHost(host))
+    }
+    match certchain.check_host(path, host) {
+        Ok(_held) -> {}
+        Err(why) -> fail(chain_error(why))
     }
     return path
 }
@@ -443,6 +449,7 @@ fn chain_error(why: ChainError) -> TlsError {
             oid)
         AlgorithmMismatch(subject) -> return AlgorithmMismatch(subject)
         LeafUsage(subject) -> return WrongPurpose(subject)
+        NameNotAllowed(subject, name) -> return NameNotAllowed(subject, name)
     }
 }
 
@@ -490,6 +497,8 @@ pub fn describe(chain: [bytes], roots: [bytes], host: str, scheme: i64,
                 UntrustedChain(text) -> return refused(text)
                 WrongHost(name) -> return refused("the certificate does " +
                     "not carry " + name)
+                NameNotAllowed(subject, name) -> return refused(subject +
+                    " may not issue a certificate for " + name)
                 BadSignature(s) -> return refused_with(s,
                     "the signature over the transcript does not check")
                 UnsupportedScheme(s) -> return refused_with(s,

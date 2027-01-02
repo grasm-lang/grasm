@@ -41,7 +41,8 @@ trap 'rm -rf "$WORK"' EXIT
 
 # Every refusal the verifier must be shown to make, each by its own error.
 REQUIRED="BadChainSignature NotACa PathTooLong NoCertSign UnsupportedAlgorithm
-UnknownCriticalExtension AlgorithmMismatch UntrustedChain WrongPurpose WrongHost"
+UnknownCriticalExtension AlgorithmMismatch UntrustedChain WrongPurpose WrongHost
+NameNotAllowed"
 
 listed=0
 accepted=0

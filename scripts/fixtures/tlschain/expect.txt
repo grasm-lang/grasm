@@ -39,3 +39,26 @@ algorithm-mismatch|mismatch.chain.test|mismatch-leaf.der,rsa-int.der|rsa-root.de
 copied-root|copy.chain.test|copy-root.der|rsa-root.der|error 18: self-signed certificate|UntrustedChain|the path does not end at a trusted root
 client-only|client.chain.test|client-leaf.der,rsa-int.der|rsa-root.der|error 26: unsuitable certificate purpose|WrongPurpose|client.chain.test,grasm chain test
 wrong-host|other.chain.test|rsa-leaf.der,rsa-int.der|rsa-root.der|error 62: hostname mismatch|WrongHost|other.chain.test
+permitted-below|a.only.test|only-below.der,only-int.der|p256-root.der|OK|ok|3
+permitted-itself|only.test|only-itself.der,only-int.der|p256-root.der|OK|ok|3
+permitted-beside|notonly.test|only-beside.der,only-int.der|p256-root.der|error 47: permitted subtree violation|NameNotAllowed|grasm chain permitted ca,grasm chain test|notonly.test
+permitted-wildcard|b.only.test|only-wildcard.der,only-int.der|p256-root.der|OK|ok|3
+permitted-critical|a.only.test|onlyc-below.der,onlyc-int.der|p256-root.der|OK|ok|3
+permitted-critical-beside|b.other.test|onlyc-beside.der,onlyc-int.der|p256-root.der|error 47: permitted subtree violation|NameNotAllowed|grasm chain critical permitted ca,grasm chain test|b.other.test
+excluded-below|a.bad.test|barred-below.der,barred-int.der|p256-root.der|error 48: excluded subtree violation|NameNotAllowed|grasm chain excluded ca,grasm chain test|a.BAD.test
+excluded-beside|a.good.test|barred-beside.der,barred-int.der|p256-root.der|OK|ok|3
+excluded-critical|bad.test|barredc-itself.der,barredc-int.der|p256-root.der|error 48: excluded subtree violation|NameNotAllowed|grasm chain critical excluded ca,grasm chain test|bad.test
+excluded-beside-wildcard|a.good.test|barred-wildcard.der,barred-int.der|p256-root.der|OK|ok|3
+excluded-in-wildcard|secret.good.test|barred-wildcard.der,barred-int.der|p256-root.der|OK (refused here by policy)|NameNotAllowed|grasm chain excluded ca,grasm chain test|secret.good.test
+dotted-below|a.dot.test|dotted-below.der,dotted-int.der|p256-root.der|OK|ok|3
+dotted-itself|dot.test|dotted-itself.der,dotted-int.der|p256-root.der|error 47: permitted subtree violation|NameNotAllowed|grasm chain dotted ca,grasm chain test|dot.test
+network-inside|10.1.2.3|nets-inside.der,nets-int.der|p256-root.der|OK|ok|3
+network-excluded|10.9.2.3|nets-barred.der,nets-int.der|p256-root.der|error 48: excluded subtree violation|NameNotAllowed|grasm chain network ca,grasm chain test|10.9.2.3
+network-outside|192.0.2.1|nets-outside.der,nets-int.der|p256-root.der|error 47: permitted subtree violation|NameNotAllowed|grasm chain network ca,grasm chain test|192.0.2.1
+network-other-version|2001:db8:0:0:0:0:0:1|nets-six.der,nets-int.der|p256-root.der|error 47: permitted subtree violation|NameNotAllowed|grasm chain network ca,grasm chain test|2001:db8:0:0:0:0:0:1
+address-as-name|10.1.2.3|nets-as-name.der,nets-int.der|p256-root.der|error 64: IP address mismatch|WrongHost|10.1.2.3
+two-constrained|a.in.test|limits-both.der,lower-int.der,upper-int.der|p256-root.der|OK|ok|4
+two-constrained-upper|a.out.test|limits-upper.der,lower-int.der,upper-int.der|p256-root.der|error 47: permitted subtree violation|NameNotAllowed|grasm chain upper limited ca,grasm chain test|a.out.test
+two-constrained-lower|x.in.test|limits-lower.der,lower-int.der,upper-int.der|p256-root.der|error 48: excluded subtree violation|NameNotAllowed|grasm chain lower limited ca,grasm chain test|x.in.test
+directory-name|dir.test|dirname-leaf.der,dirname-int.der|p256-root.der|OK|ok|3
+directory-name-critical|dir.test|dirnamec-leaf.der,dirnamec-int.der|p256-root.der|OK (refused here by policy)|UnknownCriticalExtension|grasm chain critical directory ca,grasm chain test|2.5.29.30

@@ -55,6 +55,8 @@ fn describe(why: TlsError) -> str {
             "UnknownCriticalExtension", subject, oid)
         AlgorithmMismatch(subject) -> return "AlgorithmMismatch|" + subject
         WrongPurpose(subject) -> return "WrongPurpose|" + subject
+        NameNotAllowed(subject, name) -> return join3("NameNotAllowed",
+            subject, name)
     }
 }
 
