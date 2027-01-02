@@ -393,6 +393,8 @@ pub fn listing(cert: SshCertificate, name: str) -> str ! SshCertError {
     return out
 }
 
+/// The strings that a blob is made of, or none if it is not made of strings to
+/// its last byte: OpenSSH takes nothing behind the last of them.
 fn strings_of(blob: bytes) -> [bytes] {
     var out: [bytes] = []
     var r = CertReader{ data: blob, at: 0 }
@@ -402,42 +404,43 @@ fn strings_of(blob: bytes) -> [bytes] {
                 out.push(s.0)
                 r = s.1
             }
-            Err(_e) -> return out
+            Err(_e) -> return []
         }
     }
     return out
 }
 
-fn fixed32(value: bytes) -> bytes {
-    var out: [i64] = []
+/// An SSH integer as `size` bytes, or None: one whose first bit is set is
+/// negative, and zeros in front of it, as many as there are, stand for
+/// nothing (OpenSSH's `sshbuf_get_bignum2`, which takes 2,049 bytes at most).
+fn fixed(value: bytes, size: i64) -> Option[bytes] {
     var start = 0
-    while start < value.len() - 32 and value.at(start) == 0 {
+    while start < value.len() and value.at(start) == 0 {
         start = start + 1
     }
-    var pad = 32 - (value.len() - start)
-    while pad > 0 {
-        out.push(0)
-        pad = pad - 1
+    let length = value.len() - start
+    if value.len() > 0 and value.at(0) >= 128 or length > size or value.len() > 2049 {
+        return None
     }
-    var i = start
-    while i < value.len() {
-        out.push(value.at(i))
-        i = i + 1
-    }
-    return bytes_of(out)
+    return Some(bytes_filled(size - length, 0).concat(value.slice(start, value.len())))
 }
 
 /// Whether the CA's signature is valid: a certificate signed with a CA key
 /// type this cannot check is an error, not a yes or a no.
 pub fn verify(cert: SshCertificate) -> bool ! SshCertError {
+    let known = ["ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521", "ssh-dss",
+        "sk-ecdsa-sha2-nistp256@openssh.com", "sk-ssh-ed25519@openssh.com"]
+    if known.contains(first_string(cert.signature_key)) {
+        fail(SshCertUnverifiable(first_string(cert.signature_key)))
+    }
     let ca = strings_of(cert.signature_key)
     let sig = strings_of(cert.signature)
-    if ca.len() < 2 or sig.len() < 2 {
+    if ca.len() < 2 or sig.len() != 2 {
         return false
     }
     let ca_type = ca[0].to_str()
     let algorithm = sig[0].to_str()
-    if ca_type == "ssh-ed25519" {
+    if ca_type == "ssh-ed25519" and ca.len() == 2 {
         return algorithm == "ssh-ed25519" and
         ed25519.verify(ca[1], cert.signed, sig[1])
     }
@@ -450,32 +453,31 @@ pub fn verify(cert: SshCertificate) -> bool ! SshCertError {
         if hash == "" {
             return false
         }
+        if fixed(ca[1], 2049) == None or fixed(ca[2], 2049) == None {
+            return false
+        }
         return match rsa.key_from_bytes(ca[2], ca[1]) {
-            Ok(k) -> rsa.verify_pkcs1(k, hash, cert.signed, sig[1])
+            // A signature may come without the zeros in front of it.
+            Ok(k) -> rsa.verify_pkcs1(k, hash, cert.signed, bytes_filled((k.size - sig[1].len()).max(0), 0).concat(sig[1]))
             Err(_e) -> false
         }
     }
     if ca_type == "ecdsa-sha2-nistp256" and ca.len() == 3 {
         let point = ca[2]
         let parts = strings_of(sig[1])
-        if algorithm != ca_type or point.len() != 65 or point.at(0) != 4 or
-        parts.len() != 2 or parts[0].len() > 33 or parts[1].len() > 33 {
+        if algorithm != ca_type or ca[1].to_str() != "nistp256" or point.len() != 65 or point.at(0) != 4 or parts.len() != 2 {
             return false
         }
         let digest = crypto_hash.sha256_of(cert.signed)
-        let (r, s) = (fixed32(parts[0]), fixed32(parts[1]))
-        // Thirty-three bytes that do not begin with a zero are a number no
-        // P-256 signature has, and not its first thirty-two bytes.
+        // A number that takes more than thirty-two bytes is one that no P-256
+        // signature has.
+        let r = fixed(parts[0], 32) ?? bytes_of([])
+        let s = fixed(parts[1], 32) ?? bytes_of([])
         if r.len() != 32 or s.len() != 32 {
             return false
         }
         return p256.verify(p256.from_bytes(point.slice(1, 33)),
             p256.from_bytes(point.slice(33, 65)), p256.from_bytes(digest), p256.from_bytes(r), p256.from_bytes(s))
-    }
-    let known = ["ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521", "ssh-dss",
-        "sk-ecdsa-sha2-nistp256@openssh.com", "sk-ssh-ed25519@openssh.com"]
-    if known.contains(ca_type) {
-        fail(SshCertUnverifiable(ca_type))
     }
     // Not a key type at all, which a certificate OpenSSH wrote never has.
     return false
@@ -508,4 +510,40 @@ test "a CA signature with a longer integer that begins with the right one does n
     assert_eq(holds(whole), "true")
     let longer = "ssh-ed25519-cert-v01@openssh.com AAAAIHNzaC1lZDI1NTE5LWNlcnQtdjAxQG9wZW5zc2guY29tAAAAIHhTC+YUS5AsaxaY8zoxbEhLqDD37erzZ2IBHiWvStm+AAAAIAfMvsf/hDo4VaiNdGtoyYVZlt2In0L2blzSY0IgTiUlAAAAAAAAAAAAAAABAAAAAmlkAAAACAAAAAR1c2VyAAAAAGlVgMAAAAAAg6pGQAAAAAAAAACCAAAAFXBlcm1pdC1YMTEtZm9yd2FyZGluZwAAAAAAAAAXcGVybWl0LWFnZW50LWZvcndhcmRpbmcAAAAAAAAAFnBlcm1pdC1wb3J0LWZvcndhcmRpbmcAAAAAAAAACnBlcm1pdC1wdHkAAAAAAAAADnBlcm1pdC11c2VyLXJjAAAAAAAAAAAAAABoAAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBMuZrcubieL6HDgwLqonTOWOtmB98Y/DMD3aw675pbh8iLnxCNEaRWgnFm0UWBP3GD9L6n247uyUAIEjMQlTHiMAAABlAAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAABKAAAAIXadFN2KsgaJhw7JIOmLOpD0/8+/OOoImH8B8GjkxvE4VQAAACEA+3IqwnLClx9crVdMYuYFtPJoRQPR8MJbqINzjaiG3xc="
     assert_eq(holds(longer), "false")
+}
+
+fn unhex(text: str) -> bytes {
+    return bytes_of((0..(text.len() / 2)).map(|i| text.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+/// The certificate of the test above with another signature on it.
+fn signed_by(signature: [i64]) -> str {
+    let whole = "ssh-ed25519-cert-v01@openssh.com AAAAIHNzaC1lZDI1NTE5LWNlcnQtdjAxQG9wZW5zc2guY29tAAAAIHhTC+YUS5AsaxaY8zoxbEhLqDD37erzZ2IBHiWvStm+AAAAIAfMvsf/hDo4VaiNdGtoyYVZlt2In0L2blzSY0IgTiUlAAAAAAAAAAAAAAABAAAAAmlkAAAACAAAAAR1c2VyAAAAAGlVgMAAAAAAg6pGQAAAAAAAAACCAAAAFXBlcm1pdC1YMTEtZm9yd2FyZGluZwAAAAAAAAAXcGVybWl0LWFnZW50LWZvcndhcmRpbmcAAAAAAAAAFnBlcm1pdC1wb3J0LWZvcndhcmRpbmcAAAAAAAAACnBlcm1pdC1wdHkAAAAAAAAADnBlcm1pdC11c2VyLXJjAAAAAAAAAAAAAABoAAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBMuZrcubieL6HDgwLqonTOWOtmB98Y/DMD3aw675pbh8iLnxCNEaRWgnFm0UWBP3GD9L6n247uyUAIEjMQlTHiMAAABkAAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAABJAAAAIHadFN2KsgaJhw7JIOmLOpD0/8+/OOoImH8B8GjkxvE4AAAAIQD7cirCcsKXH1ytV0xi5gW08mhFA9Hwwluog3ONqIbfFw=="
+    let blob = bytes_codec.decode_base64(whole.split(" ")[1]) ?? bytes_of([])
+    var out = blob.slice(0, 404).to_list()
+    put_string(out, bytes_of(signature))
+    return holds(whole.split(" ")[0] + " " + bytes_codec.encode_base64(bytes_of(out)))
+}
+
+fn strings(parts: [[i64]]) -> [i64] {
+    var out: [i64] = []
+    for part in parts {
+        put_string(out, bytes_of(part))
+    }
+    return out
+}
+
+test "a CA signature is strict to its last byte, as OpenSSH's" {
+    // Each of these as `ssh-keygen -L` takes or refuses it.
+    let kind = "ecdsa-sha2-nistp256".to_bytes().to_list()
+    let r = unhex("769d14dd8ab20689870ec920e98b3a90f4ffcfbf38ea08987f01f068e4c6f138").to_list()
+    let s = unhex("fb722ac272c2971f5cad574c62e605b4f2684503d1f0c25ba883738da886df17").to_list()
+    assert_eq(signed_by(strings([kind, strings([r, [0] + s])])), "true")
+    assert_eq(signed_by(strings([kind, strings([[0, 0, 0] + r, [0, 0] + s])])), "true")
+    assert_eq(signed_by(strings([kind, strings([r, s])])), "false")
+    assert_eq(signed_by(strings([kind, strings([r, [0] + s]) + [1]])), "false")
+    assert_eq(signed_by(strings([kind, strings([r, [0] + s]) + [255, 255, 255, 255]])), "false")
+    assert_eq(signed_by(strings([kind, strings([r, [0] + s])]) + [255]), "false")
+    assert_eq(signed_by(strings([kind, strings([r, [0] + s]), []])), "false")
+    assert_eq(signed_by(strings([kind, strings([[], [0] + s])])), "false")
 }

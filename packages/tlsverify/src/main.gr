@@ -46,6 +46,8 @@ import asn1
 import certchain
 import hostmatch
 import rsa
+// Nothing here calls this one now. It stays, since a program may use the names
+// that came with it.
 import x509
 import p256
 import crypto_hash
@@ -160,6 +162,8 @@ pub fn check_signature(leaf_der: bytes, scheme: i64, signature: bytes,
     return rsa.verify_pkcs1(key, hash, content, signature)
 }
 
+/// A P-256 signature by the key in the leaf, whoever signed the leaf itself
+/// and with what: that is the chain's affair, which `check_link` checks.
 fn check_ecdsa(leaf_der: bytes, signature: bytes,
     content: bytes) -> bool ! TlsError {
     // An ECDSA signature in TLS is a DER SEQUENCE of two INTEGERs, not the
@@ -168,15 +172,17 @@ fn check_ecdsa(leaf_der: bytes, signature: bytes,
     // integers, and getting any of them wrong reads as a bad signature
     // rather than as an error.
     let pair = try der_signature(signature)
-    match x509.parse(leaf_der) {
-        Ok(cert) -> {
-            let digest = crypto_hash.sha256_of(content)
-            return p256.verify(cert.key_x, cert.key_y,
-                p256.from_bytes(digest), p256.from_bytes(pair.0),
-                p256.from_bytes(pair.1))
-        }
+    let key = match issuer_key(leaf_der) {
+        Ok(found) -> found
         Err(_e) -> fail(BadCertificate("not a certificate"))
     }
+    let point = key.2
+    if key.0 != "1.2.840.10045.2.1" or curve_name(key.1) != "P-256" or point.len() != 65 or point.at(0) != 4 {
+        fail(BadCertificate("not a P-256 key"))
+    }
+    let digest = crypto_hash.sha256_of(content)
+    return p256.verify(p256.from_bytes(point.slice(1, 33)), p256.from_bytes(point.slice(33, 65)),
+        p256.from_bytes(digest), p256.from_bytes(pair.0), p256.from_bytes(pair.1))
 }
 
 /// The two integers of a DER-encoded ECDSA signature, each as thirty-two
@@ -581,6 +587,44 @@ test "the server's ECDSA signature holds as it was made and in no other form" {
             var damaged = signature()
             damaged.set(at, value)
             assert(value == signature().at(at) or not holds(damaged))
+        }
+    }
+}
+
+fn leaf_by_rsa() -> bytes {
+    return unhex("308202263082010ea0030201020214635deb3e828081752b07c67bb21b01ae6bffb9b4300d06092a864886f70d01010b0500300d310b300906035504" +
+        "030c026361301e170d3237303130323035343834385a170d3239303331323035343834385a30143112301006035504030c096c6f63616c686f737430" +
+        "59301306072a8648ce3d020106082a8648ce3d0301070342000467d17d5bc2f0931515be875015407630b9c7cfc522e32ca90999144804242104786c" +
+        "d7daa14a2bf33e6bbb9fa4aaa4564e601c2cd0c4f3bb1e77c9d539da5acea3423040301d0603551d0e0416041418640144b77d004c5b4601e3dd5e12" +
+        "64d6b7d0d2301f0603551d2304183016801486193296764629a1c70c55e70736d6a494e724ae300d06092a864886f70d01010b050003820101004bb0" +
+        "b93a38a17d90c56f00dbb957bfd28d49dcbbe1aa73d1a7014f2ca83e5d31dbd66f36eb516a6274038df4fc8fd881051040f7a96d2428702f6c363c45" +
+        "1cf88c16d45c7952bd41ed49227e83a0f73a26b6a29f2485f36f2d8e220b138ac159891930ead2f635b091329a96faa278f75b073e86e457720e3634" +
+        "4fb66f1b0f4bd534d284342d7057bb8776cd93f323529aa6bd4717f6175976adcef122525920b4fcadb4ca7eb4f0bc1bf3772ca5b31019c82eef8cb9" +
+        "26001d7d826f4aa5ac7f7569521e82f5e1589f29df8c7c2ef9fbbbd8ae4f7b443ae5b4bb64118b45d69f9c02134bdc3b904400a7d15dfe05fea82413" +
+        "076942102e1df0da04abf75780f2")
+}
+
+fn leaf_by_p384() -> bytes {
+    return unhex("308201873082010ca00302010202147a0bcb7f93c43b77428132f240e6d5af719dd18d300a06082a8648ce3d040303300e310c300a06035504030c03" +
+        "636133301e170d3237303130323035343834385a170d3239303331323035343834385a30143112301006035504030c096c6f63616c686f7374305930" +
+        "1306072a8648ce3d020106082a8648ce3d0301070342000467d17d5bc2f0931515be875015407630b9c7cfc522e32ca90999144804242104786cd7da" +
+        "a14a2bf33e6bbb9fa4aaa4564e601c2cd0c4f3bb1e77c9d539da5acea3423040301d0603551d0e0416041418640144b77d004c5b4601e3dd5e1264d6" +
+        "b7d0d2301f0603551d230418301680145ea443491651f1524b5bf33a0be0d5e6c27060c5300a06082a8648ce3d0403030369003066023100cc7f064e" +
+        "d4a9528f9ddd438305df8a19434440245c6361db97fd08a68db0db27be7db64af2ac47d672bba71d97924ebd023100efd27f439d15df1a1f190dd478" +
+        "4de14dbf114358b6f30db2b1fbd796e49c42247fda02576a36d6a24920d88119f41be0")
+}
+
+test "a P-256 key signs for its leaf, whatever its CA signed that with" {
+    let sig = unhex("3045022006ce5723d2db1b8fd5a4ba6f91e112455b0d6c30acf34b9b0308a69a8be9a796022100ea84a23b35dc76cd18002d692a3316a731a64498e1" +
+        "3a082127ef41a2db8938c5")
+    for leaf in [leaf_by_rsa(), leaf_by_p384()] {
+        let r: bool ! TlsError = check_signature(leaf, tlshandshake.scheme_ecdsa_p256_sha256(), sig, bytes_filled(32, 7))
+        assert(r ?? false)
+        let other: bool ! TlsError = check_signature(leaf, tlshandshake.scheme_ecdsa_p256_sha256(), sig, bytes_filled(32, 8))
+        assert(not (other ?? true))
+        for n in 0..leaf.len() {
+            let cut: bool ! TlsError = check_signature(leaf.slice(0, n), tlshandshake.scheme_ecdsa_p256_sha256(), sig, bytes_filled(32, 7))
+            assert(not (cut ?? false))
         }
     }
 }
