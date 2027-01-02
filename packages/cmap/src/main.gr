@@ -208,29 +208,31 @@ fn lookup_format4(data: bytes, offset: i64, codepoint: i64) -> i64 ! CmapError {
                 return 0
             }
             let delta = try read16(data, deltas + i * 2)
-            let range_offset = try read16(data, range_offsets + i * 2)
-            if range_offset == 0 {
-                // The wrap is the point: a delta is unsigned sixteen bits
-                // and stands for a signed value.
-                return (codepoint + delta).bit_and(0xFFFF)
-            }
-            // A distance from the offset's own position into a shared array.
-            let at = range_offsets + i * 2 + range_offset +
-            (codepoint - start) * 2
-            // Real fonts have a last segment whose distance leads nowhere,
-            // and FreeType finds no glyph there either.
-            if at + 2 > data.len() {
-                return 0
-            }
-            let glyph = try read16(data, at)
-            if glyph == 0 {
-                return 0
-            }
-            return (glyph + delta).bit_and(0xFFFF)
+            return try segment_glyph(data, range_offsets + i * 2, delta, codepoint, start)
         }
         i = i + 1
     }
     return 0
+}
+
+/// A character's glyph by the segment that holds it, whose distance into the
+/// glyph array stands at `from`.
+fn segment_glyph(data: bytes, from: i64, delta: i64, codepoint: i64, start: i64) -> i64 ! CmapError {
+    let range_offset = try read16(data, from)
+    if range_offset == 0 {
+        // The wrap is the point: a delta is unsigned sixteen bits
+        // and stands for a signed value.
+        return (codepoint + delta).bit_and(0xFFFF)
+    }
+    // A distance from the offset's own position into a shared array.
+    let at = from + range_offset + (codepoint - start) * 2
+    // Real fonts have a last segment whose distance leads nowhere,
+    // and FreeType finds no glyph there either.
+    if at + 2 > data.len() {
+        return 0
+    }
+    let glyph = try read16(data, at)
+    return if glyph == 0 { 0 } else { (glyph + delta).bit_and(0xFFFF) }
 }
 
 fn lookup_format12(data: bytes, offset: i64, codepoint: i64) -> i64 ! CmapError {
@@ -278,20 +280,26 @@ pub fn all_mappings(data: bytes,
         let segments = (try read16(data, subtable.offset + 6)) / 2
         let ends = subtable.offset + 14
         let starts = ends + segments * 2 + 2
+        let deltas = starts + segments * 2
         var i = 0
+        var next = 0
         while i < segments {
             let start = try read16(data, starts + i * 2)
             let end = try read16(data, ends + i * 2)
-            var c = start
-            while c <= end and c <= 0xFFFF {
-                let glyph = try lookup_format4(data, subtable.offset, c)
+            let delta = try read16(data, deltas + i * 2)
+            // A character belongs to the first segment that ends at it or
+            // behind it, so what an earlier one reached is not taken again:
+            // thirty thousand segments may each claim every character.
+            var c = if start > next { start } else { next }
+            while c <= end {
+                let glyph = try segment_glyph(data, deltas + (segments + i) * 2, delta, c, start)
                 if glyph != 0 {
                     out.push((c, glyph))
                 }
-                if c == 0xFFFF {
-                    break
-                }
                 c = c + 1
+            }
+            if end >= next {
+                next = end + 1
             }
             i = i + 1
         }
@@ -475,4 +483,38 @@ test "a table that is cut off is refused" {
 test "a group that ends past the last character is refused" {
     assert_eq(mapped(groups()), "3")
     assert_eq(mapped(beyond()), "refused")
+}
+
+fn two(v: i64) -> [i64] {
+    return [v / 256 % 256, v % 256]
+}
+
+/// Format 4 with segments given as (first, last, delta), in the file's order.
+fn segments(of: [(i64, i64, i64)]) -> bytes {
+    var table = two(4) + two(16 + 8 * of.len()) + two(0) + two(2 * of.len()) + two(0) + two(0) + two(0)
+    for s in of {
+        table = table + two(s.1)
+    }
+    table = table + two(0)
+    for s in of {
+        table = table + two(s.0)
+    }
+    for s in of {
+        table = table + two(s.2)
+    }
+    for _s in of {
+        table = table + two(0)
+    }
+    return bytes_of(two(0) + two(1) + two(3) + two(1) + [0, 0, 0, 12] + table)
+}
+
+test "a character is mapped once, by the first segment that reaches it" {
+    let pair = segments([(65, 70, 0), (68, 72, 100), (65535, 65535, 1)])
+    for (code, glyph) in [(65, 65), (70, 70), (71, 171), (72, 172), (73, 0)] {
+        assert_eq(said(pair, code), "{glyph}")
+    }
+    let pairs: [(i64, i64)] ! CmapError = all_mappings(pair, best_subtable(pair) ?? panic("no table"))
+    assert_eq((pairs ?? []).map(|p| "{p.0}:{p.1}").join(" "), "65:65 66:66 67:67 68:68 69:69 70:70 71:171 72:172")
+    // Every segment with every character: as many pairs as there are of them.
+    assert_eq(mapped(segments((0..200).map(|_i| (0, 65534, 1)))), "65535")
 }

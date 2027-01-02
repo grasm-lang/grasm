@@ -547,13 +547,15 @@ pub fn field_of(value: IonValue, name: str) -> IonValue ! IonError {
 pub fn decimal_as_float(coefficient: i64, exponent: i64) -> f64 {
     var value = coefficient.as_f64()
     var i = 0
+    // Zero and the infinities stay what they are, and any number has become
+    // one of them in some seven hundred steps, whatever the exponent says.
     if exponent >= 0 {
-        while i < exponent {
+        while i < exponent and value != 0.0 and value - value == 0.0 {
             value = value * 10.0
             i = i + 1
         }
     } else {
-        while i < 0 - exponent {
+        while i < 0 - exponent and value != 0.0 {
             value = value / 10.0
             i = i + 1
         }
@@ -594,4 +596,14 @@ test "the smallest floats and the sign of zero are kept" {
     assert_eq(said([68, 128, 0, 0, 0]), "{-9223372036854775807 - 1}")
     assert_eq(widen(1), 0.000000000000000000000000000000000000000000001401298464324817)
     assert_eq(said([66, 1, 2]), "refused")
+}
+
+test "a decimal becomes a float in few steps, whatever its exponent" {
+    assert_eq(decimal_as_float(1, 9000000000000000000), 1.0 / 0.0)
+    assert_eq(decimal_as_float(-1, 9000000000000000000), -1.0 / 0.0)
+    assert_eq(decimal_as_float(1, -9000000000000000000), 0.0)
+    assert_eq(decimal_as_float(0, 9000000000000000000), 0.0)
+    assert_eq(decimal_as_float(125, -2), 1.25)
+    assert_eq(decimal_as_float(9223372036854775807, -19) * 0.0, 0.0)
+    assert(decimal_as_float(9007199254740993, -338) > 0.0)
 }

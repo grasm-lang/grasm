@@ -168,6 +168,10 @@ pub fn parse(data: bytes) -> Module ! WasmError {
     var data_offsets: [i64] = []
     var data_bytes: [bytes] = []
 
+    // Locals cost a file nothing: four bytes declare a hundred thousand.
+    // Engines stop at fifty thousand a function, and the module that Rust
+    // makes of this project's own compiler, 2 MB, has 13,277 in all.
+    var declared = 0
     while c.at < data.len() {
         let id = try byte_at(c)
         let size = try uleb(c)
@@ -255,9 +259,10 @@ pub fn parse(data: bytes) -> Module ! WasmError {
                 for _g in 0..groups {
                     let count = try uleb(c)
                     let t = try byte_at(c)
-                    if count > 100000 {
-                        fail(Unsupported("a function declaring {count} locals"))
+                    if count < 0 or count > 100000 - locals.len() or count > 1048576 + data.len() - declared {
+                        fail(Unsupported("a function declaring {locals.len() + count} locals"))
                     }
+                    declared = declared + count
                     for _k in 0..count {
                         locals.push(t)
                     }
@@ -780,4 +785,23 @@ test "lengths that do not fit are refused" {
     assert_eq(said(changed(module(), 22, [0])), "refused")
     assert_eq(said(module().concat(bytes_of([200, 0]))), "refused")
     assert_eq(said(module().concat(bytes_of([0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 1]))), "refused")
+}
+
+/// A module of one function with `groups` groups of locals, each of `many`.
+fn with_locals(groups: i64, many: [i64]) -> bytes {
+    var body = [groups]
+    for _i in 0..groups {
+        body = body + many + [127]
+    }
+    body.push(11)
+    let code = [1, body.len()] + body
+    return bytes_of([0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 10, code.len()] + code)
+}
+
+test "the locals of a function are counted together" {
+    // 100,000 is 160 141 6, and 50,000 is 208 134 3.
+    assert_eq(said(with_locals(1, [160, 141, 6])), "1")
+    assert_eq(said(with_locals(2, [208, 134, 3])), "1")
+    assert_eq(said(with_locals(2, [160, 141, 6])), "refused")
+    assert_eq(said(with_locals(20, [160, 141, 6])), "refused")
 }

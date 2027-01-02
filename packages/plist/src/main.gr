@@ -249,7 +249,23 @@ pub fn parse_binary(raw: bytes) -> ref PlistValue ! PlistError {
         let at = trailer.table_at + i * trailer.offset_size
         offsets.push(try read_be(raw, at, trailer.offset_size))
     }
-    return try read_object(raw, offsets, trailer, trailer.top_object, 0)
+    var spent = 0
+    return try read_object(raw, offsets, trailer, trailer.top_object, 0, spent)
+}
+
+/// Counts an object of `size` bytes as often as something refers to it.
+///
+/// Objects are shared by reference, and each reference is an object here, so
+/// thirty dictionaries that each name the next twice would be a thousand
+/// million. Writers name each container once, and then a file has fewer
+/// references than bytes; what the count beyond that leaves room for is a text
+/// named again and again. Of 537 plists of macOS the largest comes to 25
+/// million here, in a file of 752 KB.
+fn spend(inout spent: i64, raw: bytes, size: i64, at: i64) -> () ! PlistError {
+    spent = spent + 64 + size
+    if spent > 134217728 + 256 * raw.len() {
+        fail(PlistTruncated(at))
+    }
 }
 
 /// How many bytes an integer takes: a power of two, sixteen at the most.
@@ -280,7 +296,7 @@ fn marker_length(raw: bytes, at: i64, low: i64) -> (i64, i64) ! PlistError {
 }
 
 fn read_object(raw: bytes, offsets: [i64], trailer: PlistTrailer, index: i64,
-    depth: i64) -> ref PlistValue ! PlistError {
+    depth: i64, inout spent: i64) -> ref PlistValue ! PlistError {
     if depth > 64 {
         fail(PlistTooDeep(depth))
     }
@@ -289,6 +305,7 @@ fn read_object(raw: bytes, offsets: [i64], trailer: PlistTrailer, index: i64,
     }
     let at = offsets[index]
     let marker = try read_be(raw, at, 1)
+    try spend(spent, raw, 0, at)
     let high = marker.ushr(4)
     let low = marker.bit_and(15)
     if high == 0 {
@@ -319,11 +336,11 @@ fn read_object(raw: bytes, offsets: [i64], trailer: PlistTrailer, index: i64,
     if high == 3 {
         return ref(PlistDate((try read_be(raw, at + 1, 8)).from_bits()))
     }
-    return try read_sized(raw, offsets, trailer, at, high, low, depth)
+    return try read_sized(raw, offsets, trailer, at, high, low, depth, spent)
 }
 
 fn read_sized(raw: bytes, offsets: [i64], trailer: PlistTrailer, at: i64,
-    high: i64, low: i64, depth: i64) -> ref PlistValue ! PlistError {
+    high: i64, low: i64, depth: i64, inout spent: i64) -> ref PlistValue ! PlistError {
     let sized = try marker_length(raw, at, low)
     let count = sized.0
     let body = sized.1
@@ -331,15 +348,18 @@ fn read_sized(raw: bytes, offsets: [i64], trailer: PlistTrailer, at: i64,
         if count > raw.len() - body {
             fail(PlistTruncated(body))
         }
+        try spend(spent, raw, count, body)
         return ref(PlistData(raw.slice(body, body + count)))
     }
     if high == 5 {
         if count > raw.len() - body {
             fail(PlistTruncated(body))
         }
+        try spend(spent, raw, count, body)
         return ref(PlistStr(raw.slice(body, body + count).to_str()))
     }
     if high == 6 {
+        try spend(spent, raw, if count < raw.len() { count * 2 } else { 0 }, body)
         return ref(PlistStr(try utf16_be(raw, body, count)))
     }
     if high == 10 or high == 12 {
@@ -347,7 +367,7 @@ fn read_sized(raw: bytes, offsets: [i64], trailer: PlistTrailer, at: i64,
         for i in 0..count {
             let r = try read_be(raw, body + i * trailer.reference_size,
                 trailer.reference_size)
-            items.push(try read_object(raw, offsets, trailer, r, depth + 1))
+            items.push(try read_object(raw, offsets, trailer, r, depth + 1, spent))
         }
         return ref(PlistArray(items))
     }
@@ -358,7 +378,7 @@ fn read_sized(raw: bytes, offsets: [i64], trailer: PlistTrailer, at: i64,
         for i in 0..count {
             let r = try read_be(raw, body + i * trailer.reference_size,
                 trailer.reference_size)
-            match try read_object(raw, offsets, trailer, r, depth + 1) {
+            match try read_object(raw, offsets, trailer, r, depth + 1, spent) {
                 PlistStr(s) -> keys.push(s)
                 _ -> fail(PlistOddDictionary(body))
             }
@@ -367,7 +387,7 @@ fn read_sized(raw: bytes, offsets: [i64], trailer: PlistTrailer, at: i64,
             let r = try read_be(raw,
                 body + (count + i) * trailer.reference_size,
                 trailer.reference_size)
-            values.push(try read_object(raw, offsets, trailer, r, depth + 1))
+            values.push(try read_object(raw, offsets, trailer, r, depth + 1, spent))
         }
         return ref(PlistDict(keys, values))
     }
@@ -949,4 +969,26 @@ test "a 32-bit float keeps its sign" {
     assert_eq(f32_from_bits(2147483648).to_bits(), -9223372036854775807 - 1)
     assert_eq(f32_from_bits(1), 0.000000000000000000000000000000000000000000001401298464324817)
     assert_eq(f32_from_bits(3212836864), -1.0)
+}
+
+/// Dictionaries in one another, each with the next as its key and its value.
+fn doubling(depth: i64) -> bytes {
+    var out = "bplist00".to_bytes().to_list()
+    var places: [i64] = []
+    for i in 0..depth {
+        places.push(out.len())
+        for b in [162, i + 1, i + 1] {
+            out.push(b)
+        }
+    }
+    places.push(out.len())
+    out = out + [81, 97]
+    let table = out.len()
+    return bytes_of(out + places + [0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, depth + 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, table])
+}
+
+test "objects that are shared do not grow without end" {
+    assert(said(doubling(6)) != "refused")
+    assert_eq(said(doubling(40)), "refused")
+    assert_eq(said(doubling(60)), "refused")
 }

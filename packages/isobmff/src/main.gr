@@ -219,20 +219,27 @@ fn describe(d: bytes, trak: BmffBox) -> BmffTrack ! BmffError {
 }
 
 /// The sample table's samples.
-fn table_samples(d: bytes, stbl: BmffBox) -> [BmffSample] ! BmffError {
-    let sizes = try sample_sizes(d, stbl)
+fn table_samples(d: bytes, stbl: BmffBox, inout taken: (i64, i64)) -> [BmffSample] ! BmffError {
+    let sizes = try sample_sizes(d, stbl, taken)
     let n = sizes.len()
     var offsets: [i64] = []
     var owner: [i64] = []
     let chunks = try chunk_offsets(d, stbl)
     let stsc = try need(d, stbl, "stsc")
     let ec = try u32(d, body(stsc) + 4)
+    try in_box(stsc, body(stsc) + 8, ec, 96)
     var s = 0
+    var reached = 0
     for i in 0..ec {
         let p = body(stsc) + 8 + 12 * i
         let first = (try u32(d, p)) - 1
+        // Each entry goes on from where the one before it stopped.
+        if first < reached {
+            fail(BmffMalformed(stsc.offset, "chunks out of order"))
+        }
         let per = try u32(d, p + 4)
         let last = if i + 1 < ec { (try u32(d, p + 12)) - 1 } else { chunks.len() }
+        reached = last
         for c in first..last {
             if c < 0 or c >= chunks.len() {
                 fail(BmffMalformed(stsc.offset, "a chunk that does not exist"))
@@ -269,22 +276,37 @@ fn table_samples(d: bytes, stbl: BmffBox) -> [BmffSample] ! BmffError {
     return out
 }
 
-/// Samples of one size need nothing in the file for each of them, so a count
-/// of them above `most` is taken only when the file is long enough to hold
-/// them.
-fn plausible(d: bytes, b: BmffBox, n: i64, size: i64, most: i64) -> () ! BmffError {
-    if n > most and n > d.len() / (if size < 1 { 1 } else { size }) {
+/// Samples of one size need nothing in the file for each of them, so their
+/// count is the file's word. `taken` is how many were taken on it and how many
+/// bytes they come to, over every track and fragment: above two million they
+/// have to fit in the file. Files that name far fewer bytes than samples are
+/// rare, and the most samples of one size found in a real one are 131,687, a
+/// recording of 267 KB.
+fn plausible(d: bytes, b: BmffBox, n: i64, size: i64, inout taken: (i64, i64)) -> () ! BmffError {
+    taken = (taken.0 + n, taken.1 + n * (if size < 1 { 1 } else { size }))
+    if taken.0 > 2097152 and taken.1 > d.len() {
         fail(BmffMalformed(b.offset, "{n} samples in a file of {d.len()} bytes"))
     }
 }
 
-fn sample_sizes(d: bytes, stbl: BmffBox) -> [i64] ! BmffError {
+/// A table of `n` entries of `bits` each, from `at`, stands in its own box.
+fn in_box(b: BmffBox, at: i64, n: i64, bits: i64) -> () ! BmffError {
+    if (n * bits + 7) / 8 > b.offset + b.size - at {
+        fail(BmffMalformed(b.offset, "a table cut short"))
+    }
+}
+
+fn sample_sizes(d: bytes, stbl: BmffBox, inout taken: (i64, i64)) -> [i64] ! BmffError {
     var out: [i64] = []
     match try child(d, stbl, "stsz") {
         Some(b) -> {
             let fixed = try u32(d, body(b) + 4)
             let n = try u32(d, body(b) + 8)
-            try plausible(d, b, n, fixed, 67108864)
+            if fixed != 0 {
+                try plausible(d, b, n, fixed, taken)
+            } else {
+                try in_box(b, body(b) + 12, n, 32)
+            }
             for i in 0..n {
                 out.push(if fixed != 0 { fixed } else { (try u32(d, body(b) + 12 + 4 * i)) })
             }
@@ -294,6 +316,7 @@ fn sample_sizes(d: bytes, stbl: BmffBox) -> [i64] ! BmffError {
             let field = try u8(d, body(b) + 7)
             let n = try u32(d, body(b) + 8)
             let p = body(b) + 12
+            try in_box(b, p, n, if field == 4 or field == 8 { field } else { 16 })
             for i in 0..n {
                 out.push(if field == 4 { (try u8(d, p + i / 2)).ushr(if i % 2 == 0 { 4 } else { 0 }).bit_and(15) } else if field == 8 { (try u8(d, p + i)) }
                     else { (try u16(d, p + 2 * i)) })
@@ -307,13 +330,17 @@ fn chunk_offsets(d: bytes, stbl: BmffBox) -> [i64] ! BmffError {
     var out: [i64] = []
     match try child(d, stbl, "stco") {
         Some(b) -> {
-            for i in 0..(try u32(d, body(b) + 4)) {
+            let n = try u32(d, body(b) + 4)
+            try in_box(b, body(b) + 8, n, 32)
+            for i in 0..n {
                 out.push(try u32(d, body(b) + 8 + 4 * i))
             }
         }
         None -> {
             let b = try need(d, stbl, "co64")
-            for i in 0..(try u32(d, body(b) + 4)) {
+            let n = try u32(d, body(b) + 4)
+            try in_box(b, body(b) + 8, n, 64)
+            for i in 0..n {
                 out.push(try u64(d, body(b) + 8 + 8 * i))
             }
         }
@@ -429,7 +456,7 @@ fn sync_flag(flags: i64) -> bool {
 
 /// One `trun`'s samples from decode time `dts`, numbered as chunk
 /// `chunk`; returns where its data ends.
-fn run(d: bytes, b: BmffBox, h: BmffTraf, start: i64, dts: i64, chunk: i64, inout out: [BmffSample]) -> i64 ! BmffError {
+fn run(d: bytes, b: BmffBox, h: BmffTraf, start: i64, dts: i64, chunk: i64, inout out: [BmffSample], inout taken: (i64, i64)) -> i64 ! BmffError {
     var p = body(b)
     let v1 = (try u8(d, p)) == 1
     let flags = (try u32(d, p)).bit_and(16777215)
@@ -446,7 +473,7 @@ fn run(d: bytes, b: BmffBox, h: BmffTraf, start: i64, dts: i64, chunk: i64, inou
         p = p + 4
     }
     if flags.bit_and(3840) == 0 {
-        try plausible(d, b, n, h.size, 1048576)
+        try plausible(d, b, n, h.size, taken)
     }
     var t = dts
     for i in 0..n {
@@ -482,7 +509,7 @@ fn run(d: bytes, b: BmffBox, h: BmffTraf, start: i64, dts: i64, chunk: i64, inou
 }
 
 /// Adds every fragment's samples to its track.
-fn fragments(d: bytes, moov: BmffBox, inout tracks: [BmffTrack]) -> () ! BmffError {
+fn fragments(d: bytes, moov: BmffBox, inout tracks: [BmffTrack], inout taken: (i64, i64)) -> () ! BmffError {
     let defaults = try trex_defaults(d, moov)
     for moof in try boxes(d, 0, d.len()) {
         if moof.kind != "moof" {
@@ -517,7 +544,7 @@ fn fragments(d: bytes, moov: BmffBox, inout tracks: [BmffTrack]) -> () ! BmffErr
                 if b.kind == "trun" {
                     let before = samples.len()
                     let chunk = if before > 0 { samples[before - 1].chunk + 1 } else { 0 }
-                    next = try run(d, b, h, next, dts, chunk, samples)
+                    next = try run(d, b, h, next, dts, chunk, samples, taken)
                     if samples.len() > before {
                         let s = samples[samples.len() - 1]
                         dts = s.dts + s.duration
@@ -534,17 +561,18 @@ fn fragments(d: bytes, moov: BmffBox, inout tracks: [BmffTrack]) -> () ! BmffErr
 pub fn tracks(d: bytes) -> [BmffTrack] ! BmffError {
     let moov = try top(d, "moov")
     var out: [BmffTrack] = []
+    var taken = (0, 0)
     for trak in try children(d, moov) {
         if trak.kind != "trak" {
             continue
         }
         var t = try describe(d, trak)
         let stbl = try need(d, try need(d, try need(d, trak, "mdia"), "minf"), "stbl")
-        t.samples = try table_samples(d, stbl)
+        t.samples = try table_samples(d, stbl, taken)
         t.table_samples = t.samples.len()
         out.push(t)
     }
-    try fragments(d, moov, out)
+    try fragments(d, moov, out, taken)
     return out
 }
 
@@ -626,4 +654,18 @@ test "a count is held against the file" {
         let _answer = said(changed(plain(), at, [127, 255, 255, 255]))
     }
     assert_eq(said(changed(plain(), 709, [127, 255, 255, 255])), "refused")
+}
+
+test "every track and fragment draws on one count" {
+    // `moof` at 625, `traf` at 649, and one `trun` at 713, which says how many
+    // samples of two bytes it has at 725.
+    let whole = in_fragments()
+    let trun = whole.slice(713, 725).concat(bytes_of([0, 16, 0, 1])).concat(whole.slice(729, 733))
+    for (many, size, want) in [(1, 84, "sowt1048577"), (2, 104, "refused")] {
+        var made = changed(changed(whole, 628, [24 + size]), 652, [size]).slice(0, 713)
+        for _i in 0..many {
+            made = made.concat(trun)
+        }
+        assert_eq(said(made), want)
+    }
 }

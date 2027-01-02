@@ -342,6 +342,8 @@ type T2State = {
     out: [CffCommand],
     depth: i64,
     done: bool,
+    /// Numbers and operators read, over all the subroutines.
+    steps: i64,
 }
 
 fn bias(n: i64) -> i64 {
@@ -531,6 +533,13 @@ fn run(f: CffFont, p: CffPrivate, cs: bytes, inout s: T2State) -> () ! CffError 
     var i = 0
     while i < cs.len() and not s.done {
         let b = cs.at(i)
+        // Subroutines that each call the next a hundred times make ten
+        // levels endless. The longest outline in the 102 CFF tables of macOS
+        // 26's fonts takes 5,598 steps.
+        s.steps = s.steps + 1
+        if s.steps > 1000000 or s.stack.len() > 513 {
+            fail(CffMalformed("an outline without an end"))
+        }
         if b >= 32 or b == 28 {
             let (v, next) = try number_at(cs, i, b)
             s.stack.push(v)
@@ -591,7 +600,7 @@ pub fn outline(f: CffFont, glyph: i64) -> CffOutline ! CffError {
         fail(CffMalformed("no font {fd} for glyph {glyph}"))
     }
     let p = f.privates[fd]
-    var s = T2State{ stack: [], x: 0, y: 0, hints: 0, mask_bytes: 0 - 1, width: None, open: false, out: [], depth: 0, done: false }
+    var s = T2State{ stack: [], x: 0, y: 0, hints: 0, mask_bytes: 0 - 1, width: None, open: false, out: [], depth: 0, done: false, steps: 0 }
     try run(f, p, f.charstrings[glyph], s)
     end_path(s)
     return CffOutline{ width: s.width ?? p.default_width, commands: s.out }
@@ -688,4 +697,24 @@ test "a font whose numbers lead out of it does not end the program" {
     for n in 0..good().len() {
         assert_eq(said(good().slice(0, n)), "refused")
     }
+}
+
+fn calls() -> bytes {
+    return unhex("0100040400010400000001000000024100010400000001000000121d000000e5111d000000001d000000f3120000000a040000000100000010000000" +
+        "1f0000002e0000003d0000004c0000005b0000006a000000790000008800000089211d211d211d211d211d211d211d0b221d221d221d221d221d221d" +
+        "221d0b231d231d231d231d231d231d231d0b241d241d241d241d241d241d241d0b251d251d251d251d251d251d251d0b261d261d261d261d261d261d" +
+        "261d0b271d271d271d271d271d271d271d0b281d281d281d281d281d281d281d0b291d291d291d291d291d291d291d0b0b0001040000000100000004" +
+        "201d0e")
+}
+
+test "subroutines that call one another many times over come to an end" {
+    // Each calls the next seven times, ten deep: forty million calls of the last
+    // one, in a font of 243 bytes.
+    let r: CffFont ! CffError = parse(calls())
+    let f = r ?? panic("refused")
+    let o: CffOutline ! CffError = outline(f, 0)
+    assert(match o {
+        Ok(_x) -> false
+        Err(_e) -> true
+    })
 }

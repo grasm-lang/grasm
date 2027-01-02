@@ -83,6 +83,18 @@ type GifImage = {
     comments: [str],
 }
 
+/// The most pixels the frames of a file may come to, and the most of them that
+/// its data need not hold: a frame of 65535 by 65535 takes thirty-five bytes
+/// to ask for. The largest here, 301 frames of a program's screen, come to 128
+/// million in 20 MB, and the densest to eighteen a byte.
+fn most_drawn(data: bytes) -> i64 {
+    return 67108864 + 1024 * data.len()
+}
+
+fn most_filled() -> i64 {
+    return 16777216
+}
+
 type GifError =
     | NotGif(magic: str)
     | Truncated(at: i64)
@@ -232,6 +244,12 @@ pub fn deinterlace(pixels: [i64], width: i64, height: i64) -> [i64] {
 /// immediately preceding step; the answer is the previous string plus its own
 /// first character, and a decoder missing that case fails only on runs.
 pub fn lzw_decode(codes: bytes, minimum: i64) -> [i64] ! GifError {
+    // A code stands for 4096 indices at most and has three bits or more.
+    return try unpack(codes, minimum, codes.len() * 12288)
+}
+
+/// `lzw_decode`, as far as `most` indices.
+fn unpack(codes: bytes, minimum: i64, most: i64) -> [i64] ! GifError {
     // A code has twelve bits at most.
     if minimum < 0 or minimum > 12 {
         fail(BadCode(minimum))
@@ -244,7 +262,7 @@ pub fn lzw_decode(codes: bytes, minimum: i64) -> [i64] ! GifError {
     var previous: [i64] = []
     var out: [i64] = []
     var bit = 0
-    while bit + width <= codes.len() * 8 {
+    while bit + width <= codes.len() * 8 and out.len() < most {
         let code = read_bits(codes, bit, width)
         bit = bit + width
         if code == clear {
@@ -267,7 +285,9 @@ pub fn lzw_decode(codes: bytes, minimum: i64) -> [i64] ! GifError {
             fail(BadCode(code))
         }
         for v in entry {
-            out.push(v)
+            if out.len() < most {
+                out.push(v)
+            }
         }
         if previous.len() > 0 and next < 4096 {
             var added = previous
@@ -447,6 +467,10 @@ pub fn parse(data: bytes) -> GifImage ! GifError {
         loop_count: 0 - 1,
         comments: [],
     }
+    // `render` draws on a canvas of this size.
+    if image.width * image.height > 33554432 + 1024 * data.len() {
+        fail(Truncated(6))
+    }
     var at = 13
     if packed.ushr(7) == 1 {
         let entries = palette_entries(packed.bit_and(7))
@@ -465,6 +489,7 @@ fn read_blocks(inout image: GifImage, data: bytes, from: i64) ! GifError {
     var delay = 0
     var transparent = 0 - 1
     var disposal = 0
+    var room = (most_drawn(data), most_filled())
     while at < data.len() {
         let marker = data.at(at)
         if marker == 59 {
@@ -472,7 +497,7 @@ fn read_blocks(inout image: GifImage, data: bytes, from: i64) ! GifError {
         }
         if marker == 44 {
             let frame = try read_frame(image, data, at + 1, delay, transparent,
-                disposal)
+                disposal, room)
             image.frames.push(frame.0)
             at = frame.1
             delay = 0
@@ -531,7 +556,7 @@ fn read_extension(inout image: GifImage, data: bytes, at: i64,
 }
 
 fn read_frame(image: GifImage, data: bytes, at: i64, delay: i64,
-    transparent: i64, disposal: i64) -> (GifFrame, i64) ! GifError {
+    transparent: i64, disposal: i64, inout room: (i64, i64)) -> (GifFrame, i64) ! GifError {
     if at + 9 > data.len() {
         fail(Truncated(at))
     }
@@ -559,10 +584,20 @@ fn read_frame(image: GifImage, data: bytes, at: i64, delay: i64,
     }
     let minimum = data.at(next)
     let block = read_sub_blocks(data, next + 1)
-    var pixels = try lzw_decode(block.0, minimum)
+    let size = frame.width * frame.height
+    room = (room.0 - size, room.1)
+    if room.0 < 0 {
+        fail(Truncated(at))
+    }
+    // What the stream holds beyond the frame is not part of it.
+    var pixels = try unpack(block.0, minimum, size)
     // A decoder must not trust the frame size: files exist whose LZW stream
     // is short, and every viewer pads them rather than refusing the picture.
-    while pixels.len() < frame.width * frame.height {
+    room = (room.0, room.1 - size + pixels.len())
+    if room.1 < 0 {
+        fail(Truncated(at))
+    }
+    while pixels.len() < size {
         pixels.push(0)
     }
     if frame.interlaced {
@@ -782,4 +817,24 @@ test "a code has twelve bits at most" {
             Err(_e) -> true
         })
     }
+}
+
+/// A frame of this size with the same few codes in it.
+fn claimed(whole: bytes, at: i64, width: i64, height: i64) -> str {
+    let size = bytes_of([width % 256, width / 256, height % 256, height / 256])
+    let r: GifImage ! GifError = parse(whole.slice(0, at).concat(size).concat(whole.slice(at + 4, whole.len())))
+    return match r {
+        Ok(g) -> "{g.frames[0].pixels.len()}"
+        Err(_e) -> "refused"
+    }
+}
+
+test "a size the file only names takes no room" {
+    // A file of eighty-two bytes: its frame's size at 65, its canvas's at 6.
+    assert_eq(claimed(picture(), 65, 3, 2), "6")
+    assert_eq(claimed(picture(), 65, 2, 2), "4")
+    assert_eq(claimed(picture(), 65, 300, 200), "60000")
+    assert_eq(claimed(picture(), 65, 5000, 5000), "refused")
+    assert_eq(claimed(picture(), 65, 65535, 65535), "refused")
+    assert_eq(claimed(picture(), 6, 65535, 65535), "refused")
 }
