@@ -169,6 +169,12 @@ everything under 1.1.1 below as well.
     come back from a code size that no GIF has. Both are errors now.
   - `packages/flacdec` panicked on a file cut off inside its metadata, and gave
     no samples, without an error, for one that holds no frame at all.
+  - **`packages/xzfile` refused good files too.** Where bytes that do not
+    compress stand between bytes that do, `xz` stores them and goes on with the
+    settings it had; that was read as damage. And it accepted damaged ones: an
+    empty file, padding that is not in fours, a second stream whose first bytes
+    are wrong, and blocks without their end. `packages/debfile` reads packages
+    through it. The new `lzma_decode_from` says where a stream ended.
 
 ### Fixed
 
