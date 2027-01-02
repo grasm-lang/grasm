@@ -130,8 +130,9 @@ fn latin_number(part: str) -> str {
     if part == "15" {
         return "9"
     }
-    if part == "1" or part == "2" {
-        return part
+    // And 8859-9 is Latin-5, which is not one of the pages here.
+    if part == "9" {
+        return "5"
     }
     return part
 }
@@ -250,4 +251,10 @@ pub fn differs_from_latin1(page: str) -> [i64] {
         }
     }
     return out
+}
+
+test "ISO 8859-9 is Latin-5 and not Latin-9" {
+    assert(not is_known("iso-8859-9"))
+    assert(is_known("iso-8859-15") and is_known("latin9"))
+    assert_eq(decode("ISO-8859-15", bytes_of([164])) ?? "", "\u{20ac}")
 }
