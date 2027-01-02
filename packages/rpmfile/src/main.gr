@@ -117,10 +117,41 @@ pub fn lead(data: bytes) -> RpmLead ! RpmFileError {
         signature_type: try number_at(data, 78, 2) }
 }
 
+/// How many bytes of the store a tag's values take, or -1 when they are not
+/// all in it.
+fn value_size(data: bytes, store_at: i64, store_size: i64, one: RpmTag) -> i64 {
+    let room = store_size - one.offset
+    if one.count < 1 or room < 1 {
+        return -1
+    }
+    if one.kind == 6 or one.kind == 8 or one.kind == 9 {
+        var at = 0
+        var ended = 0
+        while ended < one.count {
+            if at >= room {
+                return -1
+            }
+            if data.at(store_at + one.offset + at) == 0 {
+                ended = ended + 1
+            }
+            at = at + 1
+        }
+        return at
+    }
+    let width = if one.kind == 3 { 2 } else if one.kind == 4 { 4 } else if one.kind == 5 { 8 } else { 1 }
+    return if one.count * width <= room { one.count * width } else { -1 }
+}
+
 /// Read one header at `at`.
 ///
 /// `padded` rounds the end up to eight bytes, which the signature header
 /// wants and the header proper does not.
+///
+/// The counts in a header are the file's own, so they are held against what
+/// is there before anything is read by them, and as `rpm` does: the entries
+/// and the store are in the file, every tag's values are in the store, and no
+/// two tags share any of it. The functions below that read a tag have no
+/// error to give and rest on this.
 pub fn header_at(data: bytes, at: i64,
     padded: bool) -> RpmHeader ! RpmFileError {
     if (try byte_at(data, at)) != 142 or (try byte_at(data, at + 1)) != 173 or
@@ -129,17 +160,27 @@ pub fn header_at(data: bytes, at: i64,
     }
     let count = try number_at(data, at + 8, 4)
     let store_size = try number_at(data, at + 12, 4)
+    let store_at = at + 16 + count * 16
+    if store_at + store_size > data.len() {
+        fail(Truncated(data.len()))
+    }
     var entries: [RpmTag] = []
+    var used = 0
     var i = 0
     while i < count {
         let base = at + 16 + i * 16
-        entries.push(RpmTag{ tag: try number_at(data, base, 4),
+        let one = RpmTag{ tag: try number_at(data, base, 4),
             kind: try number_at(data, base + 4, 4),
             offset: try number_at(data, base + 8, 4),
-            count: try number_at(data, base + 12, 4) })
+            count: try number_at(data, base + 12, 4) }
+        let size = value_size(data, store_at, store_size, one)
+        used = used + size
+        if size < 0 or used > store_size {
+            fail(BadHeader(base))
+        }
+        entries.push(one)
         i = i + 1
     }
-    let store_at = at + 16 + count * 16
     var ends = store_at + store_size
     if padded and ends % 8 != 0 {
         ends = ends + 8 - ends % 8
@@ -285,20 +326,24 @@ pub fn evr(data: bytes) -> str ! RpmFileError {
 /// The files the package installs, as whole paths.
 ///
 /// This is the join the format leaves to the reader: a directory list, a
-/// base-name list, and an index from the second into the first.
+/// base-name list, and an index from the second into the first. A package
+/// whose lists do not fit together is refused, since a file's name without
+/// its directory is the name of another file.
 pub fn file_names(data: bytes) -> [str] ! RpmFileError {
     let head = try header(data)
     let directories = tag_strings(data, head, 1118)
     let bases = tag_strings(data, head, 1117)
     let indexes = tag_numbers(data, head, 1116)
     var out: [str] = []
+    if indexes.len() != bases.len() {
+        fail(BadHeader(head.store_at))
+    }
     var i = 0
     while i < bases.len() {
-        var directory = ""
-        if i < indexes.len() and indexes[i] < directories.len() {
-            directory = directories[indexes[i]]
+        if indexes[i] >= directories.len() {
+            fail(BadHeader(head.store_at))
         }
-        out.push(directory + bases[i])
+        out.push(directories[indexes[i]] + bases[i])
         i = i + 1
     }
     return out
@@ -322,4 +367,60 @@ pub fn requires_names(data: bytes) -> [str] ! RpmFileError {
 /// What the package says it offers.
 pub fn provides_names(data: bytes) -> [str] ! RpmFileError {
     return tag_strings(data, try header(data), 1047)
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn package() -> bytes {
+    return unhex("edabeedb03000000000164656d6f2d312e302d3100000000000000000000000000000000000000000000000000000000000000000000000000000000" +
+        "0000000000000000000000000000000000010005000000000000000000000000000000008eade8010000000000000001000000070000010d00000006" +
+        "000000000000000164696765737400008eade80100000000000000040000002f000003e80000000600000000000000010000045e0000000800000005" +
+        "000000020000045d000000080000001b000000020000045c00000004000000270000000264656d6f002f7573722f62696e2f002f7573722f73686172" +
+        "652f0064656d6f00524541444d45000000000000000001")
+}
+
+fn said(data: bytes) -> str {
+    let r: [str] ! RpmFileError = file_names(data)
+    return match r {
+        Ok(names) -> if names.len() < 9 { names.join(" ") } else { "{names.len()} names" }
+        Err(_e) -> "refused"
+    }
+}
+
+// The package with one number of its header changed.
+fn changed(at: i64, value: i64) -> str {
+    var data = package()
+    for k in 0..4 {
+        data.set(at + k, value.ushr(24 - 8 * k).bit_and(255))
+    }
+    return said(data)
+}
+
+test "a header's counts are held against its store" {
+    assert_eq(said(package()), "/usr/bin/demo /usr/share/README")
+    // The count of the base names, of the directories and of the indexes;
+    // then where each begins.
+    for at in [196, 180, 212] {
+        for value in [0, 1, 3, 200, 100000, 4294967295] {
+            assert_eq(changed(at, value), "refused")
+        }
+    }
+    for at in [192, 176, 208] {
+        for value in [100, 200, 2147483648, 4294967295] {
+            assert_eq(changed(at, value), "refused")
+        }
+    }
+    // The number of entries, and the size of the store.
+    for value in [5, 200, 4294967295] {
+        assert_eq(changed(144, value), "refused")
+        assert_eq(changed(148, value), "refused")
+    }
+}
+
+test "a package cut off in its header is refused" {
+    for n in 0..package().len() {
+        assert_eq(said(package().slice(0, n)), "refused")
+    }
 }
