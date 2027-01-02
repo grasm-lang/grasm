@@ -43,6 +43,8 @@
 //
 // Checked against Python's `email` package parsing the same bodies.
 
+import codepage
+
 type FormError =
     | NoBoundary()
     | Truncated(at: i64)
@@ -136,6 +138,7 @@ pub fn parse(body: bytes, boundary: str) -> [FormPart] ! FormError {
         fail(NoBoundary())
     }
     let delimiter = ("--" + boundary).to_bytes()
+    let separator = ("\r\n--" + boundary).to_bytes()
     var out: [FormPart] = []
     // The first delimiter has no leading CRLF, because there is nothing
     // before it. Every later one does, and that CRLF belongs to the
@@ -155,12 +158,12 @@ pub fn parse(body: bytes, boundary: str) -> [FormPart] ! FormError {
             return out
         }
         at = skip_line_end(body, at)
-        let next = find_bytes(body, ("\r\n--" + boundary).to_bytes(), at)
+        let next = find_bytes(body, separator, at)
         if next < 0 {
             fail(NoFinalDelimiter())
         }
         out.push(try part_of(slice(body, at, next - at)))
-        at = next + boundary.len() + 4
+        at = next + separator.len()
     }
     return out
 }
@@ -208,30 +211,74 @@ fn part_of(chunk: bytes) -> FormPart ! FormError {
 
 /// A parameter's value from a header, quoted or not.
 ///
-/// Also handles RFC 2231's `name*=UTF-8''...` form, because old clients send
-/// it and the data is what it is.
+/// Parameters come in any order, and their names in any case. In a quoted
+/// value `\"` and `\\` stand for the one character, and any other backslash
+/// for itself, as Python reads them: old clients send `C:\dir\file`.
+///
+/// RFC 5987's `name*=UTF-8''...` form goes before the plain one, because old
+/// clients send it and the data is what it is. It is read in the charset it
+/// names: UTF-8, or one of the single-byte pages that `codepage` knows,
+/// ISO-8859-1 and windows-1252 among them. In any other, and Python's `email`
+/// does this with one it does not know, each byte is the Latin-1 character of
+/// its number, and `headers` still has what was sent.
 pub fn parameter(header: str, name: str) -> str {
-    let extended = index_of(header, name + "*=")
-    if extended >= 0 {
-        return decode_extended(after(header, extended + name.len() + 2))
-    }
-    let at = index_of(header, name + "=")
-    if at < 0 {
-        return ""
-    }
-    var rest = after(header, at + name.len() + 1)
-    if rest.starts_with("\"") {
-        let close = index_of(rest.substr(1, rest.len() - 1), "\"")
-        if close < 0 {
-            return ""
+    let wanted = name.to_lower()
+    var plain = ""
+    for (key, value) in parameters(header) {
+        if key == wanted + "*" {
+            return decode_extended(value)
         }
-        return rest.substr(1, close)
+        if key == wanted and plain == "" {
+            plain = value
+        }
     }
-    let stop = index_of(rest, ";")
-    if stop >= 0 {
-        rest = rest.substr(0, stop)
+    return plain
+}
+
+/// Every `name=value` of a header after its first word, the names in lower
+/// case and the quotes undone.
+fn parameters(header: str) -> [(str, str)] {
+    var out: [(str, str)] = []
+    for piece in pieces(header) {
+        let at = index_of(piece, "=")
+        if at > 0 {
+            out.push((piece.substr(0, at).trim().to_lower(), unquote(after(piece, at + 1).trim())))
+        }
     }
-    return rest.trim()
+    return out
+}
+
+/// A header cut at each semicolon that is not inside quotes.
+fn pieces(header: str) -> [str] {
+    var out: [str] = []
+    var piece: [str] = []
+    var quoted = false
+    var escaped = false
+    for c in header.codes() {
+        if c == 59 and not quoted {
+            out.push(piece.join(""))
+            piece = []
+            continue
+        }
+        if c == 34 and not escaped {
+            quoted = not quoted
+        }
+        escaped = quoted and c == 92 and not escaped
+        piece.push(c.to_char())
+    }
+    out.push(piece.join(""))
+    return out
+}
+
+fn unquote(value: str) -> str {
+    if value.len() < 2 or not value.starts_with("\"") or not value.ends_with("\"") {
+        return if value == "\"" { "" } else { value }
+    }
+    return value.substr(1, value.len() - 2).replace("\\\\", "\\").replace("\\\"", "\"")
+}
+
+fn has_parameter(header: str, name: str) -> bool {
+    return parameters(header).any(|p| p.0 == name or p.0 == name + "*")
 }
 
 fn after(text: str, at: i64) -> str {
@@ -243,20 +290,37 @@ fn after(text: str, at: i64) -> str {
 
 fn decode_extended(text: str) -> str {
     // `UTF-8''name%20here`: a charset, a language, and percent-encoding.
-    var rest = text
-    let stop = index_of(rest, ";")
-    if stop >= 0 {
-        rest = rest.substr(0, stop)
+    let parts = text.split("'")
+    if parts.len() < 3 {
+        return percent_decode(text)
     }
-    let first = index_of(rest, "'")
-    if first < 0 {
-        return percent_decode(rest)
+    let value = after(text, parts[0].len() + parts[1].len() + 2)
+    let charset = parts[0].trim().to_lower()
+    if charset == "" or charset == "utf-8" or charset == "utf8" {
+        return percent_decode(value)
     }
-    let second = index_of(rest.substr(first + 1, rest.len() - first - 1), "'")
-    if second < 0 {
-        return percent_decode(rest)
+    let ascii = charset == "us-ascii" or charset == "ascii"
+    let page = if codepage.is_known(charset) and not ascii { charset } else { "latin1" }
+    var out: [str] = []
+    for (c, escape) in escapes(value) {
+        out.push(if not escape or c < 128 { c.to_char() } else if ascii { "\u{fffd}" } else { (codepage.decode_byte(page, c) ?? 65533).to_char() })
     }
-    return percent_decode(after(rest, first + second + 2))
+    return out.join("")
+}
+
+/// The characters of a text, each `%` and its two hex digits as the byte they
+/// stand for, and whether it was one.
+fn escapes(text: str) -> [(i64, bool)] {
+    let cs = text.codes()
+    var out: [(i64, bool)] = []
+    var i = 0
+    while i < cs.len() {
+        let high = if cs[i] == 37 and i + 2 < cs.len() { hex_digit(cs[i + 1]) } else { -1 }
+        let low = if high >= 0 { hex_digit(cs[i + 2]) } else { -1 }
+        out.push(if low >= 0 { (high * 16 + low, true) } else { (cs[i], false) })
+        i = i + (if low >= 0 { 3 } else { 1 })
+    }
+    return out
 }
 
 /// Percent-encoding undone.
@@ -267,17 +331,13 @@ fn decode_extended(text: str) -> str {
 /// digits follow stands as it is, as Python's `email` leaves it.
 pub fn percent_decode(text: str) -> str {
     var out: [i64] = []
-    let raw = text.to_bytes()
-    var i = 0
-    while i < raw.len() {
-        let high = if raw.at(i) == 37 and i + 2 < raw.len() { hex_digit(raw.at(i + 1)) } else { -1 }
-        let low = if high >= 0 { hex_digit(raw.at(i + 2)) } else { -1 }
-        if low >= 0 {
-            out.push(high * 16 + low)
-            i = i + 3
+    for (c, escape) in escapes(text) {
+        if escape or c < 128 {
+            out.push(c)
         } else {
-            out.push(raw.at(i))
-            i = i + 1
+            for b in c.to_char().to_bytes().to_list() {
+                out.push(b)
+            }
         }
     }
     return bytes_of(out).to_str()
@@ -307,7 +367,7 @@ pub fn part_named(parts: [FormPart], name: str) -> FormPart {
 pub fn is_file(part: FormPart) -> bool {
     for header in part.headers {
         if header.0.to_lower() == "content-disposition" and
-        index_of(header.1, "filename") >= 0 {
+        has_parameter(header.1, "filename") {
             return true
         }
     }
@@ -410,4 +470,33 @@ test "a percent sign without two hex digits stands as it is" {
         assert_eq(percent_decode(text), text)
     }
     assert_eq(percent_decode("%2525%4a%4A"), "%25JJ")
+}
+
+test "a file name is read in the charset it names" {
+    assert_eq(filename_of("ISO-8859-1''n%e4me"), "n\u{e4}me")
+    assert_eq(filename_of("iso-8859-1'en'n%E4'me\u{e9}"), "n\u{e4}'me\u{e9}")
+    assert_eq(filename_of("windows-1252''%80"), "\u{20ac}")
+    assert_eq(filename_of("ISO-8859-15''%a4"), "\u{20ac}")
+    assert_eq(filename_of("nope''%e4x"), "\u{e4}x")
+    assert_eq(filename_of("us-ascii''%e4x"), "\u{fffd}x")
+    assert_eq(filename_of("utf-8''%e4x"), "\u{fffd}x")
+}
+
+test "a parameter is not taken for another whose name ends like it" {
+    // What Python's email gives, but where both forms are there: the longer one goes first here.
+    for (header, name, file) in [("form-data; filename=\"x\"; name=\"f\"", "f", "x"), ("form-data; name=\"f\"; filename*=UTF-8''y", "f", "y"),
+        ("form-data; name=\"filename\"", "filename", ""), ("form-data; NAME=\"f\"; FileName=\"q\"", "f", "q"),
+        ("form-data; name=\"a\\\"b\"; filename=\"C:\\dir\\f.txt\"", "a\"b", "C:\\dir\\f.txt"), ("form-data; name=\"a;b\"; filename=c", "a;b", "c"),
+        ("form-data; name=f; filename=\"a\"; filename*=UTF-8''b", "f", "b"), ("form-data; filename*=utf-8''a%3bb;name=f", "f", "a;b")] {
+        assert_eq(parameter(header, "name"), name)
+        assert_eq(parameter(header, "filename"), file)
+    }
+    let parts: [FormPart] ! FormError = parse("--b\r\nContent-Disposition: form-data; name=\"filename\"\r\n\r\nx\r\n--b--".to_bytes(), "b")
+    assert_eq(files(parts ?? []).len(), 0)
+}
+
+test "a boundary is measured in bytes" {
+    let part = "\r\nContent-Disposition: form-data; name=\"f\"\r\n\r\nx\r\n--\u{e9}\u{65e5}"
+    let parts: [FormPart] ! FormError = parse(("--\u{e9}\u{65e5}" + part + part + part + "--").to_bytes(), "\u{e9}\u{65e5}")
+    assert_eq((parts ?? []).map(|p| p.name + p.body.to_str()).join(" "), "fx fx fx")
 }
