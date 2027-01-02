@@ -184,14 +184,23 @@ pub fn duration(info: FlacStreamInfo) -> f64 {
     return info.total_samples.as_f64() / info.sample_rate.as_f64()
 }
 
+/// A text with its length in front, and where the next thing begins. The
+/// length is the file's word, and the block it stands in ends at `stop`.
+fn counted_text(data: bytes, at: i64, stop: i64) -> (str, i64) ! FlacError {
+    if at + 4 > stop or read32_le(data, at) > stop - at - 4 {
+        fail(Truncated(at))
+    }
+    let end = at + 4 + read32_le(data, at)
+    return (data.slice(at + 4, end).to_str(), end)
+}
+
 /// The vendor string a VORBIS_COMMENT block opens with.
 pub fn vendor(data: bytes) -> str ! FlacError {
     for b in try blocks(data) {
         if b.kind != vorbis_comment_type() {
             continue
         }
-        let length = read32_le(data, b.offset)
-        return data.slice(b.offset + 4, b.offset + 4 + length).to_str()
+        return (try counted_text(data, b.offset, b.offset + b.length)).0
     }
     fail(NoComments())
 }
@@ -206,18 +215,18 @@ pub fn comments(data: bytes) -> [(str, str)] ! FlacError {
         if b.kind != vorbis_comment_type() {
             continue
         }
-        var at = b.offset
-        let vendor_length = read32_le(data, at)
-        at = at + 4 + vendor_length
+        let stop = b.offset + b.length
+        var at = (try counted_text(data, b.offset, stop)).1
+        if at + 4 > stop {
+            fail(Truncated(at))
+        }
         let count = read32_le(data, at)
         at = at + 4
         var out: [(str, str)] = []
         var i = 0
-        while i < count and at + 4 <= data.len() {
-            let length = read32_le(data, at)
-            at = at + 4
-            let text = data.slice(at, at + length).to_str()
-            at = at + length
+        while i < count {
+            let (text, next) = try counted_text(data, at, stop)
+            at = next
             let equals = text.index_of("=") ?? (0 - 1)
             if equals > 0 {
                 out.push((text.substr(0, equals),
@@ -234,6 +243,7 @@ pub fn comments(data: bytes) -> [(str, str)] ! FlacError {
 ///
 /// The names are case-insensitive by specification, and a reader that
 /// compares them exactly misses tags written by half the tools that exist.
+/// A file whose comments do not read has none here; `comments` says why.
 pub fn values_for(data: bytes, name: str) -> [str] {
     var out: [str] = []
     let wanted = name.to_lower()
@@ -289,4 +299,49 @@ pub fn padding_bytes(data: bytes) -> i64 {
         }
     }
     return total
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn whole() -> bytes {
+    return unhex("664c614300000022100010000000000000000ac442f000000000000000000000000000000000000000008400001d0300000061626302000000070000" +
+        "005449544c453d7803000000413d62")
+}
+
+fn said(data: bytes) -> str {
+    let r: [(str, str)] ! FlacError = comments(data)
+    return match r {
+        Ok(x) -> x.map(|c| c.0 + "=" + c.1).join(" ")
+        Err(_e) -> "refused"
+    }
+}
+
+fn maker(data: bytes) -> str {
+    let r: str ! FlacError = vendor(data)
+    return match r {
+        Ok(x) -> x
+        Err(_e) -> "refused"
+    }
+}
+
+// The tags block begins at byte 42: four of its own, then the vendor's length.
+fn changed(at: i64, value: i64) -> bytes {
+    return whole().slice(0, at).concat(bytes_of([value])).concat(whole().slice(at + 1, whole().len()))
+}
+
+test "tags whose lengths run past their block are refused" {
+    assert_eq(said(whole()), "TITLE=x A=b")
+    assert_eq(maker(whole()), "abc")
+    for at in [46, 48, 49, 57, 60, 68, 71] {
+        assert_eq(said(changed(at, 200)), "refused")
+        assert_eq(value_for(changed(at, 200), "TITLE"), "")
+    }
+    for at in [46, 48, 49] {
+        assert_eq(maker(changed(at, 200)), "refused")
+    }
+    // One tag more than there is, and a length that reaches the end and no further.
+    assert_eq(said(changed(53, 3)), "refused")
+    assert_eq(said(changed(53, 1)), "TITLE=x")
 }

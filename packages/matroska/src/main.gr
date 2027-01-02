@@ -100,6 +100,9 @@ fn in_cluster(id: i64) -> bool {
 /// The elements between `from` and `to`. An element of unknown size ends
 /// where the next element that it cannot contain begins.
 pub fn elements(d: bytes, from: i64, to: i64) -> [MkvElement] ! MkvError {
+    if from < 0 or to > d.len() {
+        fail(MkvMalformed(from, "elements past the end of the data"))
+    }
     var out: [MkvElement] = []
     var at = from
     while at < to {
@@ -253,6 +256,9 @@ pub fn tracks(d: bytes) -> [MkvTrack] ! MkvError {
 
 /// A block's frames, unlaced: (track, relative timestamp, flags, frames).
 pub fn unlace(d: bytes, from: i64, to: i64) -> (i64, i64, i64, [bytes]) ! MkvError {
+    if from < 0 or to > d.len() {
+        fail(MkvMalformed(from, "a block past the end of the data"))
+    }
     let (track, tl, _u) = try vint(d, from, false)
     var p = from + tl
     if p + 3 > to {
@@ -382,6 +388,9 @@ pub fn frames(d: bytes) -> [MkvFrame] ! MkvError {
     let (_doc, seg) = try segment(d)
     let ts = try tracks(d)
     let scale = (try info(d)).timestamp_scale
+    if scale < 1 {
+        fail(MkvMalformed(0, "a timestamp scale of {scale}"))
+    }
     var out: [MkvFrame] = []
     for e in try children(d, seg) {
         if e.id == 524531317 {
@@ -589,4 +598,48 @@ pub fn encode(doc_type: str, app: str, ts: [MkvTrack], blocks: [MkvBlockOut], pe
         }
     }
     return bytes_of(header + el(408125543, seg))
+}
+
+fn said(data: bytes) -> str {
+    let r: [MkvFrame] ! MkvError = frames(data)
+    return match r {
+        Ok(x) -> x.map(|f| "{f.timestamp}:{f.data.len()}").join(" ")
+        Err(_e) -> "refused"
+    }
+}
+
+fn whole(scale: i64) -> bytes {
+    let t = MkvTrack{ number: 1, uid: 1, kind: 2, codec: "A_PCM/INT/LIT", private: bytes_of([]), default_duration: 0, codec_delay: 0, language: "und",
+        name: "", width: 0, height: 0, rate: 8000.0, channels: 1, bit_depth: 16 }
+    let b = MkvBlockOut{ track: 1, timestamp: 5, keyframe: true, lacing: 0, frames: [bytes_of([1, 2, 3, 4])] }
+    let d = (encode("matroska", "x", [t], [b], 8) ?? bytes_of([])).to_list()
+    // The timestamp scale, 1000000, where it is written: 2A D7 B1, its size, its three bytes.
+    for i in 0..(d.len() - 7) {
+        if d[i] == 42 and d[i + 1] == 215 and d[i + 2] == 177 {
+            return bytes_of(d.slice(0, i + 4) + [scale.ushr(16), scale.ushr(8).bit_and(255), scale.bit_and(255)] + d.slice(i + 7, d.len()))
+        }
+    }
+    return bytes_of([])
+}
+
+fn lace(from: i64, to: i64) -> str {
+    let r: (i64, i64, i64, [bytes]) ! MkvError = unlace(bytes_of([129, 0, 0, 128, 7, 7]), from, to)
+    return match r {
+        Ok(x) -> "{x.3.len()}"
+        Err(_e) -> "refused"
+    }
+}
+
+test "a timestamp scale of nothing is refused" {
+    assert_eq(said(whole(1000000)), "5:4")
+    assert_eq(said(whole(0)), "refused")
+}
+
+test "a place outside the data is refused" {
+    assert_eq(lace(0, 6), "1")
+    for (from, to) in [(0, 7), (-1, 6), (0, 1000)] {
+        assert_eq(lace(from, to), "refused")
+        let r: [MkvElement] ! MkvError = elements(bytes_of([236, 129, 0]), from, to)
+        assert((r ?? []).len() == 0)
+    }
 }

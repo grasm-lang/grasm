@@ -156,7 +156,10 @@ pub fn parse(data: bytes) -> MidiFile ! MidiError {
     let track_count = read16(data, 10)
     var at = 8 + header_length
     var i = 0
-    while i < track_count and at < data.len() {
+    while i < track_count {
+        if at + 8 > data.len() {
+            fail(Truncated(at))
+        }
         if tag_at(data, at) != "MTrk" {
             fail(BadChunk(tag_at(data, at)))
         }
@@ -187,8 +190,9 @@ pub fn parse_track(data: bytes) -> MidiTrack ! MidiError {
     while at < data.len() {
         let timing = read_varint(data, at)
         at = at + timing.1
+        // A time and no event after it: the track was cut off here.
         if at >= data.len() {
-            break
+            fail(Truncated(at))
         }
         var byte = data.at(at)
         if byte >= 128 {
@@ -205,9 +209,15 @@ pub fn parse_track(data: bytes) -> MidiTrack ! MidiError {
         if byte == 255 {
             // A meta event, which also cancels running status.
             status = 0 - 1
+            if at >= data.len() {
+                fail(Truncated(at))
+            }
             let kind = data.at(at)
             let length = read_varint(data, at + 1)
             let start = at + 1 + length.1
+            if length.1 == 0 or start + length.0 > data.len() {
+                fail(Truncated(at))
+            }
             out.events.push(MidiEvent{ delta: timing.0, kind: "meta",
                 channel: 0 - 1, first: kind, second: 0,
                 data: data.slice(start, start + length.0) })
@@ -218,6 +228,9 @@ pub fn parse_track(data: bytes) -> MidiTrack ! MidiError {
             status = 0 - 1
             let length = read_varint(data, at)
             let start = at + length.1
+            if length.1 == 0 or start + length.0 > data.len() {
+                fail(Truncated(at))
+            }
             out.events.push(MidiEvent{ delta: timing.0, kind: "sysex",
                 channel: 0 - 1, first: byte, second: 0,
                 data: data.slice(start, start + length.0) })
@@ -227,12 +240,11 @@ pub fn parse_track(data: bytes) -> MidiTrack ! MidiError {
         let high = byte.ushr(4)
         let channel = byte.bit_and(15)
         let arity = if high == 12 or high == 13 { 1 } else { 2 }
-        let first = if at < data.len() { data.at(at) } else { 0 }
-        let second = if arity == 2 and at + 1 < data.len() {
-            data.at(at + 1)
-        } else {
-            0
+        if at + arity > data.len() {
+            fail(Truncated(at))
         }
+        let first = data.at(at)
+        let second = if arity == 2 { data.at(at + 1) } else { 0 }
         at = at + arity
         out.events.push(MidiEvent{ delta: timing.0, kind: kind_of(high),
             channel: channel, first: first, second: second,
@@ -405,4 +417,44 @@ pub fn running_status_count(data: bytes) -> i64 {
         }
     }
     return total
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn whole() -> bytes {
+    return unhex("4d546864000000060000000100604d54726b0000001a00ff510307a12000903c40603c0000f00201f700c00500ff2f00")
+}
+
+fn said(data: bytes) -> str {
+    let r: MidiFile ! MidiError = parse(data)
+    return match r {
+        Ok(x) -> "{x.tracks.len()} {x.tracks[0].events.len()}"
+        Err(_e) -> "refused"
+    }
+}
+
+fn events(data: bytes) -> str {
+    let r: MidiTrack ! MidiError = parse_track(data)
+    return match r {
+        Ok(x) -> "{x.events.len()}"
+        Err(_e) -> "refused"
+    }
+}
+
+test "a file cut off anywhere is refused" {
+    assert_eq(said(whole()), "1 6")
+    for n in 0..whole().len() {
+        assert_eq(said(whole().slice(0, n)), "refused")
+    }
+}
+
+test "a track that stops inside an event is refused" {
+    let track = whole().slice(22, whole().len())
+    // Where each event ends, a track may too.
+    let ends = [0, 7, 11, 14, 19, 22, 26]
+    for n in 0..(track.len() + 1) {
+        assert_eq(events(track.slice(0, n)), if ends.contains(n) { "{ends.filter(|e| e < n).len()}" } else { "refused" })
+    }
 }

@@ -227,6 +227,9 @@ pub fn density(data: bytes) -> JpegDensity ! JpegError {
         if not tag_is(data, segment.offset, "JFIF") {
             continue
         }
+        if segment.offset + 12 > data.len() {
+            fail(Truncated(segment.offset))
+        }
         return JpegDensity{
             major: data.at(segment.offset + 5),
             minor: data.at(segment.offset + 6),
@@ -301,6 +304,9 @@ pub fn exif_tag(data: bytes, tag: i64) -> i64 ! JpegError {
     let base = exif_offset(data)
     if base < 0 {
         fail(NoExif())
+    }
+    if base + 8 > data.len() {
+        fail(Truncated(base))
     }
     let little = exif_little_endian(data)
     let first = base + tiff32(data, base + 4, little)
@@ -393,7 +399,7 @@ pub fn quantisation_tables(data: bytes) -> i64 {
         if segment.marker == 219 {
             // One segment may hold several tables, each 65 or 129 bytes.
             var at = 0
-            while at < segment.length {
+            while at < segment.length and segment.offset + at < data.len() {
                 let precision = data.at(segment.offset + at).ushr(4)
                 at = at + 1 + 64 * (precision + 1)
                 count = count + 1
@@ -401,4 +407,45 @@ pub fn quantisation_tables(data: bytes) -> i64 {
         }
     }
     return count
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn exif() -> bytes {
+    return unhex("ffd8ffe000104a46494600010201004800480000ffe100224578696600004d4d002a00000008000101120003000000010006000000000000ffd9")
+}
+
+fn tables() -> bytes {
+    return unhex("ffd8ffdb0084000101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101" +
+        "010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101" +
+        "01010101010101010101010101010101ffd9")
+}
+
+fn said(data: bytes) -> str {
+    let d: JpegDensity ! JpegError = density(data)
+    let t: i64 ! JpegError = exif_tag(data, 274)
+    let one = match d {
+        Ok(x) -> "{x.x}"
+        Err(_e) -> "refused"
+    }
+    return one + match t {
+        Ok(x) -> " {x}"
+        Err(_e) -> " refused"
+    }
+}
+
+test "a file cut off inside its first segments does not end the program" {
+    assert_eq(said(exif()), "72 6")
+    for n in 0..exif().len() {
+        let cut = exif().slice(0, n)
+        let whole = said(cut)
+        assert(whole.contains("refused") or whole == "72 6")
+        assert(orientation(cut) == 1 or orientation(cut) == 6)
+    }
+    for n in 0..tables().len() {
+        assert(quantisation_tables(tables().slice(0, n)) <= 2)
+    }
+    assert_eq(quantisation_tables(tables()), 2)
 }
