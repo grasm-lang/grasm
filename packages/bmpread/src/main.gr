@@ -113,7 +113,9 @@ fn magic_of(data: bytes) -> str {
 /// header removed, which is what lives inside an .ico and on the clipboard.
 ///
 /// The pixel data starts straight after the header and the palette, because
-/// there is no offset field to say otherwise.
+/// there is no offset field to say otherwise. Everything the header declares
+/// is held against the data: the header itself and its palette are there, and
+/// the picture has a width and a height.
 pub fn dib_info(data: bytes, at: i64) -> BmpInfo ! BmpError {
     if at + 12 > data.len() {
         fail(Truncated(at))
@@ -126,6 +128,9 @@ pub fn dib_info(data: bytes, at: i64) -> BmpInfo ! BmpError {
     size != 124 {
         fail(UnknownHeader(size))
     }
+    if at + size > data.len() {
+        fail(Truncated(at))
+    }
     let height = signed32(read32(data, at + 8))
     var header = BmpInfo{
         width: signed32(read32(data, at + 4)),
@@ -137,7 +142,13 @@ pub fn dib_info(data: bytes, at: i64) -> BmpInfo ! BmpError {
         data_offset: 0,
         header_size: size,
     }
+    if header.width <= 0 or height == 0 {
+        fail(UnknownHeader(size))
+    }
     let entries = try palette_entries(data, at, header)
+    if at + size + entries * 4 > data.len() {
+        fail(Truncated(at + size))
+    }
     header.palette = read_palette(data, at + size, entries, 4)
     header.data_offset = at + size + entries * 4
     return header
@@ -187,6 +198,12 @@ fn core_info(data: bytes, at: i64) -> BmpInfo ! BmpError {
             entries = entries * 2
         }
     }
+    if header.width == 0 or header.height == 0 {
+        fail(UnknownHeader(12))
+    }
+    if at + 12 + entries * 3 > data.len() {
+        fail(Truncated(at + 12))
+    }
     // The OS/2 header's palette entries are three bytes, not four.
     header.palette = read_palette(data, at + 12, entries, 3)
     header.data_offset = at + 12 + entries * 3
@@ -197,12 +214,6 @@ fn read_palette(data: bytes, at: i64, entries: i64, stride: i64) -> [i64] {
     var out: [i64] = []
     for i in 0..entries {
         let base = at + i * stride
-        if base + 2 >= data.len() {
-            out.push(0)
-            out.push(0)
-            out.push(0)
-            continue
-        }
         // Stored blue, green, red.
         out.push(data.at(base + 2))
         out.push(data.at(base + 1))
@@ -258,7 +269,7 @@ fn pixel_at(data: bytes, header: BmpInfo, start: i64,
     let bits = header.bit_count
     if bits == 24 or bits == 32 {
         let at = start + x * (bits / 8)
-        if at + 2 >= data.len() {
+        if at + bits / 8 > data.len() {
             fail(Truncated(at))
         }
         var alpha = 255
@@ -321,7 +332,7 @@ fn palette_pixel(data: bytes, header: BmpInfo, start: i64,
 /// The palette indices rather than the colours, for a bitmap that has a
 /// palette.
 pub fn decode_indices(data: bytes, header: BmpInfo) -> [i64] ! BmpError {
-    if header.bit_count > 8 {
+    if header.bit_count != 1 and header.bit_count != 4 and header.bit_count != 8 {
         fail(UnsupportedDepth(header.bit_count))
     }
     let stride = row_bytes(header.width, header.bit_count)
@@ -354,6 +365,11 @@ pub fn decode_indices(data: bytes, header: BmpInfo) -> [i64] ! BmpError {
 /// to a word boundary. The delta is what makes this more than a simple run
 /// encoder: it lets a sprite leave holes, and a decoder that ignores it
 /// produces a picture with everything after the first hole shifted.
+///
+/// Codes that stop before the picture is full and without the end of the
+/// picture are `Truncated`. Two bytes can end a picture of any size, so the
+/// size is the file's word alone: one above 2^26 pixels (8192 by 8192) is
+/// `UnsupportedCompression`.
 pub fn decode_rle(data: bytes, header: BmpInfo) -> [i64] ! BmpError {
     var indices = try rle_indices(data, header)
     var out: [i64] = []
@@ -363,7 +379,7 @@ pub fn decode_rle(data: bytes, header: BmpInfo) -> [i64] ! BmpError {
             row = header.height - 1 - y
         }
         for x in 0..header.width {
-            let index = indices[row * header.width + x]
+            let index = indices.at(row * header.width + x)
             if index * 3 + 2 >= header.palette.len() {
                 out.push(0)
                 out.push(0)
@@ -379,14 +395,15 @@ pub fn decode_rle(data: bytes, header: BmpInfo) -> [i64] ! BmpError {
     return out
 }
 
-fn rle_indices(data: bytes, header: BmpInfo) -> [i64] ! BmpError {
-    var out: [i64] = []
-    for _i in 0..header.width * header.height {
-        out.push(0)
+fn rle_indices(data: bytes, header: BmpInfo) -> bytes ! BmpError {
+    if header.width < 1 or header.height < 1 or header.width > 67108864 / header.height {
+        fail(UnsupportedCompression(header.compression))
     }
+    var out = bytes_filled(header.width * header.height, 0)
     var at = header.data_offset
     var x = 0
     var y = 0
+    var ended = false
     while at + 1 < data.len() {
         let count = data.at(at)
         let value = data.at(at + 1)
@@ -402,21 +419,32 @@ fn rle_indices(data: bytes, header: BmpInfo) -> [i64] ! BmpError {
             continue
         }
         if value == 1 {
+            ended = true
             break
         }
         if value == 2 {
+            if at + 2 > data.len() {
+                fail(Truncated(at))
+            }
             x = x + data.at(at)
             y = y + data.at(at + 1)
             at = at + 2
             continue
         }
+        let size = if header.bit_count == 4 { (value + 1) / 2 } else { value }
+        if at + size > data.len() {
+            fail(Truncated(at))
+        }
         at = put_literals(out, header, data, at, x, y, value)
         x = x + value
+    }
+    if not ended and y * header.width + x < header.width * header.height {
+        fail(Truncated(at))
     }
     return out
 }
 
-fn put_run(inout out: [i64], header: BmpInfo, x: i64, y: i64, count: i64,
+fn put_run(inout out: bytes, header: BmpInfo, x: i64, y: i64, count: i64,
     value: i64) {
     for i in 0..count {
         // BI_RLE4 packs two indices into the repeated byte, alternating.
@@ -432,7 +460,7 @@ fn put_run(inout out: [i64], header: BmpInfo, x: i64, y: i64, count: i64,
     }
 }
 
-fn put_literals(inout out: [i64], header: BmpInfo, data: bytes, from: i64,
+fn put_literals(inout out: bytes, header: BmpInfo, data: bytes, from: i64,
     x: i64, y: i64, count: i64) -> i64 {
     var at = from
     if header.bit_count == 4 {
@@ -458,11 +486,11 @@ fn put_literals(inout out: [i64], header: BmpInfo, data: bytes, from: i64,
     return at
 }
 
-fn put_index(inout out: [i64], header: BmpInfo, x: i64, y: i64, index: i64) {
+fn put_index(inout out: bytes, header: BmpInfo, x: i64, y: i64, index: i64) {
     if x < 0 or x >= header.width or y < 0 or y >= header.height {
         return
     }
-    out[y * header.width + x] = index
+    out.set(y * header.width + x, index)
 }
 
 /// How many distinct colours a decoded picture uses.
@@ -515,4 +543,78 @@ pub fn raw_alpha(data: bytes, header: BmpInfo) -> [i64] ! BmpError {
         }
     }
     return out
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn said(data: bytes) -> str {
+    let r: [i64] ! BmpError = decode(data)
+    return match r {
+        Ok(pixels) -> "{pixels.len() / 4}"
+        Err(_e) -> "refused"
+    }
+}
+
+fn header_said(data: bytes) -> str {
+    let r: BmpInfo ! BmpError = info(data)
+    return match r {
+        Ok(h) -> "{h.width}x{h.height} {h.palette.len() / 3}"
+        Err(_e) -> "refused"
+    }
+}
+
+fn changed(whole: bytes, at: i64, value: i64) -> bytes {
+    var data = whole
+    for k in 0..4 {
+        data.set(at + k, value.ushr(8 * k).bit_and(255))
+    }
+    return data
+}
+
+fn plain() -> bytes {
+    return unhex("424d4e0000000000000036000000280000000300000002000000010018000000000018000000c40e0000c40e000000000000000000000b0a090e0d0c" +
+        "11100f000000020100050403080706000000")
+}
+
+fn coded() -> bytes {
+    return unhex("424d4a000000000000003e00000028000000040000000200000001000800010000000000000000000000000000000200000000000000090807000605" +
+        "0400040100000004010001000001")
+}
+
+test "a file cut off anywhere is refused" {
+    assert_eq(said(plain()), "6")
+    assert_eq(said(coded()), "8")
+    // The three bytes at the end of a row are filling, and what is missing
+    // of the last is no part of the picture; so is the last code's.
+    for n in 0..(plain().len() - 3) {
+        assert_eq(said(plain().slice(0, n)), "refused")
+    }
+    for n in 0..(coded().len() - 2) {
+        assert_eq(said(coded().slice(0, n)), "refused")
+    }
+}
+
+test "what the header declares is held against the file" {
+    assert_eq(header_said(coded()), "4x2 2")
+    for colours in [6, 100000, 2147483648, 4294967295] {
+        assert_eq(header_said(changed(coded(), 46, colours)), "refused")
+    }
+    for side in [0, 65536, 2147483647] {
+        // Two bytes may end a picture of any size that is not too large.
+        assert_eq(said(changed(coded(), 18, side)), if side == 65536 { "131072" } else { "refused" })
+        assert_eq(said(changed(coded(), 22, side)), if side == 65536 { "262144" } else { "refused" })
+        assert_eq(said(changed(plain(), 18, side)), "refused")
+        assert_eq(said(changed(plain(), 22, side)), "refused")
+    }
+}
+
+test "codes that run past the file are refused" {
+    for codes in ["0401000000", "04010000" + "0002", "04010000" + "000201", "04010000" + "0004", "04010000" + "0004010001", "0401" + "0300"] {
+        assert_eq(said(coded().slice(0, 62).concat(unhex(codes))), "refused")
+    }
+    for codes in ["0401" + "0000" + "0400", "0401" + "0000" + "0400" + "0001", "0001", "00020001" + "0001"] {
+        assert_eq(said(coded().slice(0, 62).concat(unhex(codes))), "8")
+    }
 }
