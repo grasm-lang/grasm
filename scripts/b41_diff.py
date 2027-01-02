@@ -294,7 +294,8 @@ for i in range(20):
     open(os.path.join(d, names[1]), "wb").write(tar_bytes([("./control", control_text(fields).encode()), ("./md5sums", md5s.encode())], comp_c))
     open(os.path.join(d, names[2]), "wb").write(tar_bytes([("./" + n, b) for n, b in files], comp_d))
     out = os.path.join(work, f"p{i}.deb")
-    run(["ar", "rc", out] + names, cwd=d)
+    # S: no table of symbols. Without it the `ar` of Xcode 26.6 makes one and leaves out every member that is not an object file.
+    run(["ar", "rcS", out] + names, cwd=d)
     bad = [n for n, b in files if f"{hashlib.md5(b).hexdigest()}  {n}" not in md5s]
     want = "2.0|" + ",".join(k.encode().hex() + "=" + v.encode().hex() for k, v in fields) + "|" + ",".join(
         x.encode().hex() for x in ["./control", "./md5sums"]) + "|" + ",".join(("./" + n).encode().hex() + ":" + hashlib.md5(b).hexdigest() for n, b in files) + "|" + \
