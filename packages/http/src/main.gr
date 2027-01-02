@@ -251,17 +251,27 @@ pub fn with_header(r: Response, name: str, value: str) -> Response {
     Response{ status: r.status, content_type: r.content_type, headers: hs, body: r.body }
 }
 
-/// The response as bytes on the wire.
+/// `s` on one line: a space in place of each CR and LF.
+///
+/// A line break ends a header, and what follows it is read as a header of its
+/// own, or as the body. So a name or a value that came from outside could add
+/// one. Go's `net/http` writes a value this way too.
+pub fn one_line(s: str) -> str {
+    return s.replace("\r", " ").replace("\n", " ")
+}
+
+/// The response as bytes on the wire, every header on a line of its own
+/// whatever its name and value hold (`one_line`).
 ///
 /// Content-Length is `byte_len`, not `len`. The two agree for ASCII and part
 /// company the moment a body carries anything else, and the frame is measured
 /// in bytes because that is what the client counts.
 pub fn render(r: Response) -> str {
     var out = "HTTP/1.1 {r.status} {reason_for(r.status)}\r\n"
-    out = out + "Content-Type: {r.content_type}\r\n"
+    out = out + "Content-Type: {one_line(r.content_type)}\r\n"
     out = out + "Content-Length: {r.body.byte_len()}\r\n"
     for h in r.headers {
-        out = out + "{h.name}: {h.value}\r\n"
+        out = out + "{one_line(h.name)}: {one_line(h.value)}\r\n"
     }
     out = out + "Connection: close\r\n\r\n"
     out + r.body
@@ -274,4 +284,12 @@ pub fn head_of(r: Response) -> str {
         Some(at) -> full.substr(0, at + 4)
         None -> full
     }
+}
+
+test "no header brings a second one" {
+    var r = respond(200, "text/plain\r\nX-A: 1", "a\r\nb")
+    r = with_header(r, "Location", "/\r\nSet-Cookie: admin=1")
+    r = with_header(r, "X-B\nX-C: 1", "2\r")
+    assert_eq(render(r), "HTTP/1.1 200 OK\r\nContent-Type: text/plain  X-A: 1\r\nContent-Length: 4\r\nLocation: /  Set-Cookie: admin=1\r\nX-B X-C: 1: 2 \r\nConnection: close\r\n\r\na\r\nb")
+    assert_eq(head_of(r).split("\r\n").len(), 8)
 }

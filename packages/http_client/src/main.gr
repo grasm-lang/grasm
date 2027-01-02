@@ -29,15 +29,18 @@ fn failed(why: str) -> Reply {
 ///
 /// `Host` is not optional in HTTP/1.1 and is not left to the caller to
 /// remember: a request without it is answered with 400 by anything modern.
+///
+/// A CR or LF in anything but the body is written as a space
+/// (`http.one_line`), so none of it can add a header or a second request.
 pub fn request(method: str, host: str, path: str, headers: [Header], body: str) -> str {
-    var out = "{method} {path} HTTP/1.1\r\n"
-    out = out + "Host: {host}\r\n"
+    var out = "{http.one_line(method)} {http.one_line(path)} HTTP/1.1\r\n"
+    out = out + "Host: {http.one_line(host)}\r\n"
     var gave_length = false
     for h in headers {
         if h.name.to_lower() == "content-length" {
             gave_length = true
         }
-        out = out + "{h.name}: {h.value}\r\n"
+        out = out + "{http.one_line(h.name)}: {http.one_line(h.value)}\r\n"
     }
     if not gave_length and not body.is_empty() {
         // Bytes, because that is the unit the other end counts in.
@@ -159,4 +162,11 @@ pub fn fetch(host: str, port: i64, method: str, path: str,
 /// The common case: a GET with no headers of its own.
 pub fn get(host: str, port: i64, path: str) -> Reply ! IoError / {net} {
     fetch(host, port, "GET", path, [], "")
+}
+
+test "nothing but the body brings a line break" {
+    let hs = [Header{ name: "X-A\r\nX-B", value: "1\r\nX-C: 2" }]
+    assert_eq(request("GET", "a\r\nX-D: 3", "/ HTTP/1.1\r\nX-E: 4", hs, ""),
+        "GET / HTTP/1.1  X-E: 4 HTTP/1.1\r\nHost: a  X-D: 3\r\nX-A  X-B: 1  X-C: 2\r\nConnection: close\r\n\r\n")
+    assert_eq(request("POST", "a", "/", [], "b\r\nc"), "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 4\r\nConnection: close\r\n\r\nb\r\nc")
 }

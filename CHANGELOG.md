@@ -151,6 +151,14 @@ everything under 1.1.1 below as well.
   refused now with "Invalid IPv6 URL", as CPython does since 3.13.2 (gh-105704,
   CVE-2025-0938); and `[V1.x]` is read as `[v1.x]` is. Shown in 1.1.0; not in
   1.0.0.
+- **Output changed: `packages/http` and `packages/http_client` write a CR or LF
+  in a header as a space.** `render` wrote a header's name and value, and the
+  content type, as they were given, so a line break in one that came from outside
+  started a header of its own. `request` did the same, with the method, the path
+  and the host as well. Each is one line now, as with Go's `net/http`; the new
+  `http.one_line` does it. No call changes. A program that put two headers into
+  one value, or folded a long one, sends one line instead: call `with_header` for
+  each. In every published version.
 
 ### Fixed
 
