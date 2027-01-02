@@ -257,7 +257,12 @@ pub fn decompile_set(d: bytes) -> [str] ! CsreqError {
         var h = ReqReader{ d: d, pc: 12 + 8 * i }
         let kind = try get32(h)
         let off = try get32(h)
-        let len = (d.at(off + 4) * 16777216) + d.at(off + 5) * 65536 + d.at(off + 6) * 256 + d.at(off + 7)
+        // A requirement's own length stands behind its magic.
+        var inside = ReqReader{ d: d, pc: off + 4 }
+        let len = try get32(inside)
+        if len > d.len() - off {
+            fail(CsreqMalformed("a requirement past the end"))
+        }
         let prefix = if kind >= 1 and kind <= 5 { names[kind] + " => " } else { "/*unknown type*/ {kind} => " }
         out.push(prefix + (try decompile(d.slice(off, off + len))))
     }
@@ -760,4 +765,25 @@ pub fn compile(text: str) -> bytes ! CsreqError {
     put32(head, 12 + ps.out.len())
     put32(head, 1)
     return bytes_of(head.out + ps.out)
+}
+
+fn said(data: bytes) -> str {
+    let r: [str] ! CsreqError = decompile_set(data)
+    return match r {
+        Ok(x) -> x.join("/")
+        Err(_e) -> "refused"
+    }
+}
+
+test "a set whose requirements are not all there is refused" {
+    let one = compile("anchor apple") ?? bytes_of([])
+    let set = bytes_of([250, 222, 12, 1, 0, 0, 0, 20 + one.len(), 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 20]).concat(one)
+    assert_eq(said(set), "designated => anchor apple")
+    for n in 0..set.len() {
+        assert_eq(said(set.slice(0, n)), "refused")
+    }
+    // The place of the requirement, and its own length.
+    for at in [16, 24] {
+        assert_eq(said(set.slice(0, at).concat(bytes_of([1])).concat(set.slice(at + 1, set.len()))), "refused")
+    }
 }

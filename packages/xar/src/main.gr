@@ -111,7 +111,7 @@ pub fn parse(d: bytes) -> XarArchive ! XarError {
     let clen = be(d, 8, 8)
     let ulen = be(d, 16, 8)
     let alg = be(d, 24, 4)
-    if header < 28 or header + clen > d.len() {
+    if header < 28 or clen < 0 or ulen < 0 or clen > d.len() - header {
         fail(XarMalformed("a table of contents longer than the archive"))
     }
     let packed = d.slice(header, header + clen)
@@ -154,12 +154,17 @@ fn hex(b: bytes) -> str {
     return parts.join("")
 }
 
+/// Whether the heap holds this. Both numbers are what the TOC says.
+fn in_heap(a: XarArchive, offset: i64, length: i64) -> bool {
+    return offset >= 0 and length >= 0 and length <= a.heap.len() - offset
+}
+
 /// Whether the checksum the TOC names matches the compressed TOC.
 pub fn toc_checksum_holds(a: XarArchive) -> bool {
     if a.checksum_style == "none" or a.checksum_size == 0 {
         return true
     }
-    if a.checksum_offset + a.checksum_size > a.heap.len() {
+    if not in_heap(a, a.checksum_offset, a.checksum_size) {
         return false
     }
     let want = hex(a.heap.slice(a.checksum_offset, a.checksum_offset + a.checksum_size))
@@ -171,7 +176,7 @@ pub fn toc_checksum_holds(a: XarArchive) -> bool {
 
 /// Stored bytes decoded, both checksums held.
 pub fn extract(a: XarArchive, d: XarData, path: str) -> bytes ! XarError {
-    if d.offset + d.length > a.heap.len() {
+    if not in_heap(a, d.offset, d.length) {
         fail(XarMalformed("data beyond the heap for " + path))
     }
     let stored = a.heap.slice(d.offset, d.offset + d.length)
@@ -298,4 +303,34 @@ pub fn build(items: [XarItem]) -> bytes {
         out.push(x)
     }
     return bytes_of(out)
+}
+
+fn archive(offset: i64, size: i64) -> XarArchive {
+    return XarArchive{ toc: "", toc_compressed: bytes_of([]), checksum_style: "sha1", checksum_offset: offset, checksum_size: size, heap: "heap".to_bytes(), entries: [] }
+}
+
+fn taken(offset: i64, length: i64) -> str {
+    let d = XarData{ offset: offset, length: length, size: length, encoding: "", archived: "", archived_style: "", extracted: "", extracted_style: "" }
+    let r: bytes ! XarError = extract(archive(0, 0), d, "x")
+    return match r {
+        Ok(b) -> b.to_str()
+        Err(_e) -> "refused"
+    }
+}
+
+test "a place that is not in the heap is refused" {
+    assert_eq(taken(1, 3), "eap")
+    for (offset, length) in [(-1, 2), (1, 4), (2, -1), (9223372036854775807, 1), (1, 9223372036854775807)] {
+        assert_eq(taken(offset, length), "refused")
+        assert(not toc_checksum_holds(archive(offset, length)))
+    }
+}
+
+test "a length with its sign bit set is refused" {
+    for at in [8, 16] {
+        var head = "xar!".to_bytes().to_list() + [0, 28, 0, 1] + bytes_filled(20, 0).to_list()
+        head[at] = 128
+        let r: XarArchive ! XarError = parse(bytes_of(head))
+        assert((r ?? archive(0, 0)).checksum_style == "sha1")
+    }
 }

@@ -129,6 +129,9 @@ pub fn entries(d: bytes) -> [ZcEntry] ! ZipCryptoError {
             fail(ZcMalformed(at, "a bad central directory entry"))
         }
         let n = u16(d, at + 28)
+        if at + 46 + n > d.len() {
+            fail(ZcMalformed(at, "a name past the end"))
+        }
         let local = u32(d, at + 42)
         if local + 30 > d.len() or u32(d, local) != 67324752 {
             fail(ZcMalformed(local, "a bad local header"))
@@ -210,4 +213,22 @@ pub fn encrypt_archive(files: [(str, bytes)], password: bytes, random: bytes, do
         out.push(x)
     }
     return bytes_of(out)
+}
+
+fn said(data: bytes) -> str {
+    let r: [ZcEntry] ! ZipCryptoError = entries(data)
+    return match r {
+        Ok(x) -> x.map(|e| e.name).join(" ")
+        Err(_e) -> "refused"
+    }
+}
+
+test "a name that runs past the end is refused" {
+    let d = encrypt_archive([("a.txt", "text".to_bytes())], "pw".to_bytes(), bytes_filled(11, 3), 0, 0)
+    assert_eq(said(d), "a.txt")
+    // The name's length in the central directory, which ends 22 bytes before the end.
+    let at = d.len() - 22 - 5 - 46 + 28
+    for n in [28, 100, 255] {
+        assert_eq(said(d.slice(0, at).concat(bytes_of([n])).concat(d.slice(at + 1, d.len()))), "refused")
+    }
 }

@@ -49,6 +49,9 @@ fn digest(data: bytes, size: i64) -> bytes {
 
 /// The chunk table: (id, start, end) for each chunk.
 pub fn chunk_table(data: bytes, at: i64, count: i64, limit: i64) -> [(str, i64, i64)] ! MidxError {
+    if at < 0 or limit > data.len() {
+        fail(Truncated)
+    }
     var out: [(str, i64, i64)] = []
     for k in 0..count {
         let p = at + 12 * k
@@ -57,7 +60,7 @@ pub fn chunk_table(data: bytes, at: i64, count: i64, limit: i64) -> [(str, i64, 
         }
         let start = u64(data, p + 4)
         let end = u64(data, p + 16)
-        if start > end or end > limit {
+        if start < 0 or start > end or end > limit {
             fail(Truncated)
         }
         out.push((data.slice(p, p + 4).to_str(), start, end))
@@ -121,8 +124,11 @@ pub fn read(data: bytes) -> Midx ! MidxError {
     let table = try chunk_table(data, 12, data.at(6), end)
     let (pn, pe) = try need(table, "PNAM")
     let (ls, le) = try need(table, "OIDL")
-    let (os, _) = try need(table, "OOFF")
+    let (os, oe) = try need(table, "OOFF")
     let n = (le - ls) / h
+    if 8 * n > oe - os {
+        fail(Truncated)
+    }
     let (lo, lend) = chunk(table, "LOFF")
     var entries: [MidxEntry] = []
     for i in 0..n {
@@ -170,4 +176,22 @@ pub fn find(m: Midx, name: bytes) -> Option[MidxEntry] {
         if c < 0 { lo = mid + 1 } else { hi = mid }
     }
     None
+}
+
+fn said(data: bytes, limit: i64) -> str {
+    let r: [(str, i64, i64)] ! MidxError = chunk_table(data, 0, 1, limit)
+    return match r {
+        Ok(t) -> t.map(|c| "{c.0} {c.1} {c.2}").join(" ")
+        Err(_e) -> "refused"
+    }
+}
+
+test "a table of chunks that is not all there is refused" {
+    let d = "PNAM".to_bytes().concat(bytes_of([0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]))
+    assert_eq(said(d, 24), "PNAM 1 2")
+    for n in 0..24 {
+        assert_eq(said(d.slice(0, n), 24), "refused")
+    }
+    // A start whose sign bit is set.
+    assert_eq(said(d.slice(0, 4).concat(bytes_of([255])).concat(d.slice(5, 24)), 24), "refused")
 }

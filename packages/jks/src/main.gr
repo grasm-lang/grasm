@@ -96,7 +96,10 @@ fn from_modified_utf8(b: bytes) -> str ! JksError {
     var k = 0
     while k < units.len() {
         let u = units[k]
-        if u >= 55296 and u <= 56319 and k + 1 < units.len() {
+        if u >= 55296 and u <= 57343 and (u > 56319 or k + 1 >= units.len() or units[k + 1] < 56320 or units[k + 1] > 57343) {
+            fail(JksMalformed("an alias with half a surrogate pair"))
+        }
+        if u >= 55296 and u <= 56319 {
             out = out + (65536 + (u - 55296) * 1024 + (units[k + 1] - 56320)).to_char()
             k = k + 2
         } else {
@@ -142,6 +145,9 @@ pub fn protect(pkcs8: bytes, password: str, salt: bytes) -> bytes ! JksError {
 /// The PKCS#8 key inside a protected one.
 pub fn recover(protected: bytes, password: str) -> bytes ! JksError {
     let nodes = asn1.parse(protected) ?? fail(JksMalformed("a protected key that is not DER"))
+    if nodes.len() == 0 {
+        fail(JksMalformed("a protected key that is empty"))
+    }
     let k = asn1.child_indices(nodes, 0)
     if k.len() != 2 or nodes[k[1]].tag != 4 {
         fail(JksMalformed("not an EncryptedPrivateKeyInfo"))
@@ -297,4 +303,35 @@ pub fn build(entries: [JksEntry], store_password: str, key_password: str, salts:
     }
     let body = bytes_of(out)
     return body.concat(digest_of(store_password, body))
+}
+
+fn said(data: bytes) -> str {
+    let r: bytes ! JksError = recover(data, "changeit")
+    return match r {
+        Ok(x) -> "{x.len()}"
+        Err(_e) -> "refused"
+    }
+}
+
+fn alias(data: bytes) -> str {
+    let r: str ! JksError = from_modified_utf8(data)
+    return match r {
+        Ok(x) -> x
+        Err(_e) -> "refused"
+    }
+}
+
+test "a protected key that is not one is refused" {
+    let good = protect("key".to_bytes(), "changeit", bytes_filled(20, 7)) ?? bytes_of([])
+    assert_eq(said(good), "3")
+    for n in 0..good.len() {
+        assert_eq(said(good.slice(0, n)), "refused")
+    }
+}
+
+test "half a surrogate pair in an alias is refused" {
+    assert_eq(alias(bytes_of(modified_utf8("a\u{1f600}\u{e9}\u{0}"))), "a\u{1f600}\u{e9}\u{0}")
+    for half in [[237, 160, 189], [237, 184, 128], [237, 160, 189, 97], [237, 160, 189, 237, 160, 189]] {
+        assert_eq(alias(bytes_of(half)), "refused")
+    }
 }
