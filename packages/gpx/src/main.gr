@@ -132,17 +132,24 @@ pub fn element(text: str, name: str) -> str {
 /// A small XML reader rather than a general one: GPX is a fixed shape, and a
 /// parser that knows the shape is thirty lines where a general one is a
 /// package of its own.
+///
+/// A file that stops before `</gpx>`, or inside a tag or a list that it
+/// opened, is `Truncated`: what a cut file still holds is not what was
+/// recorded, and `gpxpy` refuses it too.
 pub fn parse(text: str) -> GpxFile ! GpxError {
     if find(text, "<gpx") < 0 {
         fail(NotGpx(head_of(text)))
+    }
+    if find(text, "</gpx") < 0 {
+        fail(Truncated(text.len()))
     }
     let header = tag_at(text, find(text, "<gpx"))
     var out = GpxFile{ version: attribute(header, "version"),
         creator: attribute(header, "creator"), waypoints: [], routes: [],
         tracks: [] }
-    out.waypoints = read_points(text, "wpt")
-    out.routes = read_containers(text, "rte", "rtept")
-    out.tracks = read_track_list(text)
+    out.waypoints = try read_points(text, "wpt")
+    out.routes = try read_containers(text, "rte", "rtept")
+    out.tracks = try read_track_list(text)
     return out
 }
 
@@ -164,7 +171,7 @@ fn tag_at(text: str, at: i64) -> str {
     return text.substr(at, stop - at + 1)
 }
 
-fn read_points(text: str, tag: str) -> [GpxPoint] {
+fn read_points(text: str, tag: str) -> [GpxPoint] ! GpxError {
     var out: [GpxPoint] = []
     var at = 0
     while true {
@@ -173,6 +180,9 @@ fn read_points(text: str, tag: str) -> [GpxPoint] {
             return out
         }
         let head = tag_at(text, start)
+        if head == "" {
+            fail(Truncated(start))
+        }
         var point = empty_point()
         point.latitude = number(attribute(head, "lat"))
         point.longitude = number(attribute(head, "lon"))
@@ -201,7 +211,7 @@ fn number(text: str) -> f64 {
     return text.trim().parse_float() ?? 0.0
 }
 
-fn read_containers(text: str, tag: str, point_tag: str) -> [GpxTrack] {
+fn read_containers(text: str, tag: str, point_tag: str) -> [GpxTrack] ! GpxError {
     var out: [GpxTrack] = []
     var at = 0
     while true {
@@ -211,17 +221,17 @@ fn read_containers(text: str, tag: str, point_tag: str) -> [GpxTrack] {
         }
         let close = find_from(text, "</" + tag + ">", start)
         if close < 0 {
-            return out
+            fail(Truncated(start))
         }
         let body = text.substr(start, close - start)
         out.push(GpxTrack{ name: element(body, "name"),
-            segments: [read_points(body, point_tag)] })
+            segments: [try read_points(body, point_tag)] })
         at = close + 1
     }
     return out
 }
 
-fn read_track_list(text: str) -> [GpxTrack] {
+fn read_track_list(text: str) -> [GpxTrack] ! GpxError {
     var out: [GpxTrack] = []
     var at = 0
     while true {
@@ -231,7 +241,7 @@ fn read_track_list(text: str) -> [GpxTrack] {
         }
         let close = find_from(text, "</trk>", start)
         if close < 0 {
-            return out
+            fail(Truncated(start))
         }
         let body = text.substr(start, close - start)
         var track = GpxTrack{ name: element(body, "name"), segments: [] }
@@ -243,9 +253,9 @@ fn read_track_list(text: str) -> [GpxTrack] {
             }
             let seg_close = find_from(body, "</trkseg>", seg_start)
             if seg_close < 0 {
-                break
+                fail(Truncated(start + seg_start))
             }
-            track.segments.push(read_points(body.substr(seg_start,
+            track.segments.push(try read_points(body.substr(seg_start,
                 seg_close - seg_start), "trkpt"))
             seg_at = seg_close + 1
         }
@@ -539,4 +549,35 @@ pub fn length_exact(track: GpxTrack) -> f64 {
         }
     }
     return total
+}
+
+fn said(text: str) -> str {
+    let r: GpxFile ! GpxError = parse(text)
+    return match r {
+        Ok(g) -> "{g.waypoints.len()} {g.routes.len()} {g.tracks.len()}"
+        Err(e) -> match e {
+            NotGpx(_t) -> "not gpx"
+            _ -> "cut"
+        }
+    }
+}
+
+fn whole() -> str {
+    return "<gpx version=\"1.1\"><wpt lat=\"51.5\" lon=\"0.1\"><name>a</name></wpt><rte><rtept lat=\"1\" lon=\"2\"/></rte>" +
+    "<trk><name>t</name><trkseg><trkpt lat=\"1\" lon=\"2\"><ele>3</ele></trkpt></trkseg></trk></gpx>"
+}
+
+test "a file cut off anywhere is refused" {
+    assert_eq(said(whole()), "1 1 1")
+    for n in 0..(whole().len() - 5) {
+        assert_eq(said(whole().substr(0, n)), if n < 4 { "not gpx" } else { "cut" })
+    }
+}
+
+test "a tag or a list that is never closed is refused" {
+    for text in ["<gpx><wpt lat=\"1\"</gpx", "<gpx><rte><rtept lat=\"1\" lon=\"2\"/></gpx>", "<gpx><trk><name>t</name></gpx>",
+        "<gpx><trk><trkseg></trk></gpx>"] {
+        assert_eq(said(text), "cut")
+    }
+    assert_eq(said("<gpx><trk><trkseg></trkseg></trk></gpx>"), "0 0 1")
 }
