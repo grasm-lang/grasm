@@ -91,10 +91,15 @@ Latent: one, the Rust runtime's region sweep, which no compiled program
 reaches. Excluded from an oracle, not copied: one, Ruby 2.6's `Date` giving
 one day two dates in the reform's gap.
 
-**Closed on 2027-01-02 for 1.1.2**, in three packages and so with both commands,
-all S1 and in 1.1.0 and 1.1.1: `zstd` read a damaged file as a good one,
-`pycookies` wrote a line break into a header, and `pyurlparse` accepted text
-beside a bracketed host.
+**Closed on 2027-01-02 for 1.1.2**, in packages and so with both commands, all S1
+and in 1.1.0 and 1.1.1: `pycookies` wrote a line break into a header;
+`pyurlparse` accepted text beside a bracketed host; `zstd`, `bzip2`, `xzfile`,
+`lzmaalone`, `lz4`, `lz4frame.block_decode` and `apng` read a damaged file as a
+good one; `gif` and `flacdec` stopped on one; `bzip2` lost every stream but the
+first; and `xzfile` refused good files. Changed in the same step, no clause
+being broken: `http` and `http_client` write a line break in a header as a space.
+
+**Open S1 in a package: one**, `gitindex` on a split index (below).
 
 **Closed on 2026-12-23 in the Grasm toolchain** (docs/self-hosting.md §6.42),
 all S1, all `inout` arguments: one lost when a later argument leaves the
@@ -250,11 +255,12 @@ escaped, and safe. So a program was open to this if it wrote out cookies read
 from someone else, or put text from outside into an attribute.
 
 It is refused now with CPython's message, "Control characters are not allowed in
-cookies", in `set`, `set_attribute` and `load`, and in `output` for a cookie put
-together by hand, which gives `str ! CookieError` for it. CPython's NEWS lists
+cookies", in `set`, `set_attribute` and `load`. In a cookie put together by hand,
+`morsel_string` and `output` write one escaped, `\015` for a CR, and the new
+`output_checked` fails there, as CPython's `output` does. CPython's NEWS lists
 the changes under Security, in 3.13.12 (gh-143919), 3.13.13 (gh-145599,
 CVE-2026-3644) and 3.13.14 (gh-90309); the package follows 3.13.17 here.
-`morsel_string` writes a cookie as it is, as CPython's `OutputString` does.
+CPython's `OutputString` writes such a cookie as it is; `morsel_string` does not.
 
 **With 1.1.0 or 1.1.1:** look at what would be written before writing it, and at
 a text before it becomes an attribute:
@@ -330,18 +336,76 @@ refused as well, as `zstd -d` does; `ZSTD_decompress` of the library takes one
 for nothing at all. **With 1.1.0 or 1.1.1:** nothing in the package tells;
 compare the length of what comes out with what the file should hold.
 
-**packages/http writes a header's name and value as they are given -- *a
-proposal, no clause is broken*.** `with_header(r, name, value)` keeps what it is
-given and `render` writes it, so a CR or LF in a value ends the header there,
-and what follows is a header of its own. So it is in every published version,
-and for `content_type` and for `http_client`'s `request` too. The package
-promises nothing else, and nothing says it. Go's `net/http` writes a space in
-place of each. Done so in `render`, no signature changes and no program stops
-compiling; the one that puts two headers in one value on purpose, or folds a
-long one, would write one line. To refuse it instead, `with_header` would have
-to be able to fail, and every call of it, in `middleware` and `cors` among them,
-would have to say what then. Until that is decided: ask for the control
-characters in any value that comes from outside.
+**Seven more readers took a damaged file for a good one, stopped on it, or
+refused a good one -- *closed 2027-01-02 for 1.1.2, were S1, both commands*.**
+Each was shown in 1.1.0 with its published binary, and holds in 1.1.1, whose
+packages are the same; none is in 1.0.0. They were found by cutting good files at
+every length, changing single bytes and putting stray ones after them, which the
+gates had not done.
+
+```
+bzip2       `cat a.bz2 b.bz2`                          a's content only
+            a good stream and the start of another     a's content only
+gif         cut off inside an extension                panic
+            a code size of 31, where 12 is the most    no answer in 8 s
+flacdec     cut off inside the metadata                panic
+            metadata and no frame                      no samples
+xzfile      what `xz` writes for bytes that do not
+            compress between bytes that do             refused: a good file
+            an empty file; padding not in fours        accepted
+            a second stream with a wrong first byte    accepted
+lzmaalone   a stream and the start of another          accepted
+lz4         a block cut off after a match              what came before it
+lz4frame    the same, in `block_decode`                what came before it
+apng        cut off between two frames                 the frames before it
+```
+
+`debfile` reads `control.tar.xz` and `data.tar.xz` with `xzfile`, so a good
+package could be refused. Each is held to the real program now: `compressdiff`
+compares about 7,000 damaged files with what `xz`, `bzip2`, Python's `lzma`,
+`lz4`, `ffmpeg` and Pillow make of them. Where `ffmpeg` and Pillow read on past
+damage, `flacdec`, `apng` and `gif` may refuse. What is left on purpose: `gif` fills
+in the pixels of a picture whose data is cut off; `bzip2` passes over what
+starts no stream, as `bzip2 -d` does; and `lzmaalone` passes over what starts no
+header, as Python does.
+
+**With 1.1.0 or 1.1.1:** `gif` and `flacdec` cannot be kept from a panic by what
+calls them; give them only files from a source you trust. For the others compare
+the length of what comes out with what it should be.
+
+**packages/http wrote a header's name and value as they were given -- *changed
+2027-01-02 for 1.1.2, no clause was broken*.** `with_header(r, name, value)`
+keeps what it is given and `render` wrote it, so a CR or LF in a value ended the
+header there, and what followed was a header of its own. So it is in every
+published version, and for `content_type` and `http_client`'s `request` too. Each
+CR or LF is written as a space now, as Go's `net/http` does, in names, values and
+the content type, and in the method, the path and the host of a request. No
+signature changed and no program stops compiling; one that put two headers in
+one value on purpose, or folded a long one, writes one line. **With an earlier
+version:** ask for the control characters in any value that comes from outside.
+
+**gitindex reads a split index as if it were whole -- *open, S1, both
+commands*.** In 1.1.0 and 1.1.1; not in 1.0.0. After `git update-index
+--split-index`, `.git/index` holds only what changed since a shared file was
+written, and says so in an extension called `link`. `decode` gives the entries
+it finds, some with an empty path, and `link` among `extensions`. Git's format
+says that a reader which does not know an extension must stop, unless its name
+starts with a capital letter; `decode` passes over them all, and so over stray
+bytes before the checksum, where `git ls-files` refuses the file. A sparse index
+(`sdir`) gives directories among its entries, which are right. **Until it is
+mended:** refuse an index whose `extensions` hold `link`.
+
+**Three that accept a cut file, and give nothing wrong -- *no clause is broken*.**
+
+- `cpio`: an archive that lacks the last byte of padding after its `TRAILER!!!`
+  is read; `cpio -it` and `bsdtar` refuse it. Every entry is there.
+- `lzw.decode_compress`: a `.Z` file has no end mark, so a cut one is read by
+  everything. `uncompress` and `gzip` give one to six bytes more at 56 of 586
+  lengths, where the last code is not whole; at four of them those bytes are
+  wrong, and at three they refuse what this reads. What this gives is always the
+  start of the right content.
+- `lz4frame`: a skippable frame that is cut off is passed over, as by lz4 1.10.0,
+  which the package follows; 1.11.1 refuses it.
 
 **The packages that follow another program follow one release of it -- *by
 design*.** "As CPython 3.13 runs it" in a package's header means 3.13.1, the

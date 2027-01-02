@@ -17465,8 +17465,9 @@ checker. On the runner four such processes at a time were 1.70 times as slow as 
 now, and it measures nothing: it stops a hang. A process stopped at its limit or ended by a signal is a failure now, on either side and on both; before, two fronts
 that were stopped alike counted as two that agree. A front that never ends is tried first, on one side, on the other and on both. The gate has not run whole since.
 
-**Three packages** were mended after it, on 2027-01-02: `zstd` accepted a file that was cut, `pycookies` wrote a line break into a header, and `pyurlparse`
-accepted text beside a bracketed host (docs/known-issues.md). They came up in asking why the comparisons with outside programs are red on GitHub, whose
+**Thirteen packages** were changed after it, on 2027-01-02. `zstd` accepted a file that was cut, `pycookies` wrote a line break into a header, and `pyurlparse`
+accepted text beside a bracketed host (docs/known-issues.md). The siblings of the first had faults of the same kind: `bzip2`, `gif`, `flacdec`, `xzfile`, `lzmaalone`, `lz4`
+with `lz4frame.block_decode`, and `apng`; and `http` writes a line break in a header as a space, `http_client` with it. The first three came up in asking why the comparisons with outside programs are red on GitHub, whose
 Python is a later one. Nothing in `crates/`, `compiler/` or `tools/` uses them, so the commands are the same.
 `pycookies`, and `pyurlparse` for that host, follow CPython 3.13.17 and not 3.13.1; their oracles refuse a Python without those checks.
 
