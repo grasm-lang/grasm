@@ -180,52 +180,43 @@ fn check_ecdsa(leaf_der: bytes, signature: bytes,
 }
 
 /// The two integers of a DER-encoded ECDSA signature, each as thirty-two
-/// big-endian bytes.
+/// big-endian bytes. The server chooses these bytes, so every length in them
+/// is held against the ones around it: the sequence is the whole signature
+/// and the two integers are the whole sequence.
 fn der_signature(signature: bytes) -> (bytes, bytes) ! TlsError {
-    if signature.len() < 8 or signature.at(0) != 48 {
+    // Two integers of at most thirty-three bytes come to seventy, so every
+    // length here is a single byte below 128.
+    if signature.len() < 8 or signature.at(0) != 48 or signature.at(1) != signature.len() - 2 {
         fail(BadSignature(tlshandshake.scheme_ecdsa_p256_sha256()))
     }
-    var at = 2
-    if signature.at(1) >= 128 {
-        at = 2 + (signature.at(1) - 128)
-    }
-    if signature.at(at) != 2 {
+    let r = try der_integer(signature, 2)
+    let s = try der_integer(signature, r.1)
+    if s.1 != signature.len() {
         fail(BadSignature(tlshandshake.scheme_ecdsa_p256_sha256()))
     }
-    let r_len = signature.at(at + 1)
-    let r = aligned(signature, at + 2, r_len)
-    let s_at = at + 2 + r_len
-    if s_at + 1 >= signature.len() or signature.at(s_at) != 2 {
-        fail(BadSignature(tlshandshake.scheme_ecdsa_p256_sha256()))
-    }
-    let s_len = signature.at(s_at + 1)
-    return (r, aligned(signature, s_at + 2, s_len))
+    return (r.0, s.0)
 }
 
-/// A DER integer as thirty-two big-endian bytes.
+/// A DER integer as thirty-two big-endian bytes, and where the next begins.
 ///
 /// DER writes a leading zero when the top bit would make the number look
 /// negative, and writes fewer bytes for a small one, so the value is
-/// right-aligned rather than assumed to fill the field.
-fn aligned(data: bytes, at: i64, length: i64) -> bytes {
-    var out: [i64] = []
-    var i = 0
-    while i < 32 {
-        out.push(0)
-        i = i + 1
+/// right-aligned rather than assumed to fill the field. One that does not
+/// fit in the field is no part of a P-256 signature.
+fn der_integer(data: bytes, at: i64) -> (bytes, i64) ! TlsError {
+    let whole = at + 2 <= data.len() and data.at(at) == 2 and data.at(at + 1) > 0 and at + 2 + data.at(at + 1) <= data.len()
+    if not whole {
+        fail(BadSignature(tlshandshake.scheme_ecdsa_p256_sha256()))
     }
-    var from = at
-    var count = length
-    while count > 32 and from < data.len() {
-        from = from + 1
-        count = count - 1
+    let stop = at + 2 + data.at(at + 1)
+    let from = if data.at(at + 2) == 0 and stop > at + 3 { at + 3 } else { at + 2 }
+    // The top bit of the first byte is the sign, and a zero stands in front
+    // only to clear it.
+    let signed = data.at(from) >= 128
+    if stop - from > 32 or signed != (from == at + 3) {
+        fail(BadSignature(tlshandshake.scheme_ecdsa_p256_sha256()))
     }
-    var j = 0
-    while j < count and from + j < data.len() {
-        out[32 - count + j] = data.at(from + j)
-        j = j + 1
-    }
-    return bytes_of(out)
+    return (bytes_filled(32 - (stop - from), 0).concat(data.slice(from, stop)), stop)
 }
 
 /// The issuer's key, from its SubjectPublicKeyInfo: the key algorithm OID,
@@ -531,4 +522,65 @@ fn refused(reason: str) -> TlsSession {
 fn refused_with(scheme: i64, reason: str) -> TlsSession {
     return TlsSession{ trusted: false, names: [], path: [], scheme: scheme,
         reason: reason }
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn leaf() -> bytes {
+    return unhex("3082017130820118a00302010202147144c8af3903aeddf3726cf59883bf036ca28c12300a06082a8648ce3d04030230143112301006035504030c09" +
+        "6c6f63616c686f7374301e170d3237303130323033313834335a170d3336313233303033313834335a30143112301006035504030c096c6f63616c68" +
+        "6f73743059301306072a8648ce3d020106082a8648ce3d03010703420004f7a9bac94bab8a4940bd271f4f4bf166586e3cdb8152022916e552b7de2f" +
+        "62ec6aa17cc114b3b281e10cbb0caa99e448c0d42d8c5d7d352e8e463bbb2d0b928fa3483046301d0603551d0e0416041430c9d46703aa8580e36458" +
+        "e30f1d90b17367be44300f0603551d130101ff040530030101ff30140603551d11040d300b82096c6f63616c686f7374300a06082a8648ce3d040302" +
+        "034700304402202a8d46ecea48528a5b34936e91c5030d10ad10d7ef51fd850bac0adb7f37d5e7022069d03ce2b62408724a6d73c277a8082568efe8" +
+        "7f06e9e4d3c6d0dfc81931851c")
+}
+
+fn signature() -> bytes {
+    return unhex("3045022100a08c9774dd0492c6ad858c7670bb3d0033d0c49ca33b88d1b3da31f7f617469302201a1b86e7c998fcc6426faa864788557da49609c706" +
+        "a53696aacbf555eec730ac")
+}
+
+fn holds(signature: bytes) -> bool {
+    let r: bool ! TlsError = check_signature(leaf(), tlshandshake.scheme_ecdsa_p256_sha256(), signature, bytes_filled(32, 7))
+    return match r {
+        Ok(v) -> v
+        Err(_e) -> false
+    }
+}
+
+test "the server's ECDSA signature holds as it was made and in no other form" {
+    assert(holds(signature()))
+    let others = [
+        "3046022200a08c9774dd0492c6ad858c7670bb3d0033d0c49ca33b88d1b3da31f7f61746930102201a1b86e7c998fcc6426faa864788557da49609c706a53696aacbf555eec730ac",
+        "3046022100a08c9774dd0492c6ad858c7670bb3d0033d0c49ca33b88d1b3da31f7f617469302211a1b86e7c998fcc6426faa864788557da49609c706a53696aacbf555eec730ac01",
+        "30440220a08c9774dd0492c6ad858c7670bb3d0033d0c49ca33b88d1b3da31f7f617469302201a1b86e7c998fcc6426faa864788557da49609c706a53696aacbf555eec730ac",
+        "3046022100a08c9774dd0492c6ad858c7670bb3d0033d0c49ca33b88d1b3da31f7f61746930221001a1b86e7c998fcc6426faa864788557da49609c706a53696aacbf555eec730ac",
+        "304602220000a08c9774dd0492c6ad858c7670bb3d0033d0c49ca33b88d1b3da31f7f617469302201a1b86e7c998fcc6426faa864788557da49609c706a53696aacbf555eec730ac",
+        "3045022100a08c9774dd0492c6ad858c7670bb3d0033d0c49ca33b88d1b3da31f7f617469302201a1b86e7c998fcc6426faa864788557da49609c706a53696aacbf555eec730ac00",
+        "30ff022100a08c9774dd0492c6ad858c7670bb3d0033d0c49ca33b88d1b3da31f7f617469302201a1b86e7c998fcc6426faa864788557da49609c706a53696aacbf555eec730ac",
+        "308145022100a08c9774dd0492c6ad858c7670bb3d0033d0c49ca33b88d1b3da31f7f617469302201a1b86e7c998fcc6426faa864788557da49609c706a53696aacbf555eec730ac",
+        "304502ff00a08c9774dd0492c6ad858c7670bb3d0033d0c49ca33b88d1b3da31f7f617469302201a1b86e7c998fcc6426faa864788557da49609c706a53696aacbf555eec730ac",
+        "3045022100a08c9774dd0492c6ad858c7670bb3d0033d0c49ca33b88d1b3da31f7f617469302ff1a1b86e7c998fcc6426faa864788557da49609c706a53696aacbf555eec730ac",
+        "3024020002201a1b86e7c998fcc6426faa864788557da49609c706a53696aacbf555eec730ac",
+        "3025022100a08c9774dd0492c6ad858c7670bb3d0033d0c49ca33b88d1b3da31f7f61746930200",
+        "3006020101020101",
+        "30a0022100a08c9774dd",
+    ]
+    for other in others {
+        assert(not holds(unhex(other)))
+    }
+    for n in 0..signature().len() {
+        assert(not holds(signature().slice(0, n)))
+    }
+    // The bytes that say a kind or a length: the sequence, `r`, then `s`.
+    for at in [0, 1, 2, 3, 4, 37, 38] {
+        for value in [0, 1, 2, 48, 127, 128, 255] {
+            var damaged = signature()
+            damaged.set(at, value)
+            assert(value == signature().at(at) or not holds(damaged))
+        }
+    }
 }
