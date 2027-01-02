@@ -542,15 +542,21 @@ fn read_subtrees(value: bytes, list: i64) -> ([str], [bytes], bool) ! ChainError
     return (names, networks, complete)
 }
 
-/// The value of one extension, or nothing when the certificate has none.
+/// The value of one extension, or nothing when the certificate has none. Only
+/// what stands in the `[3]` is an extension: a CA writes its own name, and could
+/// put this OID and a value of its choice there.
 fn extension_value(der: bytes, oid: str) -> bytes {
     let nodes = match asn1.parse(der) {
         Ok(found) -> found
         Err(_e) -> return bytes_of([])
     }
+    var within = false
     for i in 0..nodes.len() {
         // The certificate, the signed part, [3], the list, one extension.
-        if nodes[i].depth == 4 and nodes[i].tag == asn1.SEQUENCE {
+        if nodes[i].depth == 2 {
+            within = nodes[i].tag == 163
+        }
+        if within and nodes[i].depth == 4 and nodes[i].tag == asn1.SEQUENCE {
             let parts = asn1.children(nodes, i)
             if parts.len() >= 2 and parts[0].tag == asn1.OID and
             parts[parts.len() - 1].tag == asn1.OCTET_STRING and
@@ -1005,4 +1011,22 @@ pub fn subjects(path: [CertFacts]) -> [str] {
         out.push(c.subject)
     }
     return out
+}
+
+fn tlv(tag: i64, parts: [bytes]) -> bytes {
+    var body = bytes_of([])
+    for part in parts {
+        body = body.concat(part)
+    }
+    return bytes_of([tag, body.len()]).concat(body)
+}
+
+test "an extension's OID in a name is no extension" {
+    let oid = bytes_of([6, 3, 85, 29, 30])
+    let named = tlv(48, [tlv(49, [tlv(48, [oid, tlv(4, [bytes_of([1])])])])])
+    let listed = tlv(163, [tlv(48, [tlv(48, [oid, tlv(4, [bytes_of([2])])])])])
+    for (fields, want) in [([named], 0), ([listed], 2), ([named, listed], 2)] {
+        let value = extension_value(tlv(48, [tlv(48, fields)]), oid_name_constraints())
+        assert_eq(if value.len() == 1 { value.at(0) } else { 0 }, want)
+    }
 }
