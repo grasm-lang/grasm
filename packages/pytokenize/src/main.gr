@@ -41,6 +41,9 @@ type SourceToken = {
 
 type PyCursor = {
     lines: [str],
+    /// The characters of line `chars_at`, kept once for all that read it.
+    chars: [str],
+    chars_at: i64,
     /// Zero-based index of the line being read.
     at: i64,
     /// Zero-based column within it.
@@ -276,10 +279,18 @@ fn is_fstring(line: str, from: i64) -> bool {
     return line.substr(from, skip).to_lower().contains("f")
 }
 
+/// The characters of the line being read.
+fn line_chars(inout c: PyCursor) -> [str] {
+    if c.chars_at != c.at {
+        c.chars = c.lines[c.at].chars()
+        c.chars_at = c.at
+    }
+    return c.chars
+}
+
 /// One name, number, string or operator at `i`, for the expression inside an
 /// f-string's braces. Answers the column after it.
-fn emit_one(inout c: PyCursor, line: str, i: i64) -> i64 ! TokenizeError {
-    let chars = line.chars()
+fn emit_one(inout c: PyCursor, line: str, chars: [str], i: i64) -> i64 ! TokenizeError {
     let ch = chars[i]
     // An f-string inside the braces is an f-string again, tokenized in
     // pieces: `{','.join(f'{i}' for i in xs)}` is what a real script writes,
@@ -347,8 +358,7 @@ fn close_bracket(inout c: PyCursor) {
     c.level = if c.level > 0 { c.level - 1 } else { 0 }
 }
 
-fn read_replacement(inout c: PyCursor, line: str, from: i64) -> i64 ! TokenizeError {
-    let chars = line.chars()
+fn read_replacement(inout c: PyCursor, line: str, chars: [str], from: i64) -> i64 ! TokenizeError {
     var i = from
     try open_bracket(c, i)
     push(c, "OP", "\{", c.at + 1, i, c.at + 1, i + 1)
@@ -369,7 +379,7 @@ fn read_replacement(inout c: PyCursor, line: str, from: i64) -> i64 ! TokenizeEr
         } else if e == ")" or e == "]" or e == "\}" {
             depth = depth - 1
         }
-        i = try emit_one(c, line, i)
+        i = try emit_one(c, line, chars, i)
     }
     if i < chars.len() and chars[i] == "!" {
         push(c, "OP", "!", c.at + 1, i, c.at + 1, i + 1)
@@ -399,7 +409,7 @@ fn read_replacement(inout c: PyCursor, line: str, from: i64) -> i64 ! TokenizeEr
                         i = i + 1
                         continue
                     }
-                    i = try emit_one(c, line, i)
+                    i = try emit_one(c, line, chars, i)
                 }
                 if i < chars.len() {
                     close_bracket(c)
@@ -444,7 +454,7 @@ fn read_fstring(inout c: PyCursor, from: i64) -> i64 ! TokenizeError {
     c.fstrings = c.fstrings + 1
     let skip = prefix_length(first, from)
     var i = from + skip
-    let opening = first.chars()
+    let opening = line_chars(c)
     let quote = opening[i]
     let triple = i + 2 < opening.len() and opening[i + 1] == quote and
     opening[i + 2] == quote
@@ -457,7 +467,7 @@ fn read_fstring(inout c: PyCursor, from: i64) -> i64 ! TokenizeError {
     var run_from = i
     while true {
         var line = c.lines[c.at]
-        var chars = line.chars()
+        let chars = line_chars(c)
         if i >= chars.len() {
             // Only a triple-quoted f-string may reach the end of a line, and
             // the run it was in carries on across the break: a literal of
@@ -500,7 +510,7 @@ fn read_fstring(inout c: PyCursor, from: i64) -> i64 ! TokenizeError {
         if ch == "\{" {
             flush_middle(c, text, run_line, run_from, c.at, i)
             text = ""
-            i = try read_replacement(c, line, i)
+            i = try read_replacement(c, line, chars, i)
             run_line = c.at
             run_from = i
             continue
@@ -613,7 +623,7 @@ fn scan_line(inout c: PyCursor, line: str, from: i64, inout joined: bool,
             i = found.2
             continue
         }
-        i = try emit_one(c, line, i)
+        i = try emit_one(c, line, chars, i)
         wrote = true
         // Brackets are what decide whether the next line break ends a
         // statement, so the depth is read back off the token just made.
@@ -650,7 +660,7 @@ pub fn tokenize(source: str) -> [SourceToken] ! TokenizeError {
     if lines.len() > 0 and lines[lines.len() - 1] == "" {
         lines = lines.slice(0, lines.len() - 1)
     }
-    var c = PyCursor{ lines: lines, at: 0, column: 0, indents: [0], depth: 0,
+    var c = PyCursor{ lines: lines, chars: [], chars_at: -1, at: 0, column: 0, indents: [0], depth: 0,
         level: 0, fstrings: 0, continued: false, out: [] }
     var joined = false
     // Where to carry on when a string ran across lines: the scan has to
