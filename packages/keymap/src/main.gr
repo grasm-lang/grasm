@@ -90,6 +90,9 @@ pub fn decode(data: bytes) -> KeyRead ! KeyError {
     }
     let first = data.at(0)
     if first != 27 {
+        if simple_width(data) > data.len() {
+            return unfinished(data)
+        }
         return KeyRead{ event: decode_simple(data), consumed: simple_width(data),
             provisional: false }
     }
@@ -113,11 +116,19 @@ pub fn decode(data: bytes) -> KeyRead ! KeyError {
             consumed: 3, provisional: false }
     }
     // `ESC` then an ordinary key is Alt.
+    if 1 + simple_width(data.slice(1, data.len())) > data.len() {
+        return unfinished(data)
+    }
     var event = decode_simple(data.slice(1, data.len()))
     event.alt = true
     return KeyRead{ event: event,
         consumed: 1 + simple_width(data.slice(1, data.len())),
         provisional: false }
+}
+
+/// The start of a character, whose other bytes come with the next read.
+fn unfinished(data: bytes) -> KeyRead {
+    return KeyRead{ event: plain(KeyUnknown(data.to_list())), consumed: data.len(), provisional: true }
 }
 
 fn simple_width(data: bytes) -> i64 {
@@ -559,4 +570,16 @@ fn csi_bytes(e: KeyEvent, final_byte: i64) -> bytes {
         return bytes_of([27, 91, final_byte])
     }
     return bytes_of([27, 91, 49, 59, 48 + modifiers, final_byte])
+}
+
+test "a character that a read cut in two waits for the rest" {
+    for text in ["a\u{e9}", "a\u{20ac}", "a\u{1f600}", "a\u{1b}\u{20ac}"] {
+        let whole = text.to_bytes()
+        assert_eq(decode_all(whole).0.len(), 2)
+        for n in 2..whole.len() {
+            let (events, left) = decode_all(whole.slice(0, n))
+            assert_eq(events.len(), 1)
+            assert_eq(left.to_list(), whole.slice(1, n).to_list())
+        }
+    }
 }

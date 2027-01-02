@@ -367,8 +367,9 @@ pub fn decode_indices(data: bytes, header: BmpInfo) -> [i64] ! BmpError {
 ///
 /// Codes that stop without the end of the picture, and before its last row has
 /// begun, are `Truncated`; what such a last row lacks is index 0. Two bytes can end a picture of any size, so the
-/// size is the file's word alone: one above 2^26 pixels (8192 by 8192) is
-/// `UnsupportedCompression`.
+/// size is the file's word alone: one above 2^22 pixels (2048 by 2048), and
+/// 512 more for each byte of the file, is `UnsupportedCompression`. Codes that
+/// fill a picture come to 127 a byte at most.
 pub fn decode_rle(data: bytes, header: BmpInfo) -> [i64] ! BmpError {
     var indices = try rle_indices(data, header)
     var out: [i64] = []
@@ -395,7 +396,7 @@ pub fn decode_rle(data: bytes, header: BmpInfo) -> [i64] ! BmpError {
 }
 
 fn rle_indices(data: bytes, header: BmpInfo) -> bytes ! BmpError {
-    if header.width < 1 or header.height < 1 or header.width > 67108864 / header.height {
+    if header.width < 1 or header.height < 1 or header.width > (4194304 + 512 * data.len()) / header.height {
         fail(UnsupportedCompression(header.compression))
     }
     var out = bytes_filled(header.width * header.height, 0)

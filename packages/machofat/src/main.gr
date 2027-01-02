@@ -82,6 +82,10 @@ pub fn slices(d: bytes) -> [FatSlice] ! FatError {
         if s.offset + s.size > d.len() {
             fail(FatMalformed("a slice past the end of the file"))
         }
+        // lipo's own bound, 2^15; `layout` fills with zeros up to it.
+        if s.align > 15 {
+            fail(FatMalformed("a slice aligned to 2^{s.align}"))
+        }
         out.push(s)
     }
     return out
@@ -288,4 +292,24 @@ pub fn arch_name(cpu_type: i64, cpu_subtype: i64) -> str {
         }
     }
     return "(cputype ({cpu_type}) cpusubtype ({sub}))"
+}
+
+fn two() -> bytes {
+    let h = "cafebabe0000000201000007000000030000004000000020000000040100000c00000000000000600000002000000004000000000000000000000000" +
+    "00000000cffaedfe07000001000000000200000000000000000000000000000000000000cffaedfe0c00000100000000020000000000000000000000" +
+    "0000000000000000"
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+test "a slice is aligned to 2^15 at most" {
+    // The first slice's alignment is at 27.
+    for (align, refused) in [(4, false), (15, false), (16, true), (30, true), (255, true)] {
+        var file = two()
+        file.set(27, align)
+        let r: bytes ! FatError = remove(file, 16777228, 0)
+        assert_eq(match r {
+            Ok(_d) -> false
+            Err(_e) -> true
+        }, refused)
+    }
 }
