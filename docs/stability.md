@@ -96,7 +96,10 @@ language, the CLI, the specification, and the file formats (`grasm.toml`,
 that implements it drift apart, which is the problem the conformance suite
 exists to prevent.
 
-- **PATCH** — bug fixes; no clause changes level or meaning.
+- **PATCH** — bug fixes; no clause changes level or meaning. `scripts/apicheck.py`
+  says whether a library gained a dependency or a type, or changed a signature
+  that a program may use; what a security fix makes unavoidable stands in the
+  changelog.
 - **MINOR** — new clauses, new builtins, new CLI surface. Provisional and
   experimental clauses may change here, with a changelog entry.
 - **MAJOR** — stable clauses may change. Before 1.0, the MINOR number carries
