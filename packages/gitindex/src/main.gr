@@ -207,10 +207,26 @@ pub fn decode(data: bytes) -> GitIndex ! GitIndexError {
         at = read.next
         i = i + 1
     }
+    // git's own rule for an extension it does not know: one whose name begins
+    // with a capital is an optimisation and may be passed over, and any other
+    // changes what the entries mean. `link` says most of the entries are in
+    // another file, so the ones here are not the index. `sdir` says only that
+    // an entry may stand for a whole directory, and such an entry has the mode
+    // of one (16384) and a path that ends in a slash.
+    let end = data.len() - 20
     var extensions: [str] = []
-    while at + 8 <= data.len() - 20 {
-        extensions.push(text_at(data, at, 4))
-        at = at + 8 + read_u32(data, at + 4)
+    while at + 8 <= end {
+        let name = text_at(data, at, 4)
+        let first = data.at(at)
+        if (first < 65 or first > 90) and name != "sdir" {
+            fail(GitIndexNotIndex(name))
+        }
+        let size = read_u32(data, at + 4)
+        if at + 8 + size > end {
+            fail(GitIndexTruncated(at))
+        }
+        extensions.push(name)
+        at = at + 8 + size
     }
     return GitIndex{
         version: version,
@@ -360,4 +376,60 @@ pub fn path_count(index: GitIndex) -> i64 {
         seen.set(entry.path, true)
     }
     return seen.len()
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn split() -> bytes {
+    return unhex("4449524300000002000000036b38624a31b1fc026b38624a31b1fc020100001411fc8d24000081a4000001f50000000000000002d00491fd7e5bb6fa" +
+        "28c517a0bb32b8b506539d4d000000006b38624a31b367c66b38624a31b367c60100001411fc8d25000081a4000001f500000000000000020cfbf088" +
+        "86fca9a91cb753ec8734c84fcbe52c9f000000006b38624a31b497cd6b38624a31b497cd0100001411fc8d26000081a4000001f50000000000000002" +
+        "00750edc07d6415dcc07ae0351e9397b0222b7ba000000006c696e6b0000004412b8005ce881e681e10c522cd2cfe66b4d4742ab0000000000000001" +
+        "00000000000000000000000000000004000000020000000200000000000000000000000b00000000545245450000003a002d3120320a61003120300a" +
+        "1808145eca0a3bc7bbbd9ec1645e022e830c05eb62003120300a0080b07f13d93022c30b537a34004851f9afd06eb0f0eadc82a37b97af4f12c4c7a7" +
+        "93e43173eb89")
+}
+
+fn sparse() -> bytes {
+    return unhex("4449524300000003000000036b38624a37a99fd96b38624a37a99fd90100001411fc8d7e000081a4000001f50000000000000002d00491fd7e5bb6fa" +
+        "28c517a0bb32b8b506539d4d0003612f7800000000000000000000000000000000000000000000000000000000000000000040000000000000000000" +
+        "000000000080b07f13d93022c30b537a34004851f9afd06e40024000622f0000000000006b38624a37acf40b6b38624a37acf40b0100001411fc8d80" +
+        "000081a4000001f5000000000000000200750edc07d6415dcc07ae0351e9397b0222b7ba00017a00545245450000004d003320320a9ad7ee9dbc1fe8" +
+        "9d40942bb828ef7eb916f3cb8f61003120300a1808145eca0a3bc7bbbd9ec1645e022e830c05eb62003120300a0080b07f13d93022c30b537a340048" +
+        "51f9afd06e736469720000000090c2e468832ee34dcc987eb133861fbeab68d419")
+}
+
+fn said(data: bytes) -> str {
+    let r: GitIndex ! GitIndexError = decode(data)
+    return match r {
+        Ok(x) -> x.entries.map(|e| "{e.mode} {e.path}").join(" ") + " " + x.extensions.join(" ")
+        Err(e) -> match e {
+            GitIndexNotIndex(name) -> "needs {name}"
+            GitIndexTruncated(_at) -> "cut"
+            _ -> "refused"
+        }
+    }
+}
+
+// An index of no entries with one extension of four bytes.
+fn changed(name: str, size: i64) -> bytes {
+    return "DIRC".to_bytes().concat(bytes_of([0, 0, 0, 2, 0, 0, 0, 0])).concat(name.to_bytes())
+        .concat(bytes_of([0, 0, 0, size, 1, 2, 3, 4])).concat(bytes_filled(20, 0))
+}
+
+test "an index that says another file holds its entries is refused" {
+    // Written by `git update-index --split-index`: four files, whose names are in the other file.
+    assert_eq(said(split()), "needs link")
+    // And by a sparse index, whose second entry is a directory.
+    assert_eq(said(sparse()), "33188 a/x 16384 b/ 33188 z TREE sdir")
+}
+
+test "an extension that may be passed over begins with a capital" {
+    assert_eq(said(changed("TREE", 4)), " TREE")
+    assert_eq(said(changed("ZZZZ", 4)), " ZZZZ")
+    assert_eq(said(changed("link", 4)), "needs link")
+    assert_eq(said(changed("zzzz", 4)), "needs zzzz")
+    assert_eq(said(changed("TREE", 5)), "cut")
 }
