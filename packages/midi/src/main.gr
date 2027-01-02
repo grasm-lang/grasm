@@ -182,7 +182,8 @@ fn signed16(value: i64) -> i64 {
     return value
 }
 
-/// One track's events, resolving running status as it goes.
+/// One track's events, resolving running status as it goes. The track ends at
+/// its End of Track event; what some programs write behind it is no event.
 pub fn parse_track(data: bytes) -> MidiTrack ! MidiError {
     var out = MidiTrack{ events: [] }
     var at = 0
@@ -222,6 +223,9 @@ pub fn parse_track(data: bytes) -> MidiTrack ! MidiError {
                 channel: 0 - 1, first: kind, second: 0,
                 data: data.slice(start, start + length.0) })
             at = start + length.0
+            if kind == 47 {
+                break
+            }
             continue
         }
         if byte == 240 or byte == 247 {
@@ -456,5 +460,15 @@ test "a track that stops inside an event is refused" {
     let ends = [0, 7, 11, 14, 19, 22, 26]
     for n in 0..(track.len() + 1) {
         assert_eq(events(track.slice(0, n)), if ends.contains(n) { "{ends.filter(|e| e < n).len()}" } else { "refused" })
+    }
+}
+
+test "what follows the end of a track is no event" {
+    for tail in ["", "00", "0000", "00903c40", "ffffffff"] {
+        let r: MidiTrack ! MidiError = parse_track(unhex("00903c4060803c0000ff2f00" + tail))
+        assert_eq(match r {
+            Ok(t) -> t.events.len()
+            Err(_e) -> 0 - 1
+        }, 3)
     }
 }

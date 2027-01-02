@@ -169,15 +169,14 @@ fn palette_entries(data: bytes, at: i64, header: BmpInfo) -> i64 ! BmpError {
         }
         return 0
     }
-    let declared = read32(data, at + 32)
-    if declared > 0 {
-        return declared
-    }
     var n = 1
     for _i in 0..header.bit_count {
         n = n * 2
     }
-    return n
+    // A count above what the pixels can name is written now and then, over a
+    // palette that is not longer for it.
+    let declared = read32(data, at + 32)
+    return if declared > 0 and declared < n { declared } else { n }
 }
 
 fn core_info(data: bytes, at: i64) -> BmpInfo ! BmpError {
@@ -332,7 +331,7 @@ fn palette_pixel(data: bytes, header: BmpInfo, start: i64,
 /// The palette indices rather than the colours, for a bitmap that has a
 /// palette.
 pub fn decode_indices(data: bytes, header: BmpInfo) -> [i64] ! BmpError {
-    if header.bit_count != 1 and header.bit_count != 4 and header.bit_count != 8 {
+    if header.bit_count != 1 and header.bit_count != 2 and header.bit_count != 4 and header.bit_count != 8 {
         fail(UnsupportedDepth(header.bit_count))
     }
     let stride = row_bytes(header.width, header.bit_count)
@@ -366,8 +365,8 @@ pub fn decode_indices(data: bytes, header: BmpInfo) -> [i64] ! BmpError {
 /// encoder: it lets a sprite leave holes, and a decoder that ignores it
 /// produces a picture with everything after the first hole shifted.
 ///
-/// Codes that stop before the picture is full and without the end of the
-/// picture are `Truncated`. Two bytes can end a picture of any size, so the
+/// Codes that stop without the end of the picture, and before its last row has
+/// begun, are `Truncated`; what such a last row lacks is index 0. Two bytes can end a picture of any size, so the
 /// size is the file's word alone: one above 2^26 pixels (8192 by 8192) is
 /// `UnsupportedCompression`.
 pub fn decode_rle(data: bytes, header: BmpInfo) -> [i64] ! BmpError {
@@ -438,7 +437,9 @@ fn rle_indices(data: bytes, header: BmpInfo) -> bytes ! BmpError {
         at = put_literals(out, header, data, at, x, y, value)
         x = x + value
     }
-    if not ended and y * header.width + x < header.width * header.height {
+    // Files without the code for the end are about, and their last row may
+    // be short; `ffmpeg` and `sips` read them.
+    if not ended and (y < header.height - 1 or y == header.height - 1 and x == 0) {
         fail(Truncated(at))
     }
     return out
@@ -617,4 +618,35 @@ test "codes that run past the file are refused" {
     for codes in ["0401" + "0000" + "0400", "0401" + "0000" + "0400" + "0001", "0001", "00020001" + "0001"] {
         assert_eq(said(coded().slice(0, 62).concat(unhex(codes))), "8")
     }
+}
+
+fn indices_said(data: bytes) -> str {
+    let r: BmpInfo ! BmpError = info(data)
+    return match r {
+        Ok(h) -> {
+            let indices: [i64] ! BmpError = decode_indices(data, h)
+            "{indices ?? []}"
+        }
+        Err(_e) -> "refused"
+    }
+}
+
+test "two bits a pixel are four indices a byte" {
+    assert_eq(indices_said(unhex("424d4a0000000000000046000000280000000500000001000000010002000000000004000000130b0000130b0000000000000000000000010203040506" +
+        "0708090a0b0c0d0e0f1b400000")), "[0, 1, 2, 3, 1]")
+}
+
+test "codes without the end of the picture are read once the last row has begun" {
+    for codes in ["04010000" + "0400", "04010000" + "0100", "0401" + "0201" + "00020001" + "0100"] {
+        assert_eq(said(coded().slice(0, 62).concat(unhex(codes))), "8")
+    }
+    for codes in ["", "0401", "04010000", "0401" + "0201"] {
+        assert_eq(said(coded().slice(0, 62).concat(unhex(codes))), "refused")
+    }
+}
+
+test "a palette is no longer than the pixels can name" {
+    // Four bits a pixel, 256 colours declared, and sixteen there.
+    assert_eq(said(unhex("424d7a0000000000000076000000280000000200000001000000010004000000000004000000130b0000130b00000001000000000000000000000000" +
+        "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001200" + "0000")), "2")
 }
