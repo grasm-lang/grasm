@@ -162,6 +162,9 @@ fn block_size(data: bytes, at: i64, width: i64) -> i64 ! TzFileError {
         fail(Truncated(at))
     }
     let c = counts(data, at)
+    if c.any(|n| n < 0) {
+        fail(Truncated(at))
+    }
     // isutcnt, isstdcnt, leapcnt, timecnt, typecnt, charcnt
     return at + 44 + c[3] * (width + 1) + c[4] * 6 + c[5] +
     c[2] * (width + 4) + c[1] + c[0]
@@ -169,7 +172,8 @@ fn block_size(data: bytes, at: i64, width: i64) -> i64 ! TzFileError {
 
 fn parse_block(data: bytes, at: i64, width: i64,
     v: i64) -> TzData ! TzFileError {
-    if at + 44 > data.len() {
+    // All that follows is inside the block, whose size its counts give.
+    if (try block_size(data, at, width)) > data.len() {
         fail(Truncated(at))
     }
     let c = counts(data, at)
@@ -191,6 +195,9 @@ fn parse_block(data: bytes, at: i64, width: i64,
         i = i + width
     }
     for _k in 0..time_count {
+        if data.at(i) >= type_count {
+            fail(Truncated(i))
+        }
         out.type_of.push(data.at(i))
         i = i + 1
     }
@@ -215,7 +222,8 @@ fn parse_block(data: bytes, at: i64, width: i64,
     i = i + ut_count
     try read_types(out, data, types_at, chars_at, type_count, std_at, ut_at,
         std_count, ut_count)
-    out.footer = read_footer(data, i)
+    // Version 1 ends here; the later ones have a rule, or an empty one.
+    out.footer = if v == 1 { "" } else { try read_footer(data, i) }
     return out
 }
 
@@ -256,16 +264,19 @@ fn abbreviation_at(data: bytes, at: i64) -> str {
     return bytes_of(out).to_str()
 }
 
-fn read_footer(data: bytes, at: i64) -> str {
+fn read_footer(data: bytes, at: i64) -> str ! TzFileError {
     // A newline, the POSIX rule, and another newline.
     if at >= data.len() or data.at(at) != 10 {
-        return ""
+        fail(Truncated(at))
     }
     var out: [i64] = []
     var i = at + 1
     while i < data.len() and data.at(i) != 10 {
         out.push(data.at(i))
         i = i + 1
+    }
+    if i >= data.len() {
+        fail(Truncated(i))
     }
     return bytes_of(out).to_str()
 }
@@ -391,4 +402,41 @@ pub fn uses_dst(tz: TzData) -> bool {
         }
     }
     return false
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn zone() -> bytes {
+    return unhex("545a69663200000000000000000000000000000000000001000000010000000100000002000000020000000800000000000003e80100000000000000" +
+        "00000e100104474d540042535400000001f4000000010000545a69663200000000000000000000000000000000000001000000010000000100000002" +
+        "0000000200000008000000000000000000000000000003e8010000000000000000000e100104474d54004253540000000000000001f4000000010000" +
+        "0a474d54304253540a")
+}
+
+fn said(data: bytes) -> str {
+    let r: TzData ! TzFileError = parse(data)
+    return match r {
+        Ok(x) -> x.footer + " " + x.types.map(|t| t.abbreviation).join(",") + " {(type_at(x, 5) ?? x.types[0]).offset}"
+        Err(_e) -> "refused"
+    }
+}
+
+fn changed(whole: bytes, at: i64, to: [i64]) -> bytes {
+    return whole.slice(0, at).concat(bytes_of(to)).concat(whole.slice(at + to.len(), whole.len()))
+}
+
+test "a zone cut off anywhere is refused" {
+    assert_eq(said(zone()), "GMT0BST GMT,BST 3600")
+    for n in 0..zone().len() {
+        assert_eq(said(zone().slice(0, n)), "refused")
+    }
+}
+
+test "counts below zero and a type that is not there are refused" {
+    for at in [104, 116, 120] {
+        assert_eq(said(changed(zone(), at, [255])), "refused")
+    }
+    assert_eq(said(changed(zone(), 144, [2])), "refused")
 }

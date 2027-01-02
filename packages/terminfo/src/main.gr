@@ -105,6 +105,15 @@ fn short_at(data: bytes, at: i64) -> i64 ! TerminfoError {
     return if v >= 32768 { v - 65536 } else { v }
 }
 
+/// A count or a size, which is never negative.
+fn size_at(data: bytes, at: i64) -> i64 ! TerminfoError {
+    let v = try short_at(data, at)
+    if v < 0 {
+        fail(TerminfoTruncated(at))
+    }
+    return v
+}
+
 fn need(data: bytes, at: i64) -> () ! TerminfoError {
     if at > data.len() {
         fail(TerminfoTruncated(at))
@@ -114,6 +123,9 @@ fn need(data: bytes, at: i64) -> () ! TerminfoError {
 /// The NUL-terminated string at `offset` in `table`, or `None` when it runs
 /// off the end.
 fn string_in(table: bytes, offset: i64) -> Option[bytes] {
+    if offset < 0 {
+        return None
+    }
     var i = offset
     while i < table.len() {
         if table.at(i) == 0 {
@@ -163,11 +175,11 @@ pub fn parse(data: bytes) -> TerminfoEntry ! TerminfoError {
     if magic != 282 {
         fail(TerminfoBadMagic(magic))
     }
-    let name_size = try short_at(data, 2)
-    let bools = try short_at(data, 4)
-    let nums = try short_at(data, 6)
-    let strs = try short_at(data, 8)
-    let table_size = try short_at(data, 10)
+    let name_size = try size_at(data, 2)
+    let bools = try size_at(data, 4)
+    let nums = try size_at(data, 6)
+    let strs = try size_at(data, 8)
+    let table_size = try size_at(data, 10)
     var at = 12
     try need(data, at + name_size)
     let names = data.slice(at, at + name_size)
@@ -233,11 +245,11 @@ pub fn parse(data: bytes) -> TerminfoEntry ! TerminfoError {
 /// after the string values in its table.
 fn extended(data: bytes, start: i64, entry: TerminfoEntry) -> TerminfoEntry ! TerminfoError {
     var out = entry
-    let bools = try short_at(data, start)
-    let nums = try short_at(data, start + 2)
-    let strs = try short_at(data, start + 4)
-    let items = try short_at(data, start + 6)
-    let table_size = try short_at(data, start + 8)
+    let bools = try size_at(data, start)
+    let nums = try size_at(data, start + 2)
+    let strs = try size_at(data, start + 4)
+    let items = try size_at(data, start + 6)
+    let table_size = try size_at(data, start + 8)
     var at = start + 10
     try need(data, at + bools)
     let bool_values = data.slice(at, at + bools)
@@ -467,4 +479,33 @@ pub fn render(entry: TerminfoEntry, path: str, extended: bool) -> str {
         }
     }
     return lines.join("\n") + "\n"
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn entry() -> bytes {
+    return unhex("1a0104000100000001000300787c790001000000616200000100000000000100030001000000415800")
+}
+
+fn said(data: bytes) -> str {
+    let r: TerminfoEntry ! TerminfoError = parse(data)
+    return match r {
+        Ok(x) -> x.caps.map(|c| c.name).join(" ")
+        Err(_e) -> "refused"
+    }
+}
+
+fn changed(whole: bytes, at: i64, to: [i64]) -> bytes {
+    return whole.slice(0, at).concat(bytes_of(to)).concat(whole.slice(at + to.len(), whole.len()))
+}
+
+test "sizes and places below zero are refused" {
+    assert_eq(said(entry()), "bw cbt AX")
+    for at in [2, 4, 6, 8, 10, 24, 26, 28, 30, 32] {
+        assert_eq(said(changed(entry(), at, [0, 128])), "refused")
+    }
+    // The place of an extended name: below zero it has none.
+    assert_eq(said(changed(entry(), 36, [0, 128])), "bw cbt ")
 }

@@ -92,7 +92,7 @@ pub fn parse(text: str) -> TimezoneRule ! RuleError {
     let dst = try read_name(codes, at)
     at = dst.1
     if dst.0 == "" {
-        return rule
+        fail(BadFormat(at))
     }
     rule.daylight_name = dst.0
     rule.has_daylight = true
@@ -109,11 +109,19 @@ pub fn parse(text: str) -> TimezoneRule ! RuleError {
         let from = try read_date(codes, at + 1)
         rule.start = from.0
         at = from.1
-        if at < codes.len() and codes[at] == 44 {
-            let to = try read_date(codes, at + 1)
-            rule.stop = to.0
-            at = to.1
+        if at >= codes.len() or codes[at] != 44 {
+            fail(BadDate(at))
         }
+        let to = try read_date(codes, at + 1)
+        rule.stop = to.0
+        at = to.1
+    } else {
+        // Without dates the C libraries take those of the United States.
+        rule.start = RuleDate{ kind: "M", month: 3, week: 2, day: 0, at_second: 7200 }
+        rule.stop = RuleDate{ kind: "M", month: 11, week: 1, day: 0, at_second: 7200 }
+    }
+    if at < codes.len() {
+        fail(BadFormat(at))
     }
     return rule
 }
@@ -179,7 +187,7 @@ fn read_time(codes: [i64], at: i64) -> (i64, i64) ! RuleError {
     var current = ""
     while i < codes.len() and (is_digit(codes[i]) or codes[i] == 58) {
         if codes[i] == 58 {
-            fields.push(current.parse_int() ?? 0)
+            fields.push(current.parse_int() ?? fail(BadFormat(at)))
             current = ""
         } else {
             current = current + codes[i].to_char()
@@ -187,7 +195,7 @@ fn read_time(codes: [i64], at: i64) -> (i64, i64) ! RuleError {
         i = i + 1
     }
     if current != "" {
-        fields.push(current.parse_int() ?? 0)
+        fields.push(current.parse_int() ?? fail(BadFormat(at)))
     }
     if fields.len() == 0 {
         fail(BadFormat(at))
@@ -221,22 +229,32 @@ fn read_date(codes: [i64], at: i64) -> (RuleDate, i64) ! RuleError {
             fail(BadDate(i))
         }
         let day = try read_number(codes, i + 1)
+        if month.0 < 1 or month.0 > 12 or week.0 < 1 or week.0 > 5 or day.0 > 6 {
+            fail(BadDate(at))
+        }
         i = day.1
         out = RuleDate{ kind: "M", month: month.0, week: week.0,
             day: day.0, at_second: 7200 }
     } else if codes[i] == 74 {
         let day = try read_number(codes, i + 1)
+        if day.0 < 1 or day.0 > 365 {
+            fail(BadDate(at))
+        }
         i = day.1
         out = RuleDate{ kind: "J", month: 0, week: 0, day: day.0,
             at_second: 7200 }
     } else {
         let day = try read_number(codes, i)
+        if day.0 > 365 {
+            fail(BadDate(at))
+        }
         i = day.1
         out = RuleDate{ kind: "n", month: 0, week: 0, day: day.0,
             at_second: 7200 }
     }
     if i < codes.len() and codes[i] == 47 {
-        let when = try read_time(codes, i + 1)
+        // Before midnight too: Greenland's rule has `/-1`.
+        let when = try read_offset(codes, i + 1)
         out.at_second = when.0
         i = when.1
     }
@@ -253,7 +271,7 @@ fn read_number(codes: [i64], at: i64) -> (i64, i64) ! RuleError {
     if out == "" {
         fail(BadDate(at))
     }
-    return (out.parse_int() ?? 0, i)
+    return (out.parse_int() ?? fail(BadDate(at)), i)
 }
 
 // ------------------------------------------------------------- evaluation
@@ -334,7 +352,8 @@ pub fn day_of(date: RuleDate, year: i64) -> (i64, i64) {
     if date.kind == "n" {
         var remaining = date.day
         var month = 1
-        while remaining >= days_in_month(year, month) {
+        // Day 365 of a year without a leap day is the first of the next one.
+        while month < 12 and remaining >= days_in_month(year, month) {
             remaining = remaining - days_in_month(year, month)
             month = month + 1
         }
@@ -424,4 +443,46 @@ pub fn is_southern(rule: TimezoneRule) -> bool {
         return false
     }
     return rule.start.month > rule.stop.month
+}
+
+fn said(text: str) -> str {
+    let r: TimezoneRule ! RuleError = parse(text)
+    return match r {
+        Ok(x) -> "{offset_at(x, 1700000000)}"
+        Err(_e) -> "refused"
+    }
+}
+
+test "a date that is none is refused" {
+    assert_eq(said("GMT0BST,M3.5.0/1,M10.5.0"), "0")
+    assert_eq(said("<+0330>-3:30"), "12600")
+    for date in ["M0.1.0", "M13.1.0", "M3.0.0", "M3.6.0", "M3.1.7", "J0", "J366", "366", "M99999999999999999999.1.0"] {
+        assert_eq(said("GMT0BST," + date + ",M10.5.0"), "refused")
+        assert_eq(said("GMT0BST,M3.5.0," + date), "refused")
+    }
+    for date in ["M1.1.0", "M12.5.6", "J1", "J365", "0", "365"] {
+        assert(said("GMT0BST," + date + ",M10.5.0") != "refused")
+    }
+}
+
+test "what follows a rule is refused" {
+    for text in ["EST5;", "EST5,M3.2.0,M11.1.0", "EST5EDT,M3.2.0,M11.1.0x", "EST5EDT4x", "EST99999999999999999999", "GMT0BST,M3.5.0"] {
+        assert_eq(said(text), "refused")
+    }
+}
+
+test "offsets are those the C library gives" {
+    // From Python on macOS; Greenland's from its zone file, which ends in this rule.
+    let cases = [
+        ("EST5EDT", [-14400, -18000, -18000, -18000, -18000]),
+        ("EST5EDT,0/0,365", [-14400, -14400, -18000, -14400, -14400]),
+        ("EST5EDT,100/0,365/2", [-14400, -14400, -18000, -18000, -18000]),
+        ("<-02>2<-01>,M3.5.0/-1,M10.5.0/0", [-3600, -7200, -7200, -7200, -7200]),
+        ("GMT0BST,J60,J300", [3600, 0, 0, 0, 0]),
+        ("AEST-10AEDT,M10.1.0,M4.1.0/3", [36000, 39600, 39600, 39600, 39600]),
+    ]
+    for (text, want) in cases {
+        let rule = parse(text) ?? panic(text)
+        assert_eq([1720000000, 1700000000, 1735700000, 1708000000, 1767300000].map(|t| offset_at(rule, t)), want)
+    }
 }
