@@ -175,6 +175,8 @@ everything under 1.1.1 below as well.
     empty file, padding that is not in fours, a second stream whose first bytes
     are wrong, and blocks without their end. `packages/debfile` reads packages
     through it. The new `lzma_decode_from` says where a stream ended.
+  - `packages/lzmaalone` passed over whatever follows the stream. What starts as
+    another header would is refused now, as `xz` refuses it; Python does unless it is a whole file.
 
 ### Fixed
 

@@ -560,11 +560,15 @@ for i in range(36):
         # byte, which must be zero.
         b[13 if rng.random() < 0.34 else rng.randrange(13, len(b))] ^= 1 << rng.randrange(8)
         comp = bytes(b)
-    # One stream, as liblzma reads it; what follows its end is not its business.
+    # One stream, as liblzma reads it. What follows its end is passed over, as
+    # Python's `lzma.decompress` does, unless its first byte could be a header's:
+    # `xz` and Python both start on another stream then, and it is not one.
     dec = lzma.LZMADecompressor(format=lzma.FORMAT_ALONE)
     try:
         out = dec.decompress(comp)
-        want = out if dec.eof else None
+        rest = dec.unused_data
+        starts = bool(rest) and rest[0] < 225 and rest[0] % 9 + rest[0] // 9 % 5 <= 4
+        want = out if dec.eof and not starts else None
     except lzma.LZMAError:
         want = None
     p = write(comp, "lzma")

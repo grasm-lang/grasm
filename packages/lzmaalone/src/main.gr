@@ -7,7 +7,12 @@
 // source tarballs, firmware images, SWF files and lzma-utils' output all
 // use it. The LZMA decoder is `packages/xzfile`'s.
 //
-// `header` reads the header; `decode` the whole file.
+// `header` reads the header; `decode` the whole file, which is one stream.
+// Of what follows it `xz` refuses every byte. Python's `lzma` takes it for
+// another file, reads that too, and passes over it where it cannot be one.
+// Here it is refused where it starts as a header could, which both of them
+// refuse when it is cut off, and `xz` when it is whole; and passed over as
+// Python passes over it where its first byte is no header's.
 import xzfile
 
 type LzmaHeader = { lc: i64, lp: i64, pb: i64, dict_size: i64, size: Option[i64] }
@@ -44,5 +49,56 @@ pub fn header(d: bytes) -> LzmaHeader ! LzmaAloneError {
 /// The decoded contents, at most `limit` bytes.
 pub fn decode(d: bytes, limit: i64) -> bytes ! LzmaAloneError {
     let h = try header(d)
-    return xzfile.lzma_decode(d.slice(13, d.len()), h.lc, h.lp, h.pb, h.dict_size, h.size, limit) ?? fail(LzmaAloneMalformed("a corrupt LZMA stream"))
+    let read = xzfile.lzma_decode_from(d, 13, h.lc, h.lp, h.pb, h.dict_size, h.size, limit) ?? fail(LzmaAloneMalformed("a corrupt LZMA stream"))
+    if read.1 < d.len() {
+        let props = d.at(read.1)
+        if props < 225 and props % 9 + props / 9 % 5 <= 4 {
+            fail(LzmaAloneMalformed("{d.len() - read.1} bytes after the stream"))
+        }
+    }
+    return read.0
+}
+
+fn unhex(h: str) -> bytes {
+    return bytes_of((0..(h.len() / 2)).map(|i| h.substr(2 * i, 2).parse_int_base(16) ?? 0))
+}
+
+fn joined(a: bytes, b: bytes) -> bytes {
+    return bytes_of(a.to_list() + b.to_list())
+}
+
+fn marked() -> bytes {
+    return unhex("5d00008000ffffffffffffffff00379b88ce7c1107fffffbc54000")
+}
+
+fn sized() -> bytes {
+    return unhex("5d00008000040000000000000000379b88ce7c1107fffffbc54000")
+}
+
+fn says(d: bytes) -> str {
+    let r: bytes ! LzmaAloneError = decode(d, 1000)
+    return match r {
+        Ok(v) -> v.to_str()
+        Err(_e) -> "refused"
+    }
+}
+
+test "a file cut off anywhere is refused" {
+    // The second knows its length, and the marker after it, six bytes, is not
+    // needed then.
+    for d in [marked(), sized()] {
+        assert_eq(says(d), "one ")
+        for n in 0..(d.len() - (if d == sized() { 6 } else { 0 })) {
+            assert_eq(says(d.slice(0, n)), "refused")
+        }
+    }
+}
+
+test "what starts as a header does may not follow the stream" {
+    for n in 1..9 {
+        assert_eq(says(joined(marked(), bytes_filled(n, 0))), "refused")
+        assert_eq(says(joined(marked(), bytes_filled(n, 93))), "refused")
+        assert_eq(says(joined(marked(), bytes_filled(n, 255))), "one ")
+    }
+    assert_eq(says(joined(marked(), marked())), "refused")
 }
